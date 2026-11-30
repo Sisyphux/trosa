@@ -613,6 +613,8 @@ def _enforce_daily_cap(conn):
 
 def create_thread(conn, *, payload, idempotency_key=None, actor='sela'):
     subject = _subject(payload.get('subject'))
+    if is_customer_subject(subject):
+        raise DialogueError('customer_restricted', '客户对话只能从客户详情打开', 409)
     title = _text(payload.get('title'), field='title', maximum=MAX_TITLE, required=False)
     if not title:
         title = subject or '对话'
@@ -674,6 +676,10 @@ def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sel
         raise DialogueError('not_found', '对话不存在', 404)
     if row['status'] == 'closed':
         raise DialogueError('thread_closed', '对话已关闭', 409)
+    if is_customer_subject(row.get('subject')):
+        if awaiting not in (None, 'human'):
+            raise DialogueError('customer_restricted', '客户对话的 AI 回复必须等待人确认', 409)
+        awaiting = 'human'
     if seen is not None and seen != int(row['revision']):
         raise DialogueError('thread_changed', '对话已被更新', 409, {
             'current_revision': int(row['revision']),
@@ -705,6 +711,8 @@ def close_thread(conn, *, thread_id, payload, idempotency_key=None, closed_by='s
     row = _thread_row(conn, thread_id)
     if not row:
         raise DialogueError('not_found', '对话不存在', 404)
+    if is_customer_subject(row.get('subject')) and closed_by != 'human':
+        raise DialogueError('customer_restricted', 'AI 不能关闭客户对话', 409)
     if row['status'] != 'closed':
         if seen is not None and seen != int(row['revision']):
             raise DialogueError('thread_changed', '对话已被更新', 409, {
@@ -847,8 +855,9 @@ def resume_thread(conn, *, thread_id, payload, idempotency_key=None, actor='',
         # Keep sela's closing line in the transcript before the fields are cleared.
         summary = (row.get('closed_summary') or '').strip()
         last = _last_message(conn, thread_id)
-        if summary and not (last and last.get('role') == 'sela'
-                            and (last.get('text') or '').strip() == summary):
+        if (not is_customer_subject(subject) and summary
+                and not (last and last.get('role') == 'sela'
+                         and (last.get('text') or '').strip() == summary)):
             _insert_message(conn, thread_id=thread_id, seq=seq, role='sela', text=summary,
                             actor='sela', created_at=now)
             seq += 1
@@ -1328,8 +1337,11 @@ def irreversible_action(conn, *, thread_id, action, arguments,
     replay = _receipt_replay(conn, operation, idempotency_key, request_hash)
     if replay is not None:
         return replay
-    if not _lock_thread(conn, thread_id):
+    locked = _lock_thread(conn, thread_id)
+    if not locked:
         raise DialogueError('not_found', '对话不存在', 404)
+    if is_customer_subject(locked.get('subject')):
+        raise DialogueError('customer_restricted', '客户对话不允许直接执行业务动作', 409)
     proposal = _message_row(conn, proposal_message_id)
     if (not proposal or str(proposal['thread_id']) != str(thread_id)
             or proposal['role'] != 'sela'):
@@ -1395,8 +1407,11 @@ def record_fact(conn, *, thread_id, fact, arguments, source_message_id, handler,
     replay = _receipt_replay(conn, operation, idempotency_key, request_hash)
     if replay is not None:
         return replay
-    if not _lock_thread(conn, thread_id):
+    locked = _lock_thread(conn, thread_id)
+    if not locked:
         raise DialogueError('not_found', '对话不存在', 404)
+    if is_customer_subject(locked.get('subject')):
+        raise DialogueError('customer_restricted', '客户对话不允许直接改写客户资料', 409)
     source = _message_row(conn, source_message_id)
     if not source or str(source['thread_id']) != str(thread_id) or source['role'] != 'human':
         raise DialogueError('provenance_mismatch', '来源消息必须是这个对话里人写的消息', 409,
@@ -1429,3 +1444,540 @@ def record_fact(conn, *, thread_id, fact, arguments, source_message_id, handler,
     _receipt_write(conn, thread_id=thread_id, operation=operation, key=idempotency_key,
                    request_hash=request_hash, response=body, message_id=source_message_id)
     return body
+
+
+# ---------------------------------------------------------------------------
+# Permanent customer dialogue and its structured state (contract v1.8 §3B)
+# ---------------------------------------------------------------------------
+
+CUSTOMER_SUBJECT_RE = re.compile(r'^customer:([1-9][0-9]*)$')
+CUSTOMER_SUGGESTION_TYPES = ('memory', 'communication', 'task')
+
+
+def is_customer_subject(subject):
+    return str(subject or '').startswith('customer:')
+
+
+def customer_id_from_subject(subject):
+    match = CUSTOMER_SUBJECT_RE.fullmatch(str(subject or ''))
+    return int(match.group(1)) if match else None
+
+
+def customer_thread_row(conn, thread_id, *, customer_id=None, for_update=False):
+    row = _thread_row(conn, thread_id)
+    subject_customer = customer_id_from_subject((row or {}).get('subject'))
+    if not row or subject_customer is None:
+        return None
+    if customer_id is not None and subject_customer != int(customer_id):
+        return None
+    if for_update and is_postgres():
+        where, params = _scope()
+        locked = conn.execute(
+            f'SELECT * FROM trosa.inbox_threads WHERE id=? AND {where} FOR UPDATE',
+            [thread_id] + params,
+        ).fetchone()
+        row = _row_dict(locked)
+        if not row or customer_id_from_subject(row.get('subject')) != subject_customer:
+            return None
+    return row
+
+
+def require_customer_thread(conn, thread_id, *, customer_id=None, for_update=False):
+    row = customer_thread_row(conn, thread_id, customer_id=customer_id, for_update=for_update)
+    if not row:
+        raise DialogueError('not_found', '客户对话不存在', 404)
+    return row
+
+
+def open_customer_thread(conn, *, customer_id, title, idempotency_key=None):
+    """Create or reopen the one permanent dialogue for a customer.
+
+    The caller must already have verified that the customer belongs to the
+    current user.  The partial unique index is the final arbiter under
+    concurrent PostgreSQL opens; SQLite callers serialize with BEGIN IMMEDIATE.
+    """
+    try:
+        customer_id = int(customer_id)
+    except (TypeError, ValueError):
+        raise DialogueError('not_found', '客户不存在', 404)
+    if customer_id < 1:
+        raise DialogueError('not_found', '客户不存在', 404)
+    title = _text(title, field='title', maximum=MAX_TITLE)
+    subject = f'customer:{customer_id}'
+    request_hash = _hash({'op': 'customer_open', 'customer_id': customer_id, 'title': title})
+    replay = _receipt_replay(conn, 'customer_open', idempotency_key, request_hash)
+    if replay is not None:
+        return replay
+    where, params = _scope()
+    row = conn.execute(
+        f'SELECT * FROM {_t("inbox_threads")} WHERE subject=? AND {where}',
+        [subject] + params,
+    ).fetchone()
+    row = _row_dict(row)
+    created = False
+    reopened = False
+    now = _now()
+    if not row:
+        thread_id = str(uuid.uuid4())
+        if is_postgres():
+            conn.execute(
+                f'INSERT INTO {_t("inbox_threads")} '
+                '(id, subject, title, status, awaiting, revision, opened_at, updated_at) '
+                'VALUES (?, ?, ?, \'open\', \'human\', 0, ?, ?) '
+                'ON CONFLICT DO NOTHING',
+                (thread_id, subject, title, now, now),
+            )
+        else:
+            conn.execute(
+                'INSERT OR IGNORE INTO inbox_threads '
+                '(id, organization_id, legacy_user_id, subject, title, status, awaiting, '
+                ' revision, opened_at, updated_at) VALUES (?, ?, ?, ?, ?, \'open\', \'human\', 0, ?, ?)',
+                (thread_id, ORG_ID, scope_user(), subject, title, now, now),
+            )
+        row = conn.execute(
+            f'SELECT * FROM {_t("inbox_threads")} WHERE subject=? AND {where}',
+            [subject] + params,
+        ).fetchone()
+        row = _row_dict(row)
+        if not row:
+            raise DialogueError('not_found', '客户对话不存在', 404)
+        created = str(row['id']) == thread_id
+    if row.get('title') != title:
+        conn.execute(
+            f'UPDATE {_t("inbox_threads")} SET title=?, updated_at=? WHERE id=?',
+            (title, now, str(row['id'])),
+        )
+        row = _thread_row(conn, str(row['id']))
+    if row['status'] == 'closed':
+        conn.execute(
+            f'UPDATE {_t("inbox_threads")} SET status=\'open\', awaiting=\'human\', '
+            'closed_at=NULL, closed_by=NULL, closed_summary=NULL, updated_at=? WHERE id=?',
+            (now, str(row['id'])),
+        )
+        row = _thread_row(conn, str(row['id']))
+        reopened = True
+    body = {'success': True, 'created': created, 'reopened': reopened,
+            'thread': _thread_dict(conn, row)}
+    _receipt_write(conn, thread_id=str(row['id']), operation='customer_open',
+                   key=idempotency_key, request_hash=request_hash, response=body)
+    return body
+
+
+def _suggestion_dict(row):
+    data = _row_dict(row)
+    if not data:
+        return None
+    return {
+        'id': str(data['id']), 'thread_id': str(data['thread_id']),
+        'customer_id': int(data['customer_id']), 'source_message_id': str(data['source_message_id']),
+        'type': data['type'], 'payload': _load(data.get('payload'), {}),
+        'status': data['status'], 'created_at': _ts_val(data.get('created_at')),
+        'confirmed_at': _ts_val(data.get('confirmed_at')),
+    }
+
+
+def list_customer_suggestions(conn, *, thread_id, customer_id=None, statuses=None):
+    require_customer_thread(conn, thread_id, customer_id=customer_id)
+    where, params = _scope()
+    sql = f'SELECT * FROM {_t("inbox_customer_suggestions")} WHERE thread_id=? AND {where}'
+    args = [thread_id] + params
+    if statuses:
+        marks = ','.join('?' for _ in statuses)
+        sql += f' AND status IN ({marks})'
+        args.extend(statuses)
+    sql += ' ORDER BY created_at ASC, id ASC'
+    return [_suggestion_dict(row) for row in conn.execute(sql, args).fetchall()]
+
+
+def get_customer_suggestion(conn, *, thread_id, suggestion_id, customer_id=None, for_update=False):
+    require_customer_thread(conn, thread_id, customer_id=customer_id)
+    if not _is_uuid(suggestion_id):
+        return None
+    where, params = _scope()
+    sql = (f'SELECT * FROM {_t("inbox_customer_suggestions")} '
+           f'WHERE id=? AND thread_id=? AND {where}')
+    if for_update and is_postgres():
+        sql += ' FOR UPDATE'
+    row = conn.execute(sql, [suggestion_id, thread_id] + params).fetchone()
+    return _suggestion_dict(row)
+
+
+def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_id, suggestions):
+    require_customer_thread(conn, thread_id, customer_id=customer_id, for_update=True)
+    source = _message_row(conn, source_message_id)
+    if not source or str(source.get('thread_id')) != str(thread_id) or source.get('role') != 'sela':
+        raise DialogueError('provenance_mismatch', '建议必须来自这条对话里的 AI 回复', 409)
+    if not isinstance(suggestions, list) or not (1 <= len(suggestions) <= 20):
+        raise DialogueError('invalid_request', '建议数量无效')
+    where, params = _scope()
+    out = []
+    for item in suggestions:
+        if not isinstance(item, dict):
+            raise DialogueError('invalid_request', '建议格式无效')
+        kind = item.get('type')
+        payload = item.get('payload')
+        key = _text(item.get('idempotency_key'), field='idempotency_key', maximum=200)
+        if kind not in CUSTOMER_SUGGESTION_TYPES or not isinstance(payload, dict):
+            raise DialogueError('invalid_request', '建议类型或内容无效')
+        if len(_dump(payload)) > 20000:
+            raise DialogueError('invalid_request', '建议内容过长')
+        existing = conn.execute(
+            f'SELECT * FROM {_t("inbox_customer_suggestions")} '
+            f'WHERE thread_id=? AND idempotency_key=? AND {where}',
+            [thread_id, key] + params,
+        ).fetchone()
+        existing = _suggestion_dict(existing)
+        if existing:
+            if (existing['type'] != kind or existing['payload'] != payload
+                    or existing['source_message_id'] != str(source_message_id)):
+                raise DialogueError('idempotency_conflict', '幂等键已用于另一份建议', 409)
+            audit_hash = _hash({'op': 'suggest', 'thread_id': thread_id,
+                                'source_message_id': source_message_id,
+                                'type': kind, 'payload': payload})
+            replay = customer_audit_replay(
+                conn, thread_id=thread_id, operation='suggest',
+                idempotency_key=key, request_hash=audit_hash)
+            if replay is not None:
+                out.append(replay)
+                continue
+            write_customer_audit(
+                conn, thread_id=thread_id, customer_id=customer_id,
+                operation='suggest', actor='sela', source_message_id=source_message_id,
+                idempotency_key=key, request_hash=audit_hash,
+                before=None, after=existing,
+            )
+            out.append(existing)
+            continue
+        suggestion_id = str(uuid.uuid4())
+        now = _now()
+        if is_postgres():
+            conn.execute(
+                f'INSERT INTO {_t("inbox_customer_suggestions")} '
+                '(id, thread_id, customer_id, source_message_id, type, payload, status, '
+                ' idempotency_key, created_at) VALUES (?, ?, ?, ?, ?, ?::jsonb, \'pending\', ?, ?) '
+                'ON CONFLICT (thread_id, idempotency_key) DO NOTHING',
+                (suggestion_id, thread_id, customer_id, source_message_id, kind,
+                 _dump(payload), key, now),
+            )
+        else:
+            conn.execute(
+                'INSERT OR IGNORE INTO inbox_customer_suggestions '
+                '(id, organization_id, legacy_user_id, thread_id, customer_id, source_message_id, '
+                ' type, payload, status, idempotency_key, created_at) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, \'pending\', ?, ?)',
+                (suggestion_id, ORG_ID, scope_user(), thread_id, customer_id,
+                 source_message_id, kind, _dump(payload), key, now),
+            )
+        row = conn.execute(
+            f'SELECT * FROM {_t("inbox_customer_suggestions")} '
+            f'WHERE thread_id=? AND idempotency_key=? AND {where}',
+            [thread_id, key] + params,
+        ).fetchone()
+        suggestion = _suggestion_dict(row)
+        if not suggestion:
+            raise DialogueError('invalid_request', '建议保存失败')
+        if (suggestion['type'] != kind or suggestion['payload'] != payload
+                or suggestion['source_message_id'] != str(source_message_id)):
+            raise DialogueError('idempotency_conflict', '幂等键已用于另一份建议', 409)
+        write_customer_audit(
+            conn, thread_id=thread_id, customer_id=customer_id,
+            operation='suggest', actor='sela', source_message_id=source_message_id,
+            idempotency_key=key,
+            request_hash=_hash({'op': 'suggest', 'thread_id': thread_id,
+                                'source_message_id': source_message_id,
+                                'type': kind, 'payload': payload}),
+            before=None, after=suggestion,
+        )
+        out.append(suggestion)
+    return out
+
+
+def mark_customer_suggestion(conn, *, thread_id, customer_id, suggestion_id,
+                             status, actor, idempotency_key, request_hash,
+                             before=None, after=None, undo_token=None):
+    suggestion = get_customer_suggestion(
+        conn, thread_id=thread_id, suggestion_id=suggestion_id,
+        customer_id=customer_id, for_update=True,
+    )
+    if not suggestion:
+        raise DialogueError('not_found', '建议不存在', 404)
+    if suggestion['status'] != 'pending':
+        raise DialogueError('suggestion_already_consumed', '建议已经被处理', 409)
+    now = _now()
+    where, params = _scope()
+    changed = conn.execute(
+        f'UPDATE {_t("inbox_customer_suggestions")} '
+        'SET status=?, confirmed_at=?, confirmed_by=? '
+        f'WHERE id=? AND thread_id=? AND status=\'pending\' AND {where}',
+        (status, now if status == 'confirmed' else None, actor if status == 'confirmed' else None,
+         suggestion_id, thread_id, *params),
+    ).rowcount
+    if not changed:
+        raise DialogueError('suggestion_already_consumed', '建议已经被处理', 409)
+    write_customer_audit(
+        conn, thread_id=thread_id, customer_id=customer_id,
+        operation='suggestion:' + ('confirm' if status == 'confirmed' else 'ignore'), actor=actor,
+        source_message_id=suggestion['source_message_id'], idempotency_key=idempotency_key,
+        request_hash=request_hash, before=before or suggestion,
+        after=after or _suggestion_dict(get_customer_suggestion(
+            conn, thread_id=thread_id, suggestion_id=suggestion_id, customer_id=customer_id)),
+        undo_token=undo_token,
+    )
+    return _suggestion_dict(get_customer_suggestion(
+        conn, thread_id=thread_id, suggestion_id=suggestion_id, customer_id=customer_id))
+
+
+def _memory_dict(row):
+    data = _row_dict(row)
+    if not data:
+        return None
+    return {
+        'id': str(data['id']), 'thread_id': str(data['thread_id']),
+        'customer_id': int(data['customer_id']), 'content': data['content'],
+        'memory_key': data['memory_key'], 'source_message_id': (
+            str(data['source_message_id']) if data.get('source_message_id') else None),
+        'supersedes_memory_id': (
+            str(data['supersedes_memory_id']) if data.get('supersedes_memory_id') else None),
+        'active': bool(data['active']), 'created_at': _ts_val(data.get('created_at')),
+        'updated_at': _ts_val(data.get('updated_at')),
+    }
+
+
+def list_customer_memories(conn, *, thread_id, customer_id, active_only=True):
+    require_customer_thread(conn, thread_id, customer_id=customer_id)
+    where, params = _scope()
+    sql = f'SELECT * FROM {_t("inbox_customer_memories")} WHERE thread_id=? AND {where}'
+    args = [thread_id] + params
+    if active_only:
+        sql += ' AND active=1' if is_postgres() else ' AND active=1'
+    sql += ' ORDER BY updated_at DESC, id DESC'
+    return [_memory_dict(row) for row in conn.execute(sql, args).fetchall()]
+
+
+def get_customer_memory(conn, *, thread_id, customer_id, memory_id, for_update=False):
+    require_customer_thread(conn, thread_id, customer_id=customer_id)
+    if not _is_uuid(memory_id):
+        return None
+    where, params = _scope()
+    sql = (f'SELECT * FROM {_t("inbox_customer_memories")} '
+           f'WHERE id=? AND thread_id=? AND {where}')
+    if for_update and is_postgres():
+        sql += ' FOR UPDATE'
+    return _memory_dict(conn.execute(sql, [memory_id, thread_id] + params).fetchone())
+
+
+def validate_memory_source(conn, *, thread_id, source_message_id):
+    if not source_message_id:
+        return
+    source = _message_row(conn, source_message_id)
+    if not source or str(source.get('thread_id')) != str(thread_id):
+        raise DialogueError('provenance_mismatch', '记忆来源不属于当前对话', 409)
+
+
+def create_customer_memory(conn, *, thread_id, customer_id, content, memory_key,
+                           source_message_id=None, supersedes_memory_id=None):
+    require_customer_thread(conn, thread_id, customer_id=customer_id, for_update=True)
+    content = _text(content, field='content', maximum=4000)
+    memory_key = _text(memory_key or ('manual:' + uuid.uuid4().hex),
+                       field='memory_key', maximum=200)
+    validate_memory_source(conn, thread_id=thread_id, source_message_id=source_message_id)
+    where, params = _scope()
+    old = None
+    if supersedes_memory_id:
+        old = get_customer_memory(conn, thread_id=thread_id, customer_id=customer_id,
+                                  memory_id=supersedes_memory_id, for_update=True)
+        if not old or not old['active']:
+            raise DialogueError('not_found', '要覆盖的记忆不存在', 404)
+    else:
+        where, params = _scope()
+        row = conn.execute(
+            f'SELECT * FROM {_t("inbox_customer_memories")} '
+            f'WHERE customer_id=? AND memory_key=? AND active=1 AND {where}',
+            [customer_id, memory_key] + params,
+        ).fetchone()
+        old = _memory_dict(row)
+    now = _now()
+    if old:
+        conn.execute(
+            f'UPDATE {_t("inbox_customer_memories")} SET active=0, updated_at=? WHERE id=? AND {where}',
+            (now, old['id'], *params),
+        )
+    memory_id = str(uuid.uuid4())
+    if is_postgres():
+        conn.execute(
+            f'INSERT INTO {_t("inbox_customer_memories")} '
+            '(id, thread_id, customer_id, memory_key, content, source_message_id, '
+            ' supersedes_memory_id, active, created_at, updated_at) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?, true, ?, ?)',
+            (memory_id, thread_id, customer_id, memory_key, content,
+             source_message_id, supersedes_memory_id or (old['id'] if old else None), now, now),
+        )
+    else:
+        conn.execute(
+            'INSERT INTO inbox_customer_memories '
+            '(id, organization_id, legacy_user_id, thread_id, customer_id, memory_key, content, '
+            ' source_message_id, supersedes_memory_id, active, created_at, updated_at) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
+            (memory_id, ORG_ID, scope_user(), thread_id, customer_id, memory_key, content,
+             source_message_id, supersedes_memory_id or (old['id'] if old else None), now, now),
+        )
+    return get_customer_memory(conn, thread_id=thread_id, customer_id=customer_id,
+                               memory_id=memory_id), old
+
+
+def update_customer_memory(conn, *, thread_id, customer_id, memory_id, content):
+    memory = get_customer_memory(conn, thread_id=thread_id, customer_id=customer_id,
+                                 memory_id=memory_id, for_update=True)
+    if not memory:
+        raise DialogueError('not_found', '记忆不存在', 404)
+    content = _text(content, field='content', maximum=4000)
+    now = _now()
+    where, params = _scope()
+    conn.execute(
+        f'UPDATE {_t("inbox_customer_memories")} SET content=?, updated_at=? '
+        f'WHERE id=? AND thread_id=? AND {where}',
+        (content, now, memory_id, thread_id, *params),
+    )
+    return get_customer_memory(conn, thread_id=thread_id, customer_id=customer_id,
+                               memory_id=memory_id), memory
+
+
+def deactivate_customer_memory(conn, *, thread_id, customer_id, memory_id):
+    memory = get_customer_memory(conn, thread_id=thread_id, customer_id=customer_id,
+                                 memory_id=memory_id, for_update=True)
+    if not memory:
+        raise DialogueError('not_found', '记忆不存在', 404)
+    now = _now()
+    where, params = _scope()
+    conn.execute(
+        f'UPDATE {_t("inbox_customer_memories")} SET active=0, updated_at=? '
+        f'WHERE id=? AND thread_id=? AND {where}',
+        (now, memory_id, thread_id, *params),
+    )
+    return get_customer_memory(conn, thread_id=thread_id, customer_id=customer_id,
+                               memory_id=memory_id), memory
+
+
+def get_customer_summary(conn, *, thread_id, customer_id):
+    require_customer_thread(conn, thread_id, customer_id=customer_id)
+    where, params = _scope()
+    row = conn.execute(
+        f'SELECT * FROM {_t("inbox_customer_summaries")} WHERE thread_id=? AND {where}',
+        [thread_id] + params,
+    ).fetchone()
+    data = _row_dict(row)
+    if not data:
+        return None
+    return {'summarized_seq': int(data['summarized_seq']), 'summary': data['summary'],
+            'updated_at': _ts_val(data.get('updated_at'))}
+
+
+def update_customer_summary(conn, *, thread_id, customer_id, summarized_seq, summary):
+    require_customer_thread(conn, thread_id, customer_id=customer_id, for_update=True)
+    current = get_customer_summary(conn, thread_id=thread_id, customer_id=customer_id)
+    try:
+        summarized_seq = int(summarized_seq)
+    except (TypeError, ValueError):
+        raise DialogueError('invalid_request', '摘要序号无效')
+    summary = _text(summary, field='summary', maximum=12000)
+    count_row = conn.execute(
+        f'SELECT COUNT(*) AS count FROM {_t("inbox_messages")} '
+        "WHERE thread_id=? AND role IN ('human','sela')", [thread_id],
+    ).fetchone()
+    available = int(_scalar(count_row) or 0)
+    if summarized_seq < 1 or summarized_seq > available:
+        raise DialogueError('invalid_request', '摘要序号超出当前对话')
+    if current and summarized_seq <= int(current['summarized_seq']):
+        raise DialogueError('summary_seq_conflict', '摘要只能向前更新', 409)
+    now = _now()
+    where, params = _scope()
+    if is_postgres():
+        conn.execute(
+            f'INSERT INTO {_t("inbox_customer_summaries")} '
+            '(thread_id, customer_id, summarized_seq, summary, updated_at) '
+            'VALUES (?, ?, ?, ?, ?) ON CONFLICT (thread_id) DO UPDATE SET '
+            'customer_id=excluded.customer_id, summarized_seq=excluded.summarized_seq, '
+            'summary=excluded.summary, updated_at=excluded.updated_at',
+            (thread_id, customer_id, summarized_seq, summary, now),
+        )
+    else:
+        conn.execute(
+            'INSERT INTO inbox_customer_summaries '
+            '(thread_id, organization_id, legacy_user_id, customer_id, summarized_seq, summary, updated_at) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(thread_id) DO UPDATE SET '
+            'customer_id=excluded.customer_id, summarized_seq=excluded.summarized_seq, '
+            'summary=excluded.summary, updated_at=excluded.updated_at',
+            (thread_id, ORG_ID, scope_user(), customer_id, summarized_seq, summary, now),
+        )
+    return get_customer_summary(conn, thread_id=thread_id, customer_id=customer_id), current
+
+
+def customer_audit_replay(conn, *, thread_id, operation, idempotency_key, request_hash):
+    if not idempotency_key:
+        return None
+    where, params = _scope()
+    row = conn.execute(
+        f'SELECT request_hash, after_json FROM {_t("inbox_customer_ai_audit")} '
+        f'WHERE thread_id=? AND operation=? AND idempotency_key=? AND {where}',
+        [thread_id, operation, idempotency_key] + params,
+    ).fetchone()
+    data = _row_dict(row)
+    if not data:
+        return None
+    if data.get('request_hash') != request_hash:
+        raise DialogueError('idempotency_conflict', '幂等键已用于另一份请求', 409)
+    return _load(data.get('after_json'), {})
+
+
+def write_customer_audit(conn, *, thread_id, customer_id, operation, actor,
+                         source_message_id, idempotency_key, request_hash,
+                         before=None, after=None, undo_token=None):
+    audit_id = str(uuid.uuid4())
+    now = _now()
+    if is_postgres():
+        conn.execute(
+            f'INSERT INTO {_t("inbox_customer_ai_audit")} '
+            '(id, thread_id, customer_id, operation, actor, source_message_id, '
+            ' idempotency_key, request_hash, before_json, after_json, undo_token, created_at) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?)',
+            (audit_id, thread_id, customer_id, operation, actor, source_message_id,
+             idempotency_key, request_hash, _dump(before) if before is not None else None,
+             _dump(after) if after is not None else None, undo_token, now),
+        )
+    else:
+        conn.execute(
+            'INSERT INTO inbox_customer_ai_audit '
+            '(id, organization_id, legacy_user_id, thread_id, customer_id, operation, actor, '
+            ' source_message_id, idempotency_key, request_hash, before_json, after_json, undo_token, created_at) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (audit_id, ORG_ID, scope_user(), thread_id, customer_id, operation, actor,
+             source_message_id, idempotency_key, request_hash,
+             _dump(before) if before is not None else None,
+             _dump(after) if after is not None else None, undo_token, now),
+        )
+    return audit_id
+
+
+def set_customer_audit_undo_token(conn, *, thread_id, operation, idempotency_key, undo_token):
+    where, params = _scope()
+    return conn.execute(
+        f'UPDATE {_t("inbox_customer_ai_audit")} SET undo_token=? '
+        f'WHERE thread_id=? AND operation=? AND idempotency_key=? AND {where}',
+        (undo_token, thread_id, operation, idempotency_key, *params),
+    ).rowcount
+
+
+def set_customer_audit_after(conn, *, thread_id, operation, idempotency_key, after):
+    where, params = _scope()
+    value = _dump(after)
+    if is_postgres():
+        return conn.execute(
+            f'UPDATE {_t("inbox_customer_ai_audit")} SET after_json=?::jsonb '
+            f'WHERE thread_id=? AND operation=? AND idempotency_key=? AND {where}',
+            (value, thread_id, operation, idempotency_key, *params),
+        ).rowcount
+    return conn.execute(
+        f'UPDATE {_t("inbox_customer_ai_audit")} SET after_json=? '
+        f'WHERE thread_id=? AND operation=? AND idempotency_key=? AND {where}',
+        (value, thread_id, operation, idempotency_key, *params),
+    ).rowcount

@@ -29,6 +29,9 @@ REQUIRED_TABLES = (
     "trosa.contact_legacy_refs", "trosa.weekly_reports", "trosa.email_verifications",
     "trosa.email_verification_jobs", "trosa.email_domain_probes", "trosa.email_logs",
     "trosa.agent_prospect_profiles", "trosa.business_exclusions",
+    "trosa.inbox_threads", "trosa.inbox_messages", "trosa.inbox_action_receipts",
+    "trosa.inbox_customer_memories", "trosa.inbox_customer_summaries",
+    "trosa.inbox_customer_suggestions", "trosa.inbox_customer_ai_audit",
     "audit.import_batches", "audit.legacy_records", "audit.migration_issues", "audit.events",
     "audit.integration_receipts", "audit.agent_proposals", "audit.agent_actions",
     "audit.undo_snapshots", "audit.agent_gateway_idempotency", "audit.operation_log_events",
@@ -138,6 +141,14 @@ REQUIRED_INDEXES = (
      ("organization_id", "legacy_user_id", "token")),
     ("audit.operation_log_events", "audit_operation_log_events_org_user_time_idx",
      ("organization_id", "legacy_user_id", "occurred_at", "legacy_id")),
+    ("trosa.inbox_threads", "inbox_threads_customer_subject_idx",
+     ("organization_id", "legacy_user_id", "subject")),
+    ("trosa.inbox_customer_memories", "inbox_customer_memories_active_key_idx",
+     ("organization_id", "legacy_user_id", "customer_id", "memory_key")),
+    ("trosa.inbox_customer_suggestions", "inbox_customer_suggestions_thread_key_idx",
+     ("thread_id", "idempotency_key")),
+    ("trosa.inbox_customer_ai_audit", "inbox_customer_ai_audit_thread_op_key_idx",
+     ("thread_id", "operation", "idempotency_key")),
 )
 
 REQUIRED_COLUMNS += (
@@ -147,6 +158,20 @@ REQUIRED_COLUMNS += (
     ("audit.sela_send_barriers", "recipient_hash"),
     ("audit.operation_log_events", "target_reference"),
     ("trosa.accounts", "owner_user_id"),
+    ("trosa.inbox_threads", "subject"),
+    ("trosa.inbox_customer_memories", "customer_id"),
+    ("trosa.inbox_customer_memories", "memory_key"),
+    ("trosa.inbox_customer_memories", "content"),
+    ("trosa.inbox_customer_memories", "active"),
+    ("trosa.inbox_customer_summaries", "customer_id"),
+    ("trosa.inbox_customer_summaries", "summarized_seq"),
+    ("trosa.inbox_customer_summaries", "summary"),
+    ("trosa.inbox_customer_suggestions", "customer_id"),
+    ("trosa.inbox_customer_suggestions", "source_message_id"),
+    ("trosa.inbox_customer_suggestions", "payload"),
+    ("trosa.inbox_customer_suggestions", "status"),
+    ("trosa.inbox_customer_ai_audit", "operation"),
+    ("trosa.inbox_customer_ai_audit", "request_hash"),
 )
 
 REQUIRED_FUNCTIONS = (

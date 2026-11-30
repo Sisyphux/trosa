@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "inbox-dialogue-schemas/customer-thread-open-request.schema.json",
+  "title": "Open the permanent customer dialogue",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [],
+  "properties": {
+    "seen_revision": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "idempotency_key": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 200
+    }
+  },
+  "description": "Only hamid may call this route. The customer id is in the path. No message is created."
+}

@@ -494,3 +494,136 @@ class HumanNoteThreadTest(DialogueTestCase):
         again = dialogue.create_human_thread(self.conn, payload={'text': '记一笔'}, idempotency_key='k')
         self.assertEqual(first['thread']['id'], again['thread']['id'])
         self.assertEqual(dialogue.list_threads(self.conn, status='open')['counts']['open'], 1)
+
+
+class CustomerAiDialogueTest(DialogueTestCase):
+    def open(self, customer_id=123, key=None):
+        return dialogue.open_customer_thread(
+            self.conn, customer_id=customer_id, title='Contoso Demo', idempotency_key=key)
+
+    def test_customer_thread_is_blank_permanent_and_reopens_same_id(self):
+        first = self.open(key='open-1')
+        self.assertTrue(first['created'])
+        self.assertEqual(first['thread']['revision'], 0)
+        self.assertEqual(first['thread']['messages'], [])
+        self.assertEqual(first['thread']['subject'], 'customer:123')
+        again = self.open(key='open-1')
+        self.assertEqual(again['thread']['id'], first['thread']['id'])
+        self.assertTrue(again['created'])  # exact idempotent replay returns the first response
+        self.assertFalse(self.open()['created'])
+        dialogue.user_close(self.conn, thread_id=first['thread']['id'],
+                            payload={'seen_revision': 0, 'note': '稍后'}, actor='hamid')
+        reopened = self.open()
+        self.assertTrue(reopened['reopened'])
+        self.assertEqual(reopened['thread']['id'], first['thread']['id'])
+        self.assertEqual(reopened['thread']['status'], 'open')
+        self.assertEqual(reopened['thread']['messages'], [])
+
+    def test_customer_resume_does_not_invent_an_ai_closing_message(self):
+        thread_id = self.open()['thread']['id']
+        dialogue.user_close(self.conn, thread_id=thread_id,
+                            payload={'seen_revision': 0, 'note': '稍后'}, actor='hamid')
+        resumed = dialogue.resume_thread(
+            self.conn, thread_id=thread_id,
+            payload={'text': '继续', 'seen_revision': 0}, actor='hamid')
+        self.assertTrue(resumed['reopened'])
+        self.assertEqual([item['role'] for item in resumed['thread']['messages']], ['human'])
+
+    def test_restricted_commands_are_refused_and_reply_stays_open(self):
+        thread_id = self.open()['thread']['id']
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.create_thread(self.conn, payload={'subject': 'customer:123', 'title': 'x', 'text': 'x'})
+        self.assertEqual(ctx.exception.code, 'customer_restricted')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.append_message(self.conn, thread_id=thread_id,
+                                    payload={'text': '不该关闭', 'awaiting': 'sela'})
+        self.assertEqual(ctx.exception.code, 'customer_restricted')
+        replied = dialogue.append_message(self.conn, thread_id=thread_id,
+                                          payload={'text': '可以继续', 'awaiting': 'human'})
+        self.assertEqual(replied['thread']['status'], 'open')
+        self.assertEqual(replied['thread']['awaiting'], 'human')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.close_thread(self.conn, thread_id=thread_id,
+                                  payload={'summary': '完成', 'seen_revision': 1})
+        self.assertEqual(ctx.exception.code, 'customer_restricted')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.record_fact(self.conn, thread_id=thread_id, fact='note', arguments={},
+                                 source_message_id=replied['thread']['messages'][0]['id'], handler=None)
+        self.assertEqual(ctx.exception.code, 'customer_restricted')
+
+    def test_suggestions_are_idempotent_and_source_bound(self):
+        thread_id = self.open()['thread']['id']
+        reply = dialogue.append_message(self.conn, thread_id=thread_id,
+                                        payload={'text': '建议记住偏好'})['thread']['messages'][0]
+        item = {'type': 'memory', 'payload': {'content': '偏好邮件', 'memory_key': 'channel'},
+                'idempotency_key': 'memory-suggest-1'}
+        first = dialogue.create_customer_suggestions(
+            self.conn, thread_id=thread_id, customer_id=123,
+            source_message_id=reply['id'], suggestions=[item])
+        second = dialogue.create_customer_suggestions(
+            self.conn, thread_id=thread_id, customer_id=123,
+            source_message_id=reply['id'], suggestions=[item])
+        self.assertEqual(first[0]['id'], second[0]['id'])
+        self.assertEqual(first[0]['status'], 'pending')
+        changed = dict(item, payload={'content': '另一个内容', 'memory_key': 'channel'})
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.create_customer_suggestions(
+                self.conn, thread_id=thread_id, customer_id=123,
+                source_message_id=reply['id'], suggestions=[changed])
+        self.assertEqual(ctx.exception.code, 'idempotency_conflict')
+
+    def test_memory_supersedes_edits_and_deletes_without_touching_messages(self):
+        thread_id = self.open()['thread']['id']
+        reply = dialogue.append_message(self.conn, thread_id=thread_id,
+                                        payload={'text': '记住'})['thread']['messages'][0]
+        first, old = dialogue.create_customer_memory(
+            self.conn, thread_id=thread_id, customer_id=123, content='邮件沟通',
+            memory_key='channel', source_message_id=reply['id'])
+        self.assertIsNone(old)
+        second, previous = dialogue.create_customer_memory(
+            self.conn, thread_id=thread_id, customer_id=123, content='邮件沟通，周二上午',
+            memory_key='channel', source_message_id=reply['id'])
+        self.assertEqual(second['supersedes_memory_id'], first['id'])
+        self.assertTrue(previous['active'])
+        self.assertFalse(dialogue.get_customer_memory(
+            self.conn, thread_id=thread_id, customer_id=123, memory_id=first['id'])['active'])
+        updated, before = dialogue.update_customer_memory(
+            self.conn, thread_id=thread_id, customer_id=123,
+            memory_id=second['id'], content='邮件沟通，周三上午')
+        self.assertEqual(updated['content'], '邮件沟通，周三上午')
+        self.assertEqual(before['content'], '邮件沟通，周二上午')
+        deleted, _ = dialogue.deactivate_customer_memory(
+            self.conn, thread_id=thread_id, customer_id=123, memory_id=second['id'])
+        self.assertFalse(deleted['active'])
+        self.assertEqual(dialogue.list_customer_memories(
+            self.conn, thread_id=thread_id, customer_id=123, active_only=True), [])
+        self.assertEqual(len(dialogue.get_thread(self.conn, thread_id=thread_id)['thread']['messages']), 1)
+
+    def test_summary_watermark_only_moves_forward(self):
+        thread_id = self.open()['thread']['id']
+        for index in range(20):
+            dialogue.append_message(self.conn, thread_id=thread_id,
+                                    payload={'text': f'消息 {index + 1}', 'seen_revision': index})
+        summary, before = dialogue.update_customer_summary(
+            self.conn, thread_id=thread_id, customer_id=123,
+            summarized_seq=20, summary='客户正在确认样品规格')
+        self.assertEqual(summary['summarized_seq'], 20)
+        self.assertIsNone(before)
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.update_customer_summary(
+                self.conn, thread_id=thread_id, customer_id=123,
+                summarized_seq=20, summary='倒退')
+        self.assertEqual(ctx.exception.code, 'summary_seq_conflict')
+        dialogue.append_message(self.conn, thread_id=thread_id,
+                                payload={'text': '第二十一条', 'seen_revision': 20})
+        summary, _ = dialogue.update_customer_summary(
+            self.conn, thread_id=thread_id, customer_id=123,
+            summarized_seq=21, summary='客户确认样品规格，等待报价')
+        self.assertEqual(summary['summarized_seq'], 21)
+
+    def test_cross_user_customer_thread_is_not_found(self):
+        thread_id = self.open()['thread']['id']
+        db.set_db_user('amy')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.require_customer_thread(self.conn, thread_id)
+        self.assertEqual(ctx.exception.code, 'not_found')

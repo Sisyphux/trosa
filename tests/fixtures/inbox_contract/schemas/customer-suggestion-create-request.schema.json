@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "inbox-dialogue-schemas/customer-suggestion-create-request.schema.json",
+  "title": "Submit suggestions for human confirmation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "source_message_id",
+    "suggestions"
+  ],
+  "properties": {
+    "source_message_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "suggestions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "payload",
+          "idempotency_key"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "memory",
+              "communication",
+              "task"
+            ]
+          },
+          "payload": {
+            "type": "object"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      }
+    }
+  },
+  "description": "Suggestions never write CRM facts. Memory checkboxes default to unchecked in the UI."
+}

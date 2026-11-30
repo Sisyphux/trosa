@@ -115,6 +115,7 @@ gateway 11、reminders 9、inbox 8、agent 8）+ 4 非API（`/`、favicon、invi
 ## 6. Agent 职责（AI/Sela/上层Agent）
 
 - 只能做：预填来源/时间/渠道/证据/摘要/候选、去重、沟通摘要与事实提取、生成草稿与提案。
+- 客户详情 AI 对话是 Inbox 的固定 `customer:<id>` thread，不是独立聊天产品。Sela 运行器和 Trosa 服务端以 `customer_restricted` 双重限制：只读当前客户上下文、回复、公开搜索、提交待确认建议和滚动摘要；拒绝发信、关闭、直接 CRM 写和自动建待办。沟通、待办、长期记忆只在人确认后落账，支持撤销。
 - 不能做：自动创建客户/联系人/待办、自动商业承诺。
 - 无足够信息时进 Inbox/待审阅，不自动执行高风险动作。
 - 技术对应：AI产物落 `audit.agent_proposals`/`agent_actions`（提案与动作分离）；

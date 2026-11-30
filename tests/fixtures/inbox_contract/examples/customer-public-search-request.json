@@ -1,0 +1,6 @@
+{
+  "schema": "customer-public-search-request",
+  "value": {
+    "query": "Contoso Demo acrylic distributor"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "customer-summary-upsert-response",
+  "value": {
+    "success": true,
+    "summarized_seq": 20,
+    "summary": "客户正在确认样品规格。",
+    "undo_token": null
+  }
+}

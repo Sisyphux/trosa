@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "inbox-dialogue-schemas/customer-summary-upsert-response.schema.json",
+  "title": "Rolling summary response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "success",
+    "summarized_seq",
+    "summary"
+  ],
+  "properties": {
+    "success": {
+      "const": true
+    },
+    "summarized_seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "summary": {
+      "type": "string"
+    },
+    "undo_token": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

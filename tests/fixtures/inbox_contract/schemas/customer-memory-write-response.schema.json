@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "inbox-dialogue-schemas/customer-memory-write-response.schema.json",
+  "title": "Memory write result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "success",
+    "memory",
+    "undo_token"
+  ],
+  "properties": {
+    "success": {
+      "const": true
+    },
+    "memory": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "undo_token": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

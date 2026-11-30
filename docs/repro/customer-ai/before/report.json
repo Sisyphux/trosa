@@ -1,0 +1,25 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18192",
+  "generatedAt": "2026-11-30T10:45:58.729Z",
+  "checks": [
+    {
+      "id": "fixture-customer-created",
+      "title": "创建真实测试客户",
+      "pass": true,
+      "detail": "status=201"
+    },
+    {
+      "id": "hamid-customer-entry-visible",
+      "title": "hamid 的客户详情显示小对话气泡入口",
+      "pass": false,
+      "detail": "入口不存在或不可见"
+    }
+  ],
+  "screenshots": [
+    "01-customer-entry.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "customerId": 4
+}

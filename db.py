@@ -1729,6 +1729,11 @@ USER_TABLE_SQL = [
         WHERE status = 'open'
     ''',
     '''
+    CREATE UNIQUE INDEX IF NOT EXISTS inbox_threads_customer_subject_idx
+        ON inbox_threads (organization_id, legacy_user_id, subject)
+        WHERE subject LIKE 'customer:%'
+    ''',
+    '''
     CREATE TABLE IF NOT EXISTS inbox_messages (
         id TEXT PRIMARY KEY,
         thread_id TEXT NOT NULL,
@@ -1794,6 +1799,101 @@ USER_TABLE_SQL = [
         hits INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (organization_id, legacy_user_id, route, day)
     )
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS inbox_customer_memories (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL DEFAULT '',
+        legacy_user_id TEXT NOT NULL DEFAULT '',
+        thread_id TEXT NOT NULL,
+        customer_id INTEGER NOT NULL,
+        memory_key TEXT NOT NULL,
+        content TEXT NOT NULL CHECK(length(trim(content)) BETWEEN 1 AND 4000),
+        source_message_id TEXT,
+        supersedes_memory_id TEXT,
+        active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
+        created_at TEXT,
+        updated_at TEXT,
+        FOREIGN KEY (thread_id) REFERENCES inbox_threads(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_message_id) REFERENCES inbox_messages(id),
+        FOREIGN KEY (supersedes_memory_id) REFERENCES inbox_customer_memories(id)
+    )
+    ''',
+    '''
+    CREATE UNIQUE INDEX IF NOT EXISTS inbox_customer_memories_active_key_idx
+        ON inbox_customer_memories (organization_id, legacy_user_id, customer_id, memory_key)
+        WHERE active = 1
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS inbox_customer_memories_scope_idx
+        ON inbox_customer_memories (organization_id, legacy_user_id, thread_id, active, updated_at DESC)
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS inbox_customer_summaries (
+        thread_id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL DEFAULT '',
+        legacy_user_id TEXT NOT NULL DEFAULT '',
+        customer_id INTEGER NOT NULL,
+        summarized_seq INTEGER NOT NULL CHECK(summarized_seq >= 1),
+        summary TEXT NOT NULL CHECK(length(trim(summary)) BETWEEN 1 AND 12000),
+        updated_at TEXT,
+        FOREIGN KEY (thread_id) REFERENCES inbox_threads(id) ON DELETE CASCADE
+    )
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS inbox_customer_suggestions (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL DEFAULT '',
+        legacy_user_id TEXT NOT NULL DEFAULT '',
+        thread_id TEXT NOT NULL,
+        customer_id INTEGER NOT NULL,
+        source_message_id TEXT NOT NULL,
+        type TEXT NOT NULL CHECK(type IN ('memory', 'communication', 'task')),
+        payload TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'confirmed', 'ignored')),
+        idempotency_key TEXT NOT NULL,
+        confirmed_at TEXT,
+        confirmed_by TEXT,
+        created_at TEXT,
+        FOREIGN KEY (thread_id) REFERENCES inbox_threads(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_message_id) REFERENCES inbox_messages(id)
+    )
+    ''',
+    '''
+    CREATE UNIQUE INDEX IF NOT EXISTS inbox_customer_suggestions_thread_key_idx
+        ON inbox_customer_suggestions (thread_id, idempotency_key)
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS inbox_customer_suggestions_pending_idx
+        ON inbox_customer_suggestions (organization_id, legacy_user_id, thread_id, status, created_at)
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS inbox_customer_ai_audit (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL DEFAULT '',
+        legacy_user_id TEXT NOT NULL DEFAULT '',
+        thread_id TEXT NOT NULL,
+        customer_id INTEGER NOT NULL,
+        operation TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        source_message_id TEXT,
+        idempotency_key TEXT NOT NULL,
+        request_hash TEXT NOT NULL,
+        before_json TEXT,
+        after_json TEXT,
+        undo_token TEXT,
+        created_at TEXT,
+        FOREIGN KEY (thread_id) REFERENCES inbox_threads(id) ON DELETE CASCADE,
+        FOREIGN KEY (source_message_id) REFERENCES inbox_messages(id)
+    )
+    ''',
+    '''
+    CREATE UNIQUE INDEX IF NOT EXISTS inbox_customer_ai_audit_thread_op_key_idx
+        ON inbox_customer_ai_audit (thread_id, operation, idempotency_key)
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS inbox_customer_ai_audit_scope_idx
+        ON inbox_customer_ai_audit (organization_id, legacy_user_id, thread_id, created_at DESC)
     ''',
     '''
     CREATE TABLE IF NOT EXISTS legacy_row_refs (

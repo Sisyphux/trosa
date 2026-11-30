@@ -1,0 +1,7 @@
+{
+  "schema": "customer-thread-open-request",
+  "value": {
+    "seen_revision": null,
+    "idempotency_key": "open-customer-123"
+  }
+}

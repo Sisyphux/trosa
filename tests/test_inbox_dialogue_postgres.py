@@ -248,6 +248,133 @@ class InboxDialoguePostgresTest(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_concurrent_customer_open_creates_only_one_permanent_thread(self):
+        import db
+        import inbox_dialogue as dialogue
+
+        customer_id = 900000 + int(uuid.uuid4().hex[:6], 16)
+        barrier = threading.Barrier(2)
+        outcomes = []
+        lock = threading.Lock()
+
+        def _run():
+            conn = db.get_db()
+            try:
+                conn.execute('BEGIN IMMEDIATE')
+                barrier.wait(timeout=10)
+                body = dialogue.open_customer_thread(
+                    conn, customer_id=customer_id, title='Concurrent Customer')
+                conn.commit()
+                result = (body['created'], body['thread']['id'])
+            except Exception as exc:
+                conn.rollback()
+                result = ('error', str(exc))
+            finally:
+                conn.close()
+            with lock:
+                outcomes.append(result)
+
+        threads = [threading.Thread(target=_run) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+        self.assertEqual(len(outcomes), 2)
+        self.assertFalse(any(item[0] == 'error' for item in outcomes), outcomes)
+        self.assertEqual(sorted(item[0] for item in outcomes), [False, True])
+        self.assertEqual(outcomes[0][1], outcomes[1][1])
+
+        conn = db.get_db()
+        try:
+            count = conn.execute(
+                'SELECT count(*) FROM trosa.inbox_threads WHERE subject=%s', (f'customer:{customer_id}',)
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(int(count), 1)
+
+    def test_concurrent_suggestion_confirmation_consumes_once(self):
+        import db
+        import inbox_dialogue as dialogue
+
+        conn = db.get_db()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            opened = dialogue.open_customer_thread(
+                conn, customer_id=910000 + int(uuid.uuid4().hex[:6], 16), title='Suggestion Customer')
+            thread_id = opened['thread']['id']
+            reply = dialogue.append_message(conn, thread_id=thread_id, payload={'text': '建议记忆'})
+            source_id = reply['thread']['messages'][-1]['id']
+            suggestion = dialogue.create_customer_suggestions(
+                conn, thread_id=thread_id,
+                customer_id=dialogue.customer_id_from_subject(opened['thread']['subject']),
+                source_message_id=source_id,
+                suggestions=[{'type': 'memory', 'payload': {'content': '偏好邮件', 'memory_key': 'channel'},
+                              'idempotency_key': 'suggest-' + uuid.uuid4().hex}])[0]
+            conn.commit()
+        finally:
+            conn.close()
+
+        barrier = threading.Barrier(2)
+        outcomes = []
+        lock = threading.Lock()
+
+        def _run(index):
+            conn = db.get_db()
+            try:
+                conn.execute('BEGIN IMMEDIATE')
+                barrier.wait(timeout=10)
+                dialogue.mark_customer_suggestion(
+                    conn, thread_id=thread_id, customer_id=suggestion['customer_id'],
+                    suggestion_id=suggestion['id'], status='confirmed', actor='hamid',
+                    idempotency_key='confirm-' + uuid.uuid4().hex,
+                    request_hash='hash-' + str(index))
+                conn.commit()
+                result = 'ok'
+            except dialogue.DialogueError as exc:
+                conn.rollback()
+                result = exc.code
+            except Exception as exc:
+                conn.rollback()
+                result = 'error:' + str(exc)
+            finally:
+                conn.close()
+            with lock:
+                outcomes.append(result)
+
+        threads = [threading.Thread(target=_run, args=(index,)) for index in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+        self.assertEqual(sorted(outcomes), ['ok', 'suggestion_already_consumed'])
+
+    def test_cross_user_customer_thread_is_not_found(self):
+        import db
+        import inbox_dialogue as dialogue
+        import trosa_domain
+
+        conn = db.get_db()
+        try:
+            customer_id = trosa_domain.create_customer(conn, values={
+                'name': 'Owner Demo', 'company': 'Owner Demo ' + uuid.uuid4().hex[:8],
+                'country': 'US', 'website': ''})
+            conn.commit()
+            opened = dialogue.open_customer_thread(
+                conn, customer_id=customer_id, title='Owner Demo')
+            conn.commit()
+        finally:
+            conn.close()
+        db.set_db_user('amy')
+        conn = db.get_db()
+        try:
+            with self.assertRaises(dialogue.DialogueError) as caught:
+                dialogue.require_customer_thread(conn, opened['thread']['id'])
+            self.assertEqual(caught.exception.code, 'not_found')
+        finally:
+            conn.close()
+            db.set_db_user('hamid')
+
 
 if __name__ == '__main__':
     unittest.main()

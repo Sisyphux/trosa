@@ -1,0 +1,23 @@
+{
+  "schema": "customer-suggestion-decision-response",
+  "value": {
+    "success": true,
+    "suggestion": {
+      "id": "77777777-7777-4777-8777-777777777771",
+      "thread_id": "44444444-4444-4444-8444-444444444444",
+      "customer_id": 123,
+      "source_message_id": "55555555-5555-4555-8555-555555555551",
+      "type": "memory",
+      "payload": {
+        "content": "客户偏好邮件沟通"
+      },
+      "status": "confirmed",
+      "created_at": "2026-11-30T00:00:00Z",
+      "confirmed_at": "2026-11-30T00:01:00Z"
+    },
+    "result": {
+      "memory_id": "66666666-6666-4666-8666-666666666661"
+    },
+    "undo_token": "undo-demo"
+  }
+}

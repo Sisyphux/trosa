@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "inbox-dialogue-schemas/customer-thread-context-response.schema.json",
+  "title": "Restricted customer context",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "success",
+    "mode",
+    "thread",
+    "customer",
+    "contacts",
+    "recent_communications",
+    "open_tasks",
+    "active_memories",
+    "rolling_summary",
+    "attachment_manifest",
+    "source_priority"
+  ],
+  "properties": {
+    "success": {
+      "const": true
+    },
+    "mode": {
+      "const": "customer_restricted"
+    },
+    "thread": {
+      "$ref": "thread.schema.json"
+    },
+    "customer": {
+      "type": "object"
+    },
+    "contacts": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "recent_communications": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "maxItems": 20
+    },
+    "open_tasks": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "active_memories": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "rolling_summary": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "attachment_manifest": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "source_priority": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "description": "Trosa builds this server-side. It contains only the thread customer and that customer’s data."
+}

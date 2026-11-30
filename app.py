@@ -416,6 +416,16 @@ def _sela_integration_path_allowed():
             request.path,
         ))
         or (request.method == 'GET' and re.fullmatch(
+            r'/api/integrations/sela/customer-threads/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+            r'/(?:context|attachments/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/spreadsheet)?)',
+            request.path,
+        ))
+        or (request.method == 'POST' and re.fullmatch(
+            r'/api/integrations/sela/customer-threads/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+            r'/(?:suggestions|summary|public-search)',
+            request.path,
+        ))
+        or (request.method == 'GET' and re.fullmatch(
             r'/api/integrations/sela/prospects/[A-Za-z0-9_-]{1,128}',
             request.path,
         ))
@@ -886,12 +896,42 @@ def before_request():
     elif integration_user:
         set_db_user(integration_user)
         g.current_user = integration_user
+        g.sela_service = True
     elif user in USERS and USERS[user].get('active', True):
         set_db_user(user)
         g.current_user = user
     else:
         set_db_user(None)
         g.current_user = ''
+
+    # A customer dialogue is a restricted execution scope, not merely a prompt
+    # instruction.  Any Sela service write that names its thread (directly or
+    # through a source message) is refused unless it is one of the explicit
+    # customer-thread capabilities.  The dedicated routes still perform their
+    # own owner/customer checks; this is the second line of defence.
+    if (getattr(g, 'sela_service', False) and request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}
+            and not request.path.startswith('/api/integrations/sela/customer-threads/')
+            and not re.fullmatch(
+                r'/api/integrations/sela/threads/[0-9a-fA-F-]{36}/(?:messages|progress)', request.path)):
+        payload = request.get_json(silent=True)
+        payload = payload if isinstance(payload, dict) else {}
+        thread_id = str(payload.get('thread_id') or '')
+        source_message_id = str(payload.get('source_message_id') or '')
+        conn = None
+        try:
+            if thread_id or source_message_id:
+                conn = get_db()
+                if not thread_id and source_message_id:
+                    source = _dialogue._message_row(conn, source_message_id)
+                    thread_id = str((source or {}).get('thread_id') or '')
+                if thread_id and _dialogue.customer_thread_row(conn, thread_id):
+                    return jsonify({'error': {'code': 'customer_restricted',
+                                              'message': '客户对话不允许直接执行业务写入'}}), 409
+        except Exception:
+            logger.warning('customer thread write guard lookup failed', exc_info=True)
+        finally:
+            if conn is not None:
+                conn.close()
 
 
 def login_required(f):
@@ -1724,6 +1764,10 @@ def log_operation(action, target_type, target_id=None, details=''):
 _UNDO_TABLES = {
     'reminders', 'follow_up_logs', 'customers', 'inbox_items', 'contacts',
     'communication_sources', 'communication_source_items', 'outreach_emails',
+    'inbox_customer_memories', 'inbox_customer_suggestions', 'inbox_customer_summaries',
+}
+_CANONICAL_UNDO_TABLES = {
+    'inbox_customer_memories', 'inbox_customer_suggestions', 'inbox_customer_summaries',
 }
 
 # Columns the database maintains itself, so their value is not a business
@@ -1758,13 +1802,15 @@ def _snapshot_entity(conn, table_name, entity_id):
     """Capture one row for a conflict-aware undo snapshot."""
     if table_name not in _UNDO_TABLES or not entity_id:
         return None
-    relation = f'trade_os_compat.{table_name}' if postgres_mode() else table_name
+    relation = (f'trosa.{table_name}' if postgres_mode() and table_name in _CANONICAL_UNDO_TABLES
+                else f'trade_os_compat.{table_name}' if postgres_mode() else table_name)
+    key_column = 'thread_id' if table_name == 'inbox_customer_summaries' else 'id'
     # A canonical task may still have multiple historical customer aliases in
     # the compatibility view.  Snapshots must use the same deterministic
     # customer projection as Today, otherwise edit/undo can silently attach
     # the operation to a different alias of the same task.
     order_clause = ' ORDER BY customer_id ASC, id ASC' if postgres_mode() and table_name == 'reminders' else ''
-    row = conn.execute(f'SELECT * FROM {relation} WHERE id=?{order_clause}', (entity_id,)).fetchone()
+    row = conn.execute(f'SELECT * FROM {relation} WHERE {key_column}=?{order_clause}', (entity_id,)).fetchone()
     return dict(row) if row else None
 
 
@@ -1801,25 +1847,30 @@ def _restore_undo_entity(conn, entity):
     before = entity.get('before')
     if table_name not in _UNDO_TABLES or not entity_id:
         raise ValueError('撤销快照目标无效')
+    canonical = table_name in _CANONICAL_UNDO_TABLES
+    key_column = 'thread_id' if table_name == 'inbox_customer_summaries' else 'id'
+    relation = (f'trosa.{table_name}' if postgres_mode() and canonical
+                else f'trade_os_compat.{table_name}' if postgres_mode() else table_name)
     if before is None:
-        relation = f'trade_os_compat.{table_name}' if postgres_mode() else table_name
-        conn.execute(f'DELETE FROM {relation} WHERE id=?', (entity_id,))
+        conn.execute(f'DELETE FROM {relation} WHERE {key_column}=?', (entity_id,))
         return
     if postgres_mode():
+        schema_name = 'trosa' if canonical else 'trade_os_compat'
         column_rows = conn.execute(
             '''SELECT column_name FROM information_schema.columns
-                WHERE table_schema='trade_os_compat' AND table_name=?''', (table_name,)
+                WHERE table_schema=? AND table_name=?''', (schema_name, table_name)
         ).fetchall()
         columns = {row['column_name'] for row in column_rows}
-        values = {
-            key: value for key, value in before.items()
-            if key in columns and key not in {'id', 'legacy_user_id'}
-        }
-        relation = f'trade_os_compat.{table_name}'
+        excluded = {key_column, 'legacy_user_id'}
+        if canonical:
+            excluded.add('organization_id')
+        values = {key: value for key, value in before.items() if key in columns and key not in excluded}
     else:
         columns = {row['name'] for row in conn.execute(f'PRAGMA table_info({table_name})').fetchall()}
-        values = {key: value for key, value in before.items() if key in columns and key != 'id'}
-        relation = table_name
+        values = {key: value for key, value in before.items() if key in columns and key != key_column}
+        for key, value in list(values.items()):
+            if isinstance(value, (dict, list)):
+                values[key] = json.dumps(value, ensure_ascii=False, default=str)
     if table_name == 'reminders' and not postgres_mode():
         # The one-open-follow-up-per-day invariant is enforced per statement,
         # so a restore that would reopen onto an occupied date must merge
@@ -1849,14 +1900,21 @@ def _restore_undo_entity(conn, entity):
         # Compatibility relations are views; their INSTEAD OF triggers derive
         # the current user from trosa.compat_current_user().  The view has no
         # legacy_user_id column, so the restore must not add one.
-        insert_columns = ['id'] + list(values.keys())
+        insert_columns = [key_column] + list(values.keys())
         placeholders = ','.join('?' for _ in insert_columns)
         insert_params = [entity_id] + [values[key] for key in values]
         conn.execute(f'INSERT INTO {relation} ({",".join(insert_columns)}) VALUES ({placeholders})', insert_params)
     elif values:
-        assignments = ','.join(f'{key}=?' for key in values)
-        conn.execute(f'UPDATE {relation} SET {assignments} WHERE id=?',
-                     list(values.values()) + [entity_id])
+        if postgres_mode() and canonical:
+            assignments = ','.join(f'{key}=?::jsonb' if isinstance(value, (dict, list)) else f'{key}=?'
+                                   for key, value in values.items())
+            params = [json.dumps(value, ensure_ascii=False, default=str)
+                      if isinstance(value, (dict, list)) else value for value in values.values()]
+        else:
+            assignments = ','.join(f'{key}=?' for key in values)
+            params = list(values.values())
+        conn.execute(f'UPDATE {relation} SET {assignments} WHERE {key_column}=?',
+                     params + [entity_id])
 
 
 def _undo_action_for_user(conn, token):
@@ -9641,6 +9699,700 @@ def inbox_thread_human_create():
         conn.close()
 
 
+# ---------------------------------------------------------------------------
+# Customer detail -> permanent restricted Inbox dialogue (contract v1.8 §3B)
+# ---------------------------------------------------------------------------
+
+def _customer_ai_hamid_only():
+    if str(getattr(g, 'current_user', '') or '') != 'hamid':
+        return jsonify({'error': {'code': 'not_found', 'message': '客户对话不存在'}}), 404
+    return None
+
+
+def _customer_ai_thread(conn, thread_id):
+    row = _dialogue.require_customer_thread(conn, thread_id)
+    customer_id = _dialogue.customer_id_from_subject(row.get('subject'))
+    customer = _customer_record(conn, customer_id)
+    if not customer:
+        raise _dialogue.DialogueError('not_found', '客户不存在', 404)
+    return row, int(customer_id), dict(customer)
+
+
+def _customer_ai_attachment_manifest(conn, thread_id, customer_id):
+    manifest = []
+    seen = set()
+    thread = _dialogue.get_thread(conn, thread_id=thread_id)['thread']
+    for message in thread.get('messages') or []:
+        for item in message.get('attachments') or []:
+            file_id = str(item.get('file_object_id') or '')
+            if not file_id or file_id in seen:
+                continue
+            seen.add(file_id)
+            manifest.append({
+                'file_object_id': file_id, 'name': item.get('name') or '附件',
+                'mime_type': item.get('mime_type') or 'application/octet-stream',
+                'size_bytes': int(item.get('size_bytes') or 0), 'scope': 'thread',
+            })
+    if postgres_mode():
+        rows = _modern_file_rows(conn, customer_id)
+        for row in rows:
+            file_id = str(row.get('file_object_id') or '')
+            if not file_id or file_id in seen:
+                continue
+            seen.add(file_id)
+            manifest.append({
+                'file_object_id': file_id, 'name': row.get('original_name') or '附件',
+                'mime_type': row.get('mime_type') or 'application/octet-stream',
+                'size_bytes': int(row.get('file_size') or 0), 'scope': 'customer',
+            })
+    else:
+        rows = conn.execute(
+            '''SELECT id, original_name, mime_type, file_size FROM customer_files
+               WHERE customer_id=? AND (is_deleted=0 OR is_deleted IS NULL)
+               ORDER BY created_at DESC, id DESC''', (customer_id,),
+        ).fetchall()
+        for row in rows:
+            file_id = _dialogue._deterministic_uuid(f'customer-file:{customer_id}:{row["id"]}')
+            if file_id in seen:
+                continue
+            seen.add(file_id)
+            manifest.append({
+                'file_object_id': file_id, 'name': row['original_name'] or '附件',
+                'mime_type': row['mime_type'] or 'application/octet-stream',
+                'size_bytes': int(row['file_size'] or 0), 'scope': 'customer',
+            })
+    return manifest
+
+
+def _customer_ai_context(conn, thread_id):
+    row, customer_id, customer = _customer_ai_thread(conn, thread_id)
+    return {
+        'success': True,
+        'mode': 'customer_restricted',
+        'thread': _dialogue._thread_dict(conn, row),
+        'customer': customer,
+        'contacts': [dict(item) for item in (_customer_contacts(conn, customer_id) or [])],
+        'recent_communications': [dict(item) for item in _customer_interactions(conn, customer_id, limit=20)],
+        'open_tasks': [dict(item) for item in (_customer_tasks(conn, customer_id) or [])],
+        'active_memories': _dialogue.list_customer_memories(
+            conn, thread_id=thread_id, customer_id=customer_id, active_only=True),
+        'rolling_summary': _dialogue.get_customer_summary(
+            conn, thread_id=thread_id, customer_id=customer_id),
+        'attachment_manifest': _customer_ai_attachment_manifest(conn, thread_id, customer_id),
+        'source_priority': ['trosa_records', 'human_latest', 'public_web'],
+    }
+
+
+@app.route('/api/inbox/customers/<int:customer_id>/thread', methods=['POST'])
+@login_required
+def inbox_customer_thread_open(customer_id):
+    denied = _customer_ai_hamid_only()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        payload = _dialogue_json_body()
+        key = _dialogue_idempotency_key(payload)
+        conn.execute('BEGIN IMMEDIATE')
+        customer = _customer_record(conn, customer_id)
+        if not customer:
+            raise _dialogue.DialogueError('not_found', '客户不存在', 404)
+        title = str(customer.get('company') or customer.get('name') or f'客户 {customer_id}').strip()[:200]
+        body = _dialogue.open_customer_thread(
+            conn, customer_id=customer_id, title=title, idempotency_key=key)
+        conn.commit()
+        return jsonify(body)
+    except _dialogue.DialogueError as error:
+        conn.rollback()
+        return _dialogue_error_response(error)
+    except Exception:
+        conn.rollback()
+        return _dialogue_write_failure('customer_open')
+    finally:
+        conn.close()
+
+
+@app.route('/api/integrations/sela/customer-threads/<thread_id>/context', methods=['GET'])
+@login_required
+def sela_customer_thread_context(thread_id):
+    denied = _customer_ai_hamid_only()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        return jsonify(_customer_ai_context(conn, thread_id))
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_context')
+    finally:
+        conn.close()
+
+
+@app.route('/api/inbox/customer-threads/<thread_id>/suggestions', methods=['GET'])
+@login_required
+def inbox_customer_thread_suggestions(thread_id):
+    denied = _customer_ai_hamid_only()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        row, customer_id, _ = _customer_ai_thread(conn, thread_id)
+        return jsonify({'success': True, 'suggestions': _dialogue.list_customer_suggestions(
+            conn, thread_id=thread_id, customer_id=customer_id)})
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_suggestions_list')
+    finally:
+        conn.close()
+
+
+@app.route('/api/inbox/customer-threads/<thread_id>/memories', methods=['GET'])
+@login_required
+def inbox_customer_thread_memories(thread_id):
+    denied = _customer_ai_hamid_only()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        row, customer_id, _ = _customer_ai_thread(conn, thread_id)
+        return jsonify({'success': True, 'memories': _dialogue.list_customer_memories(
+            conn, thread_id=thread_id, customer_id=customer_id, active_only=False)})
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_memories_list')
+    finally:
+        conn.close()
+
+
+@app.route('/api/integrations/sela/customer-threads/<thread_id>/suggestions', methods=['POST'])
+@login_required
+def sela_customer_thread_suggestions_create(thread_id):
+    denied = _customer_ai_hamid_only()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        payload = _dialogue_json_body()
+        source_message_id = str(payload.get('source_message_id') or '')
+        if not source_message_id:
+            raise _dialogue.DialogueError('invalid_request', '缺少来源消息')
+        conn.execute('BEGIN IMMEDIATE')
+        row, customer_id, _ = _customer_ai_thread(conn, thread_id)
+        suggestions = _dialogue.create_customer_suggestions(
+            conn, thread_id=thread_id, customer_id=customer_id,
+            source_message_id=source_message_id, suggestions=payload.get('suggestions'))
+        conn.commit()
+        return jsonify({'success': True, 'suggestions': suggestions})
+    except _dialogue.DialogueError as error:
+        conn.rollback()
+        return _dialogue_error_response(error)
+    except Exception:
+        conn.rollback()
+        return _dialogue_write_failure('customer_suggestions_create')
+    finally:
+        conn.close()
+
+
+def _append_suggestion_to_undo(conn, suggestion_id, before, after, undo_token):
+    action = _undo_action_read(conn, undo_token)
+    if not action:
+        return
+    entities = action.get('entities')
+    if isinstance(entities, str):
+        entities = json.loads(entities)
+    entities = list(entities or [])
+    if not any(item.get('table') == 'inbox_customer_suggestions'
+               and str(item.get('id')) == str(suggestion_id) for item in entities):
+        entities.append(_undo_entity('inbox_customer_suggestions', suggestion_id, before, after))
+        _undo_action_update(conn, undo_token, entities=entities)
+
+
+def _customer_suggestion_decision_payload(payload, suggestion):
+    action = str(payload.get('action') or '')
+    if action not in ('confirm', 'ignore'):
+        raise _dialogue.DialogueError('invalid_request', 'action 无效')
+    key = str(payload.get('idempotency_key') or '').strip()
+    if not key or len(key) > 200:
+        raise _dialogue.DialogueError('invalid_request', '缺少有效的幂等键')
+    edited = payload.get('payload')
+    if edited is not None and not isinstance(edited, dict):
+        raise _dialogue.DialogueError('invalid_request', '建议内容无效')
+    final_payload = dict(suggestion['payload'])
+    if edited:
+        final_payload.update(edited)
+    request_hash = _dialogue._hash({
+        'op': 'suggestion:' + action, 'thread_id': suggestion['thread_id'],
+        'suggestion_id': suggestion['id'], 'payload': final_payload,
+    })
+    return action, key, final_payload, request_hash
+
+
+@app.route('/api/inbox/customer-threads/<thread_id>/suggestions/<suggestion_id>/decision', methods=['POST'])
+@login_required
+def inbox_customer_suggestion_decision(thread_id, suggestion_id):
+    denied = _customer_ai_hamid_only()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        payload = _dialogue_json_body()
+        row, customer_id, _ = _customer_ai_thread(conn, thread_id)
+        suggestion = _dialogue.get_customer_suggestion(
+            conn, thread_id=thread_id, customer_id=customer_id, suggestion_id=suggestion_id)
+        if not suggestion:
+            raise _dialogue.DialogueError('not_found', '建议不存在', 404)
+        action, key, final_payload, request_hash = _customer_suggestion_decision_payload(payload, suggestion)
+        operation = 'suggestion:' + action
+        replay = _dialogue.customer_audit_replay(
+            conn, thread_id=thread_id, operation=operation,
+            idempotency_key=key, request_hash=request_hash)
+        if replay is not None:
+            return jsonify(replay)
+        if suggestion['status'] != 'pending':
+            raise _dialogue.DialogueError('suggestion_already_consumed', '建议已经被处理', 409)
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_suggestion_decision_read')
+    finally:
+        conn.close()
+
+    actor = str(getattr(g, 'current_user', '') or '')
+    try:
+        if action == 'ignore':
+            def operation_ignore(db_conn, cursor):
+                before = _dialogue.get_customer_suggestion(
+                    db_conn, thread_id=thread_id, customer_id=customer_id,
+                    suggestion_id=suggestion_id, for_update=True)
+                if not before or before['status'] != 'pending':
+                    raise _dialogue.DialogueError('suggestion_already_consumed', '建议已经被处理', 409)
+                after = _dialogue.mark_customer_suggestion(
+                    db_conn, thread_id=thread_id, customer_id=customer_id,
+                    suggestion_id=suggestion_id, status='ignored', actor=actor,
+                    idempotency_key=key, request_hash=request_hash, before=before)
+                undo_token = _create_undo_action(
+                    db_conn, 'CUSTOMER_AI_SUGGESTION_IGNORE', 'inbox_customer_suggestion',
+                    suggestion_id,
+                    [_undo_entity('inbox_customer_suggestions', suggestion_id, before,
+                                  _snapshot_entity(db_conn, 'inbox_customer_suggestions', suggestion_id))],
+                    '撤销忽略 AI 建议')
+                _dialogue.set_customer_audit_undo_token(
+                    db_conn, thread_id=thread_id, operation=operation,
+                    idempotency_key=key, undo_token=undo_token)
+                body = {'success': True, 'suggestion': after, 'result': None,
+                        'undo_token': undo_token}
+                _dialogue.set_customer_audit_after(
+                    db_conn, thread_id=thread_id, operation=operation,
+                    idempotency_key=key, after=body)
+                return body
+            body = _run_crm_write(operation_ignore)
+            return jsonify(body)
+
+        if suggestion['type'] == 'communication':
+            content = str(final_payload.get('content') or '').strip()
+            channel = str(final_payload.get('channel') or '').strip()
+            sent_at = str(final_payload.get('sent_at') or '').strip()
+            if final_payload.get('sent_confirmed') is not True or not content or not channel or not sent_at:
+                raise CrmWriteError('沟通必须填写内容、渠道和实际发出时间，并确认已经发出')
+            if str(final_payload.get('direction') or 'outbound') != 'outbound':
+                raise CrmWriteError('这里只记录已经发给客户的沟通')
+            sent_date = _normalize_required_date(sent_at, '发出日期')
+            data = {
+                'activity_content': content,
+                'activity_result': str(final_payload.get('result') or ''),
+                'activity_type': str(final_payload.get('activity_type') or channel),
+                'direction': 'outbound', 'follow_date': sent_date,
+                'source': 'customer_ai',
+                'source_reference': f'inbox-customer:{thread_id}:{suggestion_id}',
+            }
+            def before_commit(db_conn, cursor, result):
+                before = _dialogue.get_customer_suggestion(
+                    db_conn, thread_id=thread_id, customer_id=customer_id,
+                    suggestion_id=suggestion_id, for_update=True)
+                if not before or before['status'] != 'pending':
+                    raise _dialogue.DialogueError('suggestion_already_consumed', '建议已经被处理', 409)
+                after = _dialogue.mark_customer_suggestion(
+                    db_conn, thread_id=thread_id, customer_id=customer_id,
+                    suggestion_id=suggestion_id, status='confirmed', actor=actor,
+                    idempotency_key=key, request_hash=request_hash, before=before)
+                _append_suggestion_to_undo(
+                    db_conn, suggestion_id, before,
+                    _snapshot_entity(db_conn, 'inbox_customer_suggestions', suggestion_id),
+                    result.get('undo_token'))
+                body = {'success': True, 'suggestion': after, 'result': result,
+                        'undo_token': result.get('undo_token')}
+                _dialogue.set_customer_audit_after(
+                    db_conn, thread_id=thread_id, operation=operation,
+                    idempotency_key=key, after=body)
+            result = record_customer_communication(customer_id, data, before_commit=before_commit)
+            read_conn = get_db()
+            try:
+                confirmed = _dialogue.get_customer_suggestion(
+                    read_conn, thread_id=thread_id, customer_id=customer_id,
+                    suggestion_id=suggestion_id)
+            finally:
+                read_conn.close()
+            return jsonify({'success': True, 'suggestion': confirmed,
+                            'result': result, 'undo_token': result.get('undo_token')})
+
+        if suggestion['type'] == 'task':
+            title = str(final_payload.get('title') or '').strip()
+            due_date = _normalize_required_date(final_payload.get('due_date'), '待办日期')
+            if not title:
+                raise CrmWriteError('待办必须填写明确动作')
+            data = {'title': title, 'due_date': due_date,
+                    'reason': str(final_payload.get('reason') or '')}
+            def before_commit_task(db_conn, cursor, result):
+                before = _dialogue.get_customer_suggestion(
+                    db_conn, thread_id=thread_id, customer_id=customer_id,
+                    suggestion_id=suggestion_id, for_update=True)
+                if not before or before['status'] != 'pending':
+                    raise _dialogue.DialogueError('suggestion_already_consumed', '建议已经被处理', 409)
+                after = _dialogue.mark_customer_suggestion(
+                    db_conn, thread_id=thread_id, customer_id=customer_id,
+                    suggestion_id=suggestion_id, status='confirmed', actor=actor,
+                    idempotency_key=key, request_hash=request_hash, before=before)
+                _append_suggestion_to_undo(
+                    db_conn, suggestion_id, before,
+                    _snapshot_entity(db_conn, 'inbox_customer_suggestions', suggestion_id),
+                    result.get('undo_token'))
+                body = {'success': True, 'suggestion': after, 'result': result,
+                        'undo_token': result.get('undo_token')}
+                _dialogue.set_customer_audit_after(
+                    db_conn, thread_id=thread_id, operation=operation,
+                    idempotency_key=key, after=body)
+            result = create_customer_follow_up_task(customer_id, data, before_commit=before_commit_task)
+            read_conn = get_db()
+            try:
+                confirmed = _dialogue.get_customer_suggestion(
+                    read_conn, thread_id=thread_id, customer_id=customer_id,
+                    suggestion_id=suggestion_id)
+            finally:
+                read_conn.close()
+            return jsonify({'success': True, 'suggestion': confirmed,
+                            'result': result, 'undo_token': result.get('undo_token')})
+
+        # Confirmed memory: replace the old active value atomically and retain
+        # both the original dialogue and an undo snapshot.
+        content = str(final_payload.get('content') or '').strip()
+        if not content:
+            raise CrmWriteError('记忆内容不能为空')
+        memory_key = str(final_payload.get('memory_key') or final_payload.get('key')
+                         or f'confirmed:{suggestion_id}').strip()[:200]
+        supersedes = final_payload.get('supersedes_memory_id')
+        def operation_memory(db_conn, cursor):
+            before = _dialogue.get_customer_suggestion(
+                db_conn, thread_id=thread_id, customer_id=customer_id,
+                suggestion_id=suggestion_id, for_update=True)
+            if not before or before['status'] != 'pending':
+                raise _dialogue.DialogueError('suggestion_already_consumed', '建议已经被处理', 409)
+            memory, old = _dialogue.create_customer_memory(
+                db_conn, thread_id=thread_id, customer_id=customer_id,
+                content=content, memory_key=memory_key,
+                source_message_id=suggestion['source_message_id'],
+                supersedes_memory_id=supersedes)
+            after = _dialogue.mark_customer_suggestion(
+                db_conn, thread_id=thread_id, customer_id=customer_id,
+                suggestion_id=suggestion_id, status='confirmed', actor=actor,
+                idempotency_key=key, request_hash=request_hash, before=before)
+            entities = [_undo_entity('inbox_customer_suggestions', suggestion_id, before,
+                                     _snapshot_entity(db_conn, 'inbox_customer_suggestions', suggestion_id))]
+            if old:
+                entities.append(_undo_entity(
+                    'inbox_customer_memories', old['id'], old,
+                    _snapshot_entity(db_conn, 'inbox_customer_memories', old['id'])))
+            entities.append(_undo_entity(
+                'inbox_customer_memories', memory['id'], None,
+                _snapshot_entity(db_conn, 'inbox_customer_memories', memory['id'])))
+            undo_token = _create_undo_action(
+                db_conn, 'CUSTOMER_AI_MEMORY_CONFIRM', 'inbox_customer_memory',
+                memory['id'], entities, '撤销确认 AI 记忆')
+            _dialogue.set_customer_audit_undo_token(
+                db_conn, thread_id=thread_id, operation=operation,
+                idempotency_key=key, undo_token=undo_token)
+            _dialogue.write_customer_audit(
+                db_conn, thread_id=thread_id, customer_id=customer_id,
+                operation='memory', actor=actor,
+                source_message_id=suggestion['source_message_id'],
+                idempotency_key=key, request_hash=request_hash,
+                before=old, after=memory, undo_token=undo_token)
+            body = {'success': True, 'suggestion': after,
+                    'result': {'memory_id': memory['id']}, 'undo_token': undo_token}
+            _dialogue.set_customer_audit_after(
+                db_conn, thread_id=thread_id, operation=operation,
+                idempotency_key=key, after=body)
+            return body
+        return jsonify(_run_crm_write(operation_memory))
+    except CrmWriteError as error:
+        return jsonify({'error': error.message}), error.status
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_suggestion_decision')
+
+
+@app.route('/api/inbox/customer-threads/<thread_id>/memories', methods=['POST'])
+@app.route('/api/inbox/customer-threads/<thread_id>/memories/<memory_id>', methods=['PATCH', 'DELETE'])
+@login_required
+def inbox_customer_memory_write(thread_id, memory_id=None):
+    denied = _customer_ai_hamid_only()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        payload = _dialogue_json_body()
+        action = 'create' if request.method == 'POST' else 'update' if request.method == 'PATCH' else 'delete'
+        key = str(payload.get('idempotency_key') or '').strip()
+        if not key or len(key) > 200:
+            raise _dialogue.DialogueError('invalid_request', '缺少有效的幂等键')
+        row, customer_id, _ = _customer_ai_thread(conn, thread_id)
+        content = payload.get('content')
+        source_message_id = payload.get('source_message_id')
+        request_hash = _dialogue._hash({
+            'op': 'memory:' + action, 'thread_id': thread_id, 'memory_id': memory_id,
+            'content': content, 'source_message_id': source_message_id,
+        })
+        operation = 'memory:' + action
+        replay = _dialogue.customer_audit_replay(
+            conn, thread_id=thread_id, operation=operation,
+            idempotency_key=key, request_hash=request_hash)
+        if replay is not None:
+            return jsonify(replay)
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_memory_read')
+    finally:
+        conn.close()
+
+    actor = str(getattr(g, 'current_user', '') or '')
+    def operation(db_conn, cursor):
+        if action == 'create':
+            memory, old = _dialogue.create_customer_memory(
+                db_conn, thread_id=thread_id, customer_id=customer_id,
+                content=content, memory_key=payload.get('memory_key'),
+                source_message_id=source_message_id)
+            entities = []
+            if old:
+                entities.append(_undo_entity(
+                    'inbox_customer_memories', old['id'], old,
+                    _snapshot_entity(db_conn, 'inbox_customer_memories', old['id'])))
+            entities.append(_undo_entity(
+                'inbox_customer_memories', memory['id'], None,
+                _snapshot_entity(db_conn, 'inbox_customer_memories', memory['id'])))
+            target_id = memory['id']
+        else:
+            before = _dialogue.get_customer_memory(
+                db_conn, thread_id=thread_id, customer_id=customer_id,
+                memory_id=memory_id, for_update=True)
+            if not before:
+                raise _dialogue.DialogueError('not_found', '记忆不存在', 404)
+            if action == 'update':
+                memory, _ = _dialogue.update_customer_memory(
+                    db_conn, thread_id=thread_id, customer_id=customer_id,
+                    memory_id=memory_id, content=content)
+            else:
+                memory, _ = _dialogue.deactivate_customer_memory(
+                    db_conn, thread_id=thread_id, customer_id=customer_id, memory_id=memory_id)
+            entities = [_undo_entity(
+                'inbox_customer_memories', memory_id, before,
+                _snapshot_entity(db_conn, 'inbox_customer_memories', memory_id))]
+            target_id = memory_id
+        undo_token = _create_undo_action(
+            db_conn, 'CUSTOMER_AI_MEMORY_' + action.upper(), 'inbox_customer_memory',
+            target_id, entities, '撤销修改 AI 记忆')
+        body = {'success': True, 'memory': memory, 'undo_token': undo_token}
+        _dialogue.write_customer_audit(
+            db_conn, thread_id=thread_id, customer_id=customer_id,
+            operation=operation, actor=actor, source_message_id=source_message_id,
+            idempotency_key=key, request_hash=request_hash,
+            before=entities[0].get('before') if entities else None,
+            after=memory, undo_token=undo_token)
+        _dialogue.set_customer_audit_after(
+            db_conn, thread_id=thread_id, operation=operation,
+            idempotency_key=key, after=body)
+        return body
+    try:
+        return jsonify(_run_crm_write(operation))
+    except CrmWriteError as error:
+        return jsonify({'error': error.message}), error.status
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_memory_write')
+
+
+@app.route('/api/integrations/sela/customer-threads/<thread_id>/summary', methods=['POST'])
+@login_required
+def sela_customer_thread_summary_update(thread_id):
+    denied = _customer_ai_hamid_only()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        payload = _dialogue_json_body()
+        key = str(payload.get('idempotency_key') or '').strip()
+        if not key or len(key) > 200:
+            raise _dialogue.DialogueError('invalid_request', '缺少有效的幂等键')
+        row, customer_id, _ = _customer_ai_thread(conn, thread_id)
+        request_hash = _dialogue._hash({
+            'op': 'summary', 'thread_id': thread_id,
+            'summarized_seq': payload.get('summarized_seq'), 'summary': payload.get('summary'),
+        })
+        replay = _dialogue.customer_audit_replay(
+            conn, thread_id=thread_id, operation='summary',
+            idempotency_key=key, request_hash=request_hash)
+        if replay is not None:
+            return jsonify(replay)
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_summary_read')
+    finally:
+        conn.close()
+
+    def operation(db_conn, cursor):
+        summary, before = _dialogue.update_customer_summary(
+            db_conn, thread_id=thread_id, customer_id=customer_id,
+            summarized_seq=payload.get('summarized_seq'), summary=payload.get('summary'))
+        undo_token = _create_undo_action(
+            db_conn, 'CUSTOMER_AI_SUMMARY', 'inbox_customer_summary', thread_id,
+            [_undo_entity('inbox_customer_summaries', thread_id, before,
+                          _snapshot_entity(db_conn, 'inbox_customer_summaries', thread_id))],
+            '撤销更新 AI 摘要')
+        body = {'success': True, **summary, 'undo_token': undo_token}
+        _dialogue.write_customer_audit(
+            db_conn, thread_id=thread_id, customer_id=customer_id,
+            operation='summary', actor='sela', source_message_id=None,
+            idempotency_key=key, request_hash=request_hash,
+            before=before, after=summary, undo_token=undo_token)
+        _dialogue.set_customer_audit_after(
+            db_conn, thread_id=thread_id, operation='summary',
+            idempotency_key=key, after=body)
+        return body
+    try:
+        return jsonify(_run_crm_write(operation))
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_summary_update')
+
+
+@app.route('/api/integrations/sela/customer-threads/<thread_id>/public-search', methods=['POST'])
+@login_required
+def sela_customer_thread_public_search(thread_id):
+    denied = _customer_ai_hamid_only()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        payload = _dialogue_json_body()
+        query = str(payload.get('query') or '').strip()
+        if not query or len(query) > 500 or '@' in query:
+            raise _dialogue.DialogueError('invalid_request', '公开搜索词无效')
+        _, customer_id, customer = _customer_ai_thread(conn, thread_id)
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_public_search')
+    finally:
+        conn.close()
+    results, meta = exa_search(query, count=5, country=str(customer.get('country') or 'US'))
+    normalized = [{'title': str(item.get('title') or ''), 'url': str(item.get('url') or ''),
+                   'snippet': str(item.get('snippet') or '')} for item in results]
+    degraded = not bool(meta.get('ok'))
+    return jsonify({'success': not degraded, 'results': normalized, 'degraded': degraded,
+                    'message': str(meta.get('error') or '') if degraded else None})
+
+
+def _customer_ai_attachment_file(conn, thread_id, file_object_id):
+    row, customer_id, _ = _customer_ai_thread(conn, thread_id)
+    if not _dialogue._is_uuid(file_object_id):
+        return None
+    if file_object_id in _dialogue.thread_attachment_ids(conn, thread_id=thread_id):
+        file_row = conn.execute(
+            '''SELECT storage_key, original_name, mime_type FROM core.file_objects
+               WHERE id=? AND organization_id=trosa.compat_org_id() AND deleted_at IS NULL''',
+            (file_object_id,),
+        ).fetchone()
+        return (dict(file_row) if file_row else None), 'thread'
+    if postgres_mode():
+        file_row = conn.execute(
+            '''SELECT fo.storage_key, fo.original_name, fo.mime_type
+                 FROM core.entity_files ef
+                 JOIN core.file_objects fo ON fo.id=ef.file_object_id
+                 JOIN trosa.account_legacy_refs ar ON ar.account_id=ef.account_id
+                WHERE fo.id=? AND fo.deleted_at IS NULL
+                  AND ar.organization_id=trosa.compat_org_id()
+                  AND ar.legacy_user_id=trosa.compat_current_user()
+                  AND ar.legacy_customer_id=?''',
+            (file_object_id, customer_id),
+        ).fetchone()
+        return (dict(file_row) if file_row else None), 'customer'
+    legacy_id = None
+    for item in conn.execute('SELECT id FROM customer_files WHERE customer_id=?', (customer_id,)).fetchall():
+        if _dialogue._deterministic_uuid(f'customer-file:{customer_id}:{item["id"]}') == file_object_id:
+            legacy_id = int(item['id'])
+            break
+    if legacy_id is None:
+        return None, 'customer'
+    file_row = conn.execute(
+        '''SELECT file_path AS storage_key, original_name, mime_type FROM customer_files
+           WHERE id=? AND customer_id=? AND (is_deleted=0 OR is_deleted IS NULL)''',
+        (legacy_id, customer_id),
+    ).fetchone()
+    return (dict(file_row) if file_row else None), 'customer'
+
+
+@app.route('/api/integrations/sela/customer-threads/<thread_id>/attachments/<file_object_id>', methods=['GET'])
+@app.route('/api/integrations/sela/customer-threads/<thread_id>/attachments/<file_object_id>/spreadsheet', methods=['GET'])
+@login_required
+def sela_customer_thread_attachment(thread_id, file_object_id):
+    denied = _customer_ai_hamid_only()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        file_row, scope = _customer_ai_attachment_file(conn, thread_id, file_object_id)
+    except _dialogue.DialogueError as error:
+        conn.close()
+        return _dialogue_error_response(error)
+    except Exception:
+        conn.close()
+        return jsonify({'error': '附件不存在'}), 404
+    conn.close()
+    if not file_row:
+        return jsonify({'error': '附件不存在'}), 404
+    stored_path = os.path.join(DB_DIR, file_row['storage_key'])
+    if not os.path.exists(stored_path):
+        return jsonify({'error': '附件本体缺失'}), 404
+    ext = _customer_file_ext(file_row['original_name'])
+    if request.path.endswith('/spreadsheet'):
+        if ext not in _SPREADSHEET_EXTENSIONS:
+            return jsonify({'error': '这个附件不是表格'}), 415
+        try:
+            text, truncated, row_count = _spreadsheet_attachment_text(stored_path, file_row['original_name'])
+        except ValueError as error:
+            return jsonify({'error': str(error)}), 422
+        except Exception:
+            logger.exception('customer AI spreadsheet attachment failed: %s', file_object_id)
+            return jsonify({'error': '这份表格读取失败，请另存为 XLSX 或 CSV 后重试'}), 500
+        response = Response(text, mimetype='text/tab-separated-values')
+        response.headers['X-Trosa-Spreadsheet-Rows'] = str(row_count)
+        response.headers['X-Trosa-Spreadsheet-Truncated'] = '1' if truncated else '0'
+        return response
+    download_name = re.sub(r'[\r\n\x00-\x1f]', '', file_row['original_name']) or 'file' + ext
+    return send_from_directory(
+        os.path.dirname(stored_path), os.path.basename(stored_path),
+        mimetype=file_row['mime_type'] or _customer_file_mime(ext) or 'application/octet-stream',
+        as_attachment=ext not in CUSTOMER_FILE_PREVIEWABLE, download_name=download_name,
+        conditional=True,
+    )
+
+
 INBOX_NOTE_FILE_DIR = os.path.join('uploads', 'inbox_notes')
 
 
@@ -9903,6 +10655,10 @@ def _dialogue_attach_customer_id(conn, thread):
     Display-only: the sela contract body is untouched (only the human route calls this).
     """
     subject = str((thread or {}).get('subject') or '')
+    customer_subject_id = _dialogue.customer_id_from_subject(subject)
+    if customer_subject_id is not None:
+        thread['customer_id'] = customer_subject_id
+        return
     if not subject.startswith('prospect:'):
         return
     source_id = subject[len('prospect:'):].strip()
@@ -9920,6 +10676,9 @@ def _dialogue_context_customer_id(thread):
     if str(thread.get('customer_id') or '').isdigit():
         return int(thread['customer_id'])
     subject = str(thread.get('subject') or '')
+    customer_subject_id = _dialogue.customer_id_from_subject(subject)
+    if customer_subject_id is not None:
+        return customer_subject_id
     if subject.startswith('prospect:') and subject[len('prospect:'):].strip().isdigit():
         return int(subject[len('prospect:'):].strip())
     for message in reversed(thread.get('messages') or []):

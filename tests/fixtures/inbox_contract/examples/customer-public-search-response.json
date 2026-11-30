@@ -1,0 +1,15 @@
+{
+  "schema": "customer-public-search-response",
+  "value": {
+    "success": true,
+    "results": [
+      {
+        "title": "Contoso Demo",
+        "url": "https://example.com",
+        "snippet": "Acrylic distributor"
+      }
+    ],
+    "degraded": false,
+    "message": null
+  }
+}

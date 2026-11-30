@@ -1,0 +1,10 @@
+{
+  "schema": "customer-suggestion-decision-request",
+  "value": {
+    "action": "confirm",
+    "payload": {
+      "content": "客户偏好邮件沟通"
+    },
+    "idempotency_key": "confirm-1"
+  }
+}

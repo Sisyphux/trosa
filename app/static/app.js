@@ -8610,6 +8610,12 @@ function updateCustomerWorkspaceIdentity(customer) {
   var number = document.getElementById('cwMeta');
   if (title) title.textContent = customer.company || customer.name || '客户详情';
   if (number) number.textContent = '客户详情' + (customer.id ? ' ' + String(customer.id).padStart(3, '0') : '');
+  var aiButton = document.getElementById('customerAiInboxButton');
+  if (aiButton) {
+    aiButton.hidden = !(currentUser && currentUser.id === 'hamid' && customer.id);
+    var iconHost = aiButton.querySelector('[data-customer-ai-icon]');
+    if (iconHost && !iconHost.firstChild) iconHost.innerHTML = uiIcon('message');
+  }
   if (!meta) return;
   var site = customerWebsiteParts(customer);
   var level = customer.level ? customerLevelForDisplay(customer.level) : '';
@@ -8687,6 +8693,8 @@ function fillCustomerProfileForm(c) {
 // Before a customer's data arrives the room keeps its shape but holds nothing
 // from the previous customer: the focal and the column show a quiet placeholder.
 function resetCustomerWorkspaceRoom() {
+  var aiButton = document.getElementById('customerAiInboxButton');
+  if (aiButton) aiButton.hidden = true;
   var who = document.getElementById('cwWho');
   if (who) who.textContent = currentUser && (currentUser.name || currentUser.label || currentUser.id) || '';
   ['customerNextTask', 'cwFocusActions', 'cwProfileView', 'contactsList', 'customerFilesList', 'customerTasksList', 'cwWaiting', 'cwDate'].forEach(function(id) {
@@ -8866,6 +8874,32 @@ function exportAllContacts() {
 function switchCustomerTab(tabId) {
   var btn = document.querySelector('#customerEditModal [data-customer-tab="' + tabId + '"]');
   if (btn) switchTab(btn, tabId);
+}
+
+async function openCustomerAiInbox() {
+  if (!currentUser || currentUser.id !== 'hamid') return;
+  var customerId = (document.getElementById('editCustomerId') || {}).value || '';
+  if (!customerId) return;
+  var button = document.getElementById('customerAiInboxButton');
+  if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
+  try {
+    var opened = await api('/api/inbox/customers/' + encodeURIComponent(customerId) + '/thread', {
+      method: 'POST', body: '{}'
+    });
+    var threadId = opened && opened.thread && opened.thread.id;
+    if (!threadId) throw new Error('没有打开客户对话');
+    dialogueDraft = '';
+    dialogueAttachments = [];
+    dialogueNoteMode = false;
+    closeModal('customerEditModal');
+    switchPage('dialogue');
+    await loadDialogue();
+    await selectDialogueThread(threadId, { keepList: true });
+  } catch (error) {
+    showToast((error && error.message) || '客户对话打开失败，请重试', 'error');
+  } finally {
+    if (button) { button.disabled = false; button.removeAttribute('aria-busy'); }
+  }
 }
 
 function openCustomerFollowComposer() {
@@ -15131,6 +15165,9 @@ var dialogueSending = false;
 var dialogueDraft = '';
 var dialogueAttachments = [];
 var dialogueUploading = false;
+var dialogueCustomerSuggestions = [];
+var dialogueCustomerMemories = [];
+var dialogueCustomerStateError = null;
 // 「和 sela 说」：人自己开一条新对话（还没有 thread），右栏显示空白输入框。
 var dialogueNoteMode = false;
 var dialogueConflictNote = null;
@@ -15169,6 +15206,32 @@ function toggleDialogueArchived() {
 function dialogueSubjectText(subject) {
   var text = String(subject || '');
   return /^[a-z][a-z0-9_-]*:/i.test(text) ? '' : text;
+}
+
+function isCustomerDialogueThread(thread) {
+  return !!(thread && /^customer:[1-9][0-9]*$/.test(String(thread.subject || '')));
+}
+
+function dialogueCustomerIdFromSubject(thread) {
+  var match = isCustomerDialogueThread(thread) && /^customer:([1-9][0-9]*)$/.exec(String(thread.subject || ''));
+  return match ? match[1] : null;
+}
+
+async function loadDialogueCustomerState(thread) {
+  dialogueCustomerSuggestions = [];
+  dialogueCustomerMemories = [];
+  dialogueCustomerStateError = null;
+  if (!isCustomerDialogueThread(thread)) return;
+  try {
+    var parts = await Promise.all([
+      api('/api/inbox/customer-threads/' + encodeURIComponent(thread.id) + '/suggestions'),
+      api('/api/inbox/customer-threads/' + encodeURIComponent(thread.id) + '/memories')
+    ]);
+    dialogueCustomerSuggestions = (parts[0] && parts[0].suggestions) || [];
+    dialogueCustomerMemories = (parts[1] && parts[1].memories) || [];
+  } catch (error) {
+    dialogueCustomerStateError = error;
+  }
 }
 
 function dialogueGroup(thread) {
@@ -15425,6 +15488,8 @@ async function selectDialogueThread(id, options) {
   dialogueThread = data.thread || null;
   if (!options.keepConflict) dialogueConflictNote = null;
   reconcileDialogueListEntry(dialogueThread);
+  await loadDialogueCustomerState(dialogueThread);
+  if (token !== dialogueThreadToken) return;
   renderDialogueThread();
   if (options.focusList) focusDialogueRow(id);
   else if (!options.keepList) focusDialogueReply();
@@ -15642,6 +15707,7 @@ function renderDialogueThreadHtml() {
   var thread = dialogueThread;
   var messages = Array.isArray(thread.messages) ? thread.messages : [];
   var closed = thread.status === 'closed';
+  var customerThread = isCustomerDialogueThread(thread);
   var group = dialogueGroup(thread);
   var titleCustomerId = dialogueLinkCustomerId();
   var titleHtml = titleCustomerId
@@ -15657,9 +15723,13 @@ function renderDialogueThreadHtml() {
         '<button type="button" class="dialogue-step" onclick="moveDialogueSelection(1)" title="下一条（J）" aria-label="下一条">' + uiIcon('right') + '</button>' +
       '</div>'
     : '';
-  var archive = closed ? ''
+  var archive = closed || customerThread ? ''
     : '<button type="button" class="dialogue-close-btn" onclick="closeDialogueThread()" title="已经处理好，不用再回复">' +
         uiIcon('archive') + '<span>归档</span></button>';
+  var memoryButton = customerThread
+    ? '<button type="button" class="dialogue-close-btn" onclick="toggleDialogueMemoryPanel()" aria-expanded="false" title="查看长期记忆">' +
+        uiIcon('open') + '<span>记忆</span></button>'
+    : '';
   var ctx = thread.context || {};
   var place = [ctx.company, ctx.country || thread.country].filter(Boolean).join(' · ');
   var titleInner = titleHtml;
@@ -15670,7 +15740,7 @@ function renderDialogueThreadHtml() {
           (group === 'awaiting' ? '' : '<span class="dialogue-thread-status dialogue-thread-status--' + group + '">' + DIALOGUE_GROUP_LABELS[group] + '</span>') + '</div>' +
         '<div class="dialogue-thread-title" role="heading" aria-level="3">' + titleInner + '</div>' +
       '</div>' +
-      '<div class="dialogue-thread-tools">' + stepper + archive + '</div>' +
+      '<div class="dialogue-thread-tools">' + stepper + memoryButton + archive + '</div>' +
     '</header>';
   var conflict = dialogueConflictNote
     ? '<div class="dialogue-conflict" role="alert"><span>有新消息，请先看</span>' +
@@ -15690,7 +15760,7 @@ function renderDialogueThreadHtml() {
       (messages.length ? messages.map(function(message, index) {
           return renderDialogueMessageHtml(message, index, messages, index === focusIndex);
         }).join('')
-        : '<div class="dialogue-msg dialogue-msg--system"><div class="dialogue-msg-head"><span class="dialogue-msg-who">系统</span></div><div class="dialogue-msg-body"><div class="dialogue-msg-text">这段对话还没有消息。</div></div></div>') +
+        : customerThread ? '' : '<div class="dialogue-msg dialogue-msg--system"><div class="dialogue-msg-head"><span class="dialogue-msg-who">系统</span></div><div class="dialogue-msg-body"><div class="dialogue-msg-text">这段对话还没有消息。</div></div></div>') +
       closingSummary +
       (group === 'sela' ? '<div class="dialogue-msg dialogue-msg--writing" data-state="sela-writing">' +
         '<div class="dialogue-msg-head"><span class="dialogue-msg-who">助手</span></div>' +
@@ -15702,9 +15772,10 @@ function renderDialogueThreadHtml() {
     '</div>';
   // 归档不等于说完：输入框照样留着，发出去就把这条对话重新打开。
   var composer = dialogueComposerHtml('');
+  var memoryPanel = customerThread ? dialogueCustomerMemoryHtml() : '';
   var dossier = dialogueDossierHtml(thread.context);
   return '<article class="dialogue-thread' + (dossier ? ' has-dossier' : '') + '" data-thread-id="' + escapeHtml(thread.id) + '">' +
-    '<div class="dialogue-main">' + header + conflict + body + composer + '</div>' + dossier + '</article>';
+    '<div class="dialogue-main">' + header + conflict + body + memoryPanel + composer + '</div>' + dossier + '</article>';
 }
 
 // ---- 卷宗：回答之前要知道这家是谁 ------------------------------------------------
@@ -15977,6 +16048,16 @@ function dialogueClockHtml(value) {
     (sameDay ? '' : '<span>' + day + '</span>') + clock + '</time>';
 }
 
+function dialogueRichTextWithLinks(text) {
+  var escaped = renderRichText(text);
+  return escaped.replace(/(https?:\/\/[^\s<]+)/g, function(raw) {
+    var url = raw.replace(/[),.;，。；]+$/, '');
+    var tail = raw.slice(url.length);
+    return '<a class="dialogue-source-link" href="' + escapeHtml(url) + '" target="_blank" rel="noopener">' +
+      escapeHtml(url) + '</a>' + escapeHtml(tail);
+  });
+}
+
 // 每条消息是台账里的一行：左边一栏写谁、什么时候，右边是正文。轮到你回答的那一行被点亮（focus）。
 // 助手的长回复不是一整块字：空行分段，“1. …”这样的编号行变成带大号码的条目。
 function dialogueTextHtml(text, asking) {
@@ -16004,13 +16085,13 @@ function dialogueTextHtml(text, asking) {
   function flushItems() {
     if (!items.length) return;
     out += '<ol class="dialogue-pts">' + items.map(function(item) {
-      return '<li><span class="dialogue-pt-n tnum">' + escapeHtml(item.n) + '</span><span class="dialogue-pt-t">' + renderRichText(item.t) + '</span></li>';
+      return '<li><span class="dialogue-pt-n tnum">' + escapeHtml(item.n) + '</span><span class="dialogue-pt-t">' + dialogueRichTextWithLinks(item.t) + '</span></li>';
     }).join('') + '</ol>';
     items = [];
   }
   function flushPara() {
     if (!para.length) return;
-    out += '<p class="dialogue-p">' + para.map(function(line) { return renderRichText(line); }).join('<br>') + '</p>';
+    out += '<p class="dialogue-p">' + para.map(function(line) { return dialogueRichTextWithLinks(line); }).join('<br>') + '</p>';
     para = [];
   }
   lines.forEach(function(raw, index) {
@@ -16018,7 +16099,7 @@ function dialogueTextHtml(text, asking) {
     if (index === askIndex) {
       if (askHead) para.push(askHead);
       flushPara(); flushItems();
-      out += '<p class="dialogue-p dialogue-p--ask">' + renderRichText(askText) + '</p>';
+      out += '<p class="dialogue-p dialogue-p--ask">' + dialogueRichTextWithLinks(askText) + '</p>';
       return;
     }
     if (!line) { flushPara(); flushItems(); return; }
@@ -16036,6 +16117,9 @@ function renderDialogueMessageHtml(message, index, messages, focus) {
   var who = role === 'human' ? '你' : (role === 'system' ? '系统' : '助手');
   var refs = renderDialogueRefsHtml(message.refs);
   var attachments = renderDialogueAttachmentsHtml(message.attachments);
+  var suggestions = isCustomerDialogueThread(dialogueThread)
+    ? dialogueCustomerSuggestions.filter(function(item) { return item.status === 'pending' && item.source_message_id === message.id; })
+    : [];
   var previous = Array.isArray(messages) && index > 0 ? messages[index - 1] : null;
   var continued = previous && String(previous.role || 'system') === role && role !== 'system';
   return '<div class="dialogue-msg dialogue-msg--' + escapeHtml(role) + (continued ? ' is-cont' : '') + (focus ? ' is-focus' : '') + '" data-role="' + escapeHtml(role) + '">' +
@@ -16046,8 +16130,208 @@ function renderDialogueMessageHtml(message, index, messages, focus) {
         '<div class="dialogue-msg-text">' + dialogueTextHtml(message.text || '', focus) + '</div>' +
         (attachments ? '<div class="dialogue-msg-attachments">' + attachments + '</div>' : '') +
         (refs ? '<div class="dialogue-msg-refs">' + refs + '</div>' : '') +
+        (suggestions.length ? '<div class="dialogue-ai-suggestions">' + renderDialogueSuggestionsHtml(suggestions) + '</div>' : '') +
       '</div>' +
     '</div>';
+}
+
+var dialogueMemoryPanelOpen = false;
+
+function dialogueHashText(text) {
+  var hash = 2166136261;
+  String(text || '').split('').forEach(function(ch) {
+    hash ^= ch.charCodeAt(0);
+    hash = Math.imul(hash, 16777619);
+  });
+  return (hash >>> 0).toString(36);
+}
+
+function customerAiAttemptKey(suggestionId, action, payload) {
+  return 'customer-ai:' + suggestionId + ':' + action + ':' + dialogueHashText(JSON.stringify(payload || {}));
+}
+
+function renderDialogueSuggestionsHtml(suggestions) {
+  var memories = suggestions.filter(function(item) { return item.type === 'memory'; });
+  var others = suggestions.filter(function(item) { return item.type !== 'memory'; });
+  var html = '<div class="dialogue-ai-label">AI 建议</div>';
+  if (memories.length) {
+    html += '<div class="dialogue-suggest-group dialogue-suggest-group--memory">' + memories.map(function(item) {
+      var payload = item.payload || {};
+      return '<label class="dialogue-memory-suggestion">' +
+        '<input type="checkbox" data-memory-suggestion="' + escapeHtml(item.id) + '">' +
+        '<span><b>长期记忆</b><textarea rows="2" data-memory-content="' + escapeHtml(item.id) + '" aria-label="编辑记忆">' + escapeHtml(payload.content || '') + '</textarea></span>' +
+      '</label>';
+    }).join('') + '<button type="button" class="btn btn-sm" onclick="confirmDialogueMemoryBatch()">保存所选记忆</button></div>';
+  }
+  html += others.map(function(item) {
+    var payload = item.payload || {};
+    if (item.type === 'communication') {
+      return '<div class="dialogue-suggest-card" data-suggestion-id="' + escapeHtml(item.id) + '">' +
+        '<b>记录已发送沟通</b>' +
+        '<textarea rows="3" data-communication-content="' + escapeHtml(item.id) + '" aria-label="沟通内容">' + escapeHtml(payload.content || '') + '</textarea>' +
+        '<div class="dialogue-suggest-fields">' +
+          '<label>渠道<input data-communication-channel="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.channel || '邮件') + '"></label>' +
+          '<label>发出日期<input type="date" data-communication-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(String(payload.sent_at || '').slice(0, 10)) + '"></label>' +
+        '</div>' +
+        '<label class="dialogue-suggest-check"><input type="checkbox" data-communication-sent="' + escapeHtml(item.id) + '"> 已经实际发出</label>' +
+        '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'communication\')">保存记录</button>' +
+          '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(item.id) + '\')">忽略</button></div>' +
+      '</div>';
+    }
+    return '<div class="dialogue-suggest-card" data-suggestion-id="' + escapeHtml(item.id) + '">' +
+      '<b>创建待办</b>' +
+      '<label>动作<input data-task-title="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.title || '') + '"></label>' +
+      '<label>日期<input type="date" data-task-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.due_date || '') + '"></label>' +
+      '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'task\')">创建待办</button>' +
+        '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(item.id) + '\')">忽略</button></div>' +
+    '</div>';
+  }).join('');
+  return html;
+}
+
+function dialogueSuggestionPayload(id, type) {
+  if (type === 'communication') {
+    return {
+      content: (document.querySelector('[data-communication-content="' + id + '"]') || {}).value || '',
+      channel: (document.querySelector('[data-communication-channel="' + id + '"]') || {}).value || '',
+      sent_at: (document.querySelector('[data-communication-date="' + id + '"]') || {}).value || '',
+      direction: 'outbound',
+      sent_confirmed: !!(document.querySelector('[data-communication-sent="' + id + '"]') || {}).checked
+    };
+  }
+  if (type === 'task') {
+    return {
+      title: (document.querySelector('[data-task-title="' + id + '"]') || {}).value || '',
+      due_date: (document.querySelector('[data-task-date="' + id + '"]') || {}).value || ''
+    };
+  }
+  return { content: (document.querySelector('[data-memory-content="' + id + '"]') || {}).value || '' };
+}
+
+async function decideDialogueSuggestion(id, action, payload) {
+  if (!dialogueThread) return null;
+  var key = customerAiAttemptKey(id, action, payload);
+  var result = await api('/api/inbox/customer-threads/' + encodeURIComponent(dialogueThread.id) +
+    '/suggestions/' + encodeURIComponent(id) + '/decision', {
+    method: 'POST', body: JSON.stringify({ action: action, payload: payload, idempotency_key: key })
+  });
+  if (result && result.undo_token) {
+    showToastAction(action === 'ignore' ? '已忽略这条 AI 建议' : '已保存，可撤销', 'success', '撤销', async function() {
+      try {
+        await api('/api/undo/' + encodeURIComponent(result.undo_token), { method: 'POST', body: '{}' });
+        await reloadDialogueThread();
+        showToast('已撤销', 'success');
+      } catch (error) { showToast((error && error.message) || '撤销失败', 'error'); }
+    });
+  }
+  return result;
+}
+
+async function confirmDialogueSuggestion(id, type) {
+  var payload = dialogueSuggestionPayload(id, type);
+  var button = document.querySelector('[data-suggestion-id="' + id + '"] .btn-primary');
+  if (button) { button.disabled = true; button.textContent = '正在保存…'; }
+  try {
+    await decideDialogueSuggestion(id, 'confirm', payload);
+    await reloadDialogueThread();
+  } catch (error) {
+    showToast((error && error.message) || '保存失败，内容已保留', 'error');
+    if (button) { button.disabled = false; button.textContent = type === 'task' ? '创建待办' : '保存记录'; }
+  }
+}
+
+async function confirmDialogueMemoryBatch() {
+  var checked = Array.from(document.querySelectorAll('[data-memory-suggestion]:checked'));
+  if (!checked.length) { showToast('先勾选要保存的记忆', 'info'); return; }
+  for (var i = 0; i < checked.length; i++) {
+    var id = checked[i].getAttribute('data-memory-suggestion');
+    var payload = dialogueSuggestionPayload(id, 'memory');
+    try {
+      await decideDialogueSuggestion(id, 'confirm', payload);
+    } catch (error) {
+      showToast((error && error.message) || '记忆保存失败，未勾选内容不受影响', 'error');
+      await reloadDialogueThread();
+      return;
+    }
+  }
+  await reloadDialogueThread();
+}
+
+async function ignoreDialogueSuggestion(id) {
+  try {
+    await decideDialogueSuggestion(id, 'ignore', {});
+    await reloadDialogueThread();
+  } catch (error) { showToast((error && error.message) || '忽略失败', 'error'); }
+}
+
+function dialogueCustomerMemoryHtml() {
+  if (!dialogueMemoryPanelOpen) return '';
+  var active = dialogueCustomerMemories.filter(function(item) { return item.active; });
+  var rows = active.length ? active.map(function(item) {
+    return '<div class="dialogue-memory-row" data-memory-id="' + escapeHtml(item.id) + '">' +
+      '<textarea rows="2" data-memory-edit="' + escapeHtml(item.id) + '" aria-label="长期记忆">' + escapeHtml(item.content) + '</textarea>' +
+      '<div class="dialogue-memory-actions"><button type="button" class="dialogue-link-btn" onclick="saveDialogueMemory(\'' + escapeHtml(item.id) + '\')">保存修改</button>' +
+      '<button type="button" class="dialogue-link-btn" onclick="deleteDialogueMemory(\'' + escapeHtml(item.id) + '\')">删除</button></div>' +
+    '</div>';
+  }).join('') : '<p class="dialogue-memory-empty">还没有确认的长期记忆</p>';
+  return '<section class="dialogue-memory-panel" aria-label="长期记忆">' +
+    '<div class="dialogue-memory-head"><b>长期记忆</b><button type="button" class="dialogue-link-btn" onclick="toggleDialogueMemoryPanel()">收起</button></div>' +
+    (dialogueCustomerStateError ? '<div class="dialogue-inline-error" role="alert">记忆读取失败，请刷新重试。</div>' : '') +
+    '<div class="dialogue-memory-list">' + rows + '</div>' +
+    '<div class="dialogue-memory-new"><textarea id="newDialogueMemory" rows="2" aria-label="新记忆" placeholder="重要事实、偏好、承诺或关键决定"></textarea>' +
+      '<button type="button" class="btn btn-sm" onclick="createDialogueMemory()">添加记忆</button></div>' +
+  '</section>';
+}
+
+function toggleDialogueMemoryPanel() {
+  dialogueMemoryPanelOpen = !dialogueMemoryPanelOpen;
+  renderDialogueThread();
+  var button = document.querySelector('.dialogue-thread-tools [onclick="toggleDialogueMemoryPanel()"]');
+  if (button) button.setAttribute('aria-expanded', dialogueMemoryPanelOpen ? 'true' : 'false');
+}
+
+async function saveDialogueMemory(id) {
+  var content = (document.querySelector('[data-memory-edit="' + id + '"]') || {}).value || '';
+  var key = 'customer-memory:' + id + ':update:' + dialogueHashText(content);
+  try {
+    var result = await api('/api/inbox/customer-threads/' + encodeURIComponent(dialogueThread.id) +
+      '/memories/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ content: content, idempotency_key: key }) });
+    if (result && result.undo_token) showToastAction('记忆已修改，可撤销', 'success', '撤销', async function() {
+      await api('/api/undo/' + encodeURIComponent(result.undo_token), { method: 'POST', body: '{}' });
+      await reloadDialogueThread();
+    });
+    await reloadDialogueThread();
+  } catch (error) { showToast((error && error.message) || '记忆保存失败', 'error'); }
+}
+
+async function deleteDialogueMemory(id) {
+  var confirmed = await showAppConfirm({ title: '删除这条记忆？', message: '删除后可以撤销，原对话不会改变。', submitLabel: '删除记忆' });
+  if (!confirmed) return;
+  try {
+    var result = await api('/api/inbox/customer-threads/' + encodeURIComponent(dialogueThread.id) +
+      '/memories/' + encodeURIComponent(id), { method: 'DELETE', body: JSON.stringify({ idempotency_key: 'customer-memory:' + id + ':delete' }) });
+    if (result && result.undo_token) showToastAction('记忆已删除，可撤销', 'success', '撤销', async function() {
+      await api('/api/undo/' + encodeURIComponent(result.undo_token), { method: 'POST', body: '{}' });
+      await reloadDialogueThread();
+    });
+    await reloadDialogueThread();
+  } catch (error) { showToast((error && error.message) || '删除失败', 'error'); }
+}
+
+async function createDialogueMemory() {
+  var input = document.getElementById('newDialogueMemory');
+  var content = input ? input.value.trim() : '';
+  if (!content) { if (input) input.focus(); return; }
+  try {
+    var result = await api('/api/inbox/customer-threads/' + encodeURIComponent(dialogueThread.id) + '/memories', {
+      method: 'POST', body: JSON.stringify({ content: content, idempotency_key: 'customer-memory:create:' + dialogueThread.id + ':' + dialogueHashText(content) })
+    });
+    if (result && result.undo_token) showToastAction('记忆已添加，可撤销', 'success', '撤销', async function() {
+      await api('/api/undo/' + encodeURIComponent(result.undo_token), { method: 'POST', body: '{}' });
+      await reloadDialogueThread();
+    });
+    await reloadDialogueThread();
+  } catch (error) { showToast((error && error.message) || '记忆添加失败', 'error'); }
 }
 
 function renderDialogueRefsHtml(refs) {
@@ -16227,8 +16511,9 @@ async function submitDialogueReply(event) {
   dialogueAttachments = [];
   // 助手当场答了（轮到你了）：留在这条对话里看答案，别跳去下一条。
   var answered = !!(sent && sent.answered);
+  var customerThread = isCustomerDialogueThread(dialogueThread);
   if (!answered) showToast(closed ? '已重新打开，助手在处理' : '已收到', 'success');
-  await loadDialogue(answered ? {} : { afterReply: true, sentId: threadId });
+  await loadDialogue(answered || customerThread ? {} : { afterReply: true, sentId: threadId });
   return false;
 }
 

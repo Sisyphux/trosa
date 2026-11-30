@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "inbox-dialogue-schemas/customer-thread-open-response.schema.json",
+  "title": "Permanent customer dialogue response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "success",
+    "created",
+    "reopened",
+    "thread"
+  ],
+  "properties": {
+    "success": {
+      "const": true
+    },
+    "created": {
+      "type": "boolean"
+    },
+    "reopened": {
+      "type": "boolean"
+    },
+    "thread": {
+      "$ref": "thread.schema.json"
+    }
+  }
+}

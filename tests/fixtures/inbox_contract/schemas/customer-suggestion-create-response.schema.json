@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "inbox-dialogue-schemas/customer-suggestion-create-response.schema.json",
+  "title": "Created suggestions",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "success",
+    "suggestions"
+  ],
+  "properties": {
+    "success": {
+      "const": true
+    },
+    "suggestions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "thread_id",
+          "customer_id",
+          "source_message_id",
+          "type",
+          "payload",
+          "status",
+          "created_at",
+          "confirmed_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "thread_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "customer_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "source_message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "enum": [
+              "memory",
+              "communication",
+              "task"
+            ]
+          },
+          "payload": {
+            "type": "object"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "confirmed",
+              "ignored"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

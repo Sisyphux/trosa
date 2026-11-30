@@ -1,0 +1,8 @@
+{
+  "schema": "customer-summary-upsert-request",
+  "value": {
+    "summarized_seq": 20,
+    "summary": "客户正在确认样品规格。",
+    "idempotency_key": "summary-20"
+  }
+}

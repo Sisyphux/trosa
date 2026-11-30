@@ -1,0 +1,16 @@
+{
+  "schema": "customer-suggestion-create-request",
+  "value": {
+    "source_message_id": "55555555-5555-4555-8555-555555555551",
+    "suggestions": [
+      {
+        "type": "memory",
+        "payload": {
+          "content": "客户偏好邮件沟通",
+          "key": "preferred_channel"
+        },
+        "idempotency_key": "memory-1"
+      }
+    ]
+  }
+}

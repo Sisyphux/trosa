@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "inbox-dialogue-schemas/customer-suggestion-decision-request.schema.json",
+  "title": "Confirm or ignore one suggestion",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "action",
+    "idempotency_key"
+  ],
+  "properties": {
+    "action": {
+      "enum": [
+        "confirm",
+        "ignore"
+      ]
+    },
+    "payload": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    }
+  },
+  "description": "Confirmation edits are allowed. Communication requires sent_at and actual sent evidence; task requires title and due_date."
+}

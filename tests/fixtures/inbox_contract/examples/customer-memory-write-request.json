@@ -1,0 +1,9 @@
+{
+  "schema": "customer-memory-write-request",
+  "value": {
+    "action": "update",
+    "content": "客户偏好邮件沟通，周二上午联系",
+    "source_message_id": "55555555-5555-4555-8555-555555555551",
+    "idempotency_key": "memory-update-1"
+  }
+}

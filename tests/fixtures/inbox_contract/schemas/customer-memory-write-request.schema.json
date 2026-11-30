@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "inbox-dialogue-schemas/customer-memory-write-request.schema.json",
+  "title": "Create edit or delete confirmed memory",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "action",
+    "idempotency_key"
+  ],
+  "properties": {
+    "action": {
+      "enum": [
+        "create",
+        "update",
+        "delete"
+      ]
+    },
+    "content": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "source_message_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    }
+  },
+  "description": "Delete is a reversible active=false snapshot. The original dialogue is never deleted."
+}

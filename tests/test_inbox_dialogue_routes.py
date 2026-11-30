@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -425,3 +426,227 @@ class SpreadsheetAttachmentTextTest(unittest.TestCase):
             str(path), '海关数据.xls', max_rows=2)
         self.assertTrue(truncated)
         self.assertEqual(rows, 2)
+
+
+class CustomerAiInboxRoutesTest(unittest.TestCase):
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.original_db_dir = db.DB_DIR
+        self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
+        db.DB_DIR = self.tempdir.name
+        os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        db.init_all_dbs()
+        conn = db.get_system_db()
+        conn.execute(
+            '''INSERT INTO app_settings (key, value, updated_at)
+               VALUES (?, ?, datetime('now', 'localtime'))''',
+            ('integration_token:sela:hamid', json.dumps({
+                'token_sha256': hashlib.sha256(SERVICE_TOKEN.encode('utf-8')).hexdigest(),
+                'enabled': True, 'user': 'hamid',
+            })),
+        )
+        conn.commit()
+        conn.close()
+        self.module = load_app()
+        self.module.app.config.update(TESTING=True)
+        self.service = self.module.app.test_client()
+        self.service_headers = {'Authorization': f'Bearer {SERVICE_TOKEN}'}
+        self.human = self.module.app.test_client()
+        self.assertEqual(self.human.post('/api/auth/login', json={'user': 'hamid'}).status_code, 200)
+        self.customer_id = self.create_customer('Contoso Demo')
+
+    def tearDown(self):
+        db.cancel_safety_backup()
+        db.set_db_user(None)
+        db.DB_DIR = self.original_db_dir
+        if self.original_demo is None:
+            os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        else:
+            os.environ['CRM_SEED_DEMO_DATA'] = self.original_demo
+        self.tempdir.cleanup()
+
+    def create_customer(self, company):
+        response = self.human.post('/api/customers', json={
+            'name': company, 'company': company, 'country': '美国',
+            'website': 'https://' + re.sub(r'[^a-z0-9]+', '-', company.lower()).strip('-') + '.example'})
+        self.assertIn(response.status_code, (200, 201), response.get_data(as_text=True))
+        return response.get_json()['id']
+
+    def open_thread(self, customer_id=None, key=None):
+        customer_id = customer_id or self.customer_id
+        payload = {'idempotency_key': key} if key else {}
+        response = self.human.post(f'/api/inbox/customers/{customer_id}/thread', json=payload)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        return response.get_json()
+
+    def ai_reply(self, thread_id, text='AI 回复', seen_revision=0):
+        response = self.service.post(
+            f'/api/integrations/sela/threads/{thread_id}/messages',
+            json={'text': text, 'seen_revision': seen_revision}, headers=self.service_headers)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        return response.get_json()['thread']['messages'][-1]
+
+    def suggest(self, thread_id, source_message_id, kind, payload, key):
+        response = self.service.post(
+            f'/api/integrations/sela/customer-threads/{thread_id}/suggestions',
+            json={'source_message_id': source_message_id,
+                  'suggestions': [{'type': kind, 'payload': payload, 'idempotency_key': key}]},
+            headers=self.service_headers)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        return response.get_json()['suggestions'][0]
+
+    def decide(self, thread_id, suggestion_id, action='confirm', payload=None, key='decision-1'):
+        body = {'action': action, 'idempotency_key': key}
+        if payload is not None:
+            body['payload'] = payload
+        return self.human.post(
+            f'/api/inbox/customer-threads/{thread_id}/suggestions/{suggestion_id}/decision', json=body)
+
+    def test_open_is_blank_permanent_and_only_hamid(self):
+        first = self.open_thread(key='open-1')
+        self.assertTrue(first['created'])
+        self.assertEqual(first['thread']['messages'], [])
+        self.assertEqual(first['thread']['revision'], 0)
+        self.assertEqual(self.open_thread(key='open-1')['thread']['id'], first['thread']['id'])
+        self.assertFalse(self.open_thread()['created'])
+        other = self.module.app.test_client()
+        other.post('/api/auth/login', json={'user': 'amy'})
+        self.assertEqual(other.post(
+            f'/api/inbox/customers/{self.customer_id}/thread', json={}).status_code, 404)
+        self.assertEqual(other.get(
+            f'/api/inbox/threads/{first["thread"]["id"]}').status_code, 404)
+
+    def test_close_and_reopen_uses_same_thread(self):
+        thread_id = self.open_thread()['thread']['id']
+        closed = self.human.post(f'/api/inbox/threads/{thread_id}/close',
+                                 json={'seen_revision': 0, 'note': '稍后'})
+        self.assertEqual(closed.status_code, 200, closed.get_data(as_text=True))
+        reopened = self.open_thread()
+        self.assertTrue(reopened['reopened'])
+        self.assertEqual(reopened['thread']['id'], thread_id)
+
+    def test_service_close_facts_and_direct_writes_are_rejected(self):
+        thread_id = self.open_thread()['thread']['id']
+        message = self.ai_reply(thread_id)
+        for path, payload in [
+            (f'/api/integrations/sela/threads/{thread_id}/close', {'summary': '完成'}),
+            (f'/api/integrations/sela/threads/{thread_id}/facts',
+             {'fact': 'note', 'arguments': {'text': 'x'}, 'source_message_id': message['id']}),
+            (f'/api/customers/{self.customer_id}/follow_history',
+             {'thread_id': thread_id, 'activity_content': 'x'}),
+        ]:
+            response = self.service.post(path, json=payload, headers=self.service_headers)
+            self.assertEqual(response.status_code, 409, (path, response.get_data(as_text=True)))
+            self.assertEqual(response.get_json()['error']['code'], 'customer_restricted')
+        fetched = self.service.get(
+            f'/api/integrations/sela/threads/{thread_id}', headers=self.service_headers)
+        self.assertEqual(fetched.status_code, 200)
+        self.assertEqual(fetched.get_json()['thread']['status'], 'open')
+
+    def test_context_preloads_only_current_customer_and_attachment_scope(self):
+        import io
+        thread_id = self.open_thread()['thread']['id']
+        upload = self.human.post(
+            f'/api/customers/{self.customer_id}/files',
+            data={'file': (io.BytesIO(b'customer attachment'), 'spec.pdf')},
+            content_type='multipart/form-data')
+        self.assertEqual(upload.status_code, 200, upload.get_data(as_text=True))
+        other_id = self.create_customer('Other Customer')
+        other_upload = self.human.post(
+            f'/api/customers/{other_id}/files',
+            data={'file': (io.BytesIO(b'other secret'), 'other.pdf')},
+            content_type='multipart/form-data')
+        self.assertEqual(other_upload.status_code, 200, other_upload.get_data(as_text=True))
+        context = self.service.get(
+            f'/api/integrations/sela/customer-threads/{thread_id}/context',
+            headers=self.service_headers)
+        self.assertEqual(context.status_code, 200, context.get_data(as_text=True))
+        body = context.get_json()
+        self.assertEqual(body['mode'], 'customer_restricted')
+        self.assertEqual(body['customer']['id'], self.customer_id)
+        self.assertNotIn('Other Customer', json.dumps(body, ensure_ascii=False))
+        own_file = next(item for item in body['attachment_manifest'] if item['name'] == 'spec.pdf')
+        got = self.service.get(
+            f'/api/integrations/sela/customer-threads/{thread_id}/attachments/{own_file["file_object_id"]}',
+            headers=self.service_headers)
+        self.assertEqual(got.status_code, 200)
+        self.assertEqual(got.data, b'customer attachment')
+        got.close()
+        other_thread = self.open_thread(other_id)['thread']['id']
+        foreign = self.service.get(
+            f'/api/integrations/sela/customer-threads/{other_thread}/attachments/{own_file["file_object_id"]}',
+            headers=self.service_headers)
+        self.assertEqual(foreign.status_code, 404)
+
+    def test_memory_suggestion_confirmation_is_idempotent_and_undoable(self):
+        thread_id = self.open_thread()['thread']['id']
+        message = self.ai_reply(thread_id, '建议记住客户偏好邮件')
+        suggestion = self.suggest(
+            thread_id, message['id'], 'memory',
+            {'content': '客户偏好邮件', 'memory_key': 'channel'}, 'memory-1')
+        first = self.decide(thread_id, suggestion['id'], payload={'content': '客户偏好邮件，周二联系'}, key='confirm-memory')
+        self.assertEqual(first.status_code, 200, first.get_data(as_text=True))
+        first_body = first.get_json()
+        replay = self.decide(thread_id, suggestion['id'], payload={'content': '客户偏好邮件，周二联系'}, key='confirm-memory')
+        self.assertEqual(replay.status_code, 200, replay.get_data(as_text=True))
+        self.assertEqual(replay.get_json(), first_body)
+        consumed = self.decide(thread_id, suggestion['id'], key='confirm-memory-2')
+        self.assertEqual(consumed.status_code, 409)
+        memories = self.human.get(f'/api/inbox/customer-threads/{thread_id}/memories').get_json()['memories']
+        self.assertEqual([item['content'] for item in memories if item['active']], ['客户偏好邮件，周二联系'])
+        undo = self.human.post(f'/api/undo/{first_body["undo_token"]}')
+        self.assertEqual(undo.status_code, 200, undo.get_data(as_text=True))
+        memories = self.human.get(f'/api/inbox/customer-threads/{thread_id}/memories').get_json()['memories']
+        self.assertEqual([item for item in memories if item['active']], [])
+
+    def test_communication_and_task_require_real_confirmation_fields(self):
+        thread_id = self.open_thread()['thread']['id']
+        message = self.ai_reply(thread_id)
+        communication = self.suggest(
+            thread_id, message['id'], 'communication',
+            {'content': '已发送报价', 'channel': 'email', 'sent_at': '2026-11-30',
+             'direction': 'outbound', 'sent_confirmed': True}, 'communication-1')
+        denied = self.decide(thread_id, communication['id'], payload={'sent_confirmed': False}, key='communication-deny')
+        self.assertEqual(denied.status_code, 400)
+        accepted = self.decide(thread_id, communication['id'], key='communication-ok')
+        self.assertEqual(accepted.status_code, 200, accepted.get_data(as_text=True))
+        timeline = self.human.get(f'/api/customers/{self.customer_id}/timeline').get_json()['items']
+        self.assertTrue(any('已发送报价' in str(item.get('content') or '') for item in timeline))
+        suggestions_after = self.human.get(f'/api/inbox/customer-threads/{thread_id}/suggestions').get_json()['suggestions']
+        self.assertEqual(next(item for item in suggestions_after if item['id'] == communication['id'])['status'], 'confirmed')
+        task = self.suggest(
+            thread_id, message['id'], 'task',
+            {'title': '确认样品规格', 'due_date': '2026-12-02'}, 'task-1')
+        missing_date = self.decide(thread_id, task['id'], payload={'due_date': None}, key='task-deny')
+        self.assertEqual(missing_date.status_code, 400)
+        created = self.decide(thread_id, task['id'], key='task-ok')
+        self.assertEqual(created.status_code, 200, created.get_data(as_text=True))
+        tasks = self.human.get(f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
+        self.assertTrue(any(item['title'] == '确认样品规格' for item in tasks))
+
+    def test_summary_monotonic_and_exa_failure_degrades(self):
+        from unittest.mock import patch
+        thread_id = self.open_thread()['thread']['id']
+        for index in range(20):
+            self.ai_reply(thread_id, f'消息 {index + 1}', seen_revision=index)
+        summary_payload = {'summarized_seq': 20, 'summary': '客户正在确认样品', 'idempotency_key': 'summary-20'}
+        first = self.service.post(
+            f'/api/integrations/sela/customer-threads/{thread_id}/summary',
+            json=summary_payload, headers=self.service_headers)
+        self.assertEqual(first.status_code, 200, first.get_data(as_text=True))
+        replay = self.service.post(
+            f'/api/integrations/sela/customer-threads/{thread_id}/summary',
+            json=summary_payload, headers=self.service_headers)
+        self.assertEqual(replay.get_json(), first.get_json())
+        stale = self.service.post(
+            f'/api/integrations/sela/customer-threads/{thread_id}/summary',
+            json={'summarized_seq': 20, 'summary': '倒退', 'idempotency_key': 'summary-20b'},
+            headers=self.service_headers)
+        self.assertEqual(stale.status_code, 409)
+        with patch.object(self.module, 'exa_search', return_value=([], {'ok': False, 'error': 'network down'})):
+            degraded = self.service.post(
+                f'/api/integrations/sela/customer-threads/{thread_id}/public-search',
+                json={'query': 'Contoso Demo acrylic'}, headers=self.service_headers)
+        self.assertEqual(degraded.status_code, 200)
+        self.assertTrue(degraded.get_json()['degraded'])
+        self.assertEqual(degraded.get_json()['results'], [])

@@ -1452,6 +1452,124 @@ class Importer:
                  if row.get("consumed_message_id") else None,
                  parse_time(row.get("created_at")) or datetime.now(timezone.utc)))
 
+        # Customer AI state is part of the same dialogue, not a second business
+        # store.  Import it only when the thread and customer binding still match.
+        memory_ids: set[uuid.UUID] = set()
+        for row in rows.get("inbox_customer_memories", []):
+            thread_id = as_uuid(row.get("thread_id"), f"thread:{user}:{row.get('thread_id')}")
+            customer_id = self.legacy_id(row.get("customer_id"))
+            if not thread_exists(thread_id) or customer_id is None:
+                self.issue(f"{db_name}/inbox_customer_memories", clean(row.get("id")), "MISSING_THREAD",
+                           "Memory skipped because its customer thread is unavailable", row)
+                continue
+            memory_id = as_uuid(row.get("id"), f"customer-memory:{user}:{row.get('id')}")
+            active_raw = row.get("active")
+            active = True if active_raw is None else bool(self.legacy_id(active_raw))
+            self.execute(
+                """insert into trosa.inbox_customer_memories
+                   (id,organization_id,legacy_user_id,thread_id,customer_id,memory_key,content,
+                    source_message_id,supersedes_memory_id,active,created_at,updated_at)
+                   values (%s,%s,%s,%s,%s,%s,%s,%s,null,%s,%s,%s)
+                   on conflict (id) do update set memory_key=excluded.memory_key,
+                     content=excluded.content,source_message_id=excluded.source_message_id,
+                     active=excluded.active,updated_at=excluded.updated_at""",
+                (memory_id, ORG_ID, user, thread_id, customer_id,
+                 clean(row.get("memory_key")) or f"import:{memory_id}", clean(row.get("content")) or "",
+                 as_uuid(row.get("source_message_id"), f"message:{user}:{row.get('source_message_id')}")
+                 if row.get("source_message_id") else None,
+                 active, parse_time(row.get("created_at")) or datetime.now(timezone.utc),
+                 parse_time(row.get("updated_at")) or datetime.now(timezone.utc)))
+            memory_ids.add(memory_id)
+
+        # Self-references are restored after every memory row exists.
+        for row in rows.get("inbox_customer_memories", []):
+            if not row.get("supersedes_memory_id"):
+                continue
+            memory_id = as_uuid(row.get("id"), f"customer-memory:{user}:{row.get('id')}")
+            supersedes = as_uuid(row.get("supersedes_memory_id"),
+                                 f"customer-memory:{user}:{row.get('supersedes_memory_id')}")
+            if memory_id in memory_ids and supersedes in memory_ids:
+                self.execute(
+                    "update trosa.inbox_customer_memories set supersedes_memory_id=%s where id=%s",
+                    (supersedes, memory_id))
+
+        for row in rows.get("inbox_customer_summaries", []):
+            thread_id = as_uuid(row.get("thread_id"), f"thread:{user}:{row.get('thread_id')}")
+            customer_id = self.legacy_id(row.get("customer_id"))
+            if not thread_exists(thread_id) or customer_id is None:
+                self.issue(f"{db_name}/inbox_customer_summaries", clean(row.get("thread_id")), "MISSING_THREAD",
+                           "Summary skipped because its customer thread is unavailable", row)
+                continue
+            self.execute(
+                """insert into trosa.inbox_customer_summaries
+                   (thread_id,organization_id,legacy_user_id,customer_id,summarized_seq,summary,updated_at)
+                   values (%s,%s,%s,%s,%s,%s,%s)
+                   on conflict (thread_id) do update set customer_id=excluded.customer_id,
+                     summarized_seq=excluded.summarized_seq,summary=excluded.summary,
+                     updated_at=excluded.updated_at""",
+                (thread_id, ORG_ID, user, customer_id, self.legacy_id(row.get("summarized_seq")) or 1,
+                 clean(row.get("summary")) or "", parse_time(row.get("updated_at")) or datetime.now(timezone.utc)))
+
+        for row in rows.get("inbox_customer_suggestions", []):
+            thread_id = as_uuid(row.get("thread_id"), f"thread:{user}:{row.get('thread_id')}")
+            customer_id = self.legacy_id(row.get("customer_id"))
+            source_message_id = as_uuid(row.get("source_message_id"),
+                                        f"message:{user}:{row.get('source_message_id')}")
+            if not thread_exists(thread_id) or customer_id is None or not row.get("source_message_id"):
+                self.issue(f"{db_name}/inbox_customer_suggestions", clean(row.get("id")), "MISSING_THREAD",
+                           "Suggestion skipped because its customer thread is unavailable", row)
+                continue
+            source_exists = self.cur.execute(
+                "select 1 from trosa.inbox_messages where id=%s and thread_id=%s",
+                (source_message_id, thread_id)).fetchone() is not None
+            if not source_exists:
+                self.issue(f"{db_name}/inbox_customer_suggestions", clean(row.get("id")), "MISSING_SOURCE",
+                           "Suggestion skipped because its source message is unavailable", row)
+                continue
+            suggestion_id = as_uuid(row.get("id"), f"customer-suggestion:{user}:{row.get('id')}")
+            self.execute(
+                """insert into trosa.inbox_customer_suggestions
+                   (id,organization_id,legacy_user_id,thread_id,customer_id,source_message_id,
+                    type,payload,status,idempotency_key,confirmed_at,confirmed_by,created_at)
+                   values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   on conflict (id) do update set payload=excluded.payload,status=excluded.status,
+                     confirmed_at=excluded.confirmed_at,confirmed_by=excluded.confirmed_by""",
+                (suggestion_id, ORG_ID, user, thread_id, customer_id, source_message_id,
+                 clean(row.get("type")) or "memory", Jsonb(json_value(row.get("payload")) or {}),
+                 clean(row.get("status")) or "pending",
+                 clean(row.get("idempotency_key")) or f"import:{suggestion_id}",
+                 parse_time(row.get("confirmed_at")), clean(row.get("confirmed_by")) or None,
+                 parse_time(row.get("created_at")) or datetime.now(timezone.utc)))
+
+        for row in rows.get("inbox_customer_ai_audit", []):
+            thread_id = as_uuid(row.get("thread_id"), f"thread:{user}:{row.get('thread_id')}")
+            customer_id = self.legacy_id(row.get("customer_id"))
+            if not thread_exists(thread_id) or customer_id is None:
+                self.issue(f"{db_name}/inbox_customer_ai_audit", clean(row.get("id")), "MISSING_THREAD",
+                           "Audit row skipped because its customer thread is unavailable", row)
+                continue
+            self.execute(
+                """insert into trosa.inbox_customer_ai_audit
+                   (id,organization_id,legacy_user_id,thread_id,customer_id,operation,actor,
+                    source_message_id,idempotency_key,request_hash,before_json,after_json,
+                    undo_token,created_at)
+                   values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   on conflict (id) do update set operation=excluded.operation,actor=excluded.actor,
+                     source_message_id=excluded.source_message_id,request_hash=excluded.request_hash,
+                     before_json=excluded.before_json,after_json=excluded.after_json,
+                     undo_token=excluded.undo_token""",
+                (as_uuid(row.get("id"), f"customer-audit:{user}:{row.get('id')}"), ORG_ID, user,
+                 thread_id, customer_id, clean(row.get("operation")) or "import",
+                 clean(row.get("actor")) or user,
+                 as_uuid(row.get("source_message_id"), f"message:{user}:{row.get('source_message_id')}")
+                 if row.get("source_message_id") else None,
+                 clean(row.get("idempotency_key")) or f"import:{row.get('id')}",
+                 clean(row.get("request_hash")) or "",
+                 Jsonb(json_value(row.get("before_json"))) if row.get("before_json") is not None else None,
+                 Jsonb(json_value(row.get("after_json"))) if row.get("after_json") is not None else None,
+                 clean(row.get("undo_token")) or None,
+                 parse_time(row.get("created_at")) or datetime.now(timezone.utc)))
+
         # inbox_thread_progress is a 30-second live status line, never carried over.
         rows.get("inbox_thread_progress", [])
 
