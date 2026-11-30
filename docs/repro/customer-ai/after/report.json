@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18193",
-  "generatedAt": "2026-11-30T12:22:34.489Z",
+  "generatedAt": "2026-11-30T14:54:08.652Z",
   "checks": [
     {
       "id": "fixture-customer-created",
@@ -19,7 +19,7 @@
       "id": "customer-thread-opens-blank",
       "title": "客户入口打开同一 Inbox 固定对话，初始没有消息且输入框为空",
       "pass": true,
-      "detail": "{\"messages\":0,\"draft\":\"\",\"title\":\"Customer AI Repro 1796041357397 超长公司名称用于验证换行与布局\"}"
+      "detail": "{\"messages\":0,\"draft\":\"\",\"title\":\"Customer AI Repro 1796050452054 超长公司名称用于验证换行与布局\"}"
     },
     {
       "id": "isolated-service-token-ready",
@@ -49,7 +49,7 @@
       "id": "confirmed-memory-persists",
       "title": "确认后的长期记忆刷新仍存在且可编辑",
       "pass": true,
-      "detail": "长期记忆收起客户偏好邮件沟通，周二上午联系保存修改添加记忆"
+      "detail": "长期记忆收起客户偏好邮件沟通，周二上午联系保存修改删除添加记忆"
     },
     {
       "id": "confirmed-business-facts-persist",
@@ -61,7 +61,7 @@
       "id": "keyboard-send-stays-on-customer-thread",
       "title": "键盘回车发送后仍停在当前客户对话",
       "pass": true,
-      "detail": "thread=aa37b42f-3704-4f0f-b420-34d682188d73"
+      "detail": "thread=ab1f440b-fe05-44ae-9312-1143950f33f2"
     },
     {
       "id": "layout-1440",
@@ -119,7 +119,7 @@
     "Transition was skipped. New ViewTransition started"
   ],
   "browser": "chromium 153.0.8010.12",
-  "customerId": 8,
-  "threadId": "aa37b42f-3704-4f0f-b420-34d682188d73",
+  "customerId": 1,
+  "threadId": "ab1f440b-fe05-44ae-9312-1143950f33f2",
   "exitCode": 0
 }
