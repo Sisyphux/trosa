@@ -15915,7 +15915,25 @@ def restore_customer(customer_id):
     return jsonify({'message': f'已恢复 {customer_name}'})
 
 
-def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user):
+def _capture_legacy_transfer_map(conn):
+    rows = conn.execute(
+        '''SELECT table_name, legacy_id, target_id FROM trosa.legacy_row_refs
+           WHERE organization_id=trosa.compat_org_id()
+             AND legacy_user_id=trosa.compat_current_user()''').fetchall()
+    return {(row['table_name'], str(row['legacy_id'])): str(row['target_id']) for row in rows}
+
+
+def _remap_legacy_transfer_map(conn, old_map, to_user):
+    rows = conn.execute(
+        '''SELECT table_name, legacy_id, target_id FROM trosa.legacy_row_refs
+           WHERE organization_id=trosa.compat_org_id() AND legacy_user_id=?''',
+        (to_user,)).fetchall()
+    target_to_new = {(row['table_name'], str(row['target_id'])): int(row['legacy_id']) for row in rows}
+    return {key: target_to_new[(key[0], target)]
+            for key, target in old_map.items() if (key[0], target) in target_to_new}
+
+
+def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user, legacy_map=None):
     """Move the permanent customer dialogue with the customer, never copy it."""
     old_subject = f'customer:{int(old_customer_id)}'
     new_subject = f'customer:{int(new_customer_id)}'
@@ -15928,6 +15946,7 @@ def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user
     if not row:
         return
     thread_id = row['id']
+    legacy_map = legacy_map or {}
     clash = conn.execute(
         '''SELECT id FROM trosa.inbox_threads
            WHERE organization_id=trosa.compat_org_id()
@@ -15954,50 +15973,79 @@ def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user
     undo_tokens = [row['undo_token'] for row in conn.execute(
         'SELECT DISTINCT undo_token FROM trosa.inbox_customer_ai_audit '
         'WHERE thread_id=? AND undo_token IS NOT NULL', (thread_id,)).fetchall()]
+    id_fields = {
+        'task_id': 'reminders', 'reminder_id': 'reminders', 'related_task_id': 'reminders',
+        'source_activity_id': 'follow_up_logs', 'activity_id': 'follow_up_logs',
+        'log_id': 'follow_up_logs', 'inbox_item_id': 'inbox_items',
+    }
+    target_tables = {'reminder': 'reminders', 'follow_up_log': 'follow_up_logs',
+                     'inbox_item': 'inbox_items', 'customer': 'customers'}
+
+    def remap_ids(value, table=None):
+        if table == 'customers' and str(value) == str(old_customer_id):
+            return int(new_customer_id)
+        if table and (table, str(value)) in legacy_map:
+            return legacy_map[(table, str(value))]
+        if isinstance(value, dict):
+            out = {}
+            for key, item in value.items():
+                if key == 'customer_id' and str(item) == str(old_customer_id):
+                    out[key] = int(new_customer_id)
+                    continue
+                mapped_table = table if key == 'id' else id_fields.get(key)
+                if mapped_table and (mapped_table, str(item)) in legacy_map:
+                    out[key] = legacy_map[(mapped_table, str(item))]
+                    continue
+                out[key] = remap_ids(item, table)
+            return out
+        if isinstance(value, list):
+            return [remap_ids(item, table) for item in value]
+        return value
+
     for token in undo_tokens:
         snapshot = conn.execute(
-            'SELECT entities FROM audit.undo_snapshots '
+            'SELECT entities, target_type, target_id FROM audit.undo_snapshots '
             'WHERE organization_id=trosa.compat_org_id() AND token=?', (token,),
         ).fetchone()
         entities = snapshot['entities'] if snapshot else None
         encoded = entities
+        target_id = snapshot['target_id'] if snapshot else None
         if isinstance(entities, str):
             entities = json.loads(entities)
         if isinstance(entities, list):
-            def remap_customer(value):
-                if isinstance(value, dict):
-                    return {key: (int(new_customer_id) if key == 'customer_id' and str(item) == str(old_customer_id)
-                                  else remap_customer(item)) for key, item in value.items()}
-                if isinstance(value, list):
-                    return [remap_customer(item) for item in value]
-                return value
             for entity in entities:
                 if not isinstance(entity, dict):
                     continue
-                entity['before'] = remap_customer(entity.get('before'))
-                entity['after'] = remap_customer(entity.get('after'))
-                if entity.get('table') == 'customers':
-                    if str(entity.get('id')) == str(old_customer_id):
-                        entity['id'] = int(new_customer_id)
-                    for side in ('before', 'after'):
-                        if isinstance(entity.get(side), dict) and str(entity[side].get('id')) == str(old_customer_id):
-                            entity[side]['id'] = int(new_customer_id)
+                table = entity.get('table')
+                entity['id'] = remap_ids(entity.get('id'), table)
+                entity['before'] = remap_ids(entity.get('before'), table)
+                entity['after'] = remap_ids(entity.get('after'), table)
             encoded = json.dumps(entities, ensure_ascii=False, default=str)
-            conn.execute(
-                'UPDATE audit.undo_snapshots SET legacy_user_id=?, entities=?::jsonb '
-                'WHERE organization_id=trosa.compat_org_id() AND token=?',
-                (to_user, encoded, token),
-            )
-        else:
-            conn.execute(
-                'UPDATE audit.undo_snapshots SET legacy_user_id=? '
-                'WHERE organization_id=trosa.compat_org_id() AND token=?',
-                (to_user, token),
-            )
+        target_table = target_tables.get(str((snapshot or {}).get('target_type') or ''))
+        if target_table == 'customers' and str(target_id) == str(old_customer_id):
+            target_id = int(new_customer_id)
+        elif target_table and (target_table, str(target_id)) in legacy_map:
+            target_id = legacy_map[(target_table, str(target_id))]
         conn.execute(
-            'UPDATE trade_os_compat.undo_action_rows SET legacy_user_id=?, entities=? WHERE token=?',
-            (to_user, encoded if isinstance(entities, list) else entities, token),
+            'UPDATE audit.undo_snapshots SET legacy_user_id=?, entities=?::jsonb, target_id=? '
+            'WHERE organization_id=trosa.compat_org_id() AND token=?',
+            (to_user, encoded, target_id, token),
         )
+        adapter = conn.execute(
+            'SELECT * FROM trade_os_compat.undo_action_rows WHERE token=?', (token,),
+        ).fetchone()
+        if adapter:
+            conn.execute('DELETE FROM trade_os_compat.undo_action_rows WHERE token=?', (token,))
+            new_adapter_id = conn.execute(
+                "SELECT trosa.compat_next_id('undo_actions', ?)", (to_user,)).fetchone()[0]
+            conn.execute(
+                '''INSERT INTO trade_os_compat.undo_action_rows
+                   (legacy_user_id,id,token,operation,target_type,target_id,description,
+                    entities,status,created_at,undone_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)''',
+                (to_user, new_adapter_id, adapter['token'], adapter['operation'], adapter['target_type'],
+                 _legacy_int_or_none(target_id), adapter['description'], encoded, adapter['status'],
+                 adapter['created_at'], adapter['undone_at']))
 
 
 @app.route('/api/customers/<int:customer_id>/transfer', methods=['POST'])
@@ -16018,8 +16066,10 @@ def transfer_customer_owner(customer_id):
         if not row:
             conn.close()
             return jsonify({'error': '客户不存在'}), 404
+        old_legacy_map = _capture_legacy_transfer_map(conn)
         new_customer_id = _transfer_customer(conn, customer_id=customer_id, to_user=to_user)
-        _transfer_customer_ai_thread(conn, customer_id, new_customer_id, to_user)
+        legacy_map = _remap_legacy_transfer_map(conn, old_legacy_map, to_user)
+        _transfer_customer_ai_thread(conn, customer_id, new_customer_id, to_user, legacy_map)
         conn.commit()
     except CrmWriteError as error:
         conn.rollback()

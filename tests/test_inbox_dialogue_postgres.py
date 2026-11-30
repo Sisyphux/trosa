@@ -375,6 +375,10 @@ class InboxDialoguePostgresTest(unittest.TestCase):
             importer.cur = raw.cursor()
             importer.issue = lambda *args, **kwargs: importer.report["issues"].append(args)
             base = {
+                "inbox_threads": [{
+                    "id": str(thread_id), "subject": f"customer:{customer_id}",
+                    "title": "Import Demo", "status": "open", "awaiting": "human",
+                    "revision": 1, "opened_at": now, "updated_at": now}],
                 "inbox_customer_memories": [{
                     "id": str(memory_id), "thread_id": str(thread_id), "customer_id": customer_id + 1,
                     "memory_key": "channel", "content": "wrong customer", "active": 1,
@@ -391,15 +395,22 @@ class InboxDialoguePostgresTest(unittest.TestCase):
                 "inbox_customer_ai_audit": [],
             }
             importer.import_trosa_dialogue_rows("hamid", base)
+            self.assertEqual(raw.execute(
+                "select summarized_seq, summary from trosa.inbox_customer_summaries where thread_id=%s",
+                (thread_id,)).fetchone(), (20, "newer"))
             transferred_customer_id = customer_id + 100
             raw.execute(
                 "update trosa.inbox_threads set legacy_user_id='amy', subject=%s where id=%s",
                 (f"customer:{transferred_customer_id}", thread_id))
+            raw.execute("update trosa.inbox_messages set text='new message' where id=%s", (message_id,))
             older = {
                 "inbox_threads": [{
                     "id": str(thread_id), "subject": f"customer:{customer_id}",
                     "title": "Import Demo", "status": "open", "awaiting": "human",
                     "revision": 1, "opened_at": now, "updated_at": now}],
+                "inbox_messages": [{
+                    "id": str(message_id), "thread_id": str(thread_id), "seq": 1,
+                    "role": "sela", "text": "old message", "created_at": now}],
                 "inbox_customer_memories": [],
                 "inbox_customer_summaries": [{
                     "thread_id": str(thread_id), "customer_id": customer_id,
@@ -423,6 +434,9 @@ class InboxDialoguePostgresTest(unittest.TestCase):
             self.assertEqual(raw.execute(
                 "select legacy_user_id, subject from trosa.inbox_threads where id=%s",
                 (thread_id,)).fetchone(), ("amy", f"customer:{transferred_customer_id}"))
+            self.assertEqual(raw.execute(
+                "select text from trosa.inbox_messages where id=%s", (message_id,)).fetchone()[0],
+                "new message")
 
     def test_customer_transfer_moves_dialogue_and_state_to_new_owner(self):
         import importlib.util
@@ -436,14 +450,31 @@ class InboxDialoguePostgresTest(unittest.TestCase):
             customer_id = trosa_domain.create_customer(conn, values={
                 'name': 'Transfer Demo', 'company': 'Transfer Demo ' + uuid.uuid4().hex[:8],
                 'country': 'US', 'website': ''})
+            account_row = conn.execute(
+                "SELECT account_id FROM trosa.account_legacy_refs WHERE legacy_user_id='hamid' AND legacy_customer_id=%s",
+                (customer_id,)).fetchone()
+            account_id = account_row['account_id']
+            company_id = conn.execute(
+                'SELECT company_id FROM trosa.accounts WHERE id=%s', (account_id,)).fetchone()[0]
+            task_id = trosa_domain.merge_open_task(
+                conn, customer_id=customer_id, title='Confirm spec', content='Confirm spec',
+                reason='', due_on='2026-12-02', now='2026-11-30 00:00:00')
+            task_target = conn.execute(
+                "SELECT target_id FROM trosa.legacy_row_refs WHERE table_name='reminders' AND legacy_id=%s",
+                (task_id,)).fetchone()[0]
             opened = dialogue.open_customer_thread(
                 conn, customer_id=customer_id, title='Transfer Demo')
             thread_id = opened['thread']['id']
             dialogue.append_message(conn, thread_id=thread_id, payload={'text': '转移前对话'})
             undo_token = 'transfer-undo-' + uuid.uuid4().hex
-            entities = [{'table': 'inbox_customer_memories', 'id': str(uuid.uuid4()),
-                         'before': {'customer_id': customer_id, 'content': 'old'},
-                         'after': {'customer_id': customer_id, 'content': 'new'}}]
+            entities = [
+                {'table': 'inbox_customer_memories', 'id': str(uuid.uuid4()),
+                 'before': {'customer_id': customer_id, 'content': 'old'},
+                 'after': {'customer_id': customer_id, 'content': 'new'}},
+                {'table': 'reminders', 'id': task_id,
+                 'before': {'customer_id': customer_id, 'related_task_id': task_id, 'title': 'old'},
+                 'after': {'customer_id': customer_id, 'related_task_id': task_id, 'title': 'new'}},
+            ]
             conn.execute(
                 """insert into trosa.inbox_customer_ai_audit
                    (id,organization_id,legacy_user_id,thread_id,customer_id,operation,actor,
@@ -457,13 +488,24 @@ class InboxDialoguePostgresTest(unittest.TestCase):
                    values (trosa.compat_uuid(%s),%s,'hamid',%s,'CUSTOMER_AI_MEMORY',
                     'inbox_customer_memory','memory-1',%s::jsonb,'available')""",
                 (f'undo:{undo_token}', ORG_ID, undo_token, json.dumps(entities)))
+            conn.execute(
+                '''INSERT INTO trade_os_compat.undo_action_rows
+                   (legacy_user_id,id,token,operation,target_type,target_id,entities,status)
+                   VALUES ('hamid',65,?,'CUSTOMER_AI_MEMORY','inbox_customer_memory',NULL,?,'available')''',
+                (undo_token, json.dumps(entities)))
+            conn.execute(
+                '''INSERT INTO trade_os_compat.undo_action_rows
+                   (legacy_user_id,id,token,operation,target_type,target_id,entities,status)
+                   VALUES ('amy',65,'existing-amy-undo','OTHER','customer',NULL,'[]','available')''')
             conn.commit()
-            new_customer_id = trosa_domain.transfer_customer(
-                conn, customer_id=customer_id, to_user='amy')
             spec = importlib.util.spec_from_file_location('trosa_customer_transfer_test', ROOT / 'app.py')
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            module._transfer_customer_ai_thread(conn, customer_id, new_customer_id, 'amy')
+            old_map = module._capture_legacy_transfer_map(conn)
+            new_customer_id = trosa_domain.transfer_customer(
+                conn, customer_id=customer_id, to_user='amy')
+            legacy_map = module._remap_legacy_transfer_map(conn, old_map, 'amy')
+            module._transfer_customer_ai_thread(conn, customer_id, new_customer_id, 'amy', legacy_map)
             conn.commit()
         finally:
             conn.close()
@@ -479,6 +521,16 @@ class InboxDialoguePostgresTest(unittest.TestCase):
                 'SELECT entities FROM audit.undo_snapshots WHERE token=%s', (undo_token,)).fetchone()
             self.assertEqual(snapshot['entities'][0]['before']['customer_id'], new_customer_id)
             self.assertEqual(snapshot['entities'][0]['after']['customer_id'], new_customer_id)
+            new_task_id = conn.execute(
+                "SELECT legacy_id FROM trosa.legacy_row_refs WHERE table_name='reminders' AND target_id=%s",
+                (task_target,)).fetchone()[0]
+            self.assertEqual(snapshot['entities'][1]['id'], new_task_id)
+            self.assertEqual(snapshot['entities'][1]['before']['related_task_id'], new_task_id)
+            adapter = conn.execute(
+                "SELECT legacy_user_id,id FROM trade_os_compat.undo_action_rows WHERE token=%s",
+                (undo_token,)).fetchone()
+            self.assertEqual(adapter[0], 'amy')
+            self.assertNotEqual(adapter[1], 65)
         finally:
             conn.close()
             db.set_db_user('hamid')
@@ -489,6 +541,29 @@ class InboxDialoguePostgresTest(unittest.TestCase):
             self.assertEqual(caught.exception.code, 'not_found')
         finally:
             conn.close()
+
+        db.set_db_user('amy')
+        conn = db.get_db()
+        try:
+            conn.execute('DELETE FROM audit.undo_snapshots WHERE token=%s', (undo_token,))
+            conn.execute('DELETE FROM trade_os_compat.undo_action_rows WHERE token IN (%s,%s)',
+                         (undo_token, 'existing-amy-undo'))
+            for table in ('inbox_customer_ai_audit', 'inbox_customer_suggestions',
+                          'inbox_customer_memories', 'inbox_customer_summaries',
+                          'inbox_action_receipts'):
+                conn.execute(f'DELETE FROM trosa.{table} WHERE thread_id=%s', (thread_id,))
+            conn.execute('DELETE FROM trosa.inbox_messages WHERE thread_id=%s', (thread_id,))
+            conn.execute('DELETE FROM trosa.inbox_threads WHERE id=%s', (thread_id,))
+            conn.execute('DELETE FROM trosa.tasks WHERE id=%s', (task_target,))
+            conn.execute('DELETE FROM trosa.legacy_row_refs WHERE target_id=%s', (task_target,))
+            conn.execute('DELETE FROM trosa.customer_states WHERE account_id=%s', (account_id,))
+            conn.execute('DELETE FROM trosa.account_legacy_refs WHERE account_id=%s', (account_id,))
+            conn.execute('DELETE FROM trosa.accounts WHERE id=%s', (account_id,))
+            conn.execute('DELETE FROM core.companies WHERE id=%s', (company_id,))
+            conn.commit()
+        finally:
+            conn.close()
+            db.set_db_user('hamid')
 
     def test_cross_user_customer_thread_is_not_found(self):
         import db

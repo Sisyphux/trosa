@@ -1374,9 +1374,17 @@ class Importer:
             except (TypeError, ValueError):
                 return compat_uuid(seed)
 
-        thread_ids: set[uuid.UUID] = set()
+        thread_bindings: dict[uuid.UUID, tuple[str, str | None]] = {}
         for row in rows.get("inbox_threads", []):
             thread_id = as_uuid(row.get("id"), f"thread:{user}:{row.get('id')}")
+            desired_subject = clean(row.get("subject")) or None
+            existing = self.cur.execute(
+                "select legacy_user_id, subject from trosa.inbox_threads where id=%s",
+                (thread_id,)).fetchone()
+            if existing and (clean(existing[0]) != user or existing[1] != desired_subject):
+                self.issue(f"{db_name}/inbox_threads", clean(row.get("id")), "THREAD_BINDING_CONFLICT",
+                           "Thread skipped because the backup binding differs from the live owner/customer", row)
+                continue
             self.execute(
                 """insert into trosa.inbox_threads
                    (id,organization_id,legacy_user_id,subject,title,status,awaiting,revision,
@@ -1388,21 +1396,30 @@ class Importer:
                      closed_by=excluded.closed_by,closed_summary=excluded.closed_summary
                      where inbox_threads.legacy_user_id=excluded.legacy_user_id
                        and inbox_threads.subject is not distinct from excluded.subject""",
-                (thread_id, ORG_ID, user, clean(row.get("subject")) or None,
+                (thread_id, ORG_ID, user, desired_subject,
                  clean(row.get("title")) or "历史请求", clean(row.get("status")) or "open",
                  clean(row.get("awaiting")) or "human", self.legacy_id(row.get("revision")) or 0,
                  parse_time(row.get("opened_at")) or datetime.now(timezone.utc),
                  parse_time(row.get("updated_at")) or datetime.now(timezone.utc),
                  parse_time(row.get("closed_at")), clean(row.get("closed_by")) or None,
                  clean(row.get("closed_summary")) or None))
-            thread_ids.add(thread_id)
+            actual = self.cur.execute(
+                "select legacy_user_id, subject from trosa.inbox_threads where id=%s",
+                (thread_id,)).fetchone()
+            if actual and clean(actual[0]) == user and actual[1] == desired_subject:
+                thread_bindings[thread_id] = (user, desired_subject)
+            else:
+                self.issue(f"{db_name}/inbox_threads", clean(row.get("id")), "THREAD_BINDING_CONFLICT",
+                           "Thread skipped because the live binding changed during import", row)
 
         def thread_exists(thread_id: uuid.UUID) -> bool:
-            if thread_id in thread_ids:
-                return True
-            return self.cur.execute(
-                "select 1 from trosa.inbox_threads where id=%s", (thread_id,)
-            ).fetchone() is not None
+            binding = thread_bindings.get(thread_id)
+            if not binding:
+                return False
+            row = self.cur.execute(
+                "select legacy_user_id, subject from trosa.inbox_threads where id=%s",
+                (thread_id,)).fetchone()
+            return bool(row and (clean(row[0]), row[1]) == binding)
 
         def customer_binding_ok(thread_id: uuid.UUID, customer_id: int | None) -> bool:
             if customer_id is None:
