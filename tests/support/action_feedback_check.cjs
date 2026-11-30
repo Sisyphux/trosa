@@ -218,8 +218,10 @@ async function checkBatchFailureIsNotSuccess() {
   assert.equal(win._inflightWrites.batchSet, undefined, 'batch write guard is released on failure');
 }
 
-function checkNewPoolSelectionWorks() {
-  const count = doc.getElementById('newPoolBatchCount');
+function checkRetiredNewPoolSelectionIsInert() {
+  // The retired pool page no longer ships; its selection helper must stay inert
+  // instead of throwing on the missing batch bar.
+  assert.equal(doc.getElementById('newPoolBatchBar'), null, 'retired pool batch bar is gone');
   const checkbox = doc.createElement('input');
   checkbox.type = 'checkbox';
   checkbox.className = 'pool-cb';
@@ -227,15 +229,15 @@ function checkNewPoolSelectionWorks() {
   checkbox.checked = true;
   doc.body.appendChild(checkbox);
   win.updatePoolSelection();
-  assert.equal(count.textContent.includes('1'), true, 'new pool selection tracks ids without a ReferenceError');
   checkbox.remove();
   win.updatePoolSelection();
+  assert.ok(true, 'retired pool selection does not throw');
 }
 
 async function run() {
   checkStatusBarsRespectHidden();
   checkUnifiedActionStatus();
-  checkNewPoolSelectionWorks();
+  checkRetiredNewPoolSelectionIsInert();
   await checkReportToggleOptimism();
   await checkContactDeleteRollback();
   await checkContactAddFeedback();

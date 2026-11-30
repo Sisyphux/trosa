@@ -24,7 +24,7 @@ html[data-type="swiss"]{
 
   /* black / grey / white, one accent */
   --dl-ink:#111; --dl-ink-2:#444; --dl-ink-3:#595959; --dl-mut:#666;
-  --dl-gold:#8f8f8f; --dl-gold-ink:#c8361a; --dl-focus:#c8361a;
+  --dl-gold:#8f8f8f; --dl-gold-ink:#595959; --dl-focus:#111;
   --dl-gold-soft:#f2f2f2; --dl-gold-wash:rgba(0,0,0,.04);
   --dl-hi:#fff; --dl-canvas:#fff; --dl-canvas-low:#fff;
   --dl-paper:#fff; --dl-paper-2:#fff; --dl-paper-3:#f5f5f5;
@@ -45,7 +45,7 @@ html[data-type="swiss"] :is(h1,h2,h3,.dl-title,[class*="hero"]){
 }
 /* the single thin accent rule across the top (body::before is reserved off by visual-v2) */
 html[data-type="swiss"]::before{content:"";position:fixed;top:0;left:0;right:0;height:4px;
-  background:#e8431f;z-index:2147483000;pointer-events:none}
+  background:#e8431f;z-index:30;pointer-events:none}
 /* the warm "light" (wall gradient, vignette, sun band, pointer pool) is atmosphere, not content: flat white */
 html[data-type="swiss"] .daylight-room__field:is(#trosa,#trosa *){background:#fff}
 html[data-type="swiss"] :is(.daylight-room__vig,.daylight-room__pool,.daylight-room__band):is(#trosa,#trosa *){display:none}
@@ -296,7 +296,7 @@ html.motion-reduced .hand-ink{display:none}
 /* ---- 图标优先第二版（五期）---------------------------------------------------
    名称一律能悬停 / 聚焦读到：.hand-tip 是唯一的提示层（见 initHandTips）。
    状态符号 .st：图标 + 可选数字，名称在 data-tip 与 aria-label。 */
-.hand-tip{position:fixed;left:0;top:0;z-index:2147483200;max-width:min(20rem,calc(100vw - 16px));padding:5px 8px;
+.hand-tip{position:fixed;left:0;top:0;z-index:10001;max-width:min(20rem,calc(100vw - 16px));padding:5px 8px;
   border-radius:2px;background:var(--dl-ink,#111);color:#fff;font-size:12px;font-weight:500;line-height:1.4;
   letter-spacing:0;pointer-events:none;opacity:0;transition:opacity var(--dl-dur-fast,.16s) var(--dl-ease,ease)}
 .hand-tip.is-on{opacity:1}
@@ -404,7 +404,7 @@ html.motion-reduced .hand-tip{transition:none !important}
 .badge-status-replied:is(#trosa, #trosa *) { background: var(--v2-moss-soft, #e8ede2) !important; color: var(--v2-moss, #68725d) !important; border-color: rgba(104,114,93,.28) !important; }
 .badge-status-sampled:is(#trosa, #trosa *) { background: var(--v2-mist-soft, #e3ecee) !important; color: var(--v2-mist, #647d84) !important; border-color: rgba(100,125,132,.28) !important; }
 /* swiss 把 --dl-gold 统一成灰色，报过价用固定的浅赭色才能和默认灰徽章区分。 */
-.badge-status-quoted:is(#trosa, #trosa *) { background: #f0e6cf !important; color: #8a6a35 !important; border-color: rgba(138,106,53,.28) !important; }
+.badge-status-quoted:is(#trosa, #trosa *) { background: #f0e6cf !important; color: #7a5c2b !important; border-color: rgba(122,92,43,.28) !important; }
 /* ==========================================================================
    设置页小幅优化（2026-10-22）
    只修读不清、点不准：分区小标题原为很浅的灰（约 2:1，低于 4.5:1）并只有 10.5px；
@@ -574,3 +574,29 @@ html.motion-reduced #trosa .dialogue-mark.is-erasing{opacity:0}
 #trosa #customerEditModal .cw-pact .cw-link{display:inline-flex;align-items:center;min-height:36px;padding:0 .3rem}
 #trosa #customerEditModal .cw-tab .cw-tab-n{font-size:1em}
 #trosa #customerEditModal .cw-bot > :first-child{font-size:.78em}
+
+/* ---- 2026-11-30 审计修补 ---------------------------------------------------
+   点击目标只扩命中区域，不改字形、间距或布局位置。桌面 ≥36px，粗指针 ≥44px。 */
+#trosa #customerEditModal .cw-tools .cw-link-ic{width:36px;height:36px;min-width:36px;min-height:36px}
+#trosa .ld-quiet{display:inline-flex;align-items:center;justify-content:center;min-width:36px;min-height:36px}
+#trosa .schedule-detail-item .text-action{display:inline-flex;align-items:center;justify-content:center;min-width:36px;min-height:36px}
+@media (pointer:coarse){
+  #trosa #customerEditModal .cw-tools .cw-link-ic{width:44px;height:44px;min-width:44px;min-height:44px}
+  #trosa .ld-quiet{min-width:44px;min-height:44px}
+  #trosa .schedule-detail-item .text-action{min-width:44px;min-height:44px}
+}
+
+/* 设置导航：隐藏的分区（如非管理员的团队成员）不留死入口。 */
+#trosa .settings-nav-item[hidden]{display:none}
+
+/* 设置分区跳转后给吸顶标题留出位置 */
+#trosa .settings-sections .card{scroll-margin-top:96px}
+
+/* 日期输入：中文日期盖层，聚焦编辑时让出原生控件 */
+.zh-date{position:relative;display:inline-block;max-width:100%}
+.zh-date.is-block{display:block;width:100%}
+.zh-date-text{position:absolute;left:1px;top:1px;right:26px;bottom:1px;display:flex;align-items:center;
+  overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:none;
+  background:var(--dl-paper,#fff);color:var(--dl-ink,#111);border-radius:1px}
+.zh-date.is-empty:not(.is-editing) .zh-date-text{color:var(--dl-ink-3,#595959)}
+.zh-date.is-editing .zh-date-text{display:none}

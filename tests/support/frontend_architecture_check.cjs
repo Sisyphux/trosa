@@ -160,7 +160,7 @@ check('the live-customer gate is the only sanctioned post-await entry point', ()
     'uploadCustomerFiles', 'deleteCustomerFile', 'loadCustomerSection',
     'addFollowHistory', 'addOutreach', 'deleteOutreach', 'deleteFollowLog',
     'toggleReport', 'saveTimelineHighlight', 'saveFollowEdit', 'saveInboxReply',
-    'quickUpdateCustomerLevel', 'saveCustomer', 'editCustomerWaiting',
+    'saveCustomer', 'editCustomerWaiting',
   ]) {
     assert.ok(globalFns.has(name), name + ' must exist');
     assert.ok(globalFns.get(name).includes('liveCustomerCache(') || globalFns.get(name).includes('beginCustomerScope('),

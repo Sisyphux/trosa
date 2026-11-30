@@ -229,6 +229,8 @@ function initHandTips() {
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initHandTips);
 else initHandTips();
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initZhDateFields);
+else initZhDateFields();
 
 // ---- 统一空状态：一张纸 + 一句话 ------------------------------------------------
 // 文案回答三件事：这里是什么（title）、为什么空（hint 前半）、下一步做什么（hint 后半 / action），
@@ -1446,29 +1448,7 @@ function submitGlobalPageSearch(event) {
 }
 
 function initGlobalPageTools() {
-  var switcher = document.getElementById('pageActionSwitcher');
-  var trigger = switcher && switcher.querySelector('.page-action-trigger');
-  var actionMenu = document.getElementById('pageActionMenu');
   var searchInput = document.getElementById('globalPageSearch');
-  if (trigger) {
-    trigger.addEventListener('click', function() {
-      var open = switcher.classList.toggle('is-open');
-      trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
-    });
-  }
-  document.addEventListener('click', function(event) {
-    if (!switcher || switcher.contains(event.target)) return;
-    switcher.classList.remove('is-open');
-    if (trigger) trigger.setAttribute('aria-expanded', 'false');
-  });
-  document.addEventListener('keydown', function(event) {
-    if (event.key !== 'Escape' || !switcher) return;
-    switcher.classList.remove('is-open');
-    if (trigger) {
-      trigger.setAttribute('aria-expanded', 'false');
-      trigger.blur();
-    }
-  });
   if (searchInput) {
     searchInput.addEventListener('input', scheduleGlobalSearchPreview);
     searchInput.addEventListener('compositionstart', function() { searchInput.dataset.composing = '1'; });
@@ -1723,6 +1703,7 @@ document.addEventListener('keydown', function(e) {
 // list: it only moves the viewport and marks the section you are reading, so it
 // can never change a stored preference or submit a form on its own.
 var _settingsSectionScrollBound = false;
+var _settingsNavLockUntil = 0;
 
 function setActiveSettingsSection(id) {
   document.querySelectorAll('#page-settings .settings-nav-item').forEach(function(button) {
@@ -1733,9 +1714,14 @@ function setActiveSettingsSection(id) {
 }
 
 function scrollToSettingsSection(id) {
-  var target = document.getElementById(id);
+  // The nav key is data-settings-target; the matching card carries the same key
+  // in data-settings-section, whatever its element id happens to be.
+  var target = document.querySelector('#page-settings [data-settings-section="' + id + '"]');
   if (!target) return;
   setActiveSettingsSection(id);
+  // Keep the clicked entry highlighted while its smooth scroll is running;
+  // otherwise the scroll handler would pick whatever passes the header first.
+  _settingsNavLockUntil = Date.now() + 1400;
   var reduceMotion = typeof isMotionLite === 'function' && isMotionLite();
   if (target.scrollIntoView) target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
 }
@@ -1743,12 +1729,26 @@ function scrollToSettingsSection(id) {
 function initSettingsSectionNav() {
   var sections = Array.prototype.slice.call(document.querySelectorAll('#page-settings [data-settings-section]'));
   if (!sections.length) return;
+  // A hidden card (for example 团队成员 for non-admins) gets no dead nav entry.
+  document.querySelectorAll('#page-settings .settings-nav-item').forEach(function(button) {
+    var key = button.dataset.settingsTarget;
+    var section = document.querySelector('#page-settings [data-settings-section="' + key + '"]');
+    button.hidden = !section || section.hidden || section.style.display === 'none';
+  });
   var pickActive = function() {
-    var offset = 140;
-    var current = sections[0].id;
+    if (Date.now() < _settingsNavLockUntil) return;
+    // 200px clears the sticky workbench header and the 96px scroll margin, so
+    // the highlight matches the section actually parked under the header.
+    var offset = 200;
+    var current = sections[0].dataset.settingsSection;
     sections.forEach(function(section) {
-      if (section.getBoundingClientRect().top - offset <= 0) current = section.id;
+      if (section.getBoundingClientRect().top - offset <= 0) current = section.dataset.settingsSection;
     });
+    // The last sections cannot always reach the top; at the bottom of the page
+    // the last one is what the reader is looking at.
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) {
+      current = sections[sections.length - 1].dataset.settingsSection;
+    }
     setActiveSettingsSection(current);
   };
   pickActive();
@@ -2733,36 +2733,46 @@ function inboxPromiseHtml(text) {
   return out + escapeHtml(raw.slice(last));
 }
 
+var INBOX_KEY_HINTS = 'J K 移动 · 1 2 3 处理方向 · Enter 主要动作 · A 查看分析 · H 承诺高亮 · Esc 收起';
+
 function inboxQuestionFrameHtml(q, current) {
   var kind = inboxQuestionFilter(q.kind);
   var sourceType = inboxQuestionTypeLabel(q);
   var subjectData = q.subject || {};
+  var customer = q.customer || {};
   var subject = subjectData.company || (q.kind === 'sela_request' ? '未命名潜在客户' : '待确认主体');
-  var subjectLabel = subjectData.label || '';
+  // The card is recognised by the company and the pending decision, not by a
+  // queue label. A trailing count ("待回复消息 6") belongs to the strip position,
+  // not to the title.
+  var itemText = String(q.headline || q.question || '').replace(/^Inbox\s*/, '').replace(/\s+\d{1,4}\s*$/, '').trim();
+  if (subject) itemText = itemText.split(subject).join('').replace(/^[·,，\s]+|[·,，\s]+$/g, '');
+  if (!itemText || itemText === '其他待处理') itemText = kind === '其他待处理' ? '需要你判断' : kind;
+  var titleText = itemText ? subject + ' · ' + itemText : subject;
+  var tags = '';
+  if (kind && kind !== '其他待处理') tags += '<span class="inbox-kind-chip">' + escapeHtml(kind) + '</span>';
+  if (sourceType && sourceType !== 'Inbox') tags += '<span class="inbox-source-chip" data-source="' + escapeHtml(sourceType) + '">' + escapeHtml(sourceType) + '</span>';
+  var metaParts = [];
+  if (subjectData.label) metaParts.push(subjectData.label);
+  if (customer.country) metaParts.push(countryDisplayName(customer.country));
+  if (customer.contact_name) metaParts.push(customer.contact_name);
+  var subjectLine = metaParts.length ? '<span class="inbox-question-subjectline">' + escapeHtml(metaParts.join(' · ')) + '</span>' : '';
   return '<article class="inbox-question-row' + (current ? ' is-current' : '') + '" data-inbox-kind="' + escapeHtml(q.kind) + '" data-inbox-id="' + escapeHtml(q.id) + '">' +
     '<button type="button" class="inbox-question-open" data-inbox-id="' + escapeHtml(q.id) + '" aria-current="' + (current ? 'true' : 'false') + '" onclick="openInboxQuestion(\'' + escapeHtml(q.id) + '\')">' +
       '<span class="inbox-question-copy">' +
-        '<span class="inbox-question-tags"><span class="inbox-source-chip" data-source="' + escapeHtml(sourceType) + '">' + escapeHtml(sourceType) + '</span><span class="inbox-kind-chip">' + escapeHtml(kind) + '</span></span>' +
-        '<strong>' + escapeHtml(q.headline || q.question) + '</strong>' +
-        '<span class="inbox-question-subjectline">' + (subjectLabel ? escapeHtml(subjectLabel) + ' · ' : '') + escapeHtml(subject) + '</span>' +
+        (tags ? '<span class="inbox-question-tags">' + tags + '</span>' : '') +
+        '<strong>' + escapeHtml(titleText) + '</strong>' +
+        subjectLine +
       '</span>' +
       '<span class="inbox-question-side"><span class="inbox-question-evidence">' + (q.evidence_count || 0) + ' 条证据</span><time title="' + escapeHtml(formatDate(q.updated_at || q.created_at)) + '">' + escapeHtml(inboxDateLabel(q.updated_at || q.created_at)) + '</time><span class="inbox-question-go" aria-hidden="true">' + uiIcon('right') + '</span></span>' +
     '</button></article>';
 }
 
 function inboxLightboxIdleHtml() {
-  return '<div class="inbox-lightbox-idle"><span class="inbox-eyebrow">待处理</span><h3>选择一条信息，查看详情</h3>' +
-    '<p>按 <kbd>J</kbd> / <kbd>K</kbd> 键，或点击下方列表切换。选好后按 <kbd>Enter</kbd> 做建议的动作，按 <kbd>1</kbd>–<kbd>3</kbd> 选择处理方向。</p></div>';
+  return '<div class="inbox-lightbox-idle" title="' + escapeHtml(INBOX_KEY_HINTS) + '"><span class="inbox-eyebrow">待处理</span><h3>选择一条信息，查看详情</h3></div>';
 }
 
 function inboxFootHtml() {
-  return '<div class="inbox-foot" aria-hidden="true">' +
-    '<span><kbd>J</kbd><kbd>K</kbd> 移动</span>' +
-    '<span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 处理方向</span>' +
-    '<span><kbd>Enter</kbd> 主要动作</span>' +
-    '<span><kbd>A</kbd> 查看分析</span>' +
-    '<span><kbd>H</kbd> 承诺高亮</span>' +
-    '<span><kbd>Esc</kbd> 收起</span></div>';
+  return '<p class="sr-only">键盘：' + escapeHtml(INBOX_KEY_HINTS) + '。</p>';
 }
 
 function inboxTrayHtml() {
@@ -2914,7 +2924,7 @@ function renderInboxQuestionWorkspace(counts) {
     ? '<div class="inbox-workspace">' + banner +
         '<section class="inbox-lightbox' + (openQuestion ? ' is-open' : ' is-idle') + '" aria-label="当前信息">' + (openQuestion ? renderInboxQuestionCard(openQuestion) : inboxLightboxIdleHtml()) + '</section>' +
         '<div class="inbox-cone" aria-hidden="true"></div>' +
-        '<section class="inbox-strip" aria-label="待处理列表"><div class="inbox-track" id="inboxTrack">' + actionable.map(function(q) { return inboxQuestionFrameHtml(q, !!openQuestion && q.id === openQuestion.id); }).join('') + '</div></section>' +
+        '<section class="inbox-strip" aria-label="待处理列表" title="' + escapeHtml(INBOX_KEY_HINTS) + '"><div class="inbox-track" id="inboxTrack">' + actionable.map(function(q) { return inboxQuestionFrameHtml(q, !!openQuestion && q.id === openQuestion.id); }).join('') + '</div></section>' +
       '</div>'
     : '<div class="inbox-workspace"><div class="inbox-empty"><strong>当前没有需要你判断的问题</strong><span>以下旧请求只需关闭，不会发送邮件，也不会自动处理。</span></div></div>';
   var retiredHtml = retired.length
@@ -4504,6 +4514,69 @@ function formatChineseDate(dateStr) {
     return (parsed.getMonth() + 1) + '月' + parsed.getDate() + '日';
   }
   return value;
+}
+
+// ---- 日期输入：中文日期表达 ------------------------------------------------
+// 原生 <input type=date> 按浏览器界面语言显示（英文界面是 11/30/2026 和
+// mm/dd/yyyy），lang 属性改变不了它。给每个日期输入盖一层中文日期文字；聚焦
+// 编辑时让出原生控件，值仍然是 ISO 字符串，读写逻辑不变。
+function zhDateFieldText(value) {
+  var match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return '选择日期';
+  return Number(match[1]) + '年' + Number(match[2]) + '月' + Number(match[3]) + '日';
+}
+
+function syncZhDateField(input) {
+  var text = input && input._zhDateText;
+  if (!text) return;
+  var value = input.value;
+  text.textContent = zhDateFieldText(value);
+  if (input._zhDateWrap) input._zhDateWrap.classList.toggle('is-empty', !value);
+}
+
+function syncAllZhDateFields() {
+  Array.prototype.slice.call(document.querySelectorAll('input[type="date"]')).forEach(syncZhDateField);
+}
+
+function initZhDateFields() {
+  var nativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  Array.prototype.slice.call(document.querySelectorAll('input[type="date"]')).forEach(function(input) {
+    if (input._zhDateBound) return;
+    input._zhDateBound = true;
+    var wrap = document.createElement('span');
+    wrap.className = 'zh-date' + (input.classList.contains('form-control') ? ' is-block' : '');
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    var text = document.createElement('span');
+    text.className = 'zh-date-text';
+    text.setAttribute('aria-hidden', 'true');
+    wrap.appendChild(text);
+    input._zhDateWrap = wrap;
+    input._zhDateText = text;
+    // Programmatic writes (`input.value = iso`) do not fire events; keep the
+    // Chinese text in step without polling.
+    try {
+      Object.defineProperty(input, 'value', {
+        configurable: true,
+        enumerable: true,
+        get: function() { return nativeValue.get.call(this); },
+        set: function(value) { nativeValue.set.call(this, value); syncZhDateField(this); }
+      });
+    } catch (error) {}
+    input.addEventListener('input', function() { syncZhDateField(input); });
+    input.addEventListener('change', function() { syncZhDateField(input); });
+    input.addEventListener('focus', function() { wrap.classList.add('is-editing'); });
+    input.addEventListener('blur', function() { wrap.classList.remove('is-editing'); syncZhDateField(input); });
+    syncZhDateField(input);
+    var computed = window.getComputedStyle(input);
+    text.style.fontFamily = computed.fontFamily;
+    text.style.fontSize = computed.fontSize;
+    text.style.fontWeight = computed.fontWeight;
+    text.style.lineHeight = computed.lineHeight;
+    text.style.letterSpacing = computed.letterSpacing;
+    text.style.paddingLeft = computed.paddingLeft || '10px';
+  });
+  document.addEventListener('focusin', syncAllZhDateFields, true);
 }
 
 // Inbox 其他事项的日期：同年写“10月21日”，跨年才带年份（完整日期留在悬停提示里）。
@@ -8348,6 +8421,9 @@ function updatePoolSelection() {
   selectedNewPool.clear();
   document.querySelectorAll('.pool-cb:checked').forEach(function(cb) { selectedNewPool.add(parseInt(cb.dataset.id)); });
   var bar = document.getElementById('newPoolBatchBar');
+  // The retired pool page no longer ships; keep the selection bookkeeping inert
+  // instead of throwing if an old caller still runs.
+  if (!bar) return;
   if (selectedNewPool.size > 0) { bar.classList.add('show'); document.getElementById('newPoolBatchCount').textContent = '已选 ' + selectedNewPool.size + ' 项'; }
   else { bar.classList.remove('show'); }
 }
@@ -9331,13 +9407,9 @@ document.addEventListener('scroll', function(e) {
 
 function customerProfileHtml(customer) {
   var site = customerWebsiteParts(customer);
-  var level = customerLevelForDisplay(customer.level);
   var gaps = customer.information_gaps || [];
   function row(label, value) { return '<dt>' + label + '</dt><dd>' + value + '</dd>'; }
   function text(value) { return value ? escapeHtml(value) : '<span class="cw-none">—</span>'; }
-  var levelControl = '<label class="customer-level-quick cw-level" title="点击等级即可直接输入修改">' +
-    '<input class="customer-level-quick-input" inputmode="text" autocapitalize="characters" aria-label="客户等级，输入 A/B/C/D，可选加号或减号" value="' + escapeHtml(level) + '" data-current-level="' + escapeHtml(level) + '" onchange="quickUpdateCustomerLevel(this)">' +
-    '<span class="customer-level-quick-feedback" aria-live="polite"></span></label>';
   var html = '<dl class="cw-dlg">' +
     row('公司', text(customer.company || customer.name) + (customer.name && customer.company && customer.name !== customer.company ? '<span class="cw-none"> · ' + escapeHtml(customer.name) + '</span>' : '')) +
     row('国家 / 地区', text(customer.country)) +
@@ -9345,7 +9417,6 @@ function customerProfileHtml(customer) {
     row('一般什么时候回', '<input type="text" class="cw-habit-input" maxlength="200" aria-label="这个客户一般什么时候回复，自己写一句" value="' + escapeHtml(customer.reply_habit || '') + '" onchange="saveCustomerReplyHabit(this)">') +
     row('行业领域', text(customer.industry || customer.field)) +
     row('客户来源', text([customerSourceLabel(customer.source), customer.source_detail].filter(Boolean).join(' · '))) +
-    row('等级 · 角色', levelControl + (customer.business_role ? ' · ' + escapeHtml(customer.business_role) : '')) +
     row('网站', site.url ? '<a href="' + escapeHtml(site.url) + '" target="_blank" rel="noopener">' + escapeHtml(site.host) + '</a>' : text('')) +
     row('当前等待', '<button type="button" class="cw-link cw-inline" onclick="editCustomerWaiting()">' + text(customer.customer_judgment) + '</button>') +
     row('简介', text(customer.profile)) +
@@ -9532,69 +9603,6 @@ function setCustomerLevelFieldValue(level) {
   var field = document.getElementById('editLevel');
   if (!field) return;
   field.value = customerLevelForDisplay(level);
-}
-
-function setCustomerLevelQuickFeedback(root, message, type) {
-  var feedback = root && root.querySelector ? root.querySelector('.customer-level-quick-feedback') : null;
-  if (!feedback) return;
-  if (feedback._clearTimer) clearTimeout(feedback._clearTimer);
-  feedback.textContent = message || '';
-  feedback.classList.toggle('is-visible', !!message);
-  feedback.classList.toggle('is-error', type === 'error');
-  if (message && type !== 'saving') {
-    feedback._clearTimer = setTimeout(function() {
-      feedback.classList.remove('is-visible');
-    }, 1800);
-  }
-}
-
-async function quickUpdateCustomerLevel(select) {
-  if (!select) return;
-  var quickLabel = select.closest('.customer-level-quick');
-  var idField = document.getElementById('editCustomerId');
-  var id = Number(idField && idField.value || 0);
-  var previous = select.dataset.currentLevel || (_customerDetailCache && _customerDetailCache.level) || 'C';
-  var next = String(select.value || '').trim().toUpperCase();
-  if (!/^[ABCD](?:[+-])?$/.test(next)) {
-    select.value = previous;
-    setCustomerLevelQuickFeedback(quickLabel, '格式不正确', 'error');
-    showToast('等级请输入 A、B、C 或 D，可选加号或减号', 'warning');
-    return;
-  }
-  select.value = next;
-  if (!id || !next || next === previous) return;
-
-  if (quickLabel) quickLabel.classList.add('is-saving');
-  setCustomerLevelQuickFeedback(quickLabel, '保存中…', 'saving');
-  select.disabled = true;
-  select.setAttribute('aria-busy', 'true');
-  select.classList.add('is-saving');
-  var scope = beginCustomerScope(id);
-  try {
-    await api('/api/customers/' + id, {
-      method: 'PUT',
-      body: JSON.stringify({ level: next })
-    });
-    var cache = liveCustomerCache(scope);
-    if (cache) {
-      cache.level = next;
-      var editLevel = document.getElementById('editLevel');
-      if (editLevel) editLevel.value = next;
-      renderCustomerFactsBrief(cache);
-    }
-    markModalClean('customerEditModal');
-    setCustomerLevelQuickFeedback(document.querySelector('.customer-level-quick'), '已保存', 'success');
-    showToast('客户等级已更新为 ' + next, 'success');
-    if (currentPage === 'customers') loadCustomers({ preservePosition: true });
-  } catch (e) {
-    select.value = previous;
-    setCustomerLevelQuickFeedback(quickLabel, '未保存', 'error');
-    select.disabled = false;
-    select.removeAttribute('aria-busy');
-    select.classList.remove('is-saving');
-  } finally {
-    if (quickLabel) quickLabel.classList.remove('is-saving');
-  }
 }
 
 function setCustomerTimezoneFeedback(root, message, type) {
@@ -11800,13 +11808,14 @@ async function runSubmitComplete() {
 // ========== ADD CUSTOMER MODALS ==========
 function draftContactHtml(prefix, index) {
   var primary = index === 0;
+  var fieldId = function(name) { return prefix + 'DraftContact' + index + '-' + name; };
   return '<div class="draft-contact-card" data-index="' + index + '"><div class="draft-contact-title"><strong>' + (primary ? '主要联系人' : '联系人 ' + (index + 1)) + '</strong>' +
     (!primary ? '<button type="button" class="text-action danger" onclick="this.closest(\'.draft-contact-card\').remove()">移除</button>' : '<span>暂时不知道可以留空</span>') + '</div>' +
-    '<div class="form-row"><div class="form-group"><label class="form-label">姓名</label><input class="form-control draft-contact-name" placeholder="联系人姓名"></div><div class="form-group"><label class="form-label">邮箱</label><input type="email" class="form-control draft-contact-email" placeholder="name@company.com" onblur="dedupeDraftContactCards(\'' + prefix + '\')"></div></div>' +
-    '<div class="form-group"><label class="form-label">WhatsApp</label><input class="form-control draft-contact-whatsapp" placeholder="含国家区号"></div>' +
-    '<details class="draft-contact-more"><summary>更多联系方式</summary><div class="form-row"><div class="form-group"><label class="form-label">职位</label><input class="form-control draft-contact-title-input" placeholder="采购、负责人、技术等"></div><div class="form-group"><label class="form-label">电话</label><input class="form-control draft-contact-phone" placeholder="含国家区号"></div></div>' +
-    '<div class="form-group"><label class="form-label">LinkedIn</label><input class="form-control draft-contact-linkedin" placeholder="个人主页链接"></div>' +
-    '<div class="form-group"><label class="form-label">首选联系方式</label><select class="form-control draft-contact-channel"><option value="">暂不确定</option><option value="email">邮件</option><option value="whatsapp">WhatsApp</option><option value="phone">电话</option><option value="linkedin">LinkedIn</option></select></div></details></div>';
+    '<div class="form-row"><div class="form-group"><label class="form-label" for="' + fieldId('name') + '">姓名</label><input class="form-control draft-contact-name" id="' + fieldId('name') + '" placeholder="联系人姓名"></div><div class="form-group"><label class="form-label" for="' + fieldId('email') + '">邮箱</label><input type="email" class="form-control draft-contact-email" id="' + fieldId('email') + '" placeholder="name@company.com" onblur="dedupeDraftContactCards(\'' + prefix + '\')"></div></div>' +
+    '<div class="form-group"><label class="form-label" for="' + fieldId('whatsapp') + '">WhatsApp</label><input class="form-control draft-contact-whatsapp" id="' + fieldId('whatsapp') + '" placeholder="含国家区号"></div>' +
+    '<details class="draft-contact-more"><summary>更多联系方式</summary><div class="form-row"><div class="form-group"><label class="form-label" for="' + fieldId('title') + '">职位</label><input class="form-control draft-contact-title-input" id="' + fieldId('title') + '" placeholder="采购、负责人、技术等"></div><div class="form-group"><label class="form-label" for="' + fieldId('phone') + '">电话</label><input class="form-control draft-contact-phone" id="' + fieldId('phone') + '" placeholder="含国家区号"></div></div>' +
+    '<div class="form-group"><label class="form-label" for="' + fieldId('linkedin') + '">LinkedIn</label><input class="form-control draft-contact-linkedin" id="' + fieldId('linkedin') + '" placeholder="个人主页链接"></div>' +
+    '<div class="form-group"><label class="form-label" for="' + fieldId('channel') + '">首选联系方式</label><select class="form-control draft-contact-channel" id="' + fieldId('channel') + '"><option value="">暂不确定</option><option value="email">邮件</option><option value="whatsapp">WhatsApp</option><option value="phone">电话</option><option value="linkedin">LinkedIn</option></select></div></details></div>';
 }
 
 function resetDraftContacts(prefix) {
@@ -13009,6 +13018,7 @@ async function loadSettings() {
   renderPersonalSettings();
   var teamCard = document.getElementById('teamMembersSettingsCard');
   if (teamCard) teamCard.style.display = currentUser && currentUser.role === 'admin' ? '' : 'none';
+  if (typeof initSettingsSectionNav === 'function') initSettingsSectionNav();
   if (currentUser && currentUser.role === 'admin') loadTeamMembers();
   loadAiConfig();
   loadGmailIntegrationStatus();
@@ -13392,7 +13402,7 @@ function openModal(id) {
   modal.classList.add('show');
   if (modalNeedsUnsavedGuard(id)) markModalClean(id);
   syncModalBodyLock();
-  requestAnimationFrame(function() { focusFirstModalControl(modal); });
+  requestAnimationFrame(function() { focusFirstModalControl(modal); syncAllZhDateFields(); });
 }
 
 function closeModal(id, force) {
@@ -15325,7 +15335,13 @@ function renderDialogueList() {
   if (!listEl) return;
   if (dialogueListError) { listEl.innerHTML = loadFailureHtml(dialogueListError, '对话列表', 'loadDialogue()'); return; }
   if (!dialogueThreads.length) {
-    listEl.innerHTML = emptyStateHtml('inbox', '现在没有对话', '需要你决定的事，会放在这里。', '', { compact: true, noArt: true });
+    // On a phone the list is the whole page, so the desktop sidebar's text-only
+    // compact state would leave the screen blank. Keep the paper illustration,
+    // one explanation and one next step there.
+    var narrow = !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches);
+    listEl.innerHTML = narrow
+      ? emptyStateHtml('inbox', '现在没有对话', '需要你决定的事，会放在这里。', '<button type="button" class="cw-link" onclick="switchPage(\'dashboard\')">去看今天要跟进的客户</button>')
+      : emptyStateHtml('inbox', '现在没有对话', '需要你决定的事，会放在这里。', '', { compact: true, noArt: true });
     return;
   }
   var ordered = orderedDialogueThreads();
@@ -15881,13 +15897,18 @@ function dialogueComposerFormHtml(opts) {
 }
 
 // 回复框随内容长高，最多约 8 行，之后框内滚动。
+// Read scrollHeight once per keystroke: the old code read → wrote → read → wrote,
+// forcing a second synchronous layout on every input event.
 function growDialogueReply() {
   var input = document.getElementById('dialogueReplyInput');
   if (!input || !input.style) return;
-  input.style.height = 'auto';
   var max = dialogueNoteMode ? 320 : 220;
-  input.style.height = Math.min(max, input.scrollHeight) + 'px';
-  input.style.overflowY = input.scrollHeight > max ? 'auto' : 'hidden';
+  input.style.height = 'auto';
+  var contentHeight = input.scrollHeight;
+  var nextHeight = Math.min(max, contentHeight) + 'px';
+  var nextOverflow = contentHeight > max ? 'auto' : 'hidden';
+  if (input.style.height !== nextHeight) input.style.height = nextHeight;
+  if (input.style.overflowY !== nextOverflow) input.style.overflowY = nextOverflow;
 }
 
 function dialogueAttachButtonHtml() {

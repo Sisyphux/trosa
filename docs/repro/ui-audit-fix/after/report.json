@@ -1,0 +1,97 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18191",
+  "ranAt": "2026-11-30T11:40:03.182Z",
+  "results": [
+    {
+      "name": "settings: 8 个导航入口都有对应分区",
+      "pass": true,
+      "detail": "[{\"key\":\"personal\",\"button\":true,\"section\":true,\"id\":\"settings-section-personal\"},{\"key\":\"ai\",\"button\":true,\"section\":true,\"id\":\"aiIntegrationSettingsCard\"},{\"key\":\"team\",\"button\":true,\"section\":true,\"id\":\"teamMembersSettingsCard\"},{\"key\":\"gmail\",\"button\":true,\"section\":true,\"id\":\"settings-section-gmail\"},{\"key\":\"excel\",\"button\":true,\"section\":true,\"id\":\"excelImportSettingsCard\"},{\"key\":\"server\",\"button\":true,\"section\":true,\"id\":\"settings-section-server\"},{\"key\":\"health\",\"button\":true,\"section\":true,\"id\":\"settings-section-health\"},{\"key\":\"system\",\"button\":true,\"section\":true,\"id\":\"settings-section-system\"}]"
+    },
+    {
+      "name": "settings: 每个入口滚动到对应分区且高亮一致",
+      "pass": true,
+      "detail": "[{\"key\":\"personal\",\"top\":168,\"visible\":true,\"active\":\"personal\"},{\"key\":\"ai\",\"top\":168,\"visible\":true,\"active\":\"ai\"},{\"key\":\"team\",\"top\":168,\"visible\":true,\"active\":\"team\"},{\"key\":\"gmail\",\"top\":168,\"visible\":true,\"active\":\"gmail\"},{\"key\":\"excel\",\"top\":168,\"visible\":true,\"active\":\"excel\"},{\"key\":\"server\",\"top\":246,\"visible\":true,\"active\":\"server\"},{\"key\":\"health\",\"top\":376,\"visible\":true,\"active\":\"health\"},{\"key\":\"system\",\"top\":599,\"visible\":true,\"active\":\"system\"}]"
+    },
+    {
+      "name": "表单: 上传 / 沟通方向 / 加入周报 有可访问名称",
+      "pass": true,
+      "detail": "[{\"id\":\"inboxReplyImage\",\"label\":\"上传识别截图\",\"labels\":\"识别截图（可选）\",\"name\":\"上传识别截图\"},{\"id\":\"inboxReplyDirectionOverride\",\"label\":\"沟通方向\",\"labels\":\"\",\"name\":\"沟通方向\"},{\"id\":\"inboxReplyReport\",\"label\":\"加入周报\",\"labels\":\"加入周报\",\"name\":\"加入周报\"}]"
+    },
+    {
+      "name": "日期: 沟通日期显示中文年月日，不再是 11/30/2026",
+      "pass": true,
+      "detail": "{\"value\":\"2026-11-30\",\"shown\":\"2026年11月30日\",\"nextShown\":\"选择日期\"}"
+    },
+    {
+      "name": "日期: 空日期显示“选择日期”，不再显示 mm/dd/yyyy",
+      "pass": true,
+      "detail": "{\"value\":\"2026-11-30\",\"shown\":\"2026年11月30日\",\"nextShown\":\"选择日期\"}"
+    },
+    {
+      "name": "设置: 只剩一个“保存设置”",
+      "pass": true,
+      "detail": "count=1"
+    },
+    {
+      "name": "点击目标: 桌面 ≥36px（归档 / 记录 / 工作区图标）",
+      "pass": true,
+      "detail": "{\"archive\":{\"w\":36,\"h\":36},\"record\":{\"w\":36,\"h\":36},\"cwIcon\":{\"w\":36,\"h\":36}}"
+    },
+    {
+      "name": "对比度: 报过价 ≥4.5:1",
+      "pass": true,
+      "detail": "{\"found\":true,\"ratio\":4.99,\"color\":\"rgb(122, 92, 43)\",\"background\":\"rgb(240, 230, 207)\"}"
+    },
+    {
+      "name": "客户资料: 不再显示“等级 · 角色”",
+      "pass": true,
+      "detail": "[\"公司\",\"国家 / 地区\",\"时区\",\"一般什么时候回\",\"行业领域\",\"客户来源\",\"网站\",\"当前等待\",\"简介\"]"
+    },
+    {
+      "name": "标题层级: 每个页面有当前页 h1，两个 Inbox 有区分",
+      "pass": true,
+      "detail": "[\"今天\",\"Inbox 其他事项\",\"Inbox 对话\",\"客户\",\"跟进日历\",\"沟通记录\",\"操作日志\",\"本周工作\",\"设置\"]"
+    },
+    {
+      "name": "Inbox 其他事项: 标题是客户名 + 待判断事项，不重复队列标签",
+      "pass": true,
+      "detail": "[{\"title\":\"Greenline Fabrication · 待回复消息\",\"tags\":\"客户回复 邮件\"},{\"title\":\"West Coast Signage · 待回复消息\",\"tags\":\"客户回复 邮件\"},{\"title\":\"PT Sinar Akrindo · 待回复消息\",\"tags\":\"客户回复 邮件\"}]"
+    },
+    {
+      "name": "Inbox 其他事项: 键位说明收进提示，不再占页面",
+      "pass": true,
+      "detail": "{\"footShown\":false,\"stripHint\":\"J K 移动 · 1 2 3 处理方向 · Enter 主要动作 · A 查看分析 · H 承诺高亮 · Esc 收起\"}"
+    },
+    {
+      "name": "加载失败: 显示错误和重试，不伪装成没有客户",
+      "pass": true,
+      "detail": "{\"hasRetry\":true,\"saysEmpty\":false}"
+    },
+    {
+      "name": "手机 Inbox 空状态: 插画 + 一句说明 + 一个下一步",
+      "pass": true,
+      "detail": "{\"found\":true,\"text\":\"现在没有对话 需要你决定的事，会放在这里。 去看今天要跟进的客户\",\"art\":true,\"action\":true}"
+    },
+    {
+      "name": "点击目标: 粗指针 ≥44px（归档 / 工作区图标）",
+      "pass": true,
+      "detail": "{\"pointer\":true,\"archive\":{\"w\":44,\"h\":44},\"cwIcon\":{\"w\":44,\"h\":44}}"
+    },
+    {
+      "name": "页面: 无 console error / pageerror",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "页面: 无 4xx/5xx（故意中断的客户列表除外）",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "布局: 1440 与 390 宽度均无横向溢出",
+      "pass": true,
+      "detail": "desktop=true mobile=true"
+    }
+  ]
+}

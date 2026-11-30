@@ -1,0 +1,97 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18232",
+  "ranAt": "2026-11-30T11:30:06.846Z",
+  "results": [
+    {
+      "name": "settings: 8 个导航入口都有对应分区",
+      "pass": true,
+      "detail": "[{\"key\":\"personal\",\"button\":true,\"section\":true,\"id\":\"settings-section-personal\"},{\"key\":\"ai\",\"button\":true,\"section\":true,\"id\":\"aiIntegrationSettingsCard\"},{\"key\":\"team\",\"button\":true,\"section\":true,\"id\":\"teamMembersSettingsCard\"},{\"key\":\"gmail\",\"button\":true,\"section\":true,\"id\":\"settings-section-gmail\"},{\"key\":\"excel\",\"button\":true,\"section\":true,\"id\":\"excelImportSettingsCard\"},{\"key\":\"server\",\"button\":true,\"section\":true,\"id\":\"settings-section-server\"},{\"key\":\"health\",\"button\":true,\"section\":true,\"id\":\"settings-section-health\"},{\"key\":\"system\",\"button\":true,\"section\":true,\"id\":\"settings-section-system\"}]"
+    },
+    {
+      "name": "settings: 每个入口滚动到对应分区且高亮一致",
+      "pass": false,
+      "detail": "[{\"key\":\"personal\",\"top\":260,\"visible\":true,\"active\":null},{\"key\":\"ai\",\"top\":1313,\"visible\":false,\"active\":null},{\"key\":\"team\",\"top\":1805,\"visible\":false,\"active\":null},{\"key\":\"gmail\",\"top\":2173,\"visible\":false,\"active\":null},{\"key\":\"excel\",\"top\":2370,\"visible\":false,\"active\":null},{\"key\":\"server\",\"top\":2620,\"visible\":false,\"active\":null},{\"key\":\"health\",\"top\":2750,\"visible\":false,\"active\":null},{\"key\":\"system\",\"top\":2973,\"visible\":false,\"active\":null}]"
+    },
+    {
+      "name": "表单: 上传 / 沟通方向 / 加入周报 有可访问名称",
+      "pass": false,
+      "detail": "[{\"id\":\"inboxReplyImage\",\"label\":null,\"labels\":\"识别截图（可选）\",\"name\":\"识别截图（可选）\"},{\"id\":\"inboxReplyDirectionOverride\",\"label\":null,\"labels\":\"\",\"name\":\"\"},{\"id\":\"inboxReplyReport\",\"label\":null,\"labels\":\"加入周报\",\"name\":\"加入周报\"}]"
+    },
+    {
+      "name": "日期: 沟通日期显示中文年月日，不再是 11/30/2026",
+      "pass": false,
+      "detail": "{\"value\":\"2026-11-30\",\"shown\":\"\",\"nextShown\":\"\"}"
+    },
+    {
+      "name": "日期: 空日期显示“选择日期”，不再显示 mm/dd/yyyy",
+      "pass": false,
+      "detail": "{\"value\":\"2026-11-30\",\"shown\":\"\",\"nextShown\":\"\"}"
+    },
+    {
+      "name": "设置: 只剩一个“保存设置”",
+      "pass": false,
+      "detail": "count=2"
+    },
+    {
+      "name": "点击目标: 桌面 ≥36px（归档 / 记录 / 工作区图标）",
+      "pass": false,
+      "detail": "{\"archive\":{\"w\":33,\"h\":19},\"record\":{\"w\":24,\"h\":25},\"cwIcon\":{\"w\":34,\"h\":34}}"
+    },
+    {
+      "name": "对比度: 报过价 ≥4.5:1",
+      "pass": false,
+      "detail": "{\"found\":true,\"ratio\":4.04,\"color\":\"rgb(138, 106, 53)\",\"background\":\"rgb(240, 230, 207)\"}"
+    },
+    {
+      "name": "客户资料: 不再显示“等级 · 角色”",
+      "pass": false,
+      "detail": "[\"公司\",\"国家 / 地区\",\"时区\",\"一般什么时候回\",\"行业领域\",\"客户来源\",\"等级 · 角色\",\"网站\",\"当前等待\",\"简介\"]"
+    },
+    {
+      "name": "标题层级: 每个页面有当前页 h1，两个 Inbox 有区分",
+      "pass": false,
+      "detail": "[]"
+    },
+    {
+      "name": "Inbox 其他事项: 标题是客户名 + 待判断事项，不重复队列标签",
+      "pass": false,
+      "detail": "[{\"title\":\"待回复消息 1\",\"tags\":\"邮件 客户回复\"},{\"title\":\"待回复消息 2\",\"tags\":\"邮件 客户回复\"},{\"title\":\"待回复消息 3\",\"tags\":\"邮件 客户回复\"}]"
+    },
+    {
+      "name": "Inbox 其他事项: 键位说明收进提示，不再占页面",
+      "pass": false,
+      "detail": "{\"footShown\":true,\"stripHint\":null}"
+    },
+    {
+      "name": "加载失败: 显示错误和重试，不伪装成没有客户",
+      "pass": true,
+      "detail": "{\"hasRetry\":true,\"saysEmpty\":false}"
+    },
+    {
+      "name": "手机 Inbox 空状态: 插画 + 一句说明 + 一个下一步",
+      "pass": false,
+      "detail": "{\"found\":true,\"text\":\"现在没有对话\",\"art\":false,\"action\":false}"
+    },
+    {
+      "name": "点击目标: 粗指针 ≥44px（归档 / 工作区图标）",
+      "pass": false,
+      "detail": "{\"pointer\":true,\"archive\":{\"w\":33,\"h\":19},\"cwIcon\":{\"w\":34,\"h\":34}}"
+    },
+    {
+      "name": "页面: 无 console error / pageerror",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "页面: 无 4xx/5xx（故意中断的客户列表除外）",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "布局: 1440 与 390 宽度均无横向溢出",
+      "pass": true,
+      "detail": "desktop=true mobile=true"
+    }
+  ]
+}

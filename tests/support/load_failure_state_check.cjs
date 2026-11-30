@@ -194,8 +194,7 @@ function assertLoaderFailures(expectedKind) {
   const currentPage = () => win.__getCurrentPage();
   win.switchPage('newpool');
   assert.equal(currentPage(), 'customers', 'newpool 应回退到 customers');
-  assert.ok(!doc.getElementById('page-newpool').classList.contains('active'), '退役页面不能被激活');
-  assert.ok(doc.getElementById('page-newpool').hasAttribute('hidden'), '退役页面保持 hidden');
+  assert.equal(doc.getElementById('page-newpool'), null, '退役的新客户池页面已删除');
   assert.ok(doc.getElementById('page-customers').classList.contains('active'), '客户页应被激活');
   assert.equal(newPoolLoaded, 0, '退役页面的 loader 不应被调用');
   win.switchPage('ghost-page');
