@@ -94,6 +94,15 @@ python3 tools/trosa_cli.py workspace <id>                    # 客户工作区�
 python3 tools/trosa_cli.py search --query 报价               # 跨客户消息搜索
 ```
 
+### 客户简介（profile）写法
+
+简介是给人快速了解客户的客户画像，不是背调报告、开发计划或沟通记录。通过 CLI / MCP 写 `profile`（`update-customer --profile`）时：
+
+- 用一段通顺中文，按已有事实择要写：客户是什么公司、做什么；经营哪些相关产品或亚克力板用在哪里；已知的采购、进口和供应商情况；重要但尚未查证的信息可简短写“尚未确认”。
+- 不要求每项都写。信息不够就少写，不为了格式补内容；不写客户等级、规模或潜力推测，不把联系人清单、证据来源、开发建议、报价规则、外联话术、沟通流水塞进简介。
+- 完整背调、联系人、来源证据留在 DeepResearch 简报 / Sela 调查记录 / Trosa 联系人与沟通时间线；要改写旧简介时先把原文存到 `notes`（`update-customer --notes`），再用一次写入同时提交两者。
+- Sela 的 `sync_deepresearch.py --trosa` 只从简报事实段写一段简介；判定、联系谁、开发建议不会进简介。
+
 ### `customers` 的 `last_contact` / `next_follow_up` 不是结论，只是派生摘要
 
 `customers`（网关 `GET /api/gateway/customers`，含单个客户详情）返回的 `last_contact`、`next_follow_up` 是**派生摘要**，不要只凭这两个日期下业务结论：
