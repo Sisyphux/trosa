@@ -1402,6 +1402,14 @@ class Importer:
                 "select 1 from trosa.inbox_threads where id=%s", (thread_id,)
             ).fetchone() is not None
 
+        def customer_binding_ok(thread_id: uuid.UUID, customer_id: int | None) -> bool:
+            if customer_id is None:
+                return False
+            row = self.cur.execute(
+                "select subject from trosa.inbox_threads where id=%s", (thread_id,)
+            ).fetchone()
+            return bool(row and clean(row[0]) == f"customer:{customer_id}")
+
         for row in rows.get("inbox_messages", []):
             thread_id = as_uuid(row.get("thread_id"), f"thread:{user}:{row.get('thread_id')}")
             if not thread_exists(thread_id):
@@ -1458,7 +1466,7 @@ class Importer:
         for row in rows.get("inbox_customer_memories", []):
             thread_id = as_uuid(row.get("thread_id"), f"thread:{user}:{row.get('thread_id')}")
             customer_id = self.legacy_id(row.get("customer_id"))
-            if not thread_exists(thread_id) or customer_id is None:
+            if not thread_exists(thread_id) or not customer_binding_ok(thread_id, customer_id):
                 self.issue(f"{db_name}/inbox_customer_memories", clean(row.get("id")), "MISSING_THREAD",
                            "Memory skipped because its customer thread is unavailable", row)
                 continue
@@ -1472,7 +1480,8 @@ class Importer:
                    values (%s,%s,%s,%s,%s,%s,%s,%s,null,%s,%s,%s)
                    on conflict (id) do update set memory_key=excluded.memory_key,
                      content=excluded.content,source_message_id=excluded.source_message_id,
-                     active=excluded.active,updated_at=excluded.updated_at""",
+                     active=excluded.active,updated_at=excluded.updated_at
+                     where excluded.updated_at > inbox_customer_memories.updated_at""",
                 (memory_id, ORG_ID, user, thread_id, customer_id,
                  clean(row.get("memory_key")) or f"import:{memory_id}", clean(row.get("content")) or "",
                  as_uuid(row.get("source_message_id"), f"message:{user}:{row.get('source_message_id')}")
@@ -1490,13 +1499,14 @@ class Importer:
                                  f"customer-memory:{user}:{row.get('supersedes_memory_id')}")
             if memory_id in memory_ids and supersedes in memory_ids:
                 self.execute(
-                    "update trosa.inbox_customer_memories set supersedes_memory_id=%s where id=%s",
+                    "update trosa.inbox_customer_memories set supersedes_memory_id=%s "
+                    "where id=%s and supersedes_memory_id is null",
                     (supersedes, memory_id))
 
         for row in rows.get("inbox_customer_summaries", []):
             thread_id = as_uuid(row.get("thread_id"), f"thread:{user}:{row.get('thread_id')}")
             customer_id = self.legacy_id(row.get("customer_id"))
-            if not thread_exists(thread_id) or customer_id is None:
+            if not thread_exists(thread_id) or not customer_binding_ok(thread_id, customer_id):
                 self.issue(f"{db_name}/inbox_customer_summaries", clean(row.get("thread_id")), "MISSING_THREAD",
                            "Summary skipped because its customer thread is unavailable", row)
                 continue
@@ -1506,7 +1516,8 @@ class Importer:
                    values (%s,%s,%s,%s,%s,%s,%s)
                    on conflict (thread_id) do update set customer_id=excluded.customer_id,
                      summarized_seq=excluded.summarized_seq,summary=excluded.summary,
-                     updated_at=excluded.updated_at""",
+                     updated_at=excluded.updated_at
+                     where excluded.summarized_seq > inbox_customer_summaries.summarized_seq""",
                 (thread_id, ORG_ID, user, customer_id, self.legacy_id(row.get("summarized_seq")) or 1,
                  clean(row.get("summary")) or "", parse_time(row.get("updated_at")) or datetime.now(timezone.utc)))
 
@@ -1515,7 +1526,7 @@ class Importer:
             customer_id = self.legacy_id(row.get("customer_id"))
             source_message_id = as_uuid(row.get("source_message_id"),
                                         f"message:{user}:{row.get('source_message_id')}")
-            if not thread_exists(thread_id) or customer_id is None or not row.get("source_message_id"):
+            if not thread_exists(thread_id) or not customer_binding_ok(thread_id, customer_id) or not row.get("source_message_id"):
                 self.issue(f"{db_name}/inbox_customer_suggestions", clean(row.get("id")), "MISSING_THREAD",
                            "Suggestion skipped because its customer thread is unavailable", row)
                 continue
@@ -1533,7 +1544,8 @@ class Importer:
                     type,payload,status,idempotency_key,confirmed_at,confirmed_by,created_at)
                    values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                    on conflict (id) do update set payload=excluded.payload,status=excluded.status,
-                     confirmed_at=excluded.confirmed_at,confirmed_by=excluded.confirmed_by""",
+                     confirmed_at=excluded.confirmed_at,confirmed_by=excluded.confirmed_by
+                     where inbox_customer_suggestions.status='pending'""",
                 (suggestion_id, ORG_ID, user, thread_id, customer_id, source_message_id,
                  clean(row.get("type")) or "memory", Jsonb(json_value(row.get("payload")) or {}),
                  clean(row.get("status")) or "pending",
@@ -1544,7 +1556,7 @@ class Importer:
         for row in rows.get("inbox_customer_ai_audit", []):
             thread_id = as_uuid(row.get("thread_id"), f"thread:{user}:{row.get('thread_id')}")
             customer_id = self.legacy_id(row.get("customer_id"))
-            if not thread_exists(thread_id) or customer_id is None:
+            if not thread_exists(thread_id) or not customer_binding_ok(thread_id, customer_id):
                 self.issue(f"{db_name}/inbox_customer_ai_audit", clean(row.get("id")), "MISSING_THREAD",
                            "Audit row skipped because its customer thread is unavailable", row)
                 continue
@@ -1554,10 +1566,7 @@ class Importer:
                     source_message_id,idempotency_key,request_hash,before_json,after_json,
                     undo_token,created_at)
                    values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                   on conflict (id) do update set operation=excluded.operation,actor=excluded.actor,
-                     source_message_id=excluded.source_message_id,request_hash=excluded.request_hash,
-                     before_json=excluded.before_json,after_json=excluded.after_json,
-                     undo_token=excluded.undo_token""",
+                   on conflict (id) do nothing""",
                 (as_uuid(row.get("id"), f"customer-audit:{user}:{row.get('id')}"), ORG_ID, user,
                  thread_id, customer_id, clean(row.get("operation")) or "import",
                  clean(row.get("actor")) or user,

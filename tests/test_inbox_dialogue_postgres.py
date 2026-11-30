@@ -349,6 +349,114 @@ class InboxDialoguePostgresTest(unittest.TestCase):
             thread.join(timeout=20)
         self.assertEqual(sorted(outcomes), ['ok', 'suggestion_already_consumed'])
 
+    def test_import_rejects_wrong_customer_binding_and_never_rewinds_state(self):
+        import psycopg
+        from tools.unified_postgres_import import Importer, ORG_ID
+
+        thread_id = uuid.uuid4()
+        message_id = uuid.uuid4()
+        memory_id = uuid.uuid4()
+        suggestion_id = uuid.uuid4()
+        customer_id = 920000 + int(uuid.uuid4().hex[:6], 16)
+        now = "2026-11-30T00:00:00Z"
+        with psycopg.connect(self.dsn) as raw:
+            raw.execute("select set_config('trade_os.user', 'hamid', true)")
+            raw.execute(
+                """insert into trosa.inbox_threads
+                   (id,organization_id,legacy_user_id,subject,title,status,awaiting,revision)
+                   values (%s,%s,'hamid',%s,'Import Demo','open','human',1)""",
+                (thread_id, ORG_ID, f"customer:{customer_id}"))
+            raw.execute(
+                """insert into trosa.inbox_messages
+                   (id,thread_id,seq,role,text) values (%s,%s,1,'sela','建议')""",
+                (message_id, thread_id))
+            importer = Importer(self.dsn, ROOT, ROOT)
+            importer.batch_id = uuid.uuid4().hex
+            importer.cur = raw.cursor()
+            importer.issue = lambda *args, **kwargs: importer.report["issues"].append(args)
+            base = {
+                "inbox_customer_memories": [{
+                    "id": str(memory_id), "thread_id": str(thread_id), "customer_id": customer_id + 1,
+                    "memory_key": "channel", "content": "wrong customer", "active": 1,
+                    "created_at": now, "updated_at": now}],
+                "inbox_customer_summaries": [{
+                    "thread_id": str(thread_id), "customer_id": customer_id,
+                    "summarized_seq": 20, "summary": "newer", "updated_at": now}],
+                "inbox_customer_suggestions": [{
+                    "id": str(suggestion_id), "thread_id": str(thread_id), "customer_id": customer_id,
+                    "source_message_id": str(message_id), "type": "task",
+                    "payload": {"title": "newer", "due_date": "2026-12-02"},
+                    "status": "confirmed", "idempotency_key": "import-suggestion",
+                    "confirmed_at": now, "confirmed_by": "hamid", "created_at": now}],
+                "inbox_customer_ai_audit": [],
+            }
+            importer.import_trosa_dialogue_rows("hamid", base)
+            older = {
+                "inbox_customer_memories": [],
+                "inbox_customer_summaries": [{
+                    "thread_id": str(thread_id), "customer_id": customer_id,
+                    "summarized_seq": 10, "summary": "older", "updated_at": now}],
+                "inbox_customer_suggestions": [{
+                    "id": str(suggestion_id), "thread_id": str(thread_id), "customer_id": customer_id,
+                    "source_message_id": str(message_id), "type": "task",
+                    "payload": {"title": "older", "due_date": "2026-12-02"},
+                    "status": "pending", "idempotency_key": "import-suggestion", "created_at": now}],
+                "inbox_customer_ai_audit": [],
+            }
+            importer.import_trosa_dialogue_rows("hamid", older)
+            self.assertIsNone(raw.execute(
+                "select id from trosa.inbox_customer_memories where id=%s", (memory_id,)).fetchone())
+            self.assertEqual(raw.execute(
+                "select summarized_seq, summary from trosa.inbox_customer_summaries where thread_id=%s",
+                (thread_id,)).fetchone(), (20, "newer"))
+            self.assertEqual(raw.execute(
+                "select status, payload->>'title' from trosa.inbox_customer_suggestions where id=%s",
+                (suggestion_id,)).fetchone(), ("confirmed", "newer"))
+
+    def test_customer_transfer_moves_dialogue_and_state_to_new_owner(self):
+        import importlib.util
+        import db
+        import inbox_dialogue as dialogue
+        import trosa_domain
+
+        conn = db.get_db()
+        try:
+            customer_id = trosa_domain.create_customer(conn, values={
+                'name': 'Transfer Demo', 'company': 'Transfer Demo ' + uuid.uuid4().hex[:8],
+                'country': 'US', 'website': ''})
+            opened = dialogue.open_customer_thread(
+                conn, customer_id=customer_id, title='Transfer Demo')
+            thread_id = opened['thread']['id']
+            dialogue.append_message(conn, thread_id=thread_id, payload={'text': '转移前对话'})
+            conn.commit()
+            new_customer_id = trosa_domain.transfer_customer(
+                conn, customer_id=customer_id, to_user='amy')
+            spec = importlib.util.spec_from_file_location('trosa_customer_transfer_test', ROOT / 'app.py')
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            module._transfer_customer_ai_thread(conn, customer_id, new_customer_id, 'amy')
+            conn.commit()
+        finally:
+            conn.close()
+
+        db.set_db_user('amy')
+        conn = db.get_db()
+        try:
+            moved = dialogue.require_customer_thread(
+                conn, thread_id, customer_id=new_customer_id)
+            self.assertEqual(moved['subject'], f'customer:{new_customer_id}')
+            self.assertEqual(moved['legacy_user_id'], 'amy')
+        finally:
+            conn.close()
+            db.set_db_user('hamid')
+        conn = db.get_db()
+        try:
+            with self.assertRaises(dialogue.DialogueError) as caught:
+                dialogue.require_customer_thread(conn, thread_id)
+            self.assertEqual(caught.exception.code, 'not_found')
+        finally:
+            conn.close()
+
     def test_cross_user_customer_thread_is_not_found(self):
         import db
         import inbox_dialogue as dialogue

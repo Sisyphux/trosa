@@ -22,7 +22,7 @@
 
 是否需要迁移：是，新增前向迁移 `0142_customer_ai_inbox.sql`；生产尚未应用。
 
-当前状态：Trosa 单元/路由/契约测试、隔离 PostgreSQL 94 项、真实 Chromium before 20/after 0 已通过；Sela 全量 1712 项通过（1 跳过）。独立红区审查与用户发布同意待完成。
+当前状态：Trosa 单元/路由/契约测试、隔离 PostgreSQL 96 项、真实 Chromium before 20/after 0 已通过；Sela 全量 1718 项通过（1 跳过）。独立红区审查与用户发布同意待完成。
 
 ## 日期：2026-11-14（本地待部署）
 

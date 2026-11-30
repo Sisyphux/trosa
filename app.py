@@ -8962,8 +8962,10 @@ def _dialogue_attachments(conn, attachment_ids):
     placeholders = ','.join(['?'] * len(attachment_ids))
     rows = conn.execute(
         f'SELECT id, original_name, mime_type, size_bytes '
-        f'FROM core.file_objects WHERE id IN ({placeholders})',
-        list(attachment_ids),
+        f'FROM core.file_objects WHERE id IN ({placeholders}) '
+        f'AND organization_id=trosa.compat_org_id() AND deleted_at IS NULL '
+        f'AND category=\'inbox_dialogue\' AND uploaded_by=?',
+        list(attachment_ids) + [str(get_current_user() or '')],
     ).fetchall()
     out = []
     for row in rows:
@@ -9111,8 +9113,9 @@ def sela_integration_append_thread_message(thread_id):
         payload = _dialogue_json_body()
         key = _dialogue_idempotency_key(payload)
         conn.execute('BEGIN IMMEDIATE')
-        body = _dialogue.append_message(conn, thread_id=thread_id, payload=payload,
-                                        idempotency_key=key, actor='sela')
+        body = _dialogue.append_message(
+            conn, thread_id=thread_id, payload=payload, idempotency_key=key, actor='sela',
+            role='system' if payload.get('role') == 'system' else 'sela')
         conn.commit()
         return jsonify(body)
     except _dialogue.DialogueError as error:
@@ -9910,6 +9913,25 @@ def _append_suggestion_to_undo(conn, suggestion_id, before, after, undo_token):
         _undo_action_update(conn, undo_token, entities=entities)
 
 
+def _customer_audit_replay_active(conn, *, thread_id, customer_id, operation,
+                                  idempotency_key, request_hash):
+    replay = _dialogue.customer_audit_replay(
+        conn, thread_id=thread_id, customer_id=customer_id, operation=operation,
+        idempotency_key=idempotency_key, request_hash=request_hash)
+    if not replay:
+        return None
+    undo_token = replay.get('undo_token') if isinstance(replay, dict) else None
+    if undo_token:
+        action = _undo_action_read(conn, undo_token)
+        if action and action.get('status') == 'undone':
+            _dialogue.rekey_customer_audit(
+                conn, thread_id=thread_id, customer_id=customer_id,
+                operation=operation, idempotency_key=idempotency_key)
+            conn.commit()
+            return None
+    return replay
+
+
 def _customer_suggestion_decision_payload(payload, suggestion):
     action = str(payload.get('action') or '')
     if action not in ('confirm', 'ignore'):
@@ -9946,8 +9968,8 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
             raise _dialogue.DialogueError('not_found', '建议不存在', 404)
         action, key, final_payload, request_hash = _customer_suggestion_decision_payload(payload, suggestion)
         operation = 'suggestion:' + action
-        replay = _dialogue.customer_audit_replay(
-            conn, thread_id=thread_id, operation=operation,
+        replay = _customer_audit_replay_active(
+            conn, thread_id=thread_id, customer_id=customer_id, operation=operation,
             idempotency_key=key, request_hash=request_hash)
         if replay is not None:
             return jsonify(replay)
@@ -10156,8 +10178,8 @@ def inbox_customer_memory_write(thread_id, memory_id=None):
             'content': content, 'source_message_id': source_message_id,
         })
         operation = 'memory:' + action
-        replay = _dialogue.customer_audit_replay(
-            conn, thread_id=thread_id, operation=operation,
+        replay = _customer_audit_replay_active(
+            conn, thread_id=thread_id, customer_id=customer_id, operation=operation,
             idempotency_key=key, request_hash=request_hash)
         if replay is not None:
             return jsonify(replay)
@@ -10242,8 +10264,8 @@ def sela_customer_thread_summary_update(thread_id):
             'op': 'summary', 'thread_id': thread_id,
             'summarized_seq': payload.get('summarized_seq'), 'summary': payload.get('summary'),
         })
-        replay = _dialogue.customer_audit_replay(
-            conn, thread_id=thread_id, operation='summary',
+        replay = _customer_audit_replay_active(
+            conn, thread_id=thread_id, customer_id=customer_id, operation='summary',
             idempotency_key=key, request_hash=request_hash)
         if replay is not None:
             return jsonify(replay)
@@ -10263,7 +10285,8 @@ def sela_customer_thread_summary_update(thread_id):
             [_undo_entity('inbox_customer_summaries', thread_id, before,
                           _snapshot_entity(db_conn, 'inbox_customer_summaries', thread_id))],
             '撤销更新 AI 摘要')
-        body = {'success': True, **summary, 'undo_token': undo_token}
+        body = {'success': True, 'summarized_seq': summary['summarized_seq'],
+                'summary': summary['summary'], 'undo_token': undo_token}
         _dialogue.write_customer_audit(
             db_conn, thread_id=thread_id, customer_id=customer_id,
             operation='summary', actor='sela', source_message_id=None,
@@ -10315,7 +10338,8 @@ def _customer_ai_attachment_file(conn, thread_id, file_object_id):
     if file_object_id in _dialogue.thread_attachment_ids(conn, thread_id=thread_id):
         file_row = conn.execute(
             '''SELECT storage_key, original_name, mime_type FROM core.file_objects
-               WHERE id=? AND organization_id=trosa.compat_org_id() AND deleted_at IS NULL''',
+               WHERE id=? AND organization_id=trosa.compat_org_id() AND deleted_at IS NULL
+                 AND category='inbox_dialogue' AND uploaded_by=trosa.compat_current_user()''',
             (file_object_id,),
         ).fetchone()
         return (dict(file_row) if file_row else None), 'thread'
@@ -15891,6 +15915,57 @@ def restore_customer(customer_id):
     return jsonify({'message': f'已恢复 {customer_name}'})
 
 
+def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user):
+    """Move the permanent customer dialogue with the customer, never copy it."""
+    old_subject = f'customer:{int(old_customer_id)}'
+    new_subject = f'customer:{int(new_customer_id)}'
+    row = conn.execute(
+        '''SELECT id FROM trosa.inbox_threads
+           WHERE organization_id=trosa.compat_org_id()
+             AND legacy_user_id=trosa.compat_current_user() AND subject=?''',
+        (old_subject,),
+    ).fetchone()
+    if not row:
+        return
+    thread_id = row['id']
+    clash = conn.execute(
+        '''SELECT id FROM trosa.inbox_threads
+           WHERE organization_id=trosa.compat_org_id()
+             AND legacy_user_id=? AND subject=?''',
+        (to_user, new_subject),
+    ).fetchone()
+    if clash:
+        raise ValueError('目标负责人已经有一条客户对话，请先合并后再转移')
+    conn.execute(
+        '''UPDATE trosa.inbox_threads
+           SET legacy_user_id=?, subject=? WHERE id=?''',
+        (to_user, new_subject, thread_id),
+    )
+    conn.execute(
+        'UPDATE trosa.inbox_action_receipts SET legacy_user_id=? WHERE thread_id=?',
+        (to_user, thread_id),
+    )
+    for table in ('inbox_customer_memories', 'inbox_customer_summaries',
+                  'inbox_customer_suggestions', 'inbox_customer_ai_audit'):
+        conn.execute(
+            f'UPDATE trosa.{table} SET legacy_user_id=?, customer_id=? WHERE thread_id=?',
+            (to_user, int(new_customer_id), thread_id),
+        )
+    undo_tokens = [row['undo_token'] for row in conn.execute(
+        'SELECT DISTINCT undo_token FROM trosa.inbox_customer_ai_audit '
+        'WHERE thread_id=? AND undo_token IS NOT NULL', (thread_id,)).fetchall()]
+    for token in undo_tokens:
+        conn.execute(
+            'UPDATE audit.undo_snapshots SET legacy_user_id=? '
+            'WHERE organization_id=trosa.compat_org_id() AND token=?',
+            (to_user, token),
+        )
+        conn.execute(
+            'UPDATE trade_os_compat.undo_action_rows SET legacy_user_id=? WHERE token=?',
+            (to_user, token),
+        )
+
+
 @app.route('/api/customers/<int:customer_id>/transfer', methods=['POST'])
 @login_required
 def transfer_customer_owner(customer_id):
@@ -15910,6 +15985,7 @@ def transfer_customer_owner(customer_id):
             conn.close()
             return jsonify({'error': '客户不存在'}), 404
         new_customer_id = _transfer_customer(conn, customer_id=customer_id, to_user=to_user)
+        _transfer_customer_ai_thread(conn, customer_id, new_customer_id, to_user)
         conn.commit()
     except CrmWriteError as error:
         conn.rollback()

@@ -309,6 +309,19 @@ async function runScenario(browser, options, outDir, report) {
     check('layout-200-percent', '200% 缩放下输入框仍可用且页面不横向溢出',
       zoom.composerVisible && zoom.scroll <= zoom.viewport + 1, JSON.stringify(zoom));
     await page.evaluate(() => { document.documentElement.style.zoom = ''; });
+
+    await page.route('**/api/inbox/customer-threads/*/suggestions', (route) => route.fulfill({
+      status: 500, contentType: 'application/json', body: JSON.stringify({ error: { message: 'suggestions unavailable' } }),
+    }));
+    await page.reload({ waitUntil: 'load' });
+    await page.evaluate(() => { if (typeof switchPage === 'function') switchPage('dialogue'); });
+    await page.waitForSelector(`#dialogueList [data-dialogue-id="${threadId}"]`, { timeout: 15000 });
+    await page.click(`#dialogueList [data-dialogue-id="${threadId}"]`);
+    await page.waitForSelector('.dialogue-inline-error', { timeout: 15000 });
+    const stateError = await page.textContent('.dialogue-inline-error');
+    check('suggestion-load-error-is-visible', '建议读取失败显示可重试错误，不冒充没有建议',
+      stateError.includes('建议或记忆读取失败'), stateError.trim());
+    await page.unroute('**/api/inbox/customer-threads/*/suggestions');
   } catch (error) {
     const message = String(error && error.message ? error.message : error).split('\n')[0];
     if (/ERR_CONNECTION|ECONNREFUSED|net::ERR_/.test(message)) throw Object.assign(new Error(message), { infra: true });
@@ -349,8 +362,9 @@ async function main() {
     if (browser) await browser.close();
   }
 
-  fs.writeFileSync(path.join(outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
   const failed = report.checks.filter((check) => !check.pass);
+  report.exitCode = failed.length ? EXIT_DEFECT : EXIT_PASS;
+  fs.writeFileSync(path.join(outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
   for (const check of report.checks) {
     console.log(`${check.pass ? 'PASS' : 'FAIL'} ${check.id}: ${check.title} — ${check.detail}`);
   }

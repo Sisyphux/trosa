@@ -599,6 +599,29 @@ class CustomerAiDialogueTest(DialogueTestCase):
             self.conn, thread_id=thread_id, customer_id=123, active_only=True), [])
         self.assertEqual(len(dialogue.get_thread(self.conn, thread_id=thread_id)['thread']['messages']), 1)
 
+    def test_state_rows_with_wrong_customer_binding_are_invisible(self):
+        thread_id = self.open()['thread']['id']
+        reply = dialogue.append_message(self.conn, thread_id=thread_id,
+                                        payload={'text': '建议'})['thread']['messages'][0]
+        suggestion = dialogue.create_customer_suggestions(
+            self.conn, thread_id=thread_id, customer_id=123, source_message_id=reply['id'],
+            suggestions=[{'type': 'memory', 'payload': {'content': 'x'}, 'idempotency_key': 'binding'}])[0]
+        self.conn.execute('UPDATE inbox_customer_suggestions SET customer_id=456 WHERE id=?',
+                          (suggestion['id'],))
+        self.assertEqual(dialogue.list_customer_suggestions(
+            self.conn, thread_id=thread_id, customer_id=123), [])
+        self.assertIsNone(dialogue.get_customer_suggestion(
+            self.conn, thread_id=thread_id, customer_id=123, suggestion_id=suggestion['id']))
+
+    def test_runner_system_status_can_keep_customer_thread_queued(self):
+        thread_id = self.open()['thread']['id']
+        body = dialogue.append_message(
+            self.conn, thread_id=thread_id, role='system', actor='sela',
+            payload={'text': '客户上下文暂时不可用，稍后重试', 'awaiting': 'sela'})
+        self.assertEqual(body['thread']['messages'][0]['role'], 'system')
+        self.assertEqual(body['thread']['awaiting'], 'sela')
+        self.assertEqual(body['thread']['status'], 'open')
+
     def test_summary_watermark_only_moves_forward(self):
         thread_id = self.open()['thread']['id']
         for index in range(20):

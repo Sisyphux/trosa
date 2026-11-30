@@ -598,6 +598,10 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
         self.assertEqual(undo.status_code, 200, undo.get_data(as_text=True))
         memories = self.human.get(f'/api/inbox/customer-threads/{thread_id}/memories').get_json()['memories']
         self.assertEqual([item for item in memories if item['active']], [])
+        reapplied = self.decide(thread_id, suggestion['id'], payload={'content': '客户偏好邮件，周二联系'}, key='confirm-memory')
+        self.assertEqual(reapplied.status_code, 200, reapplied.get_data(as_text=True))
+        memories = self.human.get(f'/api/inbox/customer-threads/{thread_id}/memories').get_json()['memories']
+        self.assertEqual([item['content'] for item in memories if item['active']], ['客户偏好邮件，周二联系'])
 
     def test_communication_and_task_require_real_confirmation_fields(self):
         thread_id = self.open_thread()['thread']['id']
@@ -643,6 +647,13 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
             json={'summarized_seq': 20, 'summary': '倒退', 'idempotency_key': 'summary-20b'},
             headers=self.service_headers)
         self.assertEqual(stale.status_code, 409)
+        undo_token = first.get_json()['undo_token']
+        self.assertEqual(self.human.post('/api/undo/' + undo_token).status_code, 200)
+        reapplied = self.service.post(
+            f'/api/integrations/sela/customer-threads/{thread_id}/summary',
+            json=summary_payload, headers=self.service_headers)
+        self.assertEqual(reapplied.status_code, 200, reapplied.get_data(as_text=True))
+        self.assertEqual(reapplied.get_json()['summarized_seq'], 20)
         with patch.object(self.module, 'exa_search', return_value=([], {'ok': False, 'error': 'network down'})):
             degraded = self.service.post(
                 f'/api/integrations/sela/customer-threads/{thread_id}/public-search',

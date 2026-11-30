@@ -15217,21 +15217,26 @@ function dialogueCustomerIdFromSubject(thread) {
   return match ? match[1] : null;
 }
 
-async function loadDialogueCustomerState(thread) {
+async function loadDialogueCustomerState(thread, requestToken) {
+  if (requestToken !== dialogueThreadToken) return;
   dialogueCustomerSuggestions = [];
   dialogueCustomerMemories = [];
   dialogueCustomerStateError = null;
   if (!isCustomerDialogueThread(thread)) return;
-  try {
-    var parts = await Promise.all([
-      api('/api/inbox/customer-threads/' + encodeURIComponent(thread.id) + '/suggestions'),
-      api('/api/inbox/customer-threads/' + encodeURIComponent(thread.id) + '/memories')
-    ]);
-    dialogueCustomerSuggestions = (parts[0] && parts[0].suggestions) || [];
-    dialogueCustomerMemories = (parts[1] && parts[1].memories) || [];
-  } catch (error) {
-    dialogueCustomerStateError = error;
-  }
+  var threadId = encodeURIComponent(thread.id);
+  var parts = await Promise.allSettled([
+    api('/api/inbox/customer-threads/' + threadId + '/suggestions'),
+    api('/api/inbox/customer-threads/' + threadId + '/memories')
+  ]);
+  if (requestToken !== dialogueThreadToken) return;
+  if (parts[0].status === 'fulfilled') dialogueCustomerSuggestions = (parts[0].value && parts[0].value.suggestions) || [];
+  if (parts[1].status === 'fulfilled') dialogueCustomerMemories = (parts[1].value && parts[1].value.memories) || [];
+  dialogueCustomerStateError = parts[0].status === 'rejected' ? parts[0].reason
+    : parts[1].status === 'rejected' ? parts[1].reason : null;
+}
+
+function retryDialogueCustomerState() {
+  if (dialogueThread && dialogueSelectedId) selectDialogueThread(dialogueSelectedId, { keepList: true });
 }
 
 function dialogueGroup(thread) {
@@ -15488,7 +15493,7 @@ async function selectDialogueThread(id, options) {
   dialogueThread = data.thread || null;
   if (!options.keepConflict) dialogueConflictNote = null;
   reconcileDialogueListEntry(dialogueThread);
-  await loadDialogueCustomerState(dialogueThread);
+  await loadDialogueCustomerState(dialogueThread, token);
   if (token !== dialogueThreadToken) return;
   renderDialogueThread();
   if (options.focusList) focusDialogueRow(id);
@@ -15746,6 +15751,9 @@ function renderDialogueThreadHtml() {
     ? '<div class="dialogue-conflict" role="alert"><span>有新消息，请先看</span>' +
         '<button type="button" class="btn btn-sm" onclick="reloadDialogueThread()">刷新</button></div>'
     : '';
+  var customerStateError = customerThread && dialogueCustomerStateError
+    ? '<div class="dialogue-inline-error" role="alert">建议或记忆读取失败，请重试。<button type="button" class="dialogue-link-btn" onclick="retryDialogueCustomerState()">重新读取</button></div>'
+    : '';
   // 助手收尾时那句总结（记了什么、排了哪天的待办）是给人看的最后一句话，不能只存不显示。
   var lastMessage = messages[messages.length - 1];
   var closingSummary = closed && thread.closed_by === 'sela' && thread.closed_summary
@@ -15775,7 +15783,7 @@ function renderDialogueThreadHtml() {
   var memoryPanel = customerThread ? dialogueCustomerMemoryHtml() : '';
   var dossier = dialogueDossierHtml(thread.context);
   return '<article class="dialogue-thread' + (dossier ? ' has-dossier' : '') + '" data-thread-id="' + escapeHtml(thread.id) + '">' +
-    '<div class="dialogue-main">' + header + conflict + body + memoryPanel + composer + '</div>' + dossier + '</article>';
+    '<div class="dialogue-main">' + header + conflict + customerStateError + body + memoryPanel + composer + '</div>' + dossier + '</article>';
 }
 
 // ---- 卷宗：回答之前要知道这家是谁 ------------------------------------------------

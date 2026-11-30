@@ -656,7 +656,9 @@ def create_thread(conn, *, payload, idempotency_key=None, actor='sela'):
     return body
 
 
-def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sela'):
+def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sela', role='sela'):
+    if role not in ('sela', 'system'):
+        raise DialogueError('invalid_request', '消息角色无效')
     text = _text(payload.get('text'), field='text')
     suggested = _suggested(payload.get('suggested_replies'))
     refs = _refs(payload.get('refs'))
@@ -666,7 +668,7 @@ def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sel
     request_hash = _hash({
         'op': 'append', 'thread_id': thread_id, 'text': text,
         'suggested_replies': suggested, 'refs': refs, 'attachments': attachments,
-        'awaiting': awaiting, 'seen_revision': seen,
+        'awaiting': awaiting, 'seen_revision': seen, 'role': role,
     })
     replay = _receipt_replay(conn, 'append', idempotency_key, request_hash)
     if replay is not None:
@@ -677,9 +679,10 @@ def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sel
     if row['status'] == 'closed':
         raise DialogueError('thread_closed', '对话已关闭', 409)
     if is_customer_subject(row.get('subject')):
-        if awaiting not in (None, 'human'):
-            raise DialogueError('customer_restricted', '客户对话的 AI 回复必须等待人确认', 409)
-        awaiting = 'human'
+        if role != 'system':
+            if awaiting not in (None, 'human'):
+                raise DialogueError('customer_restricted', '客户对话的 AI 回复必须等待人确认', 409)
+            awaiting = 'human'
     if seen is not None and seen != int(row['revision']):
         raise DialogueError('thread_changed', '对话已被更新', 409, {
             'current_revision': int(row['revision']),
@@ -689,7 +692,7 @@ def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sel
     awaiting_after = awaiting or 'human'
     now = _now()
     message_id = _insert_message(
-        conn, thread_id=thread_id, seq=seq, role='sela', text=text, actor=actor,
+        conn, thread_id=thread_id, seq=seq, role=role, text=text, actor=actor,
         suggested_replies=suggested, refs=refs, attachments=attachments,
         awaiting_after=awaiting_after, idempotency_key=idempotency_key, created_at=now,
     )
@@ -1579,8 +1582,8 @@ def _suggestion_dict(row):
 def list_customer_suggestions(conn, *, thread_id, customer_id=None, statuses=None):
     require_customer_thread(conn, thread_id, customer_id=customer_id)
     where, params = _scope()
-    sql = f'SELECT * FROM {_t("inbox_customer_suggestions")} WHERE thread_id=? AND {where}'
-    args = [thread_id] + params
+    sql = f'SELECT * FROM {_t("inbox_customer_suggestions")} WHERE thread_id=? AND customer_id=? AND {where}'
+    args = [thread_id, customer_id] + params
     if statuses:
         marks = ','.join('?' for _ in statuses)
         sql += f' AND status IN ({marks})'
@@ -1595,10 +1598,10 @@ def get_customer_suggestion(conn, *, thread_id, suggestion_id, customer_id=None,
         return None
     where, params = _scope()
     sql = (f'SELECT * FROM {_t("inbox_customer_suggestions")} '
-           f'WHERE id=? AND thread_id=? AND {where}')
+           f'WHERE id=? AND thread_id=? AND customer_id=? AND {where}')
     if for_update and is_postgres():
         sql += ' FOR UPDATE'
-    row = conn.execute(sql, [suggestion_id, thread_id] + params).fetchone()
+    row = conn.execute(sql, [suggestion_id, thread_id, customer_id] + params).fetchone()
     return _suggestion_dict(row)
 
 
@@ -1623,8 +1626,8 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
             raise DialogueError('invalid_request', '建议内容过长')
         existing = conn.execute(
             f'SELECT * FROM {_t("inbox_customer_suggestions")} '
-            f'WHERE thread_id=? AND idempotency_key=? AND {where}',
-            [thread_id, key] + params,
+            f'WHERE thread_id=? AND customer_id=? AND idempotency_key=? AND {where}',
+            [thread_id, customer_id, key] + params,
         ).fetchone()
         existing = _suggestion_dict(existing)
         if existing:
@@ -1635,7 +1638,7 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
                                 'source_message_id': source_message_id,
                                 'type': kind, 'payload': payload})
             replay = customer_audit_replay(
-                conn, thread_id=thread_id, operation='suggest',
+                conn, thread_id=thread_id, customer_id=customer_id, operation='suggest',
                 idempotency_key=key, request_hash=audit_hash)
             if replay is not None:
                 out.append(replay)
@@ -1670,8 +1673,8 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
             )
         row = conn.execute(
             f'SELECT * FROM {_t("inbox_customer_suggestions")} '
-            f'WHERE thread_id=? AND idempotency_key=? AND {where}',
-            [thread_id, key] + params,
+            f'WHERE thread_id=? AND customer_id=? AND idempotency_key=? AND {where}',
+            [thread_id, customer_id, key] + params,
         ).fetchone()
         suggestion = _suggestion_dict(row)
         if not suggestion:
@@ -1708,9 +1711,9 @@ def mark_customer_suggestion(conn, *, thread_id, customer_id, suggestion_id,
     changed = conn.execute(
         f'UPDATE {_t("inbox_customer_suggestions")} '
         'SET status=?, confirmed_at=?, confirmed_by=? '
-        f'WHERE id=? AND thread_id=? AND status=\'pending\' AND {where}',
+        f'WHERE id=? AND thread_id=? AND customer_id=? AND status=\'pending\' AND {where}',
         (status, now if status == 'confirmed' else None, actor if status == 'confirmed' else None,
-         suggestion_id, thread_id, *params),
+         suggestion_id, thread_id, customer_id, *params),
     ).rowcount
     if not changed:
         raise DialogueError('suggestion_already_consumed', '建议已经被处理', 409)
@@ -1746,8 +1749,8 @@ def _memory_dict(row):
 def list_customer_memories(conn, *, thread_id, customer_id, active_only=True):
     require_customer_thread(conn, thread_id, customer_id=customer_id)
     where, params = _scope()
-    sql = f'SELECT * FROM {_t("inbox_customer_memories")} WHERE thread_id=? AND {where}'
-    args = [thread_id] + params
+    sql = f'SELECT * FROM {_t("inbox_customer_memories")} WHERE thread_id=? AND customer_id=? AND {where}'
+    args = [thread_id, customer_id] + params
     if active_only:
         sql += ' AND active=1' if is_postgres() else ' AND active=1'
     sql += ' ORDER BY updated_at DESC, id DESC'
@@ -1760,10 +1763,10 @@ def get_customer_memory(conn, *, thread_id, customer_id, memory_id, for_update=F
         return None
     where, params = _scope()
     sql = (f'SELECT * FROM {_t("inbox_customer_memories")} '
-           f'WHERE id=? AND thread_id=? AND {where}')
+           f'WHERE id=? AND thread_id=? AND customer_id=? AND {where}')
     if for_update and is_postgres():
         sql += ' FOR UPDATE'
-    return _memory_dict(conn.execute(sql, [memory_id, thread_id] + params).fetchone())
+    return _memory_dict(conn.execute(sql, [memory_id, thread_id, customer_id] + params).fetchone())
 
 
 def validate_memory_source(conn, *, thread_id, source_message_id):
@@ -1799,8 +1802,8 @@ def create_customer_memory(conn, *, thread_id, customer_id, content, memory_key,
     now = _now()
     if old:
         conn.execute(
-            f'UPDATE {_t("inbox_customer_memories")} SET active=0, updated_at=? WHERE id=? AND {where}',
-            (now, old['id'], *params),
+            f'UPDATE {_t("inbox_customer_memories")} SET active=0, updated_at=? WHERE id=? AND customer_id=? AND {where}',
+            (now, old['id'], customer_id, *params),
         )
     memory_id = str(uuid.uuid4())
     if is_postgres():
@@ -1835,8 +1838,8 @@ def update_customer_memory(conn, *, thread_id, customer_id, memory_id, content):
     where, params = _scope()
     conn.execute(
         f'UPDATE {_t("inbox_customer_memories")} SET content=?, updated_at=? '
-        f'WHERE id=? AND thread_id=? AND {where}',
-        (content, now, memory_id, thread_id, *params),
+        f'WHERE id=? AND thread_id=? AND customer_id=? AND {where}',
+        (content, now, memory_id, thread_id, customer_id, *params),
     )
     return get_customer_memory(conn, thread_id=thread_id, customer_id=customer_id,
                                memory_id=memory_id), memory
@@ -1851,8 +1854,8 @@ def deactivate_customer_memory(conn, *, thread_id, customer_id, memory_id):
     where, params = _scope()
     conn.execute(
         f'UPDATE {_t("inbox_customer_memories")} SET active=0, updated_at=? '
-        f'WHERE id=? AND thread_id=? AND {where}',
-        (now, memory_id, thread_id, *params),
+        f'WHERE id=? AND thread_id=? AND customer_id=? AND {where}',
+        (now, memory_id, thread_id, customer_id, *params),
     )
     return get_customer_memory(conn, thread_id=thread_id, customer_id=customer_id,
                                memory_id=memory_id), memory
@@ -1862,8 +1865,8 @@ def get_customer_summary(conn, *, thread_id, customer_id):
     require_customer_thread(conn, thread_id, customer_id=customer_id)
     where, params = _scope()
     row = conn.execute(
-        f'SELECT * FROM {_t("inbox_customer_summaries")} WHERE thread_id=? AND {where}',
-        [thread_id] + params,
+        f'SELECT * FROM {_t("inbox_customer_summaries")} WHERE thread_id=? AND customer_id=? AND {where}',
+        [thread_id, customer_id] + params,
     ).fetchone()
     data = _row_dict(row)
     if not data:
@@ -1912,14 +1915,14 @@ def update_customer_summary(conn, *, thread_id, customer_id, summarized_seq, sum
     return get_customer_summary(conn, thread_id=thread_id, customer_id=customer_id), current
 
 
-def customer_audit_replay(conn, *, thread_id, operation, idempotency_key, request_hash):
+def customer_audit_replay(conn, *, thread_id, customer_id, operation, idempotency_key, request_hash):
     if not idempotency_key:
         return None
     where, params = _scope()
     row = conn.execute(
         f'SELECT request_hash, after_json FROM {_t("inbox_customer_ai_audit")} '
-        f'WHERE thread_id=? AND operation=? AND idempotency_key=? AND {where}',
-        [thread_id, operation, idempotency_key] + params,
+        f'WHERE thread_id=? AND customer_id=? AND operation=? AND idempotency_key=? AND {where}',
+        [thread_id, customer_id, operation, idempotency_key] + params,
     ).fetchone()
     data = _row_dict(row)
     if not data:
@@ -1964,6 +1967,17 @@ def set_customer_audit_undo_token(conn, *, thread_id, operation, idempotency_key
         f'UPDATE {_t("inbox_customer_ai_audit")} SET undo_token=? '
         f'WHERE thread_id=? AND operation=? AND idempotency_key=? AND {where}',
         (undo_token, thread_id, operation, idempotency_key, *params),
+    ).rowcount
+
+
+def rekey_customer_audit(conn, *, thread_id, customer_id, operation, idempotency_key):
+    """Preserve an undone audit row while freeing its key for a deliberate retry."""
+    where, params = _scope()
+    replacement = idempotency_key + ':undone:' + uuid.uuid4().hex
+    return conn.execute(
+        f'UPDATE {_t("inbox_customer_ai_audit")} SET idempotency_key=? '
+        f'WHERE thread_id=? AND customer_id=? AND idempotency_key=? AND {where}',
+        (replacement, thread_id, customer_id, idempotency_key, *params),
     ).rowcount
 
 

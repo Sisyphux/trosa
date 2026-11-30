@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18193",
-  "generatedAt": "2026-11-30T10:45:19.576Z",
+  "generatedAt": "2026-11-30T12:22:34.489Z",
   "checks": [
     {
       "id": "fixture-customer-created",
@@ -19,7 +19,7 @@
       "id": "customer-thread-opens-blank",
       "title": "客户入口打开同一 Inbox 固定对话，初始没有消息且输入框为空",
       "pass": true,
-      "detail": "{\"messages\":0,\"draft\":\"\",\"title\":\"Customer AI Repro 1796035522959 超长公司名称用于验证换行与布局\"}"
+      "detail": "{\"messages\":0,\"draft\":\"\",\"title\":\"Customer AI Repro 1796041357397 超长公司名称用于验证换行与布局\"}"
     },
     {
       "id": "isolated-service-token-ready",
@@ -61,7 +61,7 @@
       "id": "keyboard-send-stays-on-customer-thread",
       "title": "键盘回车发送后仍停在当前客户对话",
       "pass": true,
-      "detail": "thread=5c81017e-8ecb-4010-b665-029895d1f874"
+      "detail": "thread=aa37b42f-3704-4f0f-b420-34d682188d73"
     },
     {
       "id": "layout-1440",
@@ -98,6 +98,12 @@
       "title": "200% 缩放下输入框仍可用且页面不横向溢出",
       "pass": true,
       "detail": "{\"viewport\":390,\"scroll\":390,\"composerVisible\":true}"
+    },
+    {
+      "id": "suggestion-load-error-is-visible",
+      "title": "建议读取失败显示可重试错误，不冒充没有建议",
+      "pass": true,
+      "detail": "建议或记忆读取失败，请重试。重新读取"
     }
   ],
   "screenshots": [
@@ -109,9 +115,11 @@
   ],
   "pageErrors": [
     "Transition was skipped. New ViewTransition started",
+    "Transition was skipped. New ViewTransition started",
     "Transition was skipped. New ViewTransition started"
   ],
   "browser": "chromium 153.0.8010.12",
-  "customerId": 6,
-  "threadId": "5c81017e-8ecb-4010-b665-029895d1f874"
+  "customerId": 8,
+  "threadId": "aa37b42f-3704-4f0f-b420-34d682188d73",
+  "exitCode": 0
 }
