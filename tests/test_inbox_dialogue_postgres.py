@@ -391,7 +391,15 @@ class InboxDialoguePostgresTest(unittest.TestCase):
                 "inbox_customer_ai_audit": [],
             }
             importer.import_trosa_dialogue_rows("hamid", base)
+            transferred_customer_id = customer_id + 100
+            raw.execute(
+                "update trosa.inbox_threads set legacy_user_id='amy', subject=%s where id=%s",
+                (f"customer:{transferred_customer_id}", thread_id))
             older = {
+                "inbox_threads": [{
+                    "id": str(thread_id), "subject": f"customer:{customer_id}",
+                    "title": "Import Demo", "status": "open", "awaiting": "human",
+                    "revision": 1, "opened_at": now, "updated_at": now}],
                 "inbox_customer_memories": [],
                 "inbox_customer_summaries": [{
                     "thread_id": str(thread_id), "customer_id": customer_id,
@@ -412,12 +420,16 @@ class InboxDialoguePostgresTest(unittest.TestCase):
             self.assertEqual(raw.execute(
                 "select status, payload->>'title' from trosa.inbox_customer_suggestions where id=%s",
                 (suggestion_id,)).fetchone(), ("confirmed", "newer"))
+            self.assertEqual(raw.execute(
+                "select legacy_user_id, subject from trosa.inbox_threads where id=%s",
+                (thread_id,)).fetchone(), ("amy", f"customer:{transferred_customer_id}"))
 
     def test_customer_transfer_moves_dialogue_and_state_to_new_owner(self):
         import importlib.util
         import db
         import inbox_dialogue as dialogue
         import trosa_domain
+        from tools.unified_postgres_import import ORG_ID
 
         conn = db.get_db()
         try:
@@ -428,6 +440,23 @@ class InboxDialoguePostgresTest(unittest.TestCase):
                 conn, customer_id=customer_id, title='Transfer Demo')
             thread_id = opened['thread']['id']
             dialogue.append_message(conn, thread_id=thread_id, payload={'text': '转移前对话'})
+            undo_token = 'transfer-undo-' + uuid.uuid4().hex
+            entities = [{'table': 'inbox_customer_memories', 'id': str(uuid.uuid4()),
+                         'before': {'customer_id': customer_id, 'content': 'old'},
+                         'after': {'customer_id': customer_id, 'content': 'new'}}]
+            conn.execute(
+                """insert into trosa.inbox_customer_ai_audit
+                   (id,organization_id,legacy_user_id,thread_id,customer_id,operation,actor,
+                    idempotency_key,request_hash,undo_token)
+                   values (%s,%s,'hamid',%s,%s,'memory','hamid','audit-1','hash',%s)""",
+                (uuid.uuid4(), ORG_ID, thread_id, customer_id, undo_token))
+            conn.execute(
+                """insert into audit.undo_snapshots
+                   (id,organization_id,legacy_user_id,token,operation,target_type,target_id,
+                    entities,status)
+                   values (trosa.compat_uuid(%s),%s,'hamid',%s,'CUSTOMER_AI_MEMORY',
+                    'inbox_customer_memory','memory-1',%s::jsonb,'available')""",
+                (f'undo:{undo_token}', ORG_ID, undo_token, json.dumps(entities)))
             conn.commit()
             new_customer_id = trosa_domain.transfer_customer(
                 conn, customer_id=customer_id, to_user='amy')
@@ -446,6 +475,10 @@ class InboxDialoguePostgresTest(unittest.TestCase):
                 conn, thread_id, customer_id=new_customer_id)
             self.assertEqual(moved['subject'], f'customer:{new_customer_id}')
             self.assertEqual(moved['legacy_user_id'], 'amy')
+            snapshot = conn.execute(
+                'SELECT entities FROM audit.undo_snapshots WHERE token=%s', (undo_token,)).fetchone()
+            self.assertEqual(snapshot['entities'][0]['before']['customer_id'], new_customer_id)
+            self.assertEqual(snapshot['entities'][0]['after']['customer_id'], new_customer_id)
         finally:
             conn.close()
             db.set_db_user('hamid')

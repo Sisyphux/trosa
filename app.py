@@ -15955,14 +15955,48 @@ def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user
         'SELECT DISTINCT undo_token FROM trosa.inbox_customer_ai_audit '
         'WHERE thread_id=? AND undo_token IS NOT NULL', (thread_id,)).fetchall()]
     for token in undo_tokens:
+        snapshot = conn.execute(
+            'SELECT entities FROM audit.undo_snapshots '
+            'WHERE organization_id=trosa.compat_org_id() AND token=?', (token,),
+        ).fetchone()
+        entities = snapshot['entities'] if snapshot else None
+        encoded = entities
+        if isinstance(entities, str):
+            entities = json.loads(entities)
+        if isinstance(entities, list):
+            def remap_customer(value):
+                if isinstance(value, dict):
+                    return {key: (int(new_customer_id) if key == 'customer_id' and str(item) == str(old_customer_id)
+                                  else remap_customer(item)) for key, item in value.items()}
+                if isinstance(value, list):
+                    return [remap_customer(item) for item in value]
+                return value
+            for entity in entities:
+                if not isinstance(entity, dict):
+                    continue
+                entity['before'] = remap_customer(entity.get('before'))
+                entity['after'] = remap_customer(entity.get('after'))
+                if entity.get('table') == 'customers':
+                    if str(entity.get('id')) == str(old_customer_id):
+                        entity['id'] = int(new_customer_id)
+                    for side in ('before', 'after'):
+                        if isinstance(entity.get(side), dict) and str(entity[side].get('id')) == str(old_customer_id):
+                            entity[side]['id'] = int(new_customer_id)
+            encoded = json.dumps(entities, ensure_ascii=False, default=str)
+            conn.execute(
+                'UPDATE audit.undo_snapshots SET legacy_user_id=?, entities=?::jsonb '
+                'WHERE organization_id=trosa.compat_org_id() AND token=?',
+                (to_user, encoded, token),
+            )
+        else:
+            conn.execute(
+                'UPDATE audit.undo_snapshots SET legacy_user_id=? '
+                'WHERE organization_id=trosa.compat_org_id() AND token=?',
+                (to_user, token),
+            )
         conn.execute(
-            'UPDATE audit.undo_snapshots SET legacy_user_id=? '
-            'WHERE organization_id=trosa.compat_org_id() AND token=?',
-            (to_user, token),
-        )
-        conn.execute(
-            'UPDATE trade_os_compat.undo_action_rows SET legacy_user_id=? WHERE token=?',
-            (to_user, token),
+            'UPDATE trade_os_compat.undo_action_rows SET legacy_user_id=?, entities=? WHERE token=?',
+            (to_user, encoded if isinstance(entities, list) else entities, token),
         )
 
 

@@ -1385,7 +1385,9 @@ class Importer:
                    on conflict (id) do update set subject=excluded.subject,title=excluded.title,
                      status=excluded.status,awaiting=excluded.awaiting,revision=excluded.revision,
                      updated_at=excluded.updated_at,closed_at=excluded.closed_at,
-                     closed_by=excluded.closed_by,closed_summary=excluded.closed_summary""",
+                     closed_by=excluded.closed_by,closed_summary=excluded.closed_summary
+                     where inbox_threads.legacy_user_id=excluded.legacy_user_id
+                       and inbox_threads.subject is not distinct from excluded.subject""",
                 (thread_id, ORG_ID, user, clean(row.get("subject")) or None,
                  clean(row.get("title")) or "历史请求", clean(row.get("status")) or "open",
                  clean(row.get("awaiting")) or "human", self.legacy_id(row.get("revision")) or 0,
