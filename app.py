@@ -16033,11 +16033,30 @@ def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user
             target_id = int(new_customer_id)
         elif target_table and (target_table, str(target_id)) in legacy_map:
             target_id = legacy_map[(target_table, str(target_id))]
+        destination_taken = conn.execute(
+            'SELECT 1 FROM audit.undo_snapshots WHERE organization_id=trosa.compat_org_id() '
+            'AND legacy_user_id=? AND token=?', (to_user, token)).fetchone() is not None
+        moved_token = token
+        if destination_taken:
+            moved_token = token + '-transfer-' + uuid4().hex[:12]
+            conn.execute(
+                'UPDATE audit.undo_snapshots SET token=? '
+                'WHERE organization_id=trosa.compat_org_id() '
+                'AND legacy_user_id=trosa.compat_current_user() AND token=?',
+                (moved_token, token))
+            conn.execute(
+                'UPDATE trosa.inbox_customer_ai_audit SET undo_token=? '
+                'WHERE thread_id=? AND undo_token=?', (moved_token, thread_id, token))
+            conn.execute(
+                'UPDATE trosa.inbox_customer_ai_audit '
+                "SET after_json=jsonb_set(after_json,'{undo_token}',to_jsonb(?::text)) "
+                "WHERE thread_id=? AND after_json->>'undo_token'=?",
+                (moved_token, thread_id, token))
         conn.execute(
             'UPDATE audit.undo_snapshots SET legacy_user_id=?, entities=?::jsonb, target_id=? '
             'WHERE organization_id=trosa.compat_org_id() '
             'AND legacy_user_id=trosa.compat_current_user() AND token=?',
-            (to_user, encoded, target_id, token),
+            (to_user, encoded, target_id, moved_token),
         )
         adapter = conn.execute(
             'SELECT * FROM trade_os_compat.undo_action_rows '
@@ -16047,6 +16066,11 @@ def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user
             conn.execute(
                 'DELETE FROM trade_os_compat.undo_action_rows WHERE legacy_user_id=? AND token=?',
                 (adapter['legacy_user_id'], token))
+            adapter_taken = conn.execute(
+                'SELECT 1 FROM trade_os_compat.undo_action_rows '
+                'WHERE legacy_user_id=? AND token=?', (to_user, moved_token)).fetchone() is not None
+            if adapter_taken:
+                moved_token = moved_token + '-adapter-' + uuid4().hex[:8]
             new_adapter_id = conn.execute(
                 "SELECT trosa.compat_next_id('undo_actions', ?)", (to_user,)).fetchone()[0]
             conn.execute(
@@ -16054,7 +16078,7 @@ def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user
                    (legacy_user_id,id,token,operation,target_type,target_id,description,
                     entities,status,created_at,undone_at)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?)''',
-                (to_user, new_adapter_id, adapter['token'], adapter['operation'], adapter['target_type'],
+                (to_user, new_adapter_id, moved_token, adapter['operation'], adapter['target_type'],
                  _legacy_int_or_none(target_id), adapter['description'], encoded, adapter['status'],
                  adapter['created_at'], adapter['undone_at']))
 

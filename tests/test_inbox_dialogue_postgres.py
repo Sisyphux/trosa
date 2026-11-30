@@ -500,6 +500,17 @@ class InboxDialoguePostgresTest(unittest.TestCase):
                 '''INSERT INTO trade_os_compat.undo_action_rows
                    (legacy_user_id,id,token,operation,target_type,target_id,entities,status)
                    VALUES ('amy',65,'existing-amy-undo','OTHER','customer',NULL,'[]','available')''')
+            conn.execute(
+                """insert into audit.undo_snapshots
+                   (id,organization_id,legacy_user_id,token,operation,target_type,target_id,
+                    entities,status)
+                   values (trosa.compat_uuid(%s),%s,'amy',%s,'EXISTING','customer','existing-target','[]'::jsonb,'available')""",
+                (f'undo:amy:{undo_token}', ORG_ID, undo_token))
+            conn.execute(
+                '''INSERT INTO trade_os_compat.undo_action_rows
+                   (legacy_user_id,id,token,operation,target_type,target_id,entities,status)
+                   VALUES ('amy',66,?,'EXISTING','customer',NULL,'[]','available')''',
+                (undo_token,))
             conn.commit()
             spec = importlib.util.spec_from_file_location('trosa_customer_transfer_test', ROOT / 'app.py')
             module = importlib.util.module_from_spec(spec)
@@ -520,8 +531,12 @@ class InboxDialoguePostgresTest(unittest.TestCase):
                 conn, thread_id, customer_id=new_customer_id)
             self.assertEqual(moved['subject'], f'customer:{new_customer_id}')
             self.assertEqual(moved['legacy_user_id'], 'amy')
-            snapshot = conn.execute(
-                'SELECT entities FROM audit.undo_snapshots WHERE token=%s', (undo_token,)).fetchone()
+            moved = conn.execute(
+                "SELECT token, entities FROM audit.undo_snapshots "
+                "WHERE legacy_user_id='amy' AND token LIKE %s",
+                (f'{undo_token}-transfer-%',)).fetchone()
+            self.assertIsNotNone(moved)
+            snapshot = moved
             self.assertEqual(snapshot['entities'][0]['before']['customer_id'], new_customer_id)
             self.assertEqual(snapshot['entities'][0]['after']['customer_id'], new_customer_id)
             self.assertEqual(snapshot['entities'][0]['before']['legacy_user_id'], 'amy')
@@ -533,7 +548,7 @@ class InboxDialoguePostgresTest(unittest.TestCase):
             self.assertEqual(snapshot['entities'][1]['before']['related_task_id'], new_task_id)
             adapter = conn.execute(
                 "SELECT legacy_user_id,id FROM trade_os_compat.undo_action_rows WHERE token=%s",
-                (undo_token,)).fetchone()
+                (moved['token'],)).fetchone()
             self.assertEqual(adapter[0], 'amy')
             self.assertNotEqual(adapter[1], 65)
         finally:
@@ -550,9 +565,10 @@ class InboxDialoguePostgresTest(unittest.TestCase):
         db.set_db_user('amy')
         conn = db.get_db()
         try:
-            conn.execute('DELETE FROM audit.undo_snapshots WHERE token=%s', (undo_token,))
-            conn.execute('DELETE FROM trade_os_compat.undo_action_rows WHERE token IN (%s,%s)',
-                         (undo_token, 'existing-amy-undo'))
+            conn.execute('DELETE FROM audit.undo_snapshots WHERE token=%s OR token LIKE %s',
+                         (undo_token, f'{undo_token}-%'))
+            conn.execute('DELETE FROM trade_os_compat.undo_action_rows WHERE token=%s OR token LIKE %s '
+                         "OR token='existing-amy-undo'", (undo_token, f'{undo_token}-%'))
             for table in ('inbox_customer_ai_audit', 'inbox_customer_suggestions',
                           'inbox_customer_memories', 'inbox_customer_summaries',
                           'inbox_action_receipts'):
