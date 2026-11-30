@@ -469,18 +469,21 @@ class InboxDialoguePostgresTest(unittest.TestCase):
             undo_token = 'transfer-undo-' + uuid.uuid4().hex
             entities = [
                 {'table': 'inbox_customer_memories', 'id': str(uuid.uuid4()),
-                 'before': {'customer_id': customer_id, 'content': 'old'},
-                 'after': {'customer_id': customer_id, 'content': 'new'}},
+                 'before': {'customer_id': customer_id, 'legacy_user_id': 'hamid', 'content': 'old'},
+                 'after': {'customer_id': customer_id, 'legacy_user_id': 'hamid', 'content': 'new'}},
                 {'table': 'reminders', 'id': task_id,
-                 'before': {'customer_id': customer_id, 'related_task_id': task_id, 'title': 'old'},
-                 'after': {'customer_id': customer_id, 'related_task_id': task_id, 'title': 'new'}},
+                 'before': {'customer_id': customer_id, 'legacy_user_id': 'hamid',
+                            'related_task_id': task_id, 'title': 'old'},
+                 'after': {'customer_id': customer_id, 'legacy_user_id': 'hamid',
+                           'related_task_id': task_id, 'title': 'new'}},
             ]
             conn.execute(
                 """insert into trosa.inbox_customer_ai_audit
                    (id,organization_id,legacy_user_id,thread_id,customer_id,operation,actor,
-                    idempotency_key,request_hash,undo_token)
-                   values (%s,%s,'hamid',%s,%s,'memory','hamid','audit-1','hash',%s)""",
-                (uuid.uuid4(), ORG_ID, thread_id, customer_id, undo_token))
+                    idempotency_key,request_hash,after_json)
+                   values (%s,%s,'hamid',%s,%s,'memory','hamid','audit-1','hash',%s::jsonb)""",
+                (uuid.uuid4(), ORG_ID, thread_id, customer_id,
+                 json.dumps({'undo_token': undo_token})))
             conn.execute(
                 """insert into audit.undo_snapshots
                    (id,organization_id,legacy_user_id,token,operation,target_type,target_id,
@@ -521,6 +524,8 @@ class InboxDialoguePostgresTest(unittest.TestCase):
                 'SELECT entities FROM audit.undo_snapshots WHERE token=%s', (undo_token,)).fetchone()
             self.assertEqual(snapshot['entities'][0]['before']['customer_id'], new_customer_id)
             self.assertEqual(snapshot['entities'][0]['after']['customer_id'], new_customer_id)
+            self.assertEqual(snapshot['entities'][0]['before']['legacy_user_id'], 'amy')
+            self.assertEqual(snapshot['entities'][1]['after']['legacy_user_id'], 'amy')
             new_task_id = conn.execute(
                 "SELECT legacy_id FROM trosa.legacy_row_refs WHERE table_name='reminders' AND target_id=%s",
                 (task_target,)).fetchone()[0]

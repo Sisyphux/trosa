@@ -15972,7 +15972,10 @@ def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user
         )
     undo_tokens = [row['undo_token'] for row in conn.execute(
         'SELECT DISTINCT undo_token FROM trosa.inbox_customer_ai_audit '
-        'WHERE thread_id=? AND undo_token IS NOT NULL', (thread_id,)).fetchall()]
+        'WHERE thread_id=? AND undo_token IS NOT NULL '
+        'UNION SELECT DISTINCT after_json->>\'undo_token\' FROM trosa.inbox_customer_ai_audit '
+        'WHERE thread_id=? AND after_json->>\'undo_token\' IS NOT NULL',
+        (thread_id, thread_id)).fetchall()]
     id_fields = {
         'task_id': 'reminders', 'reminder_id': 'reminders', 'related_task_id': 'reminders',
         'source_activity_id': 'follow_up_logs', 'activity_id': 'follow_up_logs',
@@ -15992,6 +15995,9 @@ def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user
                 if key == 'customer_id' and str(item) == str(old_customer_id):
                     out[key] = int(new_customer_id)
                     continue
+                if key == 'legacy_user_id':
+                    out[key] = to_user
+                    continue
                 mapped_table = table if key == 'id' else id_fields.get(key)
                 if mapped_table and (mapped_table, str(item)) in legacy_map:
                     out[key] = legacy_map[(mapped_table, str(item))]
@@ -16005,7 +16011,8 @@ def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user
     for token in undo_tokens:
         snapshot = conn.execute(
             'SELECT entities, target_type, target_id FROM audit.undo_snapshots '
-            'WHERE organization_id=trosa.compat_org_id() AND token=?', (token,),
+            'WHERE organization_id=trosa.compat_org_id() '
+            'AND legacy_user_id=trosa.compat_current_user() AND token=?', (token,),
         ).fetchone()
         entities = snapshot['entities'] if snapshot else None
         encoded = entities
@@ -16028,14 +16035,18 @@ def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user
             target_id = legacy_map[(target_table, str(target_id))]
         conn.execute(
             'UPDATE audit.undo_snapshots SET legacy_user_id=?, entities=?::jsonb, target_id=? '
-            'WHERE organization_id=trosa.compat_org_id() AND token=?',
+            'WHERE organization_id=trosa.compat_org_id() '
+            'AND legacy_user_id=trosa.compat_current_user() AND token=?',
             (to_user, encoded, target_id, token),
         )
         adapter = conn.execute(
-            'SELECT * FROM trade_os_compat.undo_action_rows WHERE token=?', (token,),
+            'SELECT * FROM trade_os_compat.undo_action_rows '
+            'WHERE legacy_user_id=trosa.compat_current_user() AND token=?', (token,),
         ).fetchone()
         if adapter:
-            conn.execute('DELETE FROM trade_os_compat.undo_action_rows WHERE token=?', (token,))
+            conn.execute(
+                'DELETE FROM trade_os_compat.undo_action_rows WHERE legacy_user_id=? AND token=?',
+                (adapter['legacy_user_id'], token))
             new_adapter_id = conn.execute(
                 "SELECT trosa.compat_next_id('undo_actions', ?)", (to_user,)).fetchone()[0]
             conn.execute(
