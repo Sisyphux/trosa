@@ -187,6 +187,16 @@ class ConversationTest(unittest.TestCase):
         stored = self.client.get(f'/api/inbox/threads/{first["id"]}').get_json()['thread']
         self.assertEqual(len(stored['messages']), 2)
 
+    def test_customer_dialogue_question_goes_to_the_customer_assistant(self):
+        opened = self.client.post(f'/api/inbox/customers/{self.ids["c"]}/thread',
+                                  json={'idempotency_key': 'open-customer'})
+        self.assertEqual(opened.status_code, 200, opened.get_data(as_text=True))
+        thread = opened.get_json()['thread']
+        thread = self.ask('这个客户有什么最新的进展，有什么可以跟进的点吗', thread)
+        self.assertEqual(len(thread['messages']), 1)              # 只留下人的问题
+        self.assertEqual(thread['awaiting'], 'sela')              # 等客户助手回答
+        self.assertFalse(self.last_body.get('answered'))          # 旧规则没有抢先答
+
 
 if __name__ == '__main__':
     unittest.main()

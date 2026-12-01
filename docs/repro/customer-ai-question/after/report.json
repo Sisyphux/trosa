@@ -1,0 +1,32 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18194",
+  "generatedAt": "2026-12-01T01:23:25.473Z",
+  "checks": [
+    {
+      "id": "fixture-customer-created",
+      "title": "创建真实测试客户",
+      "pass": true,
+      "detail": "status=201"
+    },
+    {
+      "id": "question-not-treated-as-customer-search",
+      "title": "客户对话里的追问没有被旧的跟进规则当成客户名查找",
+      "pass": true,
+      "detail": "awaiting=sela messages=[\"这个客户有什么最新的进展，有什么可以跟进的点吗\"]"
+    },
+    {
+      "id": "question-waits-for-customer-assistant",
+      "title": "追问发出后对话在等客户助手回答，而不是被规则抢先答完",
+      "pass": true,
+      "detail": "awaiting=sela"
+    }
+  ],
+  "screenshots": [
+    "01-question-in-customer-dialogue.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "threadId": "96034610-0487-4ea7-afd6-0245436bb8b4",
+  "exitCode": 0
+}

@@ -9567,6 +9567,11 @@ def _ask_customer_answer(thread_id, message_id):
     conn = get_db()
     try:
         thread = _dialogue.get_thread(conn, thread_id=thread_id)['thread']
+        # 客户固定对话由客户受限助手回答。旧的跟进规则只认客户名，
+        # 问“这个客户最近怎么样”会被当成在查找一个叫“这个客户”的客户，
+        # 抢先回一句“没有找到”，并把对话改回等人回答。
+        if _dialogue.is_customer_subject(thread.get('subject')):
+            return None
         last = thread['messages'][-1] if thread['messages'] else None
         if (not last or last['id'] != message_id or last['role'] != 'human'
                 or thread['status'] == 'closed' or last.get('attachments')):
