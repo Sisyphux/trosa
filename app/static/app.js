@@ -8613,8 +8613,6 @@ function updateCustomerWorkspaceIdentity(customer) {
   var aiButton = document.getElementById('customerAiInboxButton');
   if (aiButton) {
     aiButton.hidden = !(currentUser && currentUser.id === 'hamid' && customer.id);
-    var iconHost = aiButton.querySelector('[data-customer-ai-icon]');
-    if (iconHost && !iconHost.firstChild) iconHost.innerHTML = uiIcon('message');
   }
   if (!meta) return;
   var site = customerWebsiteParts(customer);

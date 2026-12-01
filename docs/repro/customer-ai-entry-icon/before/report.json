@@ -1,0 +1,94 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18193",
+  "generatedAt": "2026-12-01T01:22:30.318Z",
+  "checks": [
+    {
+      "id": "fixture-customer-created",
+      "title": "创建真实测试客户",
+      "pass": true,
+      "detail": "status=201"
+    },
+    {
+      "id": "entry-icon-is-hand-svg",
+      "title": "入口图标和相邻图标同属手绘 SVG（svg.hi），线宽一致",
+      "pass": false,
+      "detail": "{\"entry\":{\"tag\":\"span\",\"className\":\"ui-icon ui-icon-message\",\"strokeWidth\":\"1px\"},\"mailStrokeWidth\":\"1.9px\"}"
+    },
+    {
+      "id": "entry-icon-size-matches",
+      "title": "入口图标的渲染尺寸和相邻图标一致（差 ≤ 0.5px）",
+      "pass": false,
+      "detail": "{\"entry\":{\"w\":11.19,\"h\":11.19,\"top\":18,\"left\":1199.13,\"cy\":23.59,\"cx\":1204.72},\"mail\":{\"w\":18,\"h\":18,\"top\":16.59,\"left\":1243.47,\"cy\":25.59,\"cx\":1252.47},\"delta\":{\"w\":6.81,\"h\":6.81}}"
+    },
+    {
+      "id": "entry-icon-vertically-aligned",
+      "title": "入口图标与相邻图标在同一条水平线上（中心差 ≤ 0.5px）",
+      "pass": false,
+      "detail": "{\"entryCenterY\":23.59,\"mailCenterY\":25.59,\"delta\":2}"
+    },
+    {
+      "id": "entry-icon-same-color",
+      "title": "入口图标颜色和相邻图标一致",
+      "pass": true,
+      "detail": "{\"entry\":\"rgb(102, 102, 102)\",\"mail\":\"rgb(102, 102, 102)\"}"
+    }
+  ],
+  "screenshots": [
+    "01-toolbar.png",
+    "02-customer-detail.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "customerId": 2,
+  "measurements": {
+    "entry": {
+      "tag": "span",
+      "className": "ui-icon ui-icon-message",
+      "rect": {
+        "w": 11.19,
+        "h": 11.19,
+        "top": 18,
+        "left": 1199.13,
+        "cy": 23.59,
+        "cx": 1204.72
+      },
+      "style": {
+        "color": "rgb(102, 102, 102)",
+        "strokeWidth": "1px",
+        "fontSize": "11.2px"
+      }
+    },
+    "mail": {
+      "rect": {
+        "w": 18,
+        "h": 18,
+        "top": 16.59,
+        "left": 1243.47,
+        "cy": 25.59,
+        "cx": 1252.47
+      },
+      "style": {
+        "color": "rgb(102, 102, 102)",
+        "strokeWidth": "1.9px",
+        "fontSize": "11.2px"
+      }
+    },
+    "export": {
+      "rect": {
+        "w": 18,
+        "h": 18,
+        "top": 16.59,
+        "left": 1291.22,
+        "cy": 25.59,
+        "cx": 1300.22
+      },
+      "style": {
+        "color": "rgb(102, 102, 102)",
+        "strokeWidth": "1.9px",
+        "fontSize": "11.2px"
+      }
+    }
+  },
+  "exitCode": 20
+}
