@@ -20,6 +20,10 @@
 #     --fast   开发期快档：语法检查 + 单元测试子集（由 agent-worktree.sh test 使用；
 #              发布前门禁从不使用它，publish/流水线永远跑完整档）
 #     --dir    指定要验证的代码树（默认：本脚本所在的树）
+#
+# 环境变量：
+#   TROSA_RELEASE_TEST_SHARDS   Python 回归的并行分片数（默认 4，上限为 CPU 数；
+#                               设为 1 即单进程串行）。用例集合不因此减少。
 set -euo pipefail
 export LC_ALL=C
 
@@ -32,6 +36,7 @@ source "$SCRIPT_DIR/lib-release-gate.sh"
 RELEASE_GATE_PARALLEL_PIDS=()
 QUICK=0
 FAST=0
+SHARD_COUNT=1
 TEST_DATA_DIR=""
 TEST_ENV_FILE=""
 LOG_DIR=""
@@ -159,20 +164,23 @@ export TROSA_REHEARSAL_PORT="$REHEARSAL_GATE_PORT"
 # 隔离数据目录由父进程创建并回收：并行子 shell 里的赋值不会传回父进程。
 TEST_DATA_DIR="$(mktemp -d "${TMPDIR:-/tmp}/trosa-release-test.XXXXXX")"
 
-run_python_regression() {
-  # 复用父进程创建的目录；重跑时清空重建，保证每次都是隔离数据目录。
-  rm -rf -- "$TEST_DATA_DIR"
-  mkdir -p -- "$TEST_DATA_DIR"
-  # Never inherit a developer's formal PostgreSQL settings or rehearsal DSN.
-  # The default gate is an isolated SQLite regression; PostgreSQL acceptance is
-  # an explicit, separate rehearsal command.
-  #
-  # Also drop the caller's agent role (TRADE_OS_AGENT_ROLE). The gate is the
-  # neutral verification environment: when a dev/review session runs it, the
-  # source-level release tests must not inherit that role and have the release
-  # boundaries reject their own stubbed publish calls. The role guard itself is
-  # still covered explicitly by tests/test_release_boundaries.py, which sets the
-  # role per subprocess instead of relying on ambient state.
+# 单个回归分片：只跑分配到的测试类，使用自己的隔离数据目录。
+# Never inherit a developer's formal PostgreSQL settings or rehearsal DSN.
+# The default gate is an isolated SQLite regression; PostgreSQL acceptance is
+# an explicit, separate rehearsal command.
+#
+# Also drop the caller's agent role (TRADE_OS_AGENT_ROLE). The gate is the
+# neutral verification environment: when a dev/review session runs it, the
+# source-level release tests must not inherit that role and have the release
+# boundaries reject their own stubbed publish calls. The role guard itself is
+# still covered explicitly by tests/test_release_boundaries.py, which sets the
+# role per subprocess instead of relying on ambient state.
+run_python_regression_shard() {
+  local shard=$1
+  shift
+  local data="$TEST_DATA_DIR/shard-$shard"
+  rm -rf -- "$data"
+  mkdir -p -- "$data"
   env \
     -u TRADE_OS_AGENT_ROLE \
     -u TRADE_OS_DATABASE_URL \
@@ -183,8 +191,198 @@ run_python_regression() {
     TRADE_OS_DEV_SQLITE=1 \
     TRADE_OS_DATA_BACKEND=sqlite \
     TRADE_OS_WORKBENCH_ENV="$TEST_ENV_FILE" \
-    CRM_DB_PATH="$TEST_DATA_DIR" \
-    "$PYTHON_BIN" -m unittest discover -s tests -p 'test_*.py' -v
+    CRM_DB_PATH="$data" \
+    "$PYTHON_BIN" -m unittest "$@" -v
+}
+
+# 分片计划里属于某个分片的测试类（每行一个 tests.<module>.<Class>）。
+python_regression_ids() {
+  local want=$1 idx test_id
+  while IFS=$'\t' read -r idx test_id; do
+    [[ "$idx" == "$want" ]] || continue
+    printf '%s\n' "$test_id"
+  done <"$LOG_DIR/python-shard-plan.tsv"
+}
+
+# 枚举测试类并按用例数做最长优先（LPT）分片，写出 "<分片>\t<测试类>" 计划。
+# 标准输出最后一行是哨兵 "PLAN\t<实际分片数>\t<发现的用例数>"，供调用方校验；
+# 测试模块导入时可能先打印别的内容，调用方只认这一行。
+#
+# 按类而不是按文件分片：单个测试文件可能就有上百个用例（test_risk_regressions
+# 约 50 秒），按文件分会让一个分片成为长杆。类整体保留，类内方法顺序不变。
+# 发现的用例数包含因缺少 PostgreSQL 演练环境而整类跳过的用例，因此分片实际
+# 执行数会小于它；计划覆盖发现的每个类，导入失败的模块直接 fail closed。
+build_python_shard_plan() {
+  local plan=$1 shards=$2 plan_data="$TEST_DATA_DIR/plan"
+  # 用与分片完全相同的环境做发现：否则某个模块可能在这里被导入、到分片里却因
+  # 继承了不同的环境变量而少定义测试，计划与执行就会不一致。
+  rm -rf -- "$plan_data"
+  mkdir -p -- "$plan_data"
+  env \
+    -u TRADE_OS_AGENT_ROLE \
+    -u TRADE_OS_DATABASE_URL \
+    -u PGPASSFILE \
+    -u TROSA_REHEARSAL \
+    -u TROSA_REHEARSAL_DATABASE_URL \
+    CRM_ENV=development \
+    TRADE_OS_DEV_SQLITE=1 \
+    TRADE_OS_DATA_BACKEND=sqlite \
+    TRADE_OS_WORKBENCH_ENV="$TEST_ENV_FILE" \
+    CRM_DB_PATH="$plan_data" \
+    "$PYTHON_BIN" - "$TREE" "$plan" "$shards" <<'PY'
+import sys
+import unittest
+from pathlib import Path
+
+tree, plan_path, requested = sys.argv[1], sys.argv[2], int(sys.argv[3])
+loader = unittest.TestLoader()
+suite = loader.discover(str(Path(tree) / "tests"), pattern="test_*.py",
+                        top_level_dir=tree)
+
+
+def walk(node):
+    for child in node:
+        if isinstance(child, unittest.TestSuite):
+            yield from walk(child)
+        else:
+            yield child
+
+
+tests = list(walk(suite))
+failed = sorted({test.id() for test in tests
+                 if type(test).__name__ == "_FailedTest"})
+if failed:
+    print("release-test: 测试发现失败：" + ", ".join(failed), file=sys.stderr)
+    raise SystemExit(1)
+groups = {}
+for test in tests:
+    class_id = test.id().rsplit(".", 1)[0]
+    groups[class_id] = groups.get(class_id, 0) + 1
+if not groups:
+    print("release-test: 没有发现任何测试类", file=sys.stderr)
+    raise SystemExit(1)
+shards = min(requested, len(groups))
+bins = [0] * shards
+rows = []
+for class_id, count in sorted(groups.items(),
+                              key=lambda item: (-item[1], item[0])):
+    target = min(range(shards), key=lambda index: (bins[index], index))
+    bins[target] += count
+    rows.append((target, class_id))
+with open(plan_path, "w", encoding="utf-8") as handle:
+    for target, class_id in sorted(rows):
+        handle.write(f"{target}\t{class_id}\n")
+print(f"PLAN\t{shards}\t{len(tests)}")
+PY
+}
+
+# Python 回归：按测试类做 LPT 分片并行执行（默认 4 路，可用
+# TROSA_RELEASE_TEST_SHARDS 覆盖；1 即单进程串行）。
+#
+# 用例集合、环境变量与隔离方式都与串行门禁一致，区别只是把同一批测试分散到
+# 多个进程。计划覆盖发现的每个测试类；任何分片失败都单独重跑一次，仍失败则
+# 整道门禁失败。分片没有结果按失败处理，不允许“分片静默为空”却显示通过。
+run_python_regression() {
+  local ids=() id shard idx pids=() logs=() failed=()
+  local plan_output plan_info discovered total=0 ran tests secs
+  SHARD_COUNT="$(release_gate_default_shards 0)" || {
+    printf 'release-test: 无法确定回归分片数\n' >&2
+    return 1
+  }
+  plan_output="$(build_python_shard_plan "$LOG_DIR/python-shard-plan.tsv" \
+    "$SHARD_COUNT")" || {
+    printf 'release-test: 无法生成回归分片计划\n' >&2
+    return 1
+  }
+  # 测试模块导入时可能向 stdout 打印内容；只认 PLAN 哨兵行，避免误读。
+  plan_info="$(printf '%s\n' "$plan_output" \
+    | grep -E '^PLAN[[:space:]]' | tail -1 | cut -f2,3 || true)"
+  SHARD_COUNT="$(printf '%s' "$plan_info" | cut -f1)"
+  discovered="$(printf '%s' "$plan_info" | cut -f2)"
+  if [[ ! "$SHARD_COUNT" =~ ^[1-9][0-9]*$ || ! "$discovered" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'release-test: 分片计划输出无效：%s\n' "$plan_info" >&2
+    return 1
+  fi
+  printf '分片计划：发现 %s 个用例 → %s 路并行\n' "$discovered" "$SHARD_COUNT"
+
+  for ((shard = 0; shard < SHARD_COUNT; shard++)); do
+    logs+=("$LOG_DIR/python-shard-$shard.log")
+    ids=()
+    while IFS= read -r id; do
+      ids+=("$id")
+    done < <(python_regression_ids "$shard")
+    if [[ ${#ids[@]} -eq 0 ]]; then
+      printf 'release-test: 分片 %s 没有分配到测试类，拒绝继续\n' "$shard" >&2
+      return 1
+    fi
+    ( run_python_regression_shard "$shard" "${ids[@]}" ) \
+      >"${logs[$shard]}" 2>&1 &
+    pids+=($!)
+  done
+
+  for ((shard = 0; shard < SHARD_COUNT; shard++)); do
+    if ! wait "${pids[$shard]}"; then
+      failed+=("$shard")
+    fi
+  done
+
+  # 只重跑失败的分片：串行门禁原本整条重跑一次，这里保持同样的“一次重跑”容忍度，
+  # 但不必让已通过的分片陪跑。
+  if [[ ${#failed[@]} -gt 0 ]]; then
+    printf '失败：分片 %s 未通过，单独重跑一次\n' "${failed[*]}" >&2
+    sleep 1
+    local final_failed=()
+    for shard in "${failed[@]}"; do
+      ids=()
+      while IFS= read -r id; do
+        ids+=("$id")
+      done < <(python_regression_ids "$shard")
+      if ( run_python_regression_shard "$shard" "${ids[@]}" ) \
+          >"${logs[$shard]}" 2>&1; then
+        printf '分片 %s 第 2 次运行通过\n' "$shard" >&2
+      else
+        final_failed+=("$shard")
+      fi
+    done
+    if [[ ${#final_failed[@]} -gt 0 ]]; then
+      printf 'release-test: Python 回归分片 %s 两次均失败\n' \
+        "${final_failed[*]}" >&2
+      return 1
+    fi
+  fi
+
+  for ((shard = 0; shard < SHARD_COUNT; shard++)); do
+    printf '\n----- Python 回归分片 %s/%s 输出 -----\n' \
+      "$((shard + 1))" "$SHARD_COUNT"
+    cat "${logs[$shard]}"
+  done
+
+  for ((shard = 0; shard < SHARD_COUNT; shard++)); do
+    ran="$(grep -Eo 'Ran [0-9]+ tests? in [0-9.]+s' "${logs[$shard]}" \
+      | tail -1 || true)"
+    tests="$(printf '%s' "$ran" | awk '{print $2}')"
+    secs="$(printf '%s' "$ran" | awk '{print $5}' | tr -d s)"
+    if [[ -z "$tests" ]]; then
+      printf 'release-test: 分片 %s 没有测试结果，拒绝把空结果当通过\n' "$shard" >&2
+      return 1
+    fi
+    printf '分片 %s：%s 个用例，%s 秒\n' "$shard" "$tests" "${secs:-?}"
+    total=$((total + tests))
+  done
+  if ((total <= 0)); then
+    printf 'release-test: Python 回归没有执行任何用例，拒绝继续\n' >&2
+    return 1
+  fi
+  if ((total > discovered)); then
+    printf 'release-test: 分片合计 %s 个用例，超过发现的 %s，拒绝继续\n' \
+      "$total" "$discovered" >&2
+    return 1
+  fi
+  if ((total < discovered)); then
+    printf '说明：%s 个用例因环境跳过（如 PostgreSQL 专项），与串行门禁一致\n' \
+      "$((discovered - total))"
+  fi
+  printf '完成：Python 回归 %s 个用例（%s 路并行）\n' "$total" "$SHARD_COUNT"
 }
 
 # 开发期快档的单元测试子集：每个文件都已确认在数秒内完成、且不依赖 PostgreSQL/
@@ -236,24 +434,18 @@ if [[ "$FAST" == 1 ]]; then
   exit 0
 fi
 
-# 分支 A：隔离 SQLite 的 Python 回归（失败重跑一次，两次都失败才红）。
+# 分支 A：隔离 SQLite 的 Python 回归（多分片并行；失败分片单独重跑一次）。
 run_python_regression_branch() {
   trap - EXIT   # 清理只由父进程负责
-  printf '\n==> Python 回归测试（隔离数据目录）\n'
+  printf '\n==> Python 回归测试（多分片并行，隔离数据目录）\n'
   if run_python_regression; then
     printf '完成：Python 回归测试\n'
     return 0
   else
     first_status=$?
-    printf '失败：Python 回归测试（退出码 %s），重跑一次以排除瞬时竞态\n' "$first_status" >&2
-    sleep 1
-    if run_python_regression; then
-      printf '完成：Python 回归测试（第 2 次运行通过）\n'
-      return 0
-    else
-      second_status=$?
-      fail "Python 回归测试两次均失败（第一次 %s，第二次 %s）" "$first_status" "$second_status"
-    fi
+    printf '失败：Python 回归测试（退出码 %s）；失败分片已单独重跑一次\n' \
+      "$first_status" >&2
+    fail 'Python 回归测试失败（分片重跑后仍未通过）'
   fi
 }
 

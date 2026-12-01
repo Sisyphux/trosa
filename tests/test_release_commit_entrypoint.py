@@ -57,6 +57,7 @@ class CommitReleaseEntrypointTests(unittest.TestCase):
         gate = read("deploy/cloud/release-test.sh")
         for token in ("CRM_ENV=development", "TRADE_OS_DEV_SQLITE=1",
                       "TRADE_OS_DATA_BACKEND=sqlite", 'CRM_DB_PATH="$TEST_DATA_DIR"',
+                      'CRM_DB_PATH="$data"', "run_python_regression_shard",
                       'TRADE_OS_WORKBENCH_ENV="$TEST_ENV_FILE"',
                       "unittest discover", "tools/postgres_rehearsal.py",
                       "browser_acceptance.sh", "npm test"):

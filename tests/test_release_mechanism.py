@@ -851,6 +851,38 @@ class ReleaseGateReuseContractTests(unittest.TestCase):
         self.assertIn("reusable_tree=1", text)
         self.assertIn("reusable_tree=0", text)
 
+    def test_python_regression_is_sharded_with_fail_closed_guards(self):
+        text = RELEASE_TEST.read_text(encoding="utf-8")
+        for token in (
+            "TROSA_RELEASE_TEST_SHARDS",
+            "release_gate_default_shards",
+            "build_python_shard_plan",
+            "python-shard-plan.tsv",
+            "python_regression_ids",
+            "run_python_regression_shard",
+            "没有分配到测试类",
+            "拒绝把空结果当通过",
+            "两次均失败",
+        ):
+            self.assertIn(token, text, token)
+
+    def test_shard_count_honours_override_and_rejects_invalid(self):
+        ok = subprocess.run(
+            ["bash", "-c",
+             'source "$1"; TROSA_RELEASE_TEST_SHARDS=2 release_gate_default_shards 10',
+             "_", str(LIB_RELEASE_GATE)],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertEqual(ok.stdout.strip(), "2")
+        bad = subprocess.run(
+            ["bash", "-c",
+             'source "$1"; TROSA_RELEASE_TEST_SHARDS=0 release_gate_default_shards 10',
+             "_", str(LIB_RELEASE_GATE)],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertNotEqual(bad.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

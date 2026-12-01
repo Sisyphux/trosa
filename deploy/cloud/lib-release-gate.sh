@@ -230,3 +230,27 @@ release_gate_run_parallel() {
   done
   [[ "$rc" == 0 ]]
 }
+
+# 回归测试分片
+# ------------
+# Python 回归是 1300+ 个用例、单进程约 3 分钟，是整道门禁里最长的分支。按测试类
+# 做 LPT 分片后并行执行：用例集合、环境变量与数据隔离都不变，只是把同一批测试
+# 分散到多个进程。具体分片计划由 release-test.sh 的 build_python_shard_plan 生成，
+# 这里只负责确定并行度。
+#
+# 默认 4 路，且不超过 CPU 数；TROSA_RELEASE_TEST_SHARDS 可显式覆盖（设为 1 即
+# 回到单进程串行）。
+# 用法：release_gate_default_shards [<测试类数>]
+release_gate_default_shards() {
+  local groups=${1:-0} cpus n=4
+  if [[ -n "${TROSA_RELEASE_TEST_SHARDS:-}" ]]; then
+    n="$TROSA_RELEASE_TEST_SHARDS"
+  fi
+  [[ "$n" =~ ^[1-9][0-9]*$ ]] || return 1
+  cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '4')"
+  [[ "$cpus" =~ ^[1-9][0-9]*$ ]] || cpus=4
+  (( n > cpus )) && n="$cpus"
+  (( groups > 0 && n > groups )) && n="$groups"
+  (( n < 1 )) && n=1
+  printf '%d' "$n"
+}
