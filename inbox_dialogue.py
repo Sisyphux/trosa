@@ -1752,7 +1752,11 @@ def list_customer_memories(conn, *, thread_id, customer_id, active_only=True):
     sql = f'SELECT * FROM {_t("inbox_customer_memories")} WHERE thread_id=? AND customer_id=? AND {where}'
     args = [thread_id, customer_id] + params
     if active_only:
-        sql += ' AND active=1' if is_postgres() else ' AND active=1'
+        # Bound parameter, not a literal: PostgreSQL's column is boolean and
+        # rejects `active=1`, while SQLite stores the same flag as 0/1.  A
+        # Python bool adapts to both backends.
+        sql += ' AND active=?'
+        args.append(True)
     sql += ' ORDER BY updated_at DESC, id DESC'
     return [_memory_dict(row) for row in conn.execute(sql, args).fetchall()]
 
@@ -1795,15 +1799,15 @@ def create_customer_memory(conn, *, thread_id, customer_id, content, memory_key,
         where, params = _scope()
         row = conn.execute(
             f'SELECT * FROM {_t("inbox_customer_memories")} '
-            f'WHERE customer_id=? AND memory_key=? AND active=1 AND {where}',
-            [customer_id, memory_key] + params,
+            f'WHERE customer_id=? AND memory_key=? AND active=? AND {where}',
+            [customer_id, memory_key, True] + params,
         ).fetchone()
         old = _memory_dict(row)
     now = _now()
     if old:
         conn.execute(
-            f'UPDATE {_t("inbox_customer_memories")} SET active=0, updated_at=? WHERE id=? AND customer_id=? AND {where}',
-            (now, old['id'], customer_id, *params),
+            f'UPDATE {_t("inbox_customer_memories")} SET active=?, updated_at=? WHERE id=? AND customer_id=? AND {where}',
+            (False, now, old['id'], customer_id, *params),
         )
     memory_id = str(uuid.uuid4())
     if is_postgres():
@@ -1853,9 +1857,9 @@ def deactivate_customer_memory(conn, *, thread_id, customer_id, memory_id):
     now = _now()
     where, params = _scope()
     conn.execute(
-        f'UPDATE {_t("inbox_customer_memories")} SET active=0, updated_at=? '
+        f'UPDATE {_t("inbox_customer_memories")} SET active=?, updated_at=? '
         f'WHERE id=? AND thread_id=? AND customer_id=? AND {where}',
-        (now, memory_id, thread_id, customer_id, *params),
+        (False, now, memory_id, thread_id, customer_id, *params),
     )
     return get_customer_memory(conn, thread_id=thread_id, customer_id=customer_id,
                                memory_id=memory_id), memory

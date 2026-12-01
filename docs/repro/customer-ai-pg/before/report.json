@@ -1,0 +1,66 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18193",
+  "generatedAt": "2026-12-01T02:52:47.501Z",
+  "checks": [
+    {
+      "id": "fixture-customer-created",
+      "title": "创建真实测试客户",
+      "pass": true,
+      "detail": "status=201"
+    },
+    {
+      "id": "hamid-customer-entry-visible",
+      "title": "hamid 的客户详情显示小对话气泡入口",
+      "pass": true,
+      "detail": "入口可见"
+    },
+    {
+      "id": "customer-thread-opens-blank",
+      "title": "客户入口打开同一 Inbox 固定对话，初始没有消息且输入框为空",
+      "pass": true,
+      "detail": "{\"messages\":0,\"draft\":\"\",\"title\":\"Customer AI Repro 1796093568184 超长公司名称用于验证换行与布局\"}"
+    },
+    {
+      "id": "isolated-service-token-ready",
+      "title": "隔离浏览器环境可创建测试用服务令牌",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "ai-reply-posted",
+      "title": "通过真实服务接口追加 AI 完整回复",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "confirmation-cards-created",
+      "title": "AI 回复下生成记忆、沟通和待办确认卡",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "cards-persist-after-refresh",
+      "title": "刷新后三类确认卡仍存在，记忆默认全部未勾选",
+      "pass": true,
+      "detail": "{\"memory\":1,\"communication\":1,\"task\":1,\"checked\":0}"
+    },
+    {
+      "id": "scenario-completed",
+      "title": "真实页面完整流程能走完",
+      "pass": false,
+      "detail": "page.waitForSelector: Timeout 15000ms exceeded."
+    }
+  ],
+  "screenshots": [
+    "01-customer-entry.png",
+    "02-empty-customer-dialogue.png",
+    "03-confirmation-cards.png",
+    "99-failure.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "customerId": 8,
+  "threadId": "19087a6c-cd71-4550-8ea3-b8d6fa2ccd13",
+  "exitCode": 20
+}

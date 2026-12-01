@@ -613,6 +613,186 @@ class InboxDialoguePostgresTest(unittest.TestCase):
             db.set_db_user('hamid')
 
 
+class CustomerAiStatePostgresTest(unittest.TestCase):
+    """Customer AI memory/summary/suggestion/audit SQL under real PostgreSQL.
+
+    Regression for the 2026-12-01 incident: the memory table's ``active``
+    column is boolean in PostgreSQL, and integer literals (``active=1`` /
+    ``SET active=0``) raise ``UndefinedFunction``.  SQLite accepts them, so
+    the SQLite unit suite stayed green while every customer context read
+    failed in production.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        InboxDialoguePostgresTest.setUpClass.__func__(cls)
+
+    @classmethod
+    def tearDownClass(cls):
+        InboxDialoguePostgresTest.tearDownClass.__func__(cls)
+
+    setUp = InboxDialoguePostgresTest.setUp
+    tearDown = InboxDialoguePostgresTest.tearDown
+
+    def test_memory_summary_suggestion_and_audit_round_trip(self):
+        import db
+        import inbox_dialogue as dialogue
+
+        conn = db.get_db()
+        try:
+            customer_id = 930000 + int(uuid.uuid4().hex[:6], 16)
+            opened = dialogue.open_customer_thread(
+                conn, customer_id=customer_id, title='State Round Trip')
+            thread_id = opened['thread']['id']
+            reply = dialogue.append_message(
+                conn, thread_id=thread_id, payload={'text': '客户上下文快照'})
+            source_id = reply['thread']['messages'][-1]['id']
+
+            first, old = dialogue.create_customer_memory(
+                conn, thread_id=thread_id, customer_id=customer_id,
+                content='偏好邮件', memory_key='channel', source_message_id=source_id)
+            self.assertIsNone(old)
+            second, previous = dialogue.create_customer_memory(
+                conn, thread_id=thread_id, customer_id=customer_id,
+                content='偏好邮件，周二上午', memory_key='channel', source_message_id=source_id)
+            self.assertEqual(second['supersedes_memory_id'], first['id'])
+            self.assertTrue(previous['active'])
+
+            # Reading the boolean filter is the path that failed in production.
+            active = dialogue.list_customer_memories(
+                conn, thread_id=thread_id, customer_id=customer_id, active_only=True)
+            self.assertEqual([row['id'] for row in active], [second['id']])
+            everything = dialogue.list_customer_memories(
+                conn, thread_id=thread_id, customer_id=customer_id, active_only=False)
+            status = {row['id']: row['active'] for row in everything}
+            self.assertTrue(status[second['id']])
+            self.assertFalse(status[first['id']])
+
+            updated, before = dialogue.update_customer_memory(
+                conn, thread_id=thread_id, customer_id=customer_id,
+                memory_id=second['id'], content='偏好邮件，周三上午')
+            self.assertEqual(updated['content'], '偏好邮件，周三上午')
+            self.assertEqual(before['content'], '偏好邮件，周二上午')
+            deleted, _ = dialogue.deactivate_customer_memory(
+                conn, thread_id=thread_id, customer_id=customer_id, memory_id=second['id'])
+            self.assertFalse(deleted['active'])
+            self.assertEqual(dialogue.list_customer_memories(
+                conn, thread_id=thread_id, customer_id=customer_id, active_only=True), [])
+
+            dialogue.append_message(conn, thread_id=thread_id, payload={'text': '补充一句'})
+            summary, previous_summary = dialogue.update_customer_summary(
+                conn, thread_id=thread_id, customer_id=customer_id,
+                summarized_seq=2, summary='客户已回复，等待报价')
+            self.assertIsNone(previous_summary)
+            self.assertEqual(summary['summarized_seq'], 2)
+            self.assertEqual(dialogue.get_customer_summary(
+                conn, thread_id=thread_id, customer_id=customer_id)['summary'],
+                '客户已回复，等待报价')
+
+            key = 'state-' + uuid.uuid4().hex
+            suggestion = dialogue.create_customer_suggestions(
+                conn, thread_id=thread_id, customer_id=customer_id,
+                source_message_id=source_id,
+                suggestions=[{'type': 'memory', 'payload': {'content': '偏好邮件'},
+                              'idempotency_key': key}])[0]
+            self.assertEqual(suggestion['status'], 'pending')
+            self.assertEqual([row['id'] for row in dialogue.list_customer_suggestions(
+                conn, thread_id=thread_id, customer_id=customer_id)], [suggestion['id']])
+            confirmed = dialogue.mark_customer_suggestion(
+                conn, thread_id=thread_id, customer_id=customer_id,
+                suggestion_id=suggestion['id'], status='confirmed', actor='hamid',
+                idempotency_key=key, request_hash='state-hash')
+            self.assertEqual(confirmed['status'], 'confirmed')
+            replay = dialogue.customer_audit_replay(
+                conn, thread_id=thread_id, customer_id=customer_id,
+                operation='suggestion:confirm', idempotency_key=key,
+                request_hash='state-hash')
+            self.assertEqual(replay['id'], suggestion['id'])
+            self.assertEqual(replay['status'], 'confirmed')
+            conn.rollback()
+        finally:
+            conn.close()
+
+
+class CustomerAiContextRoutePostgresTest(unittest.TestCase):
+    """The exact route Sela calls before answering; it 500'd on production PostgreSQL."""
+
+    @classmethod
+    def setUpClass(cls):
+        InboxDialoguePostgresTest.setUpClass.__func__(cls)
+
+    @classmethod
+    def tearDownClass(cls):
+        InboxDialoguePostgresTest.tearDownClass.__func__(cls)
+
+    setUp = InboxDialoguePostgresTest.setUp
+    tearDown = InboxDialoguePostgresTest.tearDown
+
+    def test_context_suggestions_and_memory_confirmation(self):
+        import importlib.util
+        import tempfile
+
+        spec = importlib.util.spec_from_file_location(
+            'trosa_customer_ai_context_pg_app', ROOT / 'app.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.app.config.update(TESTING=True)
+        with tempfile.TemporaryDirectory() as data_dir:
+            module.DB_DIR = data_dir
+            client = module.app.test_client()
+            self.assertEqual(client.post('/api/auth/login', json={'user': 'hamid'}).status_code, 200)
+            created = client.post('/api/customers', json={
+                'name': 'Context Demo', 'company': 'Context Demo ' + uuid.uuid4().hex[:8],
+                'country': 'US'})
+            self.assertIn(created.status_code, (200, 201), created.get_json())
+            customer_id = (created.get_json().get('id')
+                           or created.get_json().get('customer', {}).get('id'))
+
+            opened = client.post(f'/api/inbox/customers/{customer_id}/thread', json={})
+            self.assertEqual(opened.status_code, 200, opened.get_json())
+            thread_id = opened.get_json()['thread']['id']
+
+            reply = client.post(f'/api/integrations/sela/threads/{thread_id}/messages',
+                                json={'text': '这个客户最近怎么样'})
+            self.assertEqual(reply.status_code, 200, reply.get_json())
+            source_id = reply.get_json()['thread']['messages'][-1]['id']
+
+            made = client.post(
+                f'/api/integrations/sela/customer-threads/{thread_id}/suggestions',
+                json={'source_message_id': source_id, 'suggestions': [{
+                    'type': 'memory',
+                    'payload': {'content': '偏好邮件联系', 'memory_key': 'channel'},
+                    'idempotency_key': 'context-' + uuid.uuid4().hex}]})
+            self.assertEqual(made.status_code, 200, made.get_json())
+            suggestion_id = made.get_json()['suggestions'][0]['id']
+
+            context = client.get(f'/api/integrations/sela/customer-threads/{thread_id}/context')
+            self.assertEqual(context.status_code, 200, context.get_json())
+            body = context.get_json()
+            self.assertEqual(body['mode'], 'customer_restricted')
+            self.assertEqual(body['customer']['id'], customer_id)
+            self.assertEqual(body['active_memories'], [])
+            self.assertIsNone(body['rolling_summary'])
+            self.assertIsInstance(body['attachment_manifest'], list)
+
+            decided = client.post(
+                f'/api/inbox/customer-threads/{thread_id}/suggestions/{suggestion_id}/decision',
+                json={'action': 'confirm', 'idempotency_key': 'decide-' + uuid.uuid4().hex})
+            self.assertEqual(decided.status_code, 200, decided.get_json())
+            self.assertTrue(decided.get_json()['undo_token'])
+
+            memories = client.get(f'/api/inbox/customer-threads/{thread_id}/memories')
+            self.assertEqual(memories.status_code, 200, memories.get_json())
+            rows = memories.get_json()['memories']
+            self.assertEqual([row['content'] for row in rows], ['偏好邮件联系'])
+            self.assertTrue(rows[0]['active'])
+
+            context = client.get(f'/api/integrations/sela/customer-threads/{thread_id}/context')
+            self.assertEqual(context.status_code, 200, context.get_json())
+            self.assertEqual([row['content'] for row in context.get_json()['active_memories']],
+                             ['偏好邮件联系'])
+
+
 if __name__ == '__main__':
     unittest.main()
 

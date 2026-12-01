@@ -34,6 +34,7 @@
 - 个人联系人要用的邮箱已被登记在公司级时，公司占用没有释放（26b43483）。
 - 并发会话租约：钩子没有可执行位而静默失效；pid 用了短命进程导致租约立刻过期（5b9b5cc9、4140b41f）。
 - 界面问题只靠读代码就说“已修好”，真实浏览器里仍在：界面缺陷必须用真实浏览器重现脚本证明（见 `docs/REAL_BROWSER_REPRO.md`）。
+- 客户 AI 对话在正式 PostgreSQL 上读不到客户上下文：记忆表 `active` 是 boolean，SQL 却写 `active=1` / `SET active=0`，SQLite 单测全绿、正式库每次都报 `boolean = integer`（2026-12-01，已补 PostgreSQL 演练和真实页面证据，见 `docs/repro/customer-ai-pg/`）。
 
 ## 怎么写审查结论
 

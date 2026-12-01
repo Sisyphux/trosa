@@ -1,0 +1,121 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18192",
+  "generatedAt": "2026-12-01T02:51:54.780Z",
+  "checks": [
+    {
+      "id": "fixture-customer-created",
+      "title": "创建真实测试客户",
+      "pass": true,
+      "detail": "status=201"
+    },
+    {
+      "id": "hamid-customer-entry-visible",
+      "title": "hamid 的客户详情显示小对话气泡入口",
+      "pass": true,
+      "detail": "入口可见"
+    },
+    {
+      "id": "customer-thread-opens-blank",
+      "title": "客户入口打开同一 Inbox 固定对话，初始没有消息且输入框为空",
+      "pass": true,
+      "detail": "{\"messages\":0,\"draft\":\"\",\"title\":\"Customer AI Repro 1796093515599 超长公司名称用于验证换行与布局\"}"
+    },
+    {
+      "id": "isolated-service-token-ready",
+      "title": "隔离浏览器环境可创建测试用服务令牌",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "ai-reply-posted",
+      "title": "通过真实服务接口追加 AI 完整回复",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "confirmation-cards-created",
+      "title": "AI 回复下生成记忆、沟通和待办确认卡",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "cards-persist-after-refresh",
+      "title": "刷新后三类确认卡仍存在，记忆默认全部未勾选",
+      "pass": true,
+      "detail": "{\"memory\":1,\"communication\":1,\"task\":1,\"checked\":0}"
+    },
+    {
+      "id": "confirmed-memory-persists",
+      "title": "确认后的长期记忆刷新仍存在且可编辑",
+      "pass": true,
+      "detail": "长期记忆收起客户偏好邮件沟通，周二上午联系保存修改删除添加记忆"
+    },
+    {
+      "id": "confirmed-business-facts-persist",
+      "title": "确认卡保存的沟通和待办刷新后仍存在",
+      "pass": true,
+      "detail": "{\"memory\":true,\"task\":true,\"communication\":true}"
+    },
+    {
+      "id": "keyboard-send-stays-on-customer-thread",
+      "title": "键盘回车发送后仍停在当前客户对话",
+      "pass": true,
+      "detail": "thread=f6f7de84-0b8c-4b25-8c10-68e0696eed59"
+    },
+    {
+      "id": "layout-1440",
+      "title": "1440px 宽下输入框可用且页面不横向溢出",
+      "pass": true,
+      "detail": "{\"viewport\":1440,\"scroll\":1440,\"composerVisible\":true}"
+    },
+    {
+      "id": "layout-1280",
+      "title": "1280px 宽下输入框可用且页面不横向溢出",
+      "pass": true,
+      "detail": "{\"viewport\":1280,\"scroll\":1280,\"composerVisible\":true}"
+    },
+    {
+      "id": "layout-960",
+      "title": "960px 宽下输入框可用且页面不横向溢出",
+      "pass": true,
+      "detail": "{\"viewport\":960,\"scroll\":960,\"composerVisible\":true}"
+    },
+    {
+      "id": "layout-768",
+      "title": "768px 宽下输入框可用且页面不横向溢出",
+      "pass": true,
+      "detail": "{\"viewport\":768,\"scroll\":768,\"composerVisible\":true}"
+    },
+    {
+      "id": "layout-390",
+      "title": "390px 宽下输入框可用且页面不横向溢出",
+      "pass": true,
+      "detail": "{\"viewport\":390,\"scroll\":390,\"composerVisible\":true}"
+    },
+    {
+      "id": "layout-200-percent",
+      "title": "200% 缩放下输入框仍可用且页面不横向溢出",
+      "pass": true,
+      "detail": "{\"viewport\":390,\"scroll\":390,\"composerVisible\":true}"
+    },
+    {
+      "id": "suggestion-load-error-is-visible",
+      "title": "建议读取失败显示可重试错误，不冒充没有建议",
+      "pass": true,
+      "detail": "建议或记忆读取失败，请重试。重新读取"
+    }
+  ],
+  "screenshots": [
+    "01-customer-entry.png",
+    "02-empty-customer-dialogue.png",
+    "03-confirmation-cards.png",
+    "04-memory-panel.png",
+    "05-mobile.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "customerId": 7,
+  "threadId": "f6f7de84-0b8c-4b25-8c10-68e0696eed59",
+  "exitCode": 0
+}

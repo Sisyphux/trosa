@@ -73,12 +73,19 @@ async function goToPage(page, name) {
 }
 
 async function signIn(page) {
-  await page.goto(`${page.url()}/`, { waitUntil: 'load', timeout: 30000 });
-  await page.click('#roomBrand');
-  await page.waitForFunction(() => !document.getElementById('roomIndex').hidden, null, { timeout: 8000 });
-  await page.click('#accountButton');
-  await page.waitForSelector('#loginUsers [data-user-id="hamid"]', { state: 'visible', timeout: 20000 });
-  await page.click('#loginUsers [data-user-id="hamid"]');
+  // PostgreSQL rehearsal accounts ask for a personal access code in the
+  // account chooser, so sign in through the same login API and reload. The
+  // account chooser itself is covered by the core browser acceptance.
+  const status = await page.evaluate(async () => {
+    const response = await fetch('/api/auth/login', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user: 'hamid', pin: '', password: '' }),
+    });
+    return response.status;
+  });
+  if (status !== 200) throw new Error(`登录 hamid 失败：status=${status}`);
+  await page.reload({ waitUntil: 'load', timeout: 30000 });
   await page.waitForFunction(
     () => getComputedStyle(document.getElementById('loginOverlay')).display === 'none',
     null,
@@ -113,16 +120,7 @@ async function runScenario(browser, options, outDir, report) {
 
   try {
     await page.goto(`${options.url}/`, { waitUntil: 'load', timeout: 30000 });
-    await page.click('#roomBrand');
-    await page.waitForFunction(() => !document.getElementById('roomIndex').hidden, null, { timeout: 8000 });
-    await page.click('#accountButton');
-    await page.waitForSelector('#loginUsers [data-user-id="hamid"]', { state: 'visible', timeout: 20000 });
-    await page.click('#loginUsers [data-user-id="hamid"]');
-    await page.waitForFunction(
-      () => getComputedStyle(document.getElementById('loginOverlay')).display === 'none',
-      null,
-      { timeout: 15000 },
-    );
+    await signIn(page);
 
     const company = `Customer AI Repro ${Date.now()} 超长公司名称用于验证换行与布局`;
     const created = await page.evaluate(async (company) => {
