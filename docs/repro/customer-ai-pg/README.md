@@ -2,7 +2,7 @@
 
 ## 结论
 
-- 修复前：把同一份代码放到隔离的 PostgreSQL 演练服务（`serve_rehearsal.py`），同一份真实 Chromium 脚本 `tools/repro_customer_ai.cjs` 在确认记忆卡时失败，退出码 **20**；服务端日志的关键一行是 `psycopg.errors.UndefinedFunction: operator does not exist: boolean = integer`，完整堆栈见 `before/service-error.log`。
+- 修复前：把同一份代码放到隔离的 PostgreSQL 演练服务（`serve_rehearsal.py`），同一份真实 Chromium 脚本 `tools/repro_customer_ai.cjs` 在确认记忆卡时失败，退出码 **20**；服务端日志的关键一行是 `psycopg.errors.UndefinedFunction: operator does not exist: boolean = integer`，完整堆栈见 `before/service-error.txt`。
 - 修复后：同一个脚本在同一套 PostgreSQL 演练服务上走完客户详情 → 对话气泡 → 发消息 → 三类确认卡 → 确认记忆/沟通/待办 → 刷新仍在 → 键盘发送 → 五种宽度与 200% 缩放，退出码 **0**（`after/report.json`）。
 - SQLite 下的界面流程此前已经通过（见 `../customer-ai/`）；这次只差在正式库上跑同一套流程。
 
@@ -25,7 +25,7 @@
 
 ## 证据
 
-- `before/report.json`：PostgreSQL 演练服务上退出码 20；`before/service-error.log` 是服务端的 `boolean = integer` 报错。
+- `before/report.json`：PostgreSQL 演练服务上退出码 20；`before/service-error.txt` 是服务端的 `boolean = integer` 报错。
 - `after/report.json`：同一脚本退出码 0，17 项检查全部通过。
 - 截图：`before/01..03`、`before/99-failure.png`；`after/01..05`。
 
