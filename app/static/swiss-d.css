@@ -639,3 +639,79 @@ html.motion-reduced #trosa .dialogue-mark.is-erasing{opacity:0}
   #trosa .dialogue-memory-actions{flex-direction:row;align-items:center;gap:14px}
   #trosa .dialogue-memory-new .btn{width:100%}
 }
+
+/* ==========================================================================
+   今天页：标题区与右侧客户摘要的字阶、灰度（2026-12-01）
+
+   问题：这两处辅助文字挤在 9.3–11.7px，每往下降一级就小 1px、再灰一档
+   （#666、#444、rgba 墨 .66/.42/.34）；层级靠“更小、更灰”堆出来，结果
+   真正要读到的日期和结果反而最淡（.34 在纸面上约 2:1，低于基线），而
+   “3 个客户需要跟进”这句话（10.8px）比它上面的日期（11px）还小。
+
+   只改这一处，不改结构、不加装饰：
+   - 字阶收成两级：标签 11.4px（--dl-fs-caption）、正文 12.3px（--dl-fs-label）；
+     页头的数字回到 15px，与句子的比例 1.2:1（原为 1.6:1，行高被撑到 26px）；
+   - 墨色收成三级：主文 --dl-ink、次文 --dl-ink-2 #444、标签与日期 --dl-ink-3
+     #595959（纸面上 7:1）；不再出现 ad-hoc rgba 灰；
+   - 层级改由字重承担：页头标题 700、客户名与分区标题 600、正文 400。
+
+   对比度：所有要读到的字都 ≥ 4.5:1；被压暗的其余记录停在 #444（9.7:1），
+   焦点那条用 #111。
+   ========================================================================== */
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .today-eyebrow{
+  font-size:var(--dl-fs-caption) !important;font-weight:600 !important;
+  letter-spacing:0 !important;color:var(--dl-ink-3) !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .page-header h2{
+  font-weight:700 !important;line-height:1.2 !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .today-summary.today-summary{
+  font-size:var(--dl-fs-label) !important;line-height:1.5 !important;
+  letter-spacing:0 !important;color:var(--dl-ink-2) !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .today-summary strong{
+  font-size:1rem !important;font-weight:600 !important;line-height:1 !important;
+  letter-spacing:0 !important}
+
+/* 右栏：客户名 -> 当地时间 -> 最近沟通 -> 接下来 14 天 */
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .room-company{
+  font-size:1.13rem !important;font-weight:600 !important;line-height:1.3 !important;
+  letter-spacing:-.012em !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .tide-dock-clock .micro{
+  font-size:var(--dl-fs-caption) !important;font-weight:600 !important;
+  letter-spacing:0 !important;color:var(--dl-ink-3) !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .tide-clock{
+  font-size:1.07rem !important;font-weight:500 !important;line-height:1.35 !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .tide-clock-note{
+  font-size:var(--dl-fs-caption) !important;line-height:1.5 !important;color:var(--dl-ink-3) !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .room-panel-head .micro{
+  font-size:var(--dl-fs-caption) !important;font-weight:600 !important;
+  letter-spacing:0 !important;color:var(--dl-ink-3) !important}
+/* “最近沟通”是这一段的名字，比右边的条数重一档 */
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .room-panel-head .micro:first-child{
+  color:var(--dl-ink-2) !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .tide-dock .room-row{
+  grid-template-columns:3.1rem minmax(0,1fr) !important;gap:.7rem !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .room-dt{
+  font-size:var(--dl-fs-caption) !important;letter-spacing:0 !important;
+  line-height:1.5 !important;padding-top:.14rem !important;color:var(--dl-ink-3) !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .room-tx{
+  font-size:var(--dl-fs-label) !important;line-height:1.5 !important;color:var(--dl-ink) !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .room-rs{
+  font-size:var(--dl-fs-caption) !important;line-height:1.5 !important;
+  letter-spacing:0 !important;color:var(--dl-ink-3) !important}
+/* 未聚焦的记录压到次文，被点亮的一条回到主文，日期加重 */
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .lit-group--dim .room-tx{
+  color:var(--dl-ink-2) !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .lit-group--dim .room-row.is-lit .room-tx{
+  color:var(--dl-ink) !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .room-row.is-lit .room-dt{
+  color:var(--dl-ink) !important;font-weight:600 !important}
+
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .tide-later-head h3{
+  font-size:var(--dl-fs-label) !important;font-weight:600 !important;letter-spacing:0 !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .schedule-weekday{
+  font-size:var(--dl-fs-caption) !important;font-weight:600 !important;color:var(--dl-ink-3) !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .today-schedule-detail{
+  font-size:var(--dl-fs-label) !important;line-height:1.5 !important;color:var(--dl-ink-3) !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .today-schedule-detail b{
+  color:var(--dl-ink-2) !important;font-weight:600 !important}
+html[data-type="swiss"][data-type][data-type] #trosa .today-tide .room-act{
+  font-size:var(--dl-fs-label) !important;letter-spacing:0 !important}
