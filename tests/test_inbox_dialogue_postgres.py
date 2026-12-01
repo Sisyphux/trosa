@@ -792,6 +792,45 @@ class CustomerAiContextRoutePostgresTest(unittest.TestCase):
             self.assertEqual([row['content'] for row in context.get_json()['active_memories']],
                              ['偏好邮件联系'])
 
+            # These writes went through the real routes and committed.  Remove the
+            # fixture rows so repeated runs against the same rehearsal database do
+            # not accumulate customers, dialogues and memories.
+            conn = module.get_db()
+            try:
+                account = conn.execute(
+                    "SELECT account_id FROM trosa.account_legacy_refs "
+                    "WHERE legacy_user_id='hamid' AND legacy_customer_id=%s",
+                    (customer_id,)).fetchone()
+                account_id = account['account_id'] if account else None
+                company_id = None
+                if account_id:
+                    company = conn.execute(
+                        'SELECT company_id FROM trosa.accounts WHERE id=%s',
+                        (account_id,)).fetchone()
+                    company_id = company['company_id'] if company else None
+                undo_token = decided.get_json().get('undo_token')
+                if undo_token:
+                    conn.execute('DELETE FROM audit.undo_snapshots WHERE token=%s', (undo_token,))
+                    conn.execute('DELETE FROM trade_os_compat.undo_action_rows WHERE token=%s',
+                                 (undo_token,))
+                for table in ('inbox_customer_ai_audit', 'inbox_customer_suggestions',
+                              'inbox_customer_memories', 'inbox_customer_summaries',
+                              'inbox_action_receipts'):
+                    conn.execute(f'DELETE FROM trosa.{table} WHERE thread_id=%s', (thread_id,))
+                conn.execute('DELETE FROM trosa.inbox_messages WHERE thread_id=%s', (thread_id,))
+                conn.execute('DELETE FROM trosa.inbox_threads WHERE id=%s', (thread_id,))
+                if account_id:
+                    conn.execute('DELETE FROM trosa.customer_states WHERE account_id=%s',
+                                 (account_id,))
+                    conn.execute('DELETE FROM trosa.account_legacy_refs WHERE account_id=%s',
+                                 (account_id,))
+                    conn.execute('DELETE FROM trosa.accounts WHERE id=%s', (account_id,))
+                if company_id:
+                    conn.execute('DELETE FROM core.companies WHERE id=%s', (company_id,))
+                conn.commit()
+            finally:
+                conn.close()
+
 
 if __name__ == '__main__':
     unittest.main()

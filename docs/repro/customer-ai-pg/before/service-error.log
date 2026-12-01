@@ -1,0 +1,24 @@
+2026-12-01 10:52:54,648 - trade_os_rehearsal_web - ERROR - inbox dialogue customer_suggestion_decision failed
+Traceback (most recent call last):
+  File "/tmp/trosa-before/app.py", line 10155, in inbox_customer_suggestion_decision
+    return jsonify(_run_crm_write(operation_memory))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/trosa-before/app.py", line 21017, in _run_crm_write
+    result = operation(conn, conn.cursor())
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/trosa-before/app.py", line 10119, in operation_memory
+    memory, old = _dialogue.create_customer_memory(
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/trosa-before/inbox_dialogue.py", line 1796, in create_customer_memory
+    row = conn.execute(
+          ^^^^^^^^^^^^^
+  File "/private/tmp/trosa-before/postgres_compat.py", line 309, in execute
+    cursor.execute(sql, params)
+  File "/private/tmp/trosa-before/postgres_compat.py", line 241, in execute
+    self.raw.execute(text, params)
+  File "/Users/luoxin/Workspace/Trosa/.venv/lib/python3.12/site-packages/psycopg/cursor.py", line 97, in execute
+    raise ex.with_traceback(None)
+psycopg.errors.UndefinedFunction: operator does not exist: boolean = integer
+LINE 1: ... WHERE customer_id=$1 AND memory_key=$2 AND active=1 AND org...
+                                                             ^
+HINT:  No operator matches the given name and argument types. You might need to add explicit type casts.
