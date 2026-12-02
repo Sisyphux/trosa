@@ -387,9 +387,9 @@ run_python_regression() {
 
 # 开发期快档的单元测试子集：每个文件都已确认在数秒内完成、且不依赖 PostgreSQL/
 # Chromium/扩展。它只给 agent-worktree.sh test 的文档/CLI/测试改动用；发布前完整
-# 门禁（release-commit.sh / 流水线）从不传 --fast，因此发布判定完全不变。
+# 门禁（release-commit.sh）从不传 --fast，因此发布判定完全不变。
 FAST_TEST_FILES=(
-  test_release_pipeline.py
+  test_release_tier.py
   test_release_boundaries.py
   test_release_commit_entrypoint.py
   test_migration_integrity.py

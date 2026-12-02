@@ -353,7 +353,7 @@ class BrowserFlakeGateTests(unittest.TestCase):
 
 
 class EntryConvergenceTests(unittest.TestCase):
-    """开发方入口收敛：start / ship / 懒预留迁移号，且不得越权发布。"""
+    """开发方入口收敛：start / reserve-migration / prune，且不得越权发布。"""
 
     def _script_text(self) -> str:
         return AGENT_WORKTREE.read_text(encoding="utf-8")
@@ -367,11 +367,12 @@ class EntryConvergenceTests(unittest.TestCase):
     def test_usage_and_dispatch_expose_new_entrypoints(self):
         text = self._script_text()
         self.assertIn("agent-worktree.sh start --task", text)
-        self.assertIn("agent-worktree.sh ship --task", text)
         self.assertIn("agent-worktree.sh reserve-migration --task", text)
         self.assertIn("start) cmd_start ", text)
-        self.assertIn("ship) cmd_ship ", text)
         self.assertIn("reserve-migration) cmd_reserve_migration ", text)
+        # 死掉的交付队列入口不再存在：交付只走 publish（红区要 --user-consent）。
+        self.assertNotIn("ship) cmd_ship ", text)
+        self.assertNotIn("ship --task", text)
 
     def test_start_wires_guard_status_preflight_and_create(self):
         body = self._function_body("cmd_start")
@@ -403,25 +404,21 @@ class EntryConvergenceTests(unittest.TestCase):
         # 幂等分支必须早于取号返回。
         self.assertIn("已预留迁移编号", body)
 
-    def test_ship_composes_sync_quick_gate_and_queue_without_publishing(self):
-        body = self._function_body("cmd_ship")
-        self.assertIn("cmd_sync", body)
-        self.assertIn("cmd_test", body)
-        self.assertIn("--quick", body)
-        self.assertIn("status=shipped", body)
-        self.assertIn(".ship-queue", body)
-        self.assertIn("shipped_commit", body)
-        # 开发方能力边界：ship 绝不能自己发布或推送。
-        for forbidden in ("cmd_publish", "auto-publish.sh", "release-commit.sh", "git push"):
-            self.assertNotIn(forbidden, body, forbidden)
+    def test_prune_reclaims_only_landed_clean_idle_worktrees(self):
+        body = self._function_body("cmd_prune")
+        # 三个条件缺一不可，缺任何一个就跳过并说明。
+        self.assertIn('status" != landed', body)
+        self.assertIn("未提交改动", body)
+        self.assertIn("report_worktree_processes", body)
+        # 默认只列清单，显式 --yes 才删；删除复用 remove 的既有安全判定。
+        self.assertIn('"$yes" != 1', body)
+        self.assertIn("cmd_remove", body)
 
-    def test_ship_queue_fields_are_tsv_and_ship_status_has_verdict(self):
-        text = self._script_text()
-        # 队列行：时间 任务 分支 commit（制表符分隔）。
-        self.assertIn("'%s\\t%s\\t%s\\t%s\\n'", text)
-        # 任务清单要能读出“已交付”判定。
-        self.assertIn('elif status == "shipped":', text)
-        self.assertIn("shipped_commit", text)
+    def test_next_steps_point_at_test_and_publish(self):
+        body = self._function_body("cmd_create")
+        self.assertIn("test --task", body)
+        self.assertIn("publish --task", body)
+        self.assertNotIn("ship", body)
 
 
 if __name__ == "__main__":

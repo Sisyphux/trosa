@@ -1,0 +1,258 @@
+"""发布分级与红区放行的回归。
+
+覆盖三件事，都不触碰 ECS、也不接触任何发布凭据：
+
+* ``tools/release_tier.py`` 从 ``REVIEW.md`` 的 ```redzone 块读红区清单，
+  T0/T1/T2 由候选 diff 算出，开发方无法声明；
+* ``agent-worktree.sh publish`` 命中红区时必须带 ``--user-consent`` 才继续，
+  原话写进发布证据；
+* ``release-commit.sh`` 自己再判定一次（直接 ``--branch`` 发布绕不过去），
+  也不再有 ``--pipeline`` 这条旁路。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TIER_TOOL = ROOT / "tools" / "release_tier.py"
+REVIEW = ROOT / "REVIEW.md"
+AGENT_WORKTREE = ROOT / "deploy" / "cloud" / "agent-worktree.sh"
+RELEASE_COMMIT = ROOT / "deploy" / "cloud" / "release-commit.sh"
+
+import sys
+
+sys.path.insert(0, str(ROOT / "tools"))
+import release_tier  # noqa: E402
+
+
+def run_cmd(args, **env) -> subprocess.CompletedProcess:
+    base = {k: v for k, v in os.environ.items() if not k.startswith("TRADE_OS_")}
+    base.update(env)
+    return subprocess.run(
+        args, capture_output=True, text=True, timeout=30, cwd=str(ROOT), env=base,
+    )
+
+
+def tier(paths) -> str:
+    proc = run_cmd(["python3", str(TIER_TOOL), "--paths", *paths])
+    if proc.returncode != 0:
+        raise AssertionError(proc.stderr)
+    return proc.stdout.strip()
+
+
+def function_body(text: str, name: str) -> str:
+    start = text.index(f"{name}() {{")
+    end = text.index("\n}\n", start)
+    return text[start:end]
+
+
+class ReleaseTierTests(unittest.TestCase):
+    def test_docs_design_tests_and_markdown_are_t0(self):
+        self.assertEqual(tier(["docs/a.md", "design/b.md", "tests/test_x.py"]), "T0")
+        self.assertEqual(tier(["CHANGELOG.md"]), "T0")
+
+    def test_runtime_code_is_t1(self):
+        self.assertEqual(tier(["app/static/app.js", "README.md"]), "T1")
+        self.assertEqual(tier(["app.py"]), "T1")
+        self.assertEqual(tier(["tools/browser_acceptance.js"]), "T1")
+
+    def test_protected_paths_are_t2(self):
+        for path in (
+            "migrations/0112_x.sql",
+            "deploy/cloud/release-test.sh",
+            "deploy/cloud/README.md",
+            "serve.py",
+            "config.py",
+            "AGENTS.md",
+            "REVIEW.md",
+            "tools/release_baseline.py",
+            "tools/release_tier.py",
+            "tools/reconcile_migrations.py",
+            "tools/backup_helper.py",
+            "followup_job.py",
+            "scheduler.py",
+            "identity_link.py",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(tier([path]), "T2", path)
+
+    def test_test_files_are_not_red_zone(self):
+        # 清单里的 *followup_*.py 只匹配根目录的运行时代码，不能把测试也算红区。
+        for path in (
+            "tests/test_followup_api.py",
+            "tests/test_release_tier.py",
+            "tests/test_identity_link.py",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(tier([path]), "T0", path)
+
+    def test_t2_wins_over_t0_and_t1(self):
+        self.assertEqual(tier(["docs/a.md", "serve.py"]), "T2")
+        self.assertEqual(tier(["app/static/app.js", "migrations/0112_x.sql"]), "T2")
+
+    def test_empty_diff_is_t0(self):
+        self.assertEqual(tier([]), "T0")
+
+    def test_explain_writes_reasons_to_stderr(self):
+        proc = run_cmd(["python3", str(TIER_TOOL), "--paths", "serve.py", "--explain"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "T2")
+        self.assertIn("serve.py", proc.stderr)
+
+    def test_dev_gate_keeps_protected_paths_full(self):
+        proc = run_cmd(["python3", str(TIER_TOOL), "--dev-gate", "--paths", "docs/a.md"])
+        self.assertEqual(proc.stdout.strip(), "fast")
+        proc = run_cmd(["python3", str(TIER_TOOL), "--dev-gate", "--paths", "AGENTS.md"])
+        self.assertEqual(proc.stdout.strip(), "full")
+
+
+class RedzoneListTests(unittest.TestCase):
+    """红区清单只有 REVIEW.md 里那一份；脚本解析它，不保存第二份副本。"""
+
+    def test_review_md_has_a_redzone_block(self):
+        patterns = release_tier.redzone_patterns(REVIEW)
+        self.assertIn("migrations/**", patterns)
+        self.assertIn("deploy/**", patterns)
+        self.assertIn("AGENTS.md", patterns)
+        self.assertIn("tools/release_*.py", patterns)
+
+    def test_missing_block_fails_closed_to_t2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            review = Path(tmp) / "REVIEW.md"
+            review.write_text("# 没有 redzone 块\n", encoding="utf-8")
+            with self.assertRaises(release_tier.RedzoneError):
+                release_tier.redzone_patterns(review)
+
+    def test_empty_block_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            review = Path(tmp) / "REVIEW.md"
+            review.write_text("```redzone\n# 只有注释\n```\n", encoding="utf-8")
+            with self.assertRaises(release_tier.RedzoneError):
+                release_tier.redzone_patterns(review)
+
+    def test_comments_and_blank_lines_are_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            review = Path(tmp) / "REVIEW.md"
+            review.write_text(
+                "```redzone\n# 注释\n\nserve.py\n```\n", encoding="utf-8"
+            )
+            self.assertEqual(release_tier.redzone_patterns(review), ["serve.py"])
+
+    def test_glob_semantics(self):
+        # ** 跨目录，* 不跨目录，开头的 **/ 表示“任意层，包括根目录”。
+        self.assertEqual(
+            release_tier.classify(["deploy/cloud/x.sh"], ["deploy/**"])[0], "T2"
+        )
+        self.assertEqual(
+            release_tier.classify(["tools/backup_helper.py"], ["tools/*backup*"])[0],
+            "T2",
+        )
+        self.assertEqual(
+            release_tier.classify(
+                ["tools/release_tier.py"], ["tools/release_*.py"]
+            )[0],
+            "T2",
+        )
+        # tools/*backup* 不应跨目录命中子目录里的同名文件
+        self.assertNotEqual(
+            release_tier.classify(["tools/x/backup_helper.py"], ["tools/*backup*"])[0],
+            "T2",
+        )
+
+    def test_cli_fails_closed_when_review_missing(self):
+        # 清单读不到时仍以 0 退出并打印 T2，让上层直接按红区处理（而不是放行）。
+        original = release_tier.REVIEW_FILE
+        with tempfile.TemporaryDirectory() as tmp:
+            release_tier.REVIEW_FILE = Path(tmp) / "missing.md"
+            try:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = release_tier.main(["--paths", "app.py"])
+            finally:
+                release_tier.REVIEW_FILE = original
+        self.assertEqual(code, 0)
+        self.assertEqual(out.getvalue().strip(), "T2")
+
+
+class PublishConsentTests(unittest.TestCase):
+    """publish 自己判定红区，没有用户原话就不跑门禁、不推送。"""
+
+    def setUp(self):
+        self.text = AGENT_WORKTREE.read_text(encoding="utf-8")
+
+    def test_publish_parses_user_consent(self):
+        body = function_body(self.text, "cmd_publish")
+        self.assertIn('--user-consent)', body)
+        self.assertIn("consent=$2", body)
+
+    def test_publish_refuses_t2_without_consent(self):
+        body = function_body(self.text, "cmd_publish")
+        self.assertIn('tier="$(publish_tier "$wt")"', body)
+        self.assertIn('[[ "$tier" == T2 ]]', body)
+        self.assertIn("缺少用户放行原话", body)
+
+    def test_publish_records_consent_in_evidence(self):
+        body = function_body(self.text, "cmd_publish")
+        self.assertIn("用户放行原话", body)
+        self.assertIn('"user_consent=$consent"', body)
+        self.assertIn('"consent_at=$iso"', body)
+
+    def test_tier_comes_from_shared_redzone_list(self):
+        body = function_body(self.text, "publish_tier")
+        self.assertIn("release_tier.py", body)
+        self.assertIn("MAIN_ROOT", body)
+        # 读不到分级脚本时 fail closed 成红区
+        self.assertIn("T2", body)
+
+    def test_ship_and_reconcile_cli_are_gone(self):
+        self.assertNotIn("cmd_ship", self.text)
+        self.assertNotIn("cmd_reconcile", self.text)
+        self.assertNotIn(".ship-queue", self.text)
+        self.assertNotIn("status=shipped", self.text)
+
+    def test_prune_is_dispatched(self):
+        self.assertIn("prune) cmd_prune", self.text)
+        body = function_body(self.text, "cmd_prune")
+        # 只回收已发布、干净、未占用的任务；默认只列清单
+        self.assertIn('status" != landed', body)
+        self.assertIn("report_worktree_processes", body)
+        self.assertIn('"$yes" != 1', body)
+
+
+class ReleaseCommitConsentTests(unittest.TestCase):
+    def setUp(self):
+        self.text = RELEASE_COMMIT.read_text(encoding="utf-8")
+
+    def test_user_consent_flag_is_parsed(self):
+        self.assertIn("--user-consent)", self.text)
+        self.assertIn("USER_CONSENT=$2", self.text)
+
+    def test_t2_without_consent_fails(self):
+        self.assertIn("DRIVER_TIER", self.text)
+        self.assertIn("CANDIDATE_TIER", self.text)
+        self.assertIn("命中红区", self.text)
+        self.assertIn("--user-consent", self.text)
+
+    def test_pipeline_bypass_is_gone(self):
+        self.assertNotIn("PIPELINE", self.text)
+        self.assertNotIn("--pipeline", self.text)
+
+    def test_driver_version_gate_covers_the_redzone_list(self):
+        body = function_body(self.text, "release_driver_is_behind")
+        self.assertIn("tools/release_tier.py", body)
+        self.assertIn("REVIEW.md", body)
+
+    def test_unknown_flag_still_rejected(self):
+        proc = run_cmd(["bash", str(RELEASE_COMMIT), "--pipeline"])
+        self.assertIn("未知参数：--pipeline", proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

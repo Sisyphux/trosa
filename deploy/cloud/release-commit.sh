@@ -39,11 +39,9 @@ WORK_TMPDIR="${TMPDIR:-/tmp}"
 source "$SCRIPT_DIR/lib-release-lock.sh"
 LOCK_DIR=""
 DRY_RUN=0
-# 由常驻发布流水线（release-pipeline.sh）调用时置 1：不是“跳过安全”，而是把
-# “开发方是否跑过门禁”这条前置条件换成“流水线自己强制重跑完整门禁”。因此它
-# 同时 (a) 不要求任务清单里已有 verify_result=ok 证据，(b) 禁用按对象身份复用，
-# 保证门禁是流水线本次独立算出的，而不是相信开发方交来的结论。
-PIPELINE=0
+# 红区放行：用户当时同意的原话。命中 REVIEW.md 的 redzone 清单时必填，原话与
+# 时间写进发布记录；AI 的审查通过不等于用户同意。
+USER_CONSENT=""
 ALLOW_DESTRUCTIVE="${TRADE_OS_AUTO_PUBLISH_ALLOW_DESTRUCTIVE_DB:-0}"
 # Local archive is optional by default. Setting this to 1 restores the old
 # (stricter) behavior where a database-sensitive release also requires a
@@ -69,8 +67,9 @@ Usage:
   --base <ref>     仅用于计算 --branch 的 commit 范围；发布基线始终是 origin/main
   --release-id ID  使用指定 release id（仅影响远端 release 记录）
   --dry-run        只做 cherry-pick、数据库预检与完整回归，不推送、不发布
-  --pipeline       常驻流水线调用：不要求开发方已有门禁证据，改为流水线自己强制
-                   重跑完整门禁（并禁用按对象身份复用）。仅发布流水线使用。
+  --user-consent "原话"
+                   红区放行。命中 REVIEW.md 的 redzone 清单时必填：填写用户当时
+                   同意的原话，原话与时间写进发布记录。
   --allow-destructive-db
                    显式允许疑似破坏性数据库操作（仍会先备份）
   --require-local-backup
@@ -113,7 +112,11 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --dry-run) DRY_RUN=1; shift ;;
-    --pipeline) PIPELINE=1; shift ;;
+    --user-consent)
+      [[ $# -ge 2 ]] || fail '--user-consent 需要用户当时的原话'
+      USER_CONSENT=$2
+      shift 2
+      ;;
     --allow-destructive-db) ALLOW_DESTRUCTIVE=1; shift ;;
     --require-local-backup) REQUIRE_LOCAL_BACKUP=1; shift ;;
     --help|-h) usage; exit 0 ;;
@@ -158,7 +161,8 @@ release_driver_is_behind() {
   # HEAD 不包含 origin/main => 旧 checkout。
   git -C "$SOURCE_DIR" merge-base --is-ancestor "$base" HEAD 2>/dev/null || return 0
   # 发布基础设施相对 origin/main 有差异（无论提交还是未提交）=> 不能信任当前脚本。
-  git -C "$SOURCE_DIR" diff --quiet "$base" -- deploy/cloud tools/release_baseline.py 2>/dev/null || return 0
+  git -C "$SOURCE_DIR" diff --quiet "$base" -- \
+    deploy/cloud tools/release_baseline.py tools/release_tier.py REVIEW.md 2>/dev/null || return 0
   return 1
 }
 
@@ -300,7 +304,6 @@ enforce_agent_branch_ready() {
   local spec=$1 branch_sha=$2 task meta status verify verified
   [[ "$spec" == agent/* ]] || return 0
   [[ "$DRY_RUN" == 1 ]] && return 0
-  [[ "${PIPELINE:-0}" == 1 ]] && return 0
   task="${spec#agent/}"
   meta="$GIT_COMMON_DIR/trosa-tasks/$task.json"
   [[ -r "$meta" ]] \
@@ -330,7 +333,6 @@ PY
 enforce_agent_commit_ready() {
   local spec=$1 sha=$2 meta found=0 status verify verified
   [[ "$DRY_RUN" == 1 ]] && return 0
-  [[ "${PIPELINE:-0}" == 1 ]] && return 0
   for meta in "$GIT_COMMON_DIR"/trosa-tasks/*.json; do
     [[ -r "$meta" ]] || continue
     read -r status verify verified < <(python3 - "$meta" <<'PY'
@@ -434,8 +436,29 @@ while IFS= read -r path; do
   esac
 done <<< "$(git diff --name-only "$BASE_SHA" "$RELEASE_SHA")"
 
-# ---- 数据库预检：与 tools/release_db_plan.py 同一分类器 ------------------------
+# ---- 红区放行：REVIEW.md 的 redzone 清单 -------------------------------------
+# 规则读两份：发布驱动（origin/main 上的发布机制）和候选本身。任一判为 T2 就必须
+# 带用户原话——候选把清单改松也绕不过旧清单，旧清单写漏了也还有候选这一份。
+# 发布分级脚本读不到清单时 fail closed 成 T2（tools/release_tier.py 自己保证）。
 CHANGED_FILES="$(git diff --name-only "$BASE_SHA" "$RELEASE_SHA")"
+release_tier_of() {
+  local tool=$1
+  [[ -r "$tool" ]] || { printf 'T2'; return 0; }
+  printf '%s\n' "$CHANGED_FILES" | python3 "$tool" 2>/dev/null || printf 'T2'
+}
+DRIVER_TIER="$(release_tier_of "$SCRIPT_DIR/../../tools/release_tier.py")"
+CANDIDATE_TIER="$(release_tier_of "$REL_DIR/tools/release_tier.py")"
+printf '\n==> 发布分级：发布机制=%s 候选=%s\n' "$DRIVER_TIER" "$CANDIDATE_TIER"
+if [[ "$DRIVER_TIER" == T2 || "$CANDIDATE_TIER" == T2 ]]; then
+  if [[ -n "$USER_CONSENT" ]]; then
+    printf '红区放行（用户原话）：%s\n放行时间：%s\n' "$USER_CONSENT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  elif [[ "$DRY_RUN" == 1 ]]; then
+    printf '红区改动：正式发布会要求 --user-consent "<用户当时说的原话>"（dry-run 不拦）。\n' >&2
+  else
+    fail '本 release 命中红区（REVIEW.md 的 redzone 清单）；先给用户白话摘要并拿到同意，再用 --user-consent "<用户原话>" 重跑'
+  fi
+fi
+
 DB_SENSITIVE=0
 DB_FILES=()
 while IFS= read -r path; do
@@ -510,11 +533,7 @@ fi
 GATE_REUSE=0
 GATE_TREE="$(git -C "$REL_DIR" rev-parse --verify --quiet 'HEAD^{tree}' 2>/dev/null || true)"
 GATE_IDENTITY="$(release_gate_identity "$REL_DIR" "$SOURCE_DIR" "$BASE_SHA" 2>/dev/null || true)"
-if [[ "$PIPELINE" == 1 ]]; then
-  # 流水线必须自己独立算出结论：不读账本、不复用，任何“开发方/他人写下的验收
-  # 结论”都不参与判定。账本里的 tree 只用于报告，不作为通过依据。
-  printf '\n==> 门禁复用判定：流水线模式强制重跑全量门禁（不复用已验收树）。\n'
-elif [[ -n "$GATE_TREE" && -n "$GATE_IDENTITY" ]]; then
+if [[ -n "$GATE_TREE" && -n "$GATE_IDENTITY" ]]; then
   if GATE_HIT="$(release_gate_lookup "$GIT_COMMON_DIR" "$GATE_IDENTITY" 2>/dev/null)"; then
     GATE_REUSE=1
     GATE_TASK="$(printf '%s\n' "$GATE_HIT" | sed -n 's/.* task=\([^ ]*\).*/\1/p')"

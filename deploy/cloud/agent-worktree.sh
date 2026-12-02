@@ -14,11 +14,11 @@
 #   deploy/cloud/agent-worktree.sh list                 # 看所有任务隔离区
 #   deploy/cloud/agent-worktree.sh test --task <id>     # 在隔离区跑完整验证
 #   deploy/cloud/agent-worktree.sh gate --task <id>     # 只读检查任务是否 ready
-#   deploy/cloud/agent-worktree.sh reconcile --task <id># 消解迁移编号碰撞
 #   deploy/cloud/agent-worktree.sh hooks                # 刷新入口隔离护栏
 #   deploy/cloud/agent-worktree.sh sync --task <id>     # 消解碰撞 + 变基到最新 main
-#   deploy/cloud/agent-worktree.sh publish --task <id>  # 发布本任务的 commit
+#   deploy/cloud/agent-worktree.sh publish --task <id>  # 发布本任务的 commit（红区要 --user-consent）
 #   deploy/cloud/agent-worktree.sh remove --task <id>   # 回收隔离区
+#   deploy/cloud/agent-worktree.sh prune                # 回收所有已发布任务的隔离区
 #
 # 入口隔离（硬护栏）：
 # - 版本化 pre-commit（deploy/cloud/git-hooks/pre-commit）安装到共享 git 目录，
@@ -120,16 +120,16 @@ Usage:
   agent-worktree.sh reserve-migration --task <id>
   agent-worktree.sh list
   agent-worktree.sh test --task <id> [--quick | --full]
-  agent-worktree.sh ship --task <id> [--offline]
   agent-worktree.sh evidence --task <id>
   agent-worktree.sh flakes [--limit <n>]
   agent-worktree.sh gate --task <id>
-  agent-worktree.sh reconcile --task <id>
   agent-worktree.sh hooks
   agent-worktree.sh sync --task <id> [--offline]
   agent-worktree.sh publish --task <id> [--message "仅记录用的说明"]
+                          [--user-consent "用户当时说的原话"]
   agent-worktree.sh remove --task <id> [--force] [--yes]
                           [--delete-branch] [--ignore-processes]
+  agent-worktree.sh prune [--yes] [--delete-branch]
 
 <id> 只能包含字母、数字、点、下划线、连字符；对应分支为 agent/<id>，
 隔离目录默认为 <仓库同级>/trosa-worktrees/<id>（可用
@@ -146,7 +146,7 @@ lease     check 认领/刷新本会话租约（被他人占用返回 42）；sho
 preflight 并发体检：主工作区是否干净、各任务是否脏、迁移编号是否冲突。冲突按
           “与本任务相关 / 无关”分级：只有涉及本任务新增迁移或本任务预留号的冲突
           才阻断，其它既有冲突降级为一行提示。
-start     开发方入口（推荐）：合并 guard + status + preflight + create，可在任意
+start     开发方入口（推荐）：合并 status + preflight + create，可在任意
           worktree（含 claude/*）里调用——先用共享 git 目录定位主工作区再建区，
           create/adopt 的“只在主工作区”约束不变。要求主工作区干净，否则请先用
           adopt 把在途改动搬进隔离区；通过后等同于 create。
@@ -163,18 +163,14 @@ test      委托 release-test.sh，与发布候选使用同一份门禁。默认
           只改文档/CLI/测试（docs/、design/、tests/、tools/、*.md）跑 fast 档
           （语法检查 + 单元测试子集，写入独立 fast 日志，不写完整证据、不登记
           可复用验收树）；触及 app.py、app/static、migrations 等运行时代码跑
-          full 档并记录完整证据。--full 强制完整档，--quick 仅语法检查（ship 用）。
-          发布前门禁（publish/流水线）永远跑完整档，不受此分档影响。
+          full 档并记录完整证据。--full 强制完整档，--quick 仅语法检查。
+          发布前门禁（publish）永远跑完整档，不受此分档影响。
           full 档要求任务已同步到最新 <main>，否则只对旧基线成立。
-ship      开发方交付入口：sync 到最新 <main> → 快速门禁 → 把分支与 commit 登记到
-          仓库外发布队列（status=shipped），然后立即返回。开发方不等待完整门禁；
-          发布方会自己重跑完整门禁。要看完整门禁结果仍可单独 test --task <id>。
 evidence  查看任务清单状态与最近一次完成证据。
 flakes    汇总浏览器验收的 flake 台账（只读）：按步骤 + 结果计数并列出最近事件。
           台账由门禁在 Chromium 步骤失败重跑时写入；它只记录瞬时失败，不改变判定。
 gate      只读检查任务是否 ready（门禁证据对应当前 HEAD 且已包含最新 main）；
           publish 内部使用同一判定。
-reconcile 把本任务新增且与最新 main/其它任务冲突的迁移改名到下一个空号并提交。
 hooks     刷新共享 git 目录里的入口隔离护栏（pre-commit + commit-msg）。
 sync      先消除迁移编号碰撞，再变基到最新 origin/<main>（--offline 用本地基线）；
           变基后旧门禁证据失效，必须重新 test。
@@ -182,6 +178,9 @@ publish   只接受真正 ready 的任务：任务区干净、门禁证据对应
           最新 origin/<main>。随后委托 release-commit.sh --branch agent/<id>，在
           基于 origin/main 的临时 release worktree 里 cherry-pick、跑完整门禁、
           推送并发布。调用者工作区（含主工作区的在途改动）不参与发布。
+          红区（REVIEW.md 里的 redzone 清单）改动不跑、不推：必须先给用户白话
+          摘要并拿到同意，再用 --user-consent "<用户当时说的原话>" 重试；原话、
+          时间与命中的文件一起写进发布证据。清单读不到时按红区处理（fail closed）。
 remove    回收任务隔离区，删除前有多道护栏：
           1) 进程占用检查：有进程 cwd 或打开文件落在该 worktree 内时默认拒绝，
              打印 pid / 命令行 / 监听端口 / 目录，绝不自动杀进程；缺少 lsof 时
@@ -195,6 +194,9 @@ remove    回收任务隔离区，删除前有多道护栏：
           结论。默认保留分支；--delete-branch 仅对该任务已发布（status=landed）
           或在 <main> 上能找到等价补丁（git cherry 无独有提交）的分支安全删除，
           未等价合入的分支会拒绝并列出独有提交，仅 --force 才显式丢弃。
+prune     一次性回收所有已发布（status=landed）任务的隔离区，省掉“记得逐个 remove”。
+          不删没发布的任务；被进程占用（含当前 shell）的隔离区跳过并列出来。
+          默认保留分支，加 --delete-branch 同时安全删除已落地分支。
 EOF
 }
 
@@ -530,7 +532,7 @@ doc = {
 }
 for key in ("landed_commit", "landed_release", "landed_at",
             "verify_result", "verified_commit", "verified_at",
-            "shipped_commit", "shipped_at"):
+            "publish_tier", "user_consent", "consent_at"):
     if preserved.get(key):
         doc[key] = preserved[key]
 with open(path, "w", encoding="utf-8") as handle:
@@ -571,8 +573,9 @@ for key, label in (
     ("synced_at", "最近同步"),
     ("verified_commit", "验证 commit"),
     ("verify_result", "最近门禁"),
-    ("shipped_commit", "交付 commit"),
-    ("shipped_at", "交付时间"),
+    ("publish_tier", "发布分级"),
+    ("user_consent", "红区放行原话"),
+    ("consent_at", "放行时间"),
     ("landed_commit", "落地 commit"),
     ("landed_release", "发布 release"),
     ("evidence", "证据文件"),
@@ -597,8 +600,6 @@ if status == "landed":
     print(f"  完成判定：已发布（release={doc.get('landed_release') or '未知'}）")
 elif status == "abandoned":
     print("  完成判定：已废弃")
-elif status == "shipped":
-    print("  完成判定：已交付到发布队列（等发布方重跑完整门禁后落地）")
 elif doc.get("verify_result") == "ok" and head and verified != head:
     print("  完成判定：门禁证据已过期（对应当前 HEAD 之外的 commit），必须重新验证")
 elif doc.get("verify_result") == "ok":
@@ -751,7 +752,7 @@ task_changed_paths() {
 #   fast  改动全部落在 docs/、design/、tests/、tools/ 或以 .md 结尾
 #   full  其余情况（app.py、app/static、migrations 等运行时代码，空改动，T2 路径）
 # 规则由 tools/release_tier.py 的 --dev-gate 给出（复用发布分级，但更保守、fail
-# closed）；发布前的 release-commit.sh / 流水线从不读这个档位，始终完整档。
+# closed）；发布前的 release-commit.sh 从不读这个档位，始终完整档。
 dev_gate_tier() {
   local wt=$1 tier_tool changed
   changed="$(task_changed_paths "$wt")"
@@ -759,6 +760,18 @@ dev_gate_tier() {
   tier_tool="$wt/tools/release_tier.py"
   [[ -r "$tier_tool" ]] || tier_tool="$MAIN_ROOT/tools/release_tier.py"
   printf '%s\n' "$changed" | python3 "$tier_tool" --dev-gate 2>/dev/null || printf 'full'
+}
+
+# 发布分级：只读 REVIEW.md 里的红区清单，判断本任务改动是 T0/T1/T2。
+# 规则取主工作区（集成侧）的那一份，不取任务自己的副本——否则改规则的人就能
+# 给自己降级。读不到规则时 release_tier.py 本身 fail closed 成 T2。
+publish_tier() {
+  local wt=$1 tier_tool changed
+  changed="$(task_changed_paths "$wt")"
+  [[ -n "$changed" ]] || { printf 'T0'; return 0; }
+  tier_tool="$MAIN_ROOT/tools/release_tier.py"
+  [[ -r "$tier_tool" ]] || tier_tool="$wt/tools/release_tier.py"
+  printf '%s\n' "$changed" | python3 "$tier_tool" 2>/dev/null || printf 'T2'
 }
 
 # 迁移编号校正：把本任务新增且与最新 main / 其它 worktree / 他人预留冲突的迁移
@@ -1046,7 +1059,7 @@ cmd_create() {
   else
     printf '  迁移编号：未预留（要写 migrations/ 时运行 reserve-migration --task %s）\n' "$task"
   fi
-  printf '下一步：在该目录改代码、commit 到本任务分支；交付用 ship，看完整门禁用 test。\n'
+  printf '下一步：在该目录改代码、commit 到本任务分支；验证用 test --task %s，发布用 publish --task %s。\n' "$task" "$task"
   printf '开始前可在隔离区内运行 status，确认这里就是你的任务。\n'
 }
 
@@ -1114,7 +1127,7 @@ cmd_test() {
   [[ -d "$wt" ]] || fail "隔离区目录缺失：$wt"
   # 开发期分档：只改文档/CLI/测试走快档（语法 + 单元测试子集），触及 app.py、
   # app/static、migrations 等运行时代码走完整档；--full 可强制完整档。这只是
-  # 本地反馈的快慢，发布前门禁（publish/流水线）永远跑完整档，绝不因此放宽。
+  # 本地反馈的快慢，发布前门禁（publish）永远跑完整档，绝不因此放宽。
   if [[ "$quick" != 1 && "$force_full" != 1 ]]; then
     tier="$(dev_gate_tier "$wt")"
   fi
@@ -1205,40 +1218,77 @@ cmd_test() {
   fi
 }
 
-# 开发方交付入口：sync 到最新 <main> → 快速门禁 → 把分支与 commit 登记到仓库外
-# 发布队列（status=shipped），然后立即返回。开发方不等待完整门禁；发布方会自己
-# 重跑一遍完整门禁（开发方的 verify.log 不作为判定依据）。要看完整门禁结果仍可
-# 单独 test --task <id>。故意不在此处 git push：发布形态（队列/远端）由发布侧定，
-# 开发会话不应做对外可见操作。
-cmd_ship() {
-  local task="" offline=0
+# 一次回收所有已发布任务的隔离区。只回收 status=landed、工作区干净、没有进程占用的
+# 任务；其余逐个说明跳过原因，不删除任何东西。默认只列清单，加 --yes 才真删。
+# 单个任务仍可用 remove（可加 --delete-branch 顺手删已合入的分支）。
+cmd_prune() {
+  local yes=0 delete_branch=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --task) [[ $# -ge 2 ]] || fail '--task 需要一个 id'; task=$2; shift 2 ;;
-      --offline) offline=1; shift ;;
-      *) fail "ship 未知参数：$1" ;;
+      --yes|-y) yes=1; shift ;;
+      --delete-branch) delete_branch=1; shift ;;
+      *) fail "prune 未知参数：$1" ;;
     esac
   done
-  [[ -n "$task" ]] || fail 'ship 需要 --task <id>'
-  validate_task_id "$task"
-  local wt
-  wt="$(find_task_path "$task")"
-  [[ -d "$wt" ]] || fail "隔离区目录缺失：$wt"
-  local -a sync_args=(--task "$task")
-  if [[ "$offline" == 1 ]]; then sync_args+=(--offline); fi
-  cmd_sync ${sync_args[@]+"${sync_args[@]}"}
-  cmd_test --task "$task" --quick
-  local head iso queue
-  head="$(git -C "$wt" rev-parse HEAD)"
-  iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  merge_task_meta "$task" "status=shipped" "shipped_commit=$head" "shipped_at=$iso"
-  mkdir -p -- "$TASK_META_DIR"
-  queue="$TASK_META_DIR/.ship-queue"
-  printf '%s\t%s\t%s\t%s\n' "$iso" "$task" "$(branch_of "$task")" "$head" >> "$queue"
-  printf '\n任务 %s 已交付到发布队列。\n  分支：%s\n  交付 commit：%s\n  队列：%s\n' \
-    "$task" "$(branch_of "$task")" "${head:0:9}" "$queue"
-  printf '发布方会自己重跑完整门禁后发布；开发方无需在此等待。\n'
-  printf '要看完整门禁结果：test --task %s（不带 --quick）。\n' "$task"
+  cd "$MAIN_ROOT"
+  local -a tasks=()
+  local path="" branch="" task
+  while IFS= read -r line; do
+    case "$line" in
+      worktree\ *) path="${line#worktree }" ;;
+      branch\ *) branch="${line#branch refs/heads/}" ;;
+      "")
+        if [[ "$branch" == agent/* && "$path" == "$WORKTREE_ROOT"/* ]]; then
+          tasks+=("${branch#agent/}")
+        fi
+        path=""; branch="" ;;
+    esac
+  done < <(git -C "$MAIN_ROOT" worktree list --porcelain; printf '\n')
+  if [[ "${#tasks[@]}" == 0 ]]; then
+    printf '没有任务隔离区需要清点。\n'
+    return 0
+  fi
+  printf '任务隔离区 %s 个，逐个判定（只回收已发布、干净、未占用的）：\n' "${#tasks[@]}"
+  local -a reclaim=()
+  local status wt dirty
+  for task in ${tasks[@]+"${tasks[@]}"}; do
+    wt="$WORKTREE_ROOT/$task"
+    if [[ ! -d "$wt" ]]; then
+      printf '  跳过 %s：目录已不存在（git worktree prune 可清理登记）\n' "$task"
+      continue
+    fi
+    status="$(task_status "$task")"
+    if [[ "$status" != landed ]]; then
+      printf '  跳过 %s：status=%s（只有已发布的才自动回收）\n' "$task" "${status:-未登记}"
+      continue
+    fi
+    dirty="$(git -C "$wt" status --porcelain --untracked-files=all 2>/dev/null | wc -l | tr -d ' ')"
+    if [[ "$dirty" != 0 ]]; then
+      printf '  跳过 %s：有 %s 项未提交改动\n' "$task" "$dirty"
+      continue
+    fi
+    if ! report_worktree_processes "$task" "$wt" >/dev/null; then
+      printf '  跳过 %s：目录仍被进程占用\n' "$task"
+      continue
+    fi
+    printf '  回收 %s（已发布）\n' "$task"
+    reclaim+=("$task")
+  done
+  if [[ "${#reclaim[@]}" == 0 ]]; then
+    printf '没有可自动回收的隔离区。\n'
+    return 0
+  fi
+  if [[ "$yes" != 1 ]]; then
+    printf '\n以上 %s 个可回收；执行回收请加 --yes（分支保留，加 --delete-branch 一并删除已合入分支）。\n' \
+      "${#reclaim[@]}"
+    return 0
+  fi
+  local -a remove_args=()
+  if [[ "$delete_branch" == 1 ]]; then remove_args+=(--delete-branch); fi
+  for task in "${reclaim[@]}"; do
+    cmd_remove --task "$task" --yes ${remove_args[@]+"${remove_args[@]}"}
+  done
+  printf '已回收 %s 个隔离区。\n' "${#reclaim[@]}"
 }
 
 cmd_evidence() {
@@ -1318,22 +1368,6 @@ cmd_gate() {
   fi
 }
 
-cmd_reconcile() {
-  local task=""
-  while [[ $# -gt 0 ]]; do
-    case "$1" in
-      --task) [[ $# -ge 2 ]] || fail '--task 需要一个 id'; task=$2; shift 2 ;;
-      *) fail "reconcile 未知参数：$1" ;;
-    esac
-  done
-  [[ -n "$task" ]] || fail 'reconcile 需要 --task <id>'
-  validate_task_id "$task"
-  local wt
-  wt="$(find_task_path "$task")"
-  require_clean "$wt" "任务 $task"
-  reconcile_task_migrations "$task" "$wt"
-}
-
 cmd_hooks() {
   local name
   printf '入口隔离护栏目录：%s/hooks\n' "$GIT_COMMON_DIR"
@@ -1359,9 +1393,10 @@ cmd_sync() {
   done
   [[ -n "$task" ]] || fail 'sync 需要 --task <id>'
   validate_task_id "$task"
-  local wt base iso
+  local wt base iso before after
   wt="$(find_task_path "$task")"
   require_clean "$wt" "任务 $task"
+  before="$(git -C "$wt" rev-parse HEAD)"
   if [[ "$offline" != 1 ]]; then
     git -C "$MAIN_ROOT" fetch --quiet origin "$TARGET_BRANCH" \
       || fail "fetch origin/$TARGET_BRANCH 失败（离线时用 --offline 基于本地 $TARGET_BRANCH 同步）"
@@ -1372,11 +1407,19 @@ cmd_sync() {
   require_clean "$wt" "任务 ${task}（迁移改名未提交）"
   if git -C "$wt" rebase "$base"; then
     iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    # 变基后旧的门禁证据不再对应当前 HEAD，必须重跑完整门禁才能发布。
-    merge_task_meta "$task" \
-      "verify_result=stale" "verified_commit=" "verified_at=" "synced_at=$iso"
-    printf '任务 %s 已变基到 %s；原验证证据已失效，发布前必须重新 test --task %s。\n' \
-      "$task" "$base" "$task"
+    after="$(git -C "$wt" rev-parse HEAD)"
+    if [[ "$before" == "$after" ]]; then
+      # HEAD 没动（已在最新基线上、也没有迁移改名提交）：门禁证据仍对应当前 HEAD，
+      # 不失效；否则 sync → test → sync → test 会无限循环。
+      merge_task_meta "$task" "synced_at=$iso"
+      printf '任务 %s 已在最新 %s 上（HEAD 未变），验证证据仍然有效。\n' "$task" "$base"
+    else
+      # 变基或迁移改名改变了 HEAD，旧的门禁证据不再对应当前 HEAD。
+      merge_task_meta "$task" \
+        "verify_result=stale" "verified_commit=" "verified_at=" "synced_at=$iso"
+      printf '任务 %s 已同步到 %s（HEAD %s → %s）；原验证证据已失效，发布前必须重新 test --task %s。\n' \
+        "$task" "$base" "${before:0:9}" "${after:0:9}" "$task"
+    fi
   else
     git -C "$wt" rebase --abort || true
     fail "变基冲突，已回退；请进 $wt 手工解决后再 sync"
@@ -1384,11 +1427,12 @@ cmd_sync() {
 }
 
 cmd_publish() {
-  local task="" message=""
+  local task="" message="" consent=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --task) [[ $# -ge 2 ]] || fail '--task 需要一个 id'; task=$2; shift 2 ;;
       --message|-m) [[ $# -ge 2 ]] || fail '--message 需要文字'; message=$2; shift 2 ;;
+      --user-consent) [[ $# -ge 2 ]] || fail '--user-consent 需要用户当时的原话'; consent=$2; shift 2 ;;
       *) fail "publish 未知参数：$1（发布输入是 commit，不接受文件清单）" ;;
     esac
   done
@@ -1408,6 +1452,24 @@ cmd_publish() {
   check_task_ready "$task" "$wt" \
     || fail "任务 $task 未达到发布条件；先 sync --task $task 再 test --task $task"
   head="$(git -C "$wt" rev-parse HEAD)"
+  # 红区由脚本判定，不靠发布者记得：命中 REVIEW.md 的 redzone 清单就必须带用户原话。
+  # 审查通过不等于用户同意，放行只能由用户给；不带原话时连门禁都不跑。
+  local tier changed
+  tier="$(publish_tier "$wt")"
+  changed="$(task_changed_paths "$wt")"
+  if [[ "$tier" == T2 ]]; then
+    printf '\n本任务命中红区（REVIEW.md 的 redzone 清单）。涉及文件：\n' >&2
+    while IFS= read -r path; do
+      [[ -n "$path" ]] || continue
+      printf '  %s\n' "$path"
+    done <<< "$changed"
+    if [[ -z "$consent" ]]; then
+      printf '\n红区改动不跑门禁、不推送。先给用户一段白话摘要（会影响谁、怎么发现、怎么撤销），\n' >&2
+      printf '拿到同意后再执行：publish --task %s --user-consent "<用户当时说的原话>"\n' "$task" >&2
+      fail "任务 $task 是红区改动，缺少用户放行原话（--user-consent），拒绝发布"
+    fi
+    printf '已带用户放行原话，继续发布；原话与时间会写进发布证据。\n' >&2
+  fi
   if [[ -n "$message" ]]; then
     printf '说明（仅记录用；实际 commit message 来自任务分支的 commit）：%s\n' "$message"
   fi
@@ -1420,6 +1482,13 @@ cmd_publish() {
   local log iso release landed
   log="$(task_evidence_path "$task")"
   iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  local -a consent_meta=()
+  if [[ -n "$consent" ]]; then
+    consent_meta=("user_consent=$consent" "consent_at=$iso")
+    mkdir -p -- "$TASK_META_DIR"
+    printf '\n[publish] 红区判定：%s\n[publish] 用户放行原话：%s\n[publish] 放行时间：%s\n' \
+      "$tier" "$consent" "$iso" >> "$log"
+  fi
   if run_with_evidence "$log" "$task" publish "$head" \
       bash "$MAIN_ROOT/deploy/cloud/auto-publish.sh" --branch "$branch"; then
     release="$(grep -o 'release=[^ ]*' "$log" | tail -n 1 | cut -d= -f2 || true)"
@@ -1429,15 +1498,18 @@ cmd_publish() {
       "landed_commit=${landed:-$head}" \
       "landed_release=${release}" \
       "landed_at=$iso" \
+      "publish_tier=$tier" \
       "verify_result=ok" \
       "verified_commit=$head" \
       "verified_at=$iso" \
-      "evidence=$log"
+      "evidence=$log" \
+      ${consent_meta[@]+"${consent_meta[@]}"}
     printf '\n任务 %s 已发布。\n' "$task"
     printf '完成证据：%s（发布 release=%s）\n' "$log" "${release:-未知}"
   else
     merge_task_meta "$task" \
       "status=active" \
+      "publish_tier=$tier" \
       "verify_result=failed" \
       "verified_commit=$head" \
       "verified_at=$iso" \
@@ -2048,7 +2120,7 @@ shift
 # evidence/flakes/gate/lease/--help）绝不写共享 .git/hooks，避免只读调用的副作用：
 # lease check 会在每次 Edit/Write 前被钩子调用，不能每次都重写共享 hooks。
 case "$command" in
-  create|adopt|start|reserve-migration|reconcile|hooks|sync|test|ship|publish|remove)
+  create|adopt|start|reserve-migration|hooks|sync|test|publish|remove|prune)
     install_git_hooks
     ;;
 esac
@@ -2063,15 +2135,14 @@ case "$command" in
   reserve-migration) cmd_reserve_migration "$@" ;;
   list) cmd_list "$@" ;;
   test) cmd_test "$@" ;;
-  ship) cmd_ship "$@" ;;
   evidence) cmd_evidence "$@" ;;
   flakes) cmd_flakes "$@" ;;
   gate) cmd_gate "$@" ;;
-  reconcile) cmd_reconcile "$@" ;;
   hooks) cmd_hooks "$@" ;;
   sync) cmd_sync "$@" ;;
   publish) cmd_publish "$@" ;;
   remove) cmd_remove "$@" ;;
+  prune) cmd_prune "$@" ;;
   --help|-h|help) usage ;;
   *) fail "未知命令：${command}（用 --help 查看）" ;;
 esac

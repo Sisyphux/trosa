@@ -81,10 +81,16 @@ def copy_workflow(repo: Path, with_gate_stub: str | None = None) -> None:
 
 
 def copy_tier_tool(repo: Path) -> None:
+    # 分级脚本只读 REVIEW.md 里的 redzone 块，所以两份要一起搬：缺清单会 fail
+    # closed 成 full，测试就看不出分档行为了。
     tools = repo / "tools"
     tools.mkdir(parents=True, exist_ok=True)
     (tools / "release_tier.py").write_text(
         (ROOT / "tools" / "release_tier.py").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (repo / "REVIEW.md").write_text(
+        (ROOT / "REVIEW.md").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
 
@@ -426,7 +432,7 @@ class PublishGateUnaffectedTests(unittest.TestCase):
         self.assertIn("args+=(--fast)", text)
         self.assertIn("task_fast_log_path", text)
         # cmd_test 里 fast 分支先出现，且整段 cmd_test 只在 full 分支写完整证据。
-        body = text[text.index("cmd_test() {"):text.index("cmd_ship() {")]
+        body = text[text.index("cmd_test() {"):text.index("cmd_evidence() {")]
         self.assertEqual(body.count('"verify_result=ok"'), 1)
         self.assertLess(
             body.index("fast_result=ok"),

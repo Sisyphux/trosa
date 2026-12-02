@@ -1,6 +1,6 @@
 # REVIEW.md：Trosa 改动审查规则
 
-给审查者（AI 或人）看。每个任务在 `ship` 之前按这里审一遍。门禁（测试、验收、迁移检查）已经管“能不能跑”，这里管“会不会出业务事故”。
+给审查者（AI 或人）看。门禁（`release-test.sh`）管“能不能跑”，这里管“会不会出业务事故”。
 
 ## 失败长什么样（按严重程度）
 
@@ -11,17 +11,45 @@
 
 审查时只问：这个改动会不会让上面四种之一发生？命中就是 Important。
 
-## 红区（命中任一，必须给用户一段白话摘要）
+## 红区清单（脚本解析这一段，改这里就生效）
 
-- `migrations/`（只能往前加，已应用的不能改）。
+`tools/release_tier.py` 和 `agent-worktree.sh publish` 都只读下面这个代码块：一行一个路径规则，
+`**` 匹配任意层目录，`*` 匹配任意字符，`#` 开头是注释。命中任一即 T2。
+
+```redzone
+migrations/**
+deploy/**
+serve.py
+config.py
+AGENTS.md
+REVIEW.md
+tools/release_*.py
+tools/reconcile_migrations.py
+tools/check_migrations.py
+tools/postgres_*.py
+tools/unified_postgres_*.py
+tools/merge_customer_duplicate.py
+tools/*backup*
+*scheduler.py
+*followup_*.py
+*identity_link.py
+```
+
+清单只能判断“改了哪个文件”，判断不了“改的是哪段代码”。下面这些即使不在清单里也算红区，按内容判断：
+
 - 写入与幂等同步：`/api/integrations/sela/*`、`/api/agent/*`、Agent 令牌与权限。
-- 身份匹配与客户合并：Inbox 匹配/确认、`identity_link.py`、`tools/merge_customer_duplicate.py`。
-- 跟进建议：`followup_*.py`、`scheduler.py`、每日任务。
+- 身份匹配与客户合并：Inbox 匹配与确认。
+- 跟进建议：每日任务的生成与筛选。
 - 备份、恢复、导入导出、附件转移。
-- `deploy/`、`serve.py`、`config.py`、`AGENTS.md`（和 `tools/release_tier.py` 的 T2 保持一致，改动时两处同步）。
 - 登录、会话、写请求的 401/403 处理。
 
-白话摘要写三件事：会影响哪些客户或哪类数据；怎么发现出问题；怎么撤销。不要贴代码。T2 改动在发布流水线里还要用户手动放行，两件事互不替代。
+## 红区怎么走
+
+1. `publish` 自己按上面的清单判定。命中 T2 且没带 `--user-consent "<用户原话>"` 时直接拒绝，
+   不跑门禁、不推送。带上之后，原话、时间、命中的文件一起写进发布证据。
+2. 上线前给用户一段白话摘要：会影响哪些客户或哪类数据、怎么发现出问题、怎么撤销。不要贴代码。
+3. 开**一个**不带本次对话背景的独立审查（`/code-review`，或新开子 Agent），读这次 diff 加本文件，
+   **最多 2 轮**，第 2 轮只看第 1 轮之后的改动。AI 的审查通过不等于用户的同意，放行只能由用户给。
 
 ## 历史事故（审查时逐条对照，新事故修完后加一行）
 
@@ -35,6 +63,7 @@
 - 并发会话租约：钩子没有可执行位而静默失效；pid 用了短命进程导致租约立刻过期（5b9b5cc9、4140b41f）。
 - 界面问题只靠读代码就说“已修好”，真实浏览器里仍在：界面缺陷必须用真实浏览器重现脚本证明（见 `docs/REAL_BROWSER_REPRO.md`）。
 - 客户 AI 对话在正式 PostgreSQL 上读不到客户上下文：记忆表 `active` 是 boolean，SQL 却写 `active=1` / `SET active=0`，SQLite 单测全绿、正式库每次都报 `boolean = integer`（2026-12-01，已补 PostgreSQL 演练和真实页面证据，见 `docs/repro/customer-ai-pg/`）。
+- 流程门禁形同虚设：`publish` 上线链路里一处都没调分级脚本，红区保护只靠 AI 记得；`Sela/tools/deploy.sh` 的红区正则漏了 `reply_handoff`（2026-12-02）。修法：红区清单只留这一份机器可读的块，`publish` 和 `deploy.sh` 都在放行前读它。
 
 ## 怎么写审查结论
 
@@ -44,12 +73,3 @@
 - 只提 bug 和风险，不提风格、命名、重构（`app.py`、`app/static/app.js` 很大不是问题）。
 - 跳过：`archive/`、`docs/research/`、`docs/repro/`、`2026展会客户/`、`data/`、`logs/`、`tmp/`、`__pycache__/`、`.venv/`、`node_modules/`。
 - 同类问题只报一次并写明「全部出现位置」，作者一次改全。
-
-## 流程（`ship` 之前）
-
-1. **作者自证**：`agent-worktree.sh test --task <id>` 通过（默认按改动范围分档，不要加 `--full`；`publish` 还会跑一次完整门禁，开发中不重复跑）；界面缺陷附真实浏览器重现脚本退出码（修复前 20、修复后 0）；红区改动另附真实运行输出，不接受“理论上没问题”。
-2. **独立审查只针对红区**：非红区测试通过即可，不开审查。红区开一个不带本次对话背景的审查（会话设 `TRADE_OS_AGENT_ROLE=review`，用 `/code-review`，或新开子 Agent），读 `git diff origin/main...agent/<id>` 加本文件。审查者只提意见，不改代码、不发布。
-3. **Important 必须处理**：修掉，或在任务提交说明里写明不修的理由。Nit 随意。
-4. **最多 2 轮**：第 2 轮只看第 1 轮之后的改动；还有 Important 就停下来重新想方案，不要继续补丁。
-5. **红区**：把白话摘要给用户，用户点头再 `ship`。非红区测试通过后 AI 直接发布，不用问。AI 的通过不等于用户的同意，这条只对红区。
-6. **发布后**：以 `status=landed`（已发布且健康）为完成。出问题回滚后，把这次事故加进上面的「历史事故」，并补一个会失败的测试。
