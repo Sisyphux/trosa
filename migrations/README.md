@@ -12,7 +12,7 @@
 - 两个并行任务抢同一个编号时，后合并者在合并前 `git mv` 到下一个空号。
 - **自动消解碰撞**：`sync`/`publish` 会自动调用 `tools/reconcile_migrations.py`，把本任务
   新增且与最新 main、其它 worktree 或他人预留冲突的迁移改名到下一个空号并提交；无冲突
-  时不动任何文件。也可单独运行 `deploy/cloud/agent-worktree.sh reconcile --task <id>`。
+  时不动任何文件。`sync` 与 `publish` 都会跑这一步，不需要单独调用。
   自动改号只作用于“当前任务相对 merge-base 新增”的文件；已进入 main 的迁移不动；记录在
   applied ledger（`trosa-tasks/.applied-migrations` 或 `--applied-ledger`）里的迁移视为可能
   已被环境执行，命中即 fail closed 报错，宁愿人工新增前向迁移也不猜测。
