@@ -347,6 +347,12 @@ run_python_regression() {
     if [[ ${#final_failed[@]} -gt 0 ]]; then
       printf 'release-test: Python 回归分片 %s 两次均失败\n' \
         "${final_failed[*]}" >&2
+      # 日志目录在退出时删除，失败原因必须先打出来，否则证据里只剩“分片失败”。
+      for shard in "${final_failed[@]}"; do
+        printf '\n----- Python 回归分片 %s/%s 输出（两次均失败）-----\n' \
+          "$((shard + 1))" "$SHARD_COUNT" >&2
+        cat "${logs[$shard]}" >&2 || true
+      done
       return 1
     fi
   fi

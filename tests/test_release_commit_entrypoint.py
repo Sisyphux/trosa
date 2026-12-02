@@ -50,7 +50,9 @@ class CommitReleaseEntrypointTests(unittest.TestCase):
         script = read("deploy/cloud/agent-worktree.sh")
         self.assertIn('git -C "$repo" status --porcelain --untracked-files=all', script)
         self.assertIn('require_clean "$wt"', script)
-        self.assertIn('auto-publish.sh" --branch "$branch"', script)
+        # 参数先放进数组（红区同意原话要一起透传），首项仍是 --branch。
+        self.assertIn('publish_args=(--branch "$branch")', script)
+        self.assertIn('auto-publish.sh" "${publish_args[@]}"', script)
         self.assertNotIn('auto-publish.sh" --staged', script)
 
     def test_shared_gate_is_isolated_and_used_by_tasks(self):
