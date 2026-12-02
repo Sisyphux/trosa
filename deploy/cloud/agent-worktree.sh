@@ -742,9 +742,10 @@ task_changed_paths() {
   mb="$(git -C "$wt" merge-base HEAD "$base_ref" 2>/dev/null || true)"
   [[ -n "$mb" ]] || mb="$base_ref"
   {
-    git -C "$wt" diff --name-only "$mb" HEAD -- 2>/dev/null
+    # --no-renames：改名要同时报出旧路径，否则红区文件改个名字就能按新名字降档。
+    git -C "$wt" diff --no-renames --name-only "$mb" HEAD -- 2>/dev/null
     git -C "$wt" status --porcelain --untracked-files=all 2>/dev/null \
-      | sed -e 's/^...//' -e 's/.* -> //'
+      | awk '{ sub(/^.../, ""); if (index($0, " -> ")) { n = split($0, p, " -> "); for (i = 1; i <= n; i++) print p[i] } else print }'
   } | sed '/^$/d' | sort -u
 }
 
@@ -762,16 +763,35 @@ dev_gate_tier() {
   printf '%s\n' "$changed" | python3 "$tier_tool" --dev-gate 2>/dev/null || printf 'full'
 }
 
-# 发布分级：只读 REVIEW.md 里的红区清单，判断本任务改动是 T0/T1/T2。
-# 规则取主工作区（集成侧）的那一份，不取任务自己的副本——否则改规则的人就能
-# 给自己降级。读不到规则时 release_tier.py 本身 fail closed 成 T2。
+# 发布分级：只读 REVIEW.md 里的红区清单，判断改动是 T0/T1/T2。
+# 规则和执行用 origin/<target> 的那一份，不取任务自己的副本——否则改规则的人就能
+# 给自己降级；取 origin 而不是主工作区，主工作区落后时也不会用旧规则放行。
+# 读不到规则时 release_tier.py 本身 fail closed 成 T2。
+# 用法：publish_tier <wt>            判整个任务的改动
+#       publish_tier <wt> <path>...  逐个判给定路径
 publish_tier() {
-  local wt=$1 tier_tool changed
-  changed="$(task_changed_paths "$wt")"
-  [[ -n "$changed" ]] || { printf 'T0'; return 0; }
-  tier_tool="$MAIN_ROOT/tools/release_tier.py"
-  [[ -r "$tier_tool" ]] || tier_tool="$wt/tools/release_tier.py"
-  printf '%s\n' "$changed" | python3 "$tier_tool" 2>/dev/null || printf 'T2'
+  local wt=$1; shift
+  local tmp tier_tool changed
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/trosa-tier.XXXXXX")"
+  tier_tool=""
+  if git -C "$MAIN_ROOT" cat-file -e "origin/$TARGET_BRANCH:tools/release_tier.py" 2>/dev/null; then
+    mkdir -p "$tmp/tools"
+    git -C "$MAIN_ROOT" show "origin/$TARGET_BRANCH:tools/release_tier.py" > "$tmp/tools/release_tier.py" 2>/dev/null || true
+    git -C "$MAIN_ROOT" show "origin/$TARGET_BRANCH:REVIEW.md" > "$tmp/REVIEW.md" 2>/dev/null || true
+    [[ -r "$tmp/tools/release_tier.py" ]] && tier_tool="$tmp/tools/release_tier.py"
+  fi
+  [[ -n "$tier_tool" ]] || tier_tool="$MAIN_ROOT/tools/release_tier.py"
+  if [[ $# -gt 0 ]]; then
+    printf '%s\n' "$@" | python3 "$tier_tool" 2>/dev/null || printf 'T2'
+  else
+    changed="$(task_changed_paths "$wt")"
+    if [[ -z "$changed" ]]; then
+      printf 'T0'
+    else
+      printf '%s\n' "$changed" | python3 "$tier_tool" 2>/dev/null || printf 'T2'
+    fi
+  fi
+  rm -rf "$tmp"
 }
 
 # 迁移编号校正：把本任务新增且与最新 main / 其它 worktree / 他人预留冲突的迁移
@@ -1454,15 +1474,18 @@ cmd_publish() {
   head="$(git -C "$wt" rev-parse HEAD)"
   # 红区由脚本判定，不靠发布者记得：命中 REVIEW.md 的 redzone 清单就必须带用户原话。
   # 审查通过不等于用户同意，放行只能由用户给；不带原话时连门禁都不跑。
-  local tier changed
+  local tier changed red_files=""
   tier="$(publish_tier "$wt")"
   changed="$(task_changed_paths "$wt")"
   if [[ "$tier" == T2 ]]; then
-    printf '\n本任务命中红区（REVIEW.md 的 redzone 清单）。涉及文件：\n' >&2
     while IFS= read -r path; do
       [[ -n "$path" ]] || continue
-      printf '  %s\n' "$path"
+      if [[ "$(publish_tier "$wt" "$path")" == T2 ]]; then
+        red_files+="$path"$'\n'
+      fi
     done <<< "$changed"
+    printf '\n本任务命中红区（REVIEW.md 的 redzone 清单）。涉及文件：\n' >&2
+    printf '%s' "$red_files" >&2
     if [[ -z "$consent" ]]; then
       printf '\n红区改动不跑门禁、不推送。先给用户一段白话摘要（会影响谁、怎么发现、怎么撤销），\n' >&2
       printf '拿到同意后再执行：publish --task %s --user-consent "<用户当时说的原话>"\n' "$task" >&2
@@ -1482,15 +1505,16 @@ cmd_publish() {
   local log iso release landed
   log="$(task_evidence_path "$task")"
   iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  local -a consent_meta=()
+  local -a consent_meta=() publish_args=(--branch "$branch")
   if [[ -n "$consent" ]]; then
     consent_meta=("user_consent=$consent" "consent_at=$iso")
+    publish_args+=(--user-consent "$consent")
     mkdir -p -- "$TASK_META_DIR"
-    printf '\n[publish] 红区判定：%s\n[publish] 用户放行原话：%s\n[publish] 放行时间：%s\n' \
-      "$tier" "$consent" "$iso" >> "$log"
+    printf '\n[publish] 红区判定：%s\n[publish] 命中文件：%s\n[publish] 用户放行原话：%s\n[publish] 放行时间：%s\n' \
+      "$tier" "${red_files//$'\n'/ }" "$consent" "$iso" >> "$log"
   fi
   if run_with_evidence "$log" "$task" publish "$head" \
-      bash "$MAIN_ROOT/deploy/cloud/auto-publish.sh" --branch "$branch"; then
+      bash "$MAIN_ROOT/deploy/cloud/auto-publish.sh" "${publish_args[@]}"; then
     release="$(grep -o 'release=[^ ]*' "$log" | tail -n 1 | cut -d= -f2 || true)"
     landed="$(grep -o 'RELEASE_COMMIT_SUCCESS commit=[0-9a-f]*' "$log" | tail -n 1 | sed 's/.*commit=//' || true)"
     merge_task_meta "$task" \

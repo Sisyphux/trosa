@@ -211,6 +211,32 @@ class PublishConsentTests(unittest.TestCase):
         # 读不到分级脚本时 fail closed 成红区
         self.assertIn("T2", body)
 
+    def test_tier_reads_rules_from_origin_not_the_worktree(self):
+        # 候选分支改不了判定：分级脚本和清单都取自 origin/<target>，不取工作区副本。
+        body = function_body(self.text, "publish_tier")
+        self.assertIn('origin/$TARGET_BRANCH:tools/release_tier.py', body)
+        self.assertIn('origin/$TARGET_BRANCH:REVIEW.md', body)
+
+    def test_tier_judges_one_path_at_a_time(self):
+        # 红区提示要列出具体命中文件，所以 publish_tier 也要能逐个判路径。
+        body = function_body(self.text, "publish_tier")
+        self.assertIn('if [[ $# -gt 0 ]]', body)
+        self.assertIn('printf \'%s\\n\' "$@"', body)
+        self.assertIn('while IFS= read -r path', function_body(self.text, "cmd_publish"))
+
+    def test_consent_is_forwarded_to_the_release(self):
+        # 只在本脚本里校验同意没用：真正的发布逻辑要收到原话才会放行。
+        body = function_body(self.text, "cmd_publish")
+        self.assertIn('publish_args=(--branch "$branch")', body)
+        self.assertIn('publish_args+=(--user-consent "$consent")', body)
+        self.assertIn('"${publish_args[@]}"', body)
+
+    def test_renames_report_the_old_path(self):
+        # 红区文件改个名字不能因为新名字降档：改名要同时报出旧路径。
+        body = function_body(self.text, "task_changed_paths")
+        self.assertIn("--no-renames", body)
+        self.assertIn('" -> "', body)
+
     def test_ship_and_reconcile_cli_are_gone(self):
         self.assertNotIn("cmd_ship", self.text)
         self.assertNotIn("cmd_reconcile", self.text)
@@ -233,6 +259,12 @@ class ReleaseCommitConsentTests(unittest.TestCase):
     def test_user_consent_flag_is_parsed(self):
         self.assertIn("--user-consent)", self.text)
         self.assertIn("USER_CONSENT=$2", self.text)
+        # 值不能是另一个参数，否则 --user-consent --dry-run 就被当成同意了。
+        self.assertIn('"$2" != -*', self.text)
+
+    def test_tier_diffs_see_renamed_red_files(self):
+        # 两处 diff（判档和提交说明）都要 --no-renames，否则改名会把红区路径藏起来。
+        self.assertEqual(self.text.count("git diff --no-renames --name-only"), 2)
 
     def test_t2_without_consent_fails(self):
         self.assertIn("DRIVER_TIER", self.text)
