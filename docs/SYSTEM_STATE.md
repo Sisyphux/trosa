@@ -168,16 +168,17 @@ gateway 11、reminders 9、inbox 8、agent 8）+ 4 非API（`/`、favicon、invi
 | `PRODUCT_DESIGN_STANDARD.md` | 设计验收标准 | 产品/文案/交互/验收 |
 | `Trade OS 系统设计说明.md` | 信息模型说明 | 模型/数据流/自动化边界 |
 | `使用说明.md` | 用户手册 | 启动/日常使用/恢复 |
-| `DEPLOYMENT.md` + `deploy/cloud/README.md` | 运行手册 | 发布/备份/回滚 |
+| `deploy/cloud/README.md` | 运行手册 | 发布/备份/回滚 |
 | `docs/architecture/*` | 带指纹的快照证据 | C4/数据/运行时拓扑与证据索引（图源为事实源，SVG为派生） |
 | 其余根目录 md/docx/历史报告 | 非核心，见§11判定 | 不作为新人阅读清单 |
 
 ## 11. 历史遗留判定与处置（2026-09-28 执行）
 
 - A 保留：`AGENTS.md`、`TROSA_MAINTENANCE.md`、`README.md`、`PRODUCT_DIRECTION.md`、
-  `PRODUCT_DESIGN_STANDARD.md`、`Trade OS 系统设计说明.md`、`使用说明.md`、`DEPLOYMENT.md`、
+  `PRODUCT_DESIGN_STANDARD.md`、`Trade OS 系统设计说明.md`、`使用说明.md`、
   `docs/architecture/*`、`design/DESIGN_WORLD.md`、`design/UI_QUALITY_BASELINE.md`。
-- B 合并后归档：`GITHUB_MIGRATION.md`（并入 README/DEPLOYMENT 后归档）。
+  （原 `DEPLOYMENT.md` 已并入 `deploy/cloud/README.md` 与 `MULTI_AGENT_WORKFLOW.md`，2026-12-02 删除。）
+- B 合并后归档：`GITHUB_MIGRATION.md`（并入 README 后归档）。
   `AGENT_API_CAPABILITY_AUDIT.md` 已于 2026-09-28 删除（过时的 Gateway 能力认知，边界并入本文§6）。
 - D 归档（停止作为现行文档引用）：`POSTGRESQL_FINAL_CUTOVER_CHECKLIST.md`（历史切换证据）、
   `report-source.md`（2026-09-07深度审计原文，结论已并入§8）、

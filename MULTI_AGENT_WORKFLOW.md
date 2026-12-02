@@ -9,22 +9,30 @@
 # 1 开工：一条命令建好隔离区（有在途改动改用 adopt）
 deploy/cloud/agent-worktree.sh start --task <id> --owner claude --goal "一句话目标" --scope "改哪些文件/模块"
 cd ~/Workspace/trosa-worktrees/<id>
-# 2 改代码、commit（提交说明写一句白话，不强制 [<id>] 前缀）
-# 3 验证：先同步最新 main，再跑完整门禁
+# 2 改代码、commit（提交说明写一句白话即可）
+# 3 验证：先同步最新 main，再跑门禁（默认按改动范围分档）
 deploy/cloud/agent-worktree.sh sync --task <id>
 deploy/cloud/agent-worktree.sh test --task <id>
-# 4 上线（推送 GitHub 并部署服务器；非红区测试过了 AI 直接发，红区先等用户点头）
+# 4 上线（推送 GitHub 并部署服务器）
+#    非红区：测试过了直接发；红区：先给用户白话摘要，拿到同意后带上他的原话
 deploy/cloud/agent-worktree.sh publish --task <id>
+deploy/cloud/agent-worktree.sh publish --task <id> --user-consent "用户当时说的原话"
 # 5 收尾
-deploy/cloud/agent-worktree.sh remove --task <id> --delete-branch
+deploy/cloud/agent-worktree.sh remove --task <id> --delete-branch   # 单个
+deploy/cloud/agent-worktree.sh prune --yes --delete-branch          # 所有已发布任务
 ```
 
 - 只改文档、规则文件的小改动，可以直接在主工作区提交，不需要建任务。
-- 红区改动（迁移、权限、备份、发布脚本、Sela 接口）上线前给用户一段白话摘要：影响谁、怎么发现问题、怎么撤销，用户同意后再发布。非红区不用问。
+- 红区清单只有一份：`REVIEW.md` 里的 ```redzone 代码块。`publish` 和
+  `release-commit.sh` 都读它，命中即 T2；脚本读不到清单时按红区处理（fail closed）。
+- 红区上线前给用户一段白话摘要：影响谁、怎么发现问题、怎么撤销，用户同意后再发布，
+  并把他的原话传给 `--user-consent`——原话、时间和命中的文件一起写进发布证据。
+  非红区不用问。
 - 完成 = `status=landed`（已发布且健康）。门禁绿只是“开发完成”，以真实页面表现为准。
-- 已取消的旧规则：开发/发布角色拆分（`TRADE_OS_AGENT_ROLE` 不用设置）、`guard` 开工闸门、
-  `[<id>]` 提交前缀强制、开发会话不得发布。会话租约默认关闭（设 `TRADE_OS_ENFORCE_LEASE=1` 才启用）。
-  下面各节里提到这些的地方，以本节为准。
+- 三套说法是同一件事：**小改 / 普通 / 红区** = 发布分级 **T0 / T1 / T2**。开发门禁只看有没有
+  碰到运行时代码：只改 docs/design/tests 与 `*.md` 走 `fast`，其余走 `full`（红区永远 `full`）。
+- 角色拆分（`TRADE_OS_AGENT_ROLE`）和会话租约都默认关闭，不用设；`guard` 仍在，
+  用来挡住“在主工作区直接开工”的误操作（pre-commit 钩子会调用它）。
 
 ## 1. 目录边界
 
@@ -43,7 +51,7 @@ deploy/cloud/agent-worktree.sh remove --task <id> --delete-branch
 `start` 要求主工作区干净；有在途改动时会拒绝并提示改用 `adopt`（搬运在途改动并保留 stash 备份）。
 `status` 看当前环境，`preflight` 看主工作区是否干净、迁移编号是否冲突。
 
-任务清单保存在共享 git 目录 `trosa-tasks/<id>.json`（负责人 / 目标 / 修改范围 / 预留迁移号），
+任务清单保存在共享 git 目录 `trosa-tasks/<id>.json`（负责人 / 目标 / 修改范围 / 预留迁移号 / 状态），
 不进入版本库、不参与发布。
 
 迁移编号是**懒预留**的：`start`/`create` 默认不取号，只有确实要新增 `migrations/`
@@ -55,9 +63,7 @@ deploy/cloud/agent-worktree.sh remove --task <id> --delete-branch
 不要继续在主工作区开发，也不要随手 commit。用 `adopt` 整体搬进隔离区：
 
 ```bash
-# 默认搬运全部未提交改动；--path 可只搬指定路径（相对主工作区根）
-deploy/cloud/agent-worktree.sh adopt --task <id> --owner <name> \
-  --goal "..." --scope "..."
+deploy/cloud/agent-worktree.sh adopt --task <id> --owner <name> --goal "..." --scope "..."
 ```
 
 `adopt` 会把改动保存为 stash 备份（保留、不删除）、应用到新的隔离区，主工作区恢复干净。
@@ -66,226 +72,102 @@ deploy/cloud/agent-worktree.sh adopt --task <id> --owner <name> \
 ## 4. 提交、验证、同步
 
 ```bash
-# 在隔离区里
-git add <只加本任务的文件>
-git commit -m "[<id>] 说明这次完成了什么"
-deploy/cloud/agent-worktree.sh ship --task <id>    # 交付：同步 + 快速门禁 + 登记发布队列
 deploy/cloud/agent-worktree.sh sync --task <id>    # 消解迁移编号碰撞 + 变基到最新 origin/main
-deploy/cloud/agent-worktree.sh test --task <id>    # 与发布候选同一份门禁，并记录证据
+deploy/cloud/agent-worktree.sh test --task <id>    # 跑门禁并记录证据
 ```
 
-- **交付用 `ship`**：它把 `sync`（含迁移编号消解）→ 快速门禁（`release-test.sh
-  --quick`）→ 登记到仓库外发布队列（`trosa-tasks/.ship-queue`，任务状态置为
-  `shipped`）串成一个动作，然后立即返回。开发方**不等待**完整门禁，也不自己发布；
-  发布方会在自己一侧重跑完整门禁再落地（开发方写下的 `verify.log` 不是判定依据）。
-  需要提前看完整门禁结果时仍可单独 `test --task <id>`。
-
-- commit message 以 `[<id>]` 开头，来源一眼可辨；一次 commit 只承载一个任务的改动。
-- **先同步、后门禁**：`sync` 会在变基前自动消解迁移编号碰撞，变基后旧的门禁证据
-  立即失效；`test` 只有在 HEAD 已包含最新 `origin/main` 时才通过。反过来先 test
-  再 sync 会让证据过期，必须重新 test。
-- 测试失败或任务暂停只影响本隔离区，其它任务与主工作区不受影响。
-- **完成证据**：`test` 与 `publish` 会把 tree commit、门禁结果和发布 release 写入共享文件 `trosa-tasks/<id>.verify.log`，并更新任务清单状态；用 `evidence --task <id>` 查看。Chromium 验收的瞬时失败会记入 `trosa-tasks/.flake-events.log`，用 `flakes [--limit <n>]` 汇总。
-- **完成定义**：`status=landed`（已发布且健康）才算任务完成；绿色门禁只代表“开发完成”，不能用“已修复”描述尚未发布的改动。`gate --task <id>` 可随时只读检查任务是否 ready（证据对应当前 HEAD 且已包含最新 main）。
-- 回收：`remove --task <id>` 有多道护栏。删除前先检查进程占用：有进程 cwd 或打开
-  文件落在该 worktree 内时默认拒绝（打印 pid / 命令行 / 端口 / 目录，绝不自动杀
-  进程；缺 `lsof` 时 fail closed），只有显式 `--ignore-processes` 才越过（`--force`
-  不隐含它）。随后列出将被删除的 gitignore 内容（按顶层汇总大小，如 `.local`、
-  `data`、`.venv`、`node_modules`）与任务清单 `<id>.json`；交互环境要求确认，非
-  交互环境必须显式 `--yes`（`--force` 也表示已确认）。默认要求 worktree 干净，
-  `--force` 才允许丢弃未提交改动。删除任务清单/证据前会自动备份到
-  `trosa-tasks/removed/<id>.<UTC时间戳>.{json,verify.log}`，之后 `evidence --task <id>`
-  仍能显示“已回收”与发布结论。默认保留分支；`--delete-branch` 仅对该任务已发布
-  （`status=landed`）或在 `<main>` 上能找到等价补丁（`git cherry` 无独有提交）的
-  分支安全删除，未等价合入的分支会拒绝并列出独有提交，仅 `--force` 才显式丢弃。
+- commit message 写一句白话即可，不要求前缀；一次 commit 只承载一个任务的改动。
+- **先同步、后门禁**：`sync` 只在 HEAD 真的变了（变基或迁移改名）时才让旧证据失效；
+  已经在最新基线上时什么样都不动，不会陷入 sync → test → sync → test。
+- `test` 默认按改动范围分档：只改 docs/design/tests/tools/文档走快档（语法 + 单元测试子集），
+  改到运行时代码走完整档；`--full` 可强制完整档。快档不写完整证据、不登记可复用树，
+  发布前的完整门禁照跑，**所以开发过程中不必反复跑 `--full`**。
+- **完成证据**：`test` 与 `publish` 把 tree commit、门禁结果和发布 release 写进共享文件
+  `trosa-tasks/<id>.verify.log`，并更新任务清单；用 `evidence --task <id>` 查看。
+  Chromium 验收的瞬时失败记入 `trosa-tasks/.flake-events.log`，用 `flakes` 汇总。
+- **完成定义**：`status=landed`（已发布且健康）。`gate --task <id>` 可只读检查任务是否
+  ready（证据对应当前 HEAD 且已包含最新 main）。
+- **回收**：`remove --task <id>` 有多道护栏——有进程占用时默认拒绝（打印 pid / 命令行，
+  绝不自动杀进程；缺 `lsof` 时 fail closed），列出将被删除的 gitignore 内容，交互环境
+  要求确认、非交互必须 `--yes`，默认要求 worktree 干净（`--force` 才丢弃改动），删前把
+  清单与证据备份到 `trosa-tasks/removed/`。默认保留分支；`--delete-branch` 只删除已发布
+  或在 `main` 上能找到等价补丁的分支，否则拒绝并列出独有提交。
+  `prune` 把所有 `status=landed`、干净、没被占用的隔离区一次回收，默认只列清单。
 
 ## 5. 合并与发布
 
 发布只接受 commit / 分支，从不读取调用者的工作区：
 
 ```bash
-# 方式一：发布任务分支（推荐；cherry-pick 到 origin/main 后跑完整门禁）
-deploy/cloud/agent-worktree.sh publish --task <id>
-
-# 方式二：显式列出 commit
+deploy/cloud/agent-worktree.sh publish --task <id>            # 推荐
 deploy/cloud/auto-publish.sh --commit <sha> [--commit <sha> ...]
-
-# 只构建候选 + 本地门禁，不推送、不发布
-deploy/cloud/auto-publish.sh --dry-run --commit <sha>
+deploy/cloud/auto-publish.sh --dry-run --commit <sha>         # 只构建候选 + 本地门禁，不推送不发布
 ```
 
-- 发布候选在临时 release worktree 中 `cherry-pick -x`，release commit 内保留原始
-  commit SHA，可反查来源。
-- **发布机制必须来自最新 main**：同一个 production commit 不应因为“从哪个 worktree
-  发起”而走不同版本的发布机制。`publish` / `auto-publish` / `release-commit` 在真正
-  发布前检查自己的发布基础设施（`deploy/cloud/` 与 `tools/release_baseline.py`）是否
-  与 `origin/main` 一致；调用者 checkout 落后或有差异时，自动改从 `origin/main` 的干净
-  临时 worktree 重新执行正式发布逻辑，读不到 `origin/main` 则明确拒绝（fail closed）。
-  任务代码可以领先 main（发布输入本来就是 task commit），但发布机制本身不能。
-- **发布只接受真正 ready 的任务**：`publish` 会先校验任务区干净、门禁证据对应当前
-  HEAD、HEAD 已包含最新 `origin/main`（并在需要时先消解迁移编号碰撞），任一不满足
-  即拒绝并要求 `sync` + `test`。直接调用 `release-commit.sh --branch agent/<id>`
-  也走同一判定（`--dry-run` 除外），不能绕过。
-- 两个任务同时改同一文件：各自在隔离区提交；先发布者先进入 `origin/main`，后发布者
-  `sync` + 解决冲突后再发布。冲突发生在发布候选里，不会污染任何人的工作区。
-- 本地 `main` 是否移动不影响发布（发布基线始终是 `origin/main`）。发布后按需
+- 发布候选在临时 release worktree 中 `cherry-pick -x`，release commit 内保留原始 commit SHA。
+  以已包含在 `origin/main` 的 commit 重复发布是幂等的（跳过并报告）。
+- **发布机制必须来自最新 main**：`publish` / `auto-publish` / `release-commit` 先检查自己的
+  发布基础设施（`deploy/cloud/`、`tools/release_baseline.py`、`tools/release_tier.py`、
+  `REVIEW.md`）是否与 `origin/main` 一致；落后或有差异就自动改从 `origin/main` 的干净
+  worktree 重新执行；读不到 `origin/main` 则拒绝（fail closed）。
+- **红区**：`publish` 按 `REVIEW.md` 的红区清单算出 T0/T1/T2，T2 不带 `--user-consent`
+  直接拒绝；`release-commit.sh` 再算一次（发布机制与候选各读一份清单，任一为 T2 就拦），
+  所以直接 `--branch` 也绕不过去。
+- **发布只接受真正 ready 的任务**：`publish` 先校验任务区干净、门禁证据对应当前 HEAD、
+  HEAD 已包含最新 `origin/main`，任一不满足即拒绝并要求 `sync` + `test`。
+  `release-commit.sh --branch agent/<id>` 走同一判定（`--dry-run` 除外）。
+- 两个任务改同一文件：各自在隔离区提交；先发布者先进 `origin/main`，后发布者 `sync`、
+  解决冲突后再发布。冲突发生在发布候选里，不污染任何人的工作区。
+- 本地 `main` 是否移动不影响发布（基线始终是 `origin/main`）。发布后按需
   `git fetch origin && git merge --ff-only origin/main`。
-- **并发发布是安全的**：本地用共享 git 目录中的可移植锁（崩溃后可回收）把发布候选
-  串行化，推送 `origin/main` 仍用 `--force-with-lease` 固定基线，基线上移时后到者
-  被拒绝。服务器侧发布 runner 也串行执行（有界等待，超时写明确 `busy` 结果）。
-- **production 基线门（关键）**：服务器在切换流量前会证明候选 commit 仍包含当前
-  production commit。若候选基于旧 production（例如你在等待期间另一个任务已上线），
-  发布会被明确 `refused`，production 不变；你必须 `sync` 到最新 `main`、解决冲突后
-  重新 `publish`。这个规则保证后上线者包含先前所有已上线改动，任何一方都不会被静默
-  覆盖；无法证明安全的比较一律 fail closed。
+- **并发发布安全**：共享 git 目录里的可移植锁把发布串行化（崩溃可回收），推送用
+  `--force-with-lease` 固定基线，基线上移时后到者被拒绝；服务器侧 runner 也串行执行。
+- **production 基线门**：服务器在切换流量前证明候选 commit 仍包含当前 production commit；
+  若期间已有别的任务上线，发布会被明确 `refused`，production 不变。此时 `sync` 到最新
+  `main`、解决冲突、重新 `publish`。
 
-### 常驻发布流水线（能力分权，阶段4）
+## 6. 门禁怎么跑
 
-`ship` 只把交付写进队列。消费队列的是一个常驻的、持有发布凭据的发布方
-（`deploy/cloud/release-pipeline.sh`），它**自己重新计算一切**，不信任开发方交来的
-`verify.log`：
+一次完整门禁只有一份实现 `deploy/cloud/release-test.sh`，开发区、候选与正式发布共用。
 
-```bash
-# 只读：按任务已交付的 commit 相对 origin/main 的改动计算风险级别
-deploy/cloud/release-pipeline.sh classify --task <id>
-# 只读：打印交付队列与已处置结果
-deploy/cloud/release-pipeline.sh status
-# 消费队列（默认 dry-run：cherry-pick + 全量门禁 + 数据库预检，不推送不发布）
-deploy/cloud/release-pipeline.sh run
-# 真正发布（阶段4 只对 T1 生效；要求 release 能力）
-deploy/cloud/release-pipeline.sh run --publish
-```
+- 快速检查（Python/JS 语法、`tools/check_migrations.py`）先跑，失败即停。
+- 之后三条互不依赖的分支并行：A 隔离 SQLite 的 Python 回归；B 真实 PostgreSQL rehearsal
+  → Chromium 页面验收 → Inbox 专项；C 浏览器扩展回归。任一支失败整道门禁红。
+- 只有 Chromium 步骤允许失败重跑一次，重跑事件必须落进 flake 台账；重跑仍失败即红，
+  绝不用重跑把失败静默算通过。
+- 复用结论按对象身份：只有候选树（`tree`）、门禁实现（`gate_impl`）、外部输入
+  （`external`）、基线（`base`）四项全部一致，且这棵树确实被完整门禁验收过，才跳过全量，
+  但仍跑一次快速检查并打印 `gate reused for tree=<hash>`。任何一项无法计算一律 fail closed。
+  验收时工作树不干净则只标记 `reusable_tree=0`，不产生可复用证据。
 
-- **分级由流水线算，不由开发方声明**（`tools/release_tier.py`，规则属于流水线一侧）：
-  - **T0**：只改 `docs/`、`design/`、`tests/` 或以 `.md` 结尾 → 合入 main，不部署；
-  - **T1**：其余常规代码 → 门禁绿后自动发布，健康检查失败由服务器侧自动回滚；
-  - **T2**：触及 `migrations/`、`deploy/`、`serve.py`、`config.py`、`AGENTS.md`，
-    或发布/迁移/备份工具与流水线自身 → 停在 `awaiting-approval`，人工放行后才发布。
-    T2 优先于 T0/T1，所以任何流水线自身的改动永远是 T2。
-- **不信任开发方的结论**：流水线调 `release-commit.sh --pipeline`，它不要求任务清单里
-  已有 `verify_result=ok`，但**强制重跑完整门禁**并禁用“按对象身份复用”，保证门禁是
-  流水线本次独立算出的。伪造一份 `verify.log` 或账本记录都无法让流水线跳过门禁。
-- **队列与游标**：队列 `trosa-tasks/.ship-queue`（`ship` 追加），游标
-  `trosa-tasks/.pipeline-state`（每个 commit 的处置：`landed` / `dry-run-ok` /
-  `awaiting-approval` / `merge-only` / `failed` / `refused`）。队列记录必须与任务清单
-  的 `shipped_commit` 一致、且 commit 确在该 agent 分支上，否则按伪造处理并拒绝。
-- **凭据边界**：流水线自身不存放任何凭据；发布能力来自仓库外的发布配置与云 AK，
-  开发会话读不到（阶段4 先在仓库内实现 runner；常驻的 launchd/专用账号与凭据落位
-  见后续阶段，需要人工确认）。
+## 7. 迁移（数据库结构）并行规则
 
+- **唯一事实源是 `migrations/` 目录**：运行时（`db.py`）与演练工具都按文件名排序自动发现。
+- 编号**懒预留**且并发安全：`agent-worktree.sh` 与 `tools/reconcile_migrations.py` 共用
+  共享预留锁（`trosa-tasks/.reserve.lock`）和持久计数（`trosa-tasks/.migration-counter`），
+  编号单调递增、从不回收。
+- 每次发布前由 `tools/check_migrations.py`（已接入快速门禁）校验文件名合法、编号唯一；
+  空档只作警告。
+- 两个任务抢到同一编号时：保留先发布者的编号，后发布者 `git mv` 到下一个空号，不要复制
+  对方的 DDL。跨任务冲突用 `preflight` 直接看。
+- **自动消解**：`sync` 与 `publish` 调用 `tools/reconcile_migrations.py`，把本任务新增且与
+  最新 main / 其它 worktree / 他人预留冲突的迁移改名到下一个空号并提交；无冲突时不动文件。
+- **改号边界（fail closed）**：只处理“当前任务相对 merge-base 新增”的文件；已进 main 的
+  迁移不动；记录在 applied ledger（`trosa-tasks/.applied-migrations`）里的迁移一旦命中即拒绝
+  改号；读不到目标引用的 `migrations/` 也直接失败，给明确原因让人工写前向迁移。
+- 迁移 **forward-only**：已应用的迁移文件不可再改内容（SHA-256 变了运行时会拒绝启动）。
 
-
-一次完整发布门禁仍只有一份实现 `deploy/cloud/release-test.sh`，dev 任务区、release
-候选与正式发布共用它。为了不把同一棵树重算一遍，门禁现在按下面的结构执行，并在
-“候选与已验收对象逐字节相同”时复用结论；任何一项不匹配立即回到全量，绝不削弱保障。
-
-**执行结构（一次完整门禁）**
-
-- 快速检查（Python/JS 语法、`tools/check_migrations.py` 迁移完整性）先跑，失败即停。
-- 之后三条互不依赖的分支并行，输出各自落盘后按分支顺序打印，不交错：
-  - 分支 A：隔离 SQLite 的 Python 回归（失败重跑一次，两次都失败才红）；
-  - 分支 B：真实 PostgreSQL rehearsal → 真实 Chromium 页面验收 → Inbox 专项验收；
-  - 分支 C：浏览器扩展回归（`browser-extension` 的 `npm test`）。
-- 只有 Chromium 步骤允许失败重跑一次（`release_gate_run_browser_step`），且事件必须
-  落进共享 flake 台账 `trosa-tasks/.flake-events.log`（每行 `<时间>\t<步骤>\t<树>\t
-  <首次退出码>\t<结果>`，结果 ∈ `retrying|ok|failed`）：重跑通过门禁继续但事件已记账，
-  重跑仍失败整道门禁红——绝不用重跑把失败静默算通过。PostgreSQL rehearsal 与 Python
-  回归不适用该机制（前者确定性、后者本就重跑一次）。用 `agent-worktree.sh flakes`
-  汇总台账；同一步骤反复出现时按真实缺陷排查，不要依赖重跑。
-- 任一支失败都让整道门禁失败：运行器会等待其余分支结束再返回非 0，`trap` 统一回收
-  临时数据目录、日志目录与 PostgreSQL rehearsal 服务，不留后台进程。
-- PostgreSQL rehearsal 在一条门禁里只起停一次：`release-test.sh` 选定唯一端口并
-  拥有服务生命周期；`tools/browser_acceptance.sh` 被门禁调用时以
-  `TROSA_BROWSER_ACCEPTANCE_REUSE_REHEARSAL=1` 复用同一服务/连接，只重载确定性
-  fixture（集成测试会改动 rehearsal 数据），不再停-起服务。该脚本仍可独立运行
-  （不设该变量时行为不变）。
-
-**复用成立的三项锚定（外加基线）**
-
-`test --task` 通过完整门禁后，只有在工作树完全干净（含未跟踪的非忽略文件）时，才把
-验收对象登记进共享账本 `trosa-tasks/.verified-trees`（在共享 git 目录里，只登记
-`result=ok` 且 key 完整的记录）。记录的身份由四项组成：
-
-- `tree`：候选树的 git tree hash（`HEAD^{tree}`，逐字节内容身份）；
-- `gate_impl`：实际执行门禁的实现哈希——运行门禁那份 `deploy/cloud/` 加上候选树
-  `tools/`（`browser_acceptance`、`postgres_rehearsal` 等）的路径 + blob 哈希；
-- `external`：候选树 `migrations/` 目录（文件名 + 内容）与门禁固定测试环境占位；
-- `base`：`origin/main` 的 commit sha。
-
-`release-commit.sh` 在 cherry-pick 之后计算候选身份，命中账本且四项全部一致时跳过
-全量门禁，但仍执行一次快速语法/迁移完整性检查，并显式打印
-`gate reused for tree=<hash>`；未命中走原全量门禁。判定失败（解析不到身份、账本缺失、
-读不到 `origin/main`）一律 fail closed，回到全量。
-
-**什么时候必然回到全量**
-
-- 候选树内容变了（任何被跟踪文件不同，包括任务新增的迁移）；
-- 门禁实现变了（`deploy/cloud/` 或候选树 `tools/` 任一文件不同，例如本任务自己
-  改发布基础设施时就必然回到全量）；
-- 外部输入变了（`migrations/` 目录不同）；
-- 基线前进了（`origin/main` 不再是验收时的 commit），即使树巧合相同；
-- 任何一项无法计算或账本读不到。
-
-**为什么仍然安全**
-
-- 复用按对象身份，不按任务目录：release 侧只比较 tree/实现/外部输入/基线哈希，
-  不读取、也不信任任何任务工作区路径；候选树来自 cherry-pick 后的不可变 commit。
-- 复用不绕过健康检查与发布安全：快速语法/迁移完整性检查照跑，production 基线门、
-  切换前已校验备份、服务器深度健康检查、`--force-with-lease` 推送全部不变。
-- 被验收的内容必须等于 HEAD 的 tree：`test --task` 遇到脏工作树只标记
-  `reusable_tree=0`（`verify_result` 仍可为 ok），不产生可复用证据；发布本身仍要求
-  任务区完全干净。
-- 批量发布同样安全：`--commit` 输入与 `--branch` 使用同一完成证据判定
-  （`verify_result=ok`、证据对应该 commit、且已包含最新 `origin/main`），找不到
-  对应证据即拒绝；多个 ready 任务一次 cherry-pick 成同一候选树，门禁只付一次。
-
-## 6. 迁移（数据库结构）并行规则
-
-- **唯一事实源是 `migrations/` 目录**：运行时（`db.py`）与演练工具
-  （`tools/unified_postgres_migration.py`）都按文件名排序自动发现，没有第二份清单。
-- 新迁移编号是**懒预留**：`start`/`create` 默认不取号，真要写迁移时用
-  `reserve-migration --task <id>`（幂等），`adopt` 因搬运的在途改动可能已含迁移而
-  仍会取号。取到的号写入任务清单的 `reserved_migration`。分配是并发安全的：
-  `agent-worktree.sh` 与 `tools/reconcile_migrations.py` 共用同一个共享预留锁
-  （`trosa-tasks/.reserve.lock`），并在锁内写一份持久计数
-  `trosa-tasks/.migration-counter`；编号单调递增、从不回收，
-  因此两个并发任务（无论是预留还是同时 `reconcile`）不会拿到同一个号，也不
-  再只依赖“扫描当前哪个号为空”。
-- 每棵树、每次发布前由 `tools/check_migrations.py`（已接入 `release-test.sh` 快速门禁）
-  校验：文件名合法、编号唯一。编号空档只作为警告（并行任务可能先发布较大编号，
-  空档不会让运行时漏掉任何迁移）。
-- 两个任务抢到同一编号时：保留先发布者的编号，后发布者在合并前 `git mv` 到下一个空号，
-  不要复制对方的 DDL。跨任务冲突用 `preflight` 可直接看出。
-- **自动消解**：`sync` 与 `publish` 会调用 `tools/reconcile_migrations.py`，把本任务新增
-  且与最新 main / 其它 worktree / 他人预留冲突的迁移改名到下一个空号并提交；无冲突时
-  不改动任何文件。也可单独运行 `agent-worktree.sh reconcile --task <id>`。
-- **改号边界（fail closed）**：reconcile 只处理“当前任务相对 merge-base 新增”的文件。
-  已经进入 main（目标引用里存在同名文件）的迁移不动；记录在 applied ledger
-  （`trosa-tasks/.applied-migrations`，或 `--applied-ledger` 指定的文件）里的迁移视为
-  可能已在环境执行，一旦命中即拒绝改号并报错；读不到目标引用的 `migrations/` 目录也
-  直接失败。无法安全自动处理时不会猜测，而是给出明确原因让人工新增前向迁移。
-- 迁移 **forward-only**：已应用的迁移文件不可再改内容（运行时会因 SHA-256 变化拒绝启动），
-  修改必须新增前向迁移。
-
-## 7. 可追溯性
+## 8. 可追溯性
 
 - 每个 release 有唯一 `release-id` 与 commit SHA（`deploy/cloud/trosa-release status --json`）。
 - release commit 内含 `(cherry picked from commit <原始 sha>)`。
-- 任务清单记录 owner / goal / scope / status。
-- 完成证据 `trosa-tasks/<id>.verify.log` 记录被验证的 commit 与结果；`status` 为 `active` / `landed`。
-- 主工作区不干净即流程违规，`preflight` 会报告。
+- 任务清单记录 owner / goal / scope / status / publish_tier / user_consent（红区放行原话）。
+- 完成证据 `trosa-tasks/<id>.verify.log` 记录被验证的 commit 与结果。
 
-## 8. 常见问题
+## 9. 常见问题
 
 - **“我是不是走错目录了？”** → 任意工作树里运行 `status`。
 - **主工作区又有脏文件？** → `preflight` 列出，`adopt` 搬走。
 - **发布冲突了？** → `release-commit.sh` 会 abort 且不动 `origin/main`；在隔离区 `sync` 后重试。
-- **任务失败 / 暂停** → 离开隔离区即可，其它任务不受影响；恢复时回到原目录继续。
-- **门禁绿了但没人说已修复？** → 只有 `status=landed` 才算完成；`evidence --task <id>` 可核对 commit 与 release。
-- **旧的任务分支 / 隔离区堆积？** → `list` 查看，确认已发布后用
-  `remove --task <id> --delete-branch` 回收。`--delete-branch` 对已发布任务
-  （`status=landed`）或在 `main` 上能找到等价补丁的分支（`git cherry` 无独有提交）
-  会安全删除并打印依据；对仍有独有提交的分支会拒绝并列出这些提交，不会因为加了
-  `--delete-branch` 就悄悄 `-D`（确认丢弃才加 `--force`）。`publish` 是
-  cherry-pick，已发布任务的分支通常不是 `main` 的祖先，所以旧的 `branch -d` 对
-  它们必失败——这正是分支堆积的原因，现由等价检查解决。
+- **门禁绿了但没人说已修复？** → 只有 `status=landed` 才算完成；`evidence --task <id>` 核对。
+- **隔离区堆积？** → `list` 查看，`prune --yes --delete-branch` 一次回收所有已发布任务。

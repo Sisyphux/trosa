@@ -73,7 +73,7 @@ archive/               历史发布包
 | `PRODUCT_DESIGN_STANDARD.md` | 产品、文案、交互和验收规则 |
 | `Trade OS 系统设计说明.md` | 信息模型、数据流和自动化边界 |
 | `使用说明.md` | 启动、日常使用、数据保护和可选配置 |
-| `DEPLOYMENT.md` | 家庭服务器上线与备份要求 |
+| `deploy/cloud/README.md` | 发布、备份、回滚 |
 | `CHANGELOG.md` | 已落地变更与验证结果 |
 
 已过时的阶段性文档（重构审查报告、PostgreSQL 切换记录、GitHub 迁移说明等）已移到 `archive/docs/`，只供追溯；当前规则以上表中的现行文档为准。

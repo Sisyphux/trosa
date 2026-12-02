@@ -98,7 +98,7 @@ sudo systemctl enable --now trade-os cloudflared
 
 如果发布健康检查失败，发布脚本会切回上一份 release；若已经有新契约写入数据，不要把旧代码作为长期运行版本，应重新发布包含 `sela-v2` 的版本。数据库新增字段和回执表是向后兼容的，发布前不需要停掉本地 sela。
 
-公司局域网继续使用 `http://192.168.0.58:8080` 查看只读周报，但该地址现在由公司 Mac 上的 `com.tradeos.weekly-lan` 提供。Mac 只把允许的周报读取请求转到正式服务器，并用独立随机密钥证明来源；服务器环境只保存 `CRM_WEEKLY_GATEWAY_TOKEN_SHA256` 摘要。Mac 不运行第二个 Trade OS、不读取本地旧数据库，离开公司网络后也不会监听该地址。安装和验收步骤见根目录 `DEPLOYMENT.md`。
+公司局域网继续使用 `http://192.168.0.58:8080` 查看只读周报，但该地址现在由公司 Mac 上的 `com.tradeos.weekly-lan` 提供。Mac 只把允许的周报读取请求转到正式服务器，并用独立随机密钥证明来源；服务器环境只保存 `CRM_WEEKLY_GATEWAY_TOKEN_SHA256` 摘要。Mac 不运行第二个 Trade OS、不读取本地旧数据库，离开公司网络后也不会监听该地址。安装与自检见 `deploy/macos/install-weekly-lan.sh`。
 
 代码同步与服务器发布由 commit 驱动：每个 Agent 在自己的 worktree 和任务分支中完成一个逻辑完整的 commit，`auto-publish.sh` 接收 commit 或 branch，先在基于 `origin/main` 的临时 release worktree 中 cherry-pick 并跑完整门禁，再推送 release candidate 到公开的 `Sisyphux/trosa`、读取发布前服务器状态、通过 SSH 发射发布并检查公网健康。调用者的 dirty working tree、index 和未跟踪文件都不参与发布。普通改动不需要人工批准；明确的本地-only 请求和疑似破坏性数据库操作除外。
 
@@ -138,15 +138,15 @@ CPU、内存、根分区磁盘、负载和运行时间；后面的 systemd、磁
 发布前建议先查看状态；发布失败时脚本会自动回退，手动回退使用 `trosa-release rollback`。
 
 `auto-publish.sh` 是日常入口；`release-commit.sh` 负责构建发布候选，
-`trosa-release publish` 是服务器统一发布器。`release-pipeline.sh` 是常驻发布流水线
-（能力分权）：开发方用 `agent-worktree.sh ship` 把分支写进队列
-`trosa-tasks/.ship-queue`，流水线消费该队列、按候选 diff 用 `tools/release_tier.py`
-重新计算 T0/T1/T2，再调 `release-commit.sh --pipeline`（强制重跑完整门禁、不读开发方
-证据、禁用已验收树复用）发布 T1。`run` 默认 dry-run，`--publish` 才真正发布；T2 停在
-`awaiting-approval`，T0 合入 main 不部署。`classify --task <id>` 与 `status` 为只读。
-流水线自身不存放凭据。`release-commit.sh` 先在干净临时
+`trosa-release publish` 是服务器统一发布器。`release-commit.sh` 先在干净临时
 worktree 中完成 cherry-pick、回归、只读服务器状态和必要备份，再推送唯一的
-release commit，最后调用 `trosa-release publish`。底层发布器让服务器后台任务下载指定 commit 的公开归档，
+release commit，最后调用 `trosa-release publish`。
+
+**红区**：`tools/release_tier.py` 解析 `REVIEW.md` 里的 ```redzone 代码块算出
+T0/T1/T2，`agent-worktree.sh publish` 与 `release-commit.sh` 各读一次（发布机制与候选
+两份清单，任一为 T2 就拦），所以直接 `--branch` 也绕不过去。T2 必须带
+`--user-consent "<用户原话>"`，原话、时间与命中文件写进发布证据；读不到清单时按红区
+处理（fail closed）。清单只有那一份，改 `REVIEW.md` 就生效。底层发布器让服务器后台任务下载指定 commit 的公开归档，
 按阶段执行：fetch → db-plan（显式迁移分类）→ backup（仅有数据库变化时，
 服务端本地快照）→ migrate（切换流量之前）→ activate（原子切换 `current`
 符号链接并重启）→ health（契约 + 页面 + systemd + 迁移账本 +
@@ -295,17 +295,15 @@ deploy/cloud/agent-worktree.sh create --task <id> \
 deploy/cloud/agent-worktree.sh adopt --task <id>      # 把主区在途改动整体搬进隔离区
 deploy/cloud/agent-worktree.sh reserve-migration \
   --task <id>                                         # 懒预留迁移号（真要写迁移时才用）
-deploy/cloud/agent-worktree.sh test --task <id>       # 隔离数据目录跑完整回归（含扩展测试）
-deploy/cloud/agent-worktree.sh ship --task <id>       # 交付：同步 + 快速门禁 + 登记发布队列
+deploy/cloud/agent-worktree.sh test --task <id>       # 门禁（默认按改动范围分档；--full 强制完整）
 deploy/cloud/agent-worktree.sh sync --task <id>       # 变基到最新 main
-deploy/cloud/agent-worktree.sh publish --task <id>    # 发布任务分支的已提交成果
+deploy/cloud/agent-worktree.sh publish --task <id>    # 发布任务分支的已提交成果（红区要 --user-consent）
 deploy/cloud/agent-worktree.sh remove --task <id>     # 回收（默认保留分支；见下）
+deploy/cloud/agent-worktree.sh prune --yes            # 一次回收所有已发布、干净、未占用的隔离区
 ```
 
-任务清单（负责人 / 目标 / 修改范围 / 预留迁移编号）存放在共享 git 目录
-`trosa-tasks/<id>.json`，不进入版本库。`ship` 只做开发方该做的事（同步、快速门禁、
-登记到 `trosa-tasks/.ship-queue` 并把状态置为 `shipped`），不自己发布；完整门禁由
-发布侧重跑。发布要求任务 worktree 完全干净
+任务清单（负责人 / 目标 / 修改范围 / 预留迁移编号 / 发布分级）存放在共享 git 目录
+`trosa-tasks/<id>.json`，不进入版本库。发布要求任务 worktree 完全干净
 （包含没有未跟踪文件）；随后在基于 `origin/main` 的临时 release worktree 中
 cherry-pick 任务 commit，跑同一份 `release-test.sh`，冲突则停止且不修改调用者
 工作区。主 worktree 可以继续有其他 Agent 的在途改动。完整说明见
