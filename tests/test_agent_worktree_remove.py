@@ -387,7 +387,7 @@ class RemoveContractTests(unittest.TestCase):
 
     def test_hooks_installed_only_for_write_commands(self):
         self.assertIn(
-            "create|adopt|start|reserve-migration|reconcile|hooks|sync|test|ship|publish|remove",
+            "create|adopt|start|reserve-migration|hooks|sync|test|publish|remove|prune",
             self.script,
         )
         # install_git_hooks 只应出现一次定义 + 一次调用。

@@ -281,8 +281,7 @@ class AgentWorktreeGraduationContractTests(unittest.TestCase):
             capture_output=True, text=True, timeout=30,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        for token in ("gate --task", "reconcile --task", "hooks", "--offline",
-                      "guard"):
+        for token in ("gate --task", "hooks", "--offline", "guard"):
             self.assertIn(token, proc.stdout)
 
     def test_guard_helpers_are_wired(self):
