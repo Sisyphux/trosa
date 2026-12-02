@@ -41,7 +41,9 @@ LOCK_DIR=""
 DRY_RUN=0
 # 红区放行：用户当时同意的原话。命中 REVIEW.md 的 redzone 清单时必填，原话与
 # 时间写进发布记录；AI 的审查通过不等于用户同意。
-USER_CONSENT=""
+# agent-worktree.sh publish 用环境变量传（旧版发布脚本不认识 --user-consent 参数，
+# 红区机制落地的那一次发布不能被自己的旧脚本卡住）；直接调用时仍可用参数。
+USER_CONSENT="${TRADE_OS_USER_CONSENT:-}"
 ALLOW_DESTRUCTIVE="${TRADE_OS_AUTO_PUBLISH_ALLOW_DESTRUCTIVE_DB:-0}"
 # Local archive is optional by default. Setting this to 1 restores the old
 # (stricter) behavior where a database-sensitive release also requires a
@@ -114,7 +116,11 @@ while [[ $# -gt 0 ]]; do
     --dry-run) DRY_RUN=1; shift ;;
     --user-consent)
       [[ $# -ge 2 ]] || fail '--user-consent 需要用户当时的原话'
-      [[ -n "$2" && "$2" != -* ]] || fail '--user-consent 后面要跟用户的原话（不能是参数）'
+      case "$2" in
+        --commit|--branch|--release-id|--dry-run|--user-consent|\
+        --allow-destructive-db|--require-local-backup|--help|-h)
+          fail '--user-consent 后面要跟用户的原话（不能是另一个参数）' ;;
+      esac
       USER_CONSENT=$2
       shift 2
       ;;
@@ -435,14 +441,14 @@ while IFS= read -r path; do
       fail "发布 commit 包含禁止路径：$path"
       ;;
   esac
-done <<< "$(git diff --no-renames --name-only "$BASE_SHA" "$RELEASE_SHA")"
+done <<< "$(git -c core.quotepath=false diff --no-renames --name-only "$BASE_SHA" "$RELEASE_SHA")"
 
 # ---- 红区放行：REVIEW.md 的 redzone 清单 -------------------------------------
 # 规则读两份：发布驱动（origin/main 上的发布机制）和候选本身。任一判为 T2 就必须
 # 带用户原话——候选把清单改松也绕不过旧清单，旧清单写漏了也还有候选这一份。
 # 发布分级脚本读不到清单时 fail closed 成 T2（tools/release_tier.py 自己保证）。
 # --no-renames：改名同时报出旧路径，红区文件改个名字不会被新名字降档。
-CHANGED_FILES="$(git diff --no-renames --name-only "$BASE_SHA" "$RELEASE_SHA")"
+CHANGED_FILES="$(git -c core.quotepath=false diff --no-renames --name-only "$BASE_SHA" "$RELEASE_SHA")"
 release_tier_of() {
   local tool=$1
   [[ -r "$tool" ]] || { printf 'T2'; return 0; }
@@ -516,7 +522,7 @@ fi
 # 本地不做迁移账本判断：正式账本只在 ECS 的 PostgreSQL 里，缺账本会把全部迁移
 # 都当成待应用（从而虚报 destructive）。权威 db-plan 由 ECS runner 在切换流量前
 # 基于真实账本完成；本地只报告本次 release 新增的迁移文件。
-NEW_MIGRATIONS="$(git diff --name-only --diff-filter=A "$BASE_SHA" "$RELEASE_SHA" -- migrations/)"
+NEW_MIGRATIONS="$(git -c core.quotepath=false diff --name-only --diff-filter=A "$BASE_SHA" "$RELEASE_SHA" -- migrations/)"
 if [[ -n "$NEW_MIGRATIONS" ]]; then
   printf '\n==> 本次 release 新增迁移（ECS 会在切换流量前应用，并先做服务端备份）：\n'
   while IFS= read -r migration; do

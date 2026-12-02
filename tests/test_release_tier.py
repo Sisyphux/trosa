@@ -217,6 +217,12 @@ class PublishConsentTests(unittest.TestCase):
         self.assertIn('origin/$TARGET_BRANCH:tools/release_tier.py', body)
         self.assertIn('origin/$TARGET_BRANCH:REVIEW.md', body)
 
+    def test_tier_fails_closed_when_the_tool_is_silent(self):
+        # 判定工具输出为空或异常退出时不能降档：空结论一律按 T2。
+        body = function_body(self.text, "publish_tier")
+        self.assertIn('[[ -s "$tier_tool" ]] || { printf \'T2\'', body)
+        self.assertIn('[[ "$tier" =~ ^T[012]$ ]] || tier=T2', body)
+
     def test_tier_judges_one_path_at_a_time(self):
         # 红区提示要列出具体命中文件，所以 publish_tier 也要能逐个判路径。
         body = function_body(self.text, "publish_tier")
@@ -226,16 +232,26 @@ class PublishConsentTests(unittest.TestCase):
 
     def test_consent_is_forwarded_to_the_release(self):
         # 只在本脚本里校验同意没用：真正的发布逻辑要收到原话才会放行。
+        # 用环境变量而不是参数：origin/main 上还没认识 --user-consent 的旧发布脚本
+        # 会忽略它，红区机制本身才能借这一条发布落地（参数形式会直接报未知参数）。
         body = function_body(self.text, "cmd_publish")
         self.assertIn('publish_args=(--branch "$branch")', body)
-        self.assertIn('publish_args+=(--user-consent "$consent")', body)
+        self.assertIn('export TRADE_OS_USER_CONSENT="$consent"', body)
+        self.assertNotIn('--user-consent "$consent"', body)
         self.assertIn('"${publish_args[@]}"', body)
+        self.assertIn('USER_CONSENT="${TRADE_OS_USER_CONSENT:-}"',
+                      RELEASE_COMMIT.read_text(encoding="utf-8"))
 
     def test_renames_report_the_old_path(self):
         # 红区文件改个名字不能因为新名字降档：改名要同时报出旧路径。
         body = function_body(self.text, "task_changed_paths")
         self.assertIn("--no-renames", body)
         self.assertIn('" -> "', body)
+
+    def test_non_ascii_paths_are_judged_as_written(self):
+        # 默认 core.quotepath 会把中文路径输出成 "\344\270\255"，红区规则就匹配不上。
+        body = function_body(self.text, "task_changed_paths")
+        self.assertEqual(body.count("-c core.quotepath=false"), 2)
 
     def test_ship_and_reconcile_cli_are_gone(self):
         self.assertNotIn("cmd_ship", self.text)
@@ -252,6 +268,14 @@ class PublishConsentTests(unittest.TestCase):
         self.assertIn('"$yes" != 1', body)
 
 
+class GateFailureEvidenceTests(unittest.TestCase):
+    def test_both_failed_runs_are_kept_and_printed(self):
+        # 分片重跑会覆盖第一次的日志；两次失败原因可能不同，必须都留在证据里。
+        text = (ROOT / "deploy" / "cloud" / "release-test.sh").read_text(encoding="utf-8")
+        self.assertIn('mv -f -- "${logs[$shard]}" "${logs[$shard]}.run1"', text)
+        self.assertIn('cat "${logs[$shard]}.run1"', text)
+
+
 class ReleaseCommitConsentTests(unittest.TestCase):
     def setUp(self):
         self.text = RELEASE_COMMIT.read_text(encoding="utf-8")
@@ -259,12 +283,20 @@ class ReleaseCommitConsentTests(unittest.TestCase):
     def test_user_consent_flag_is_parsed(self):
         self.assertIn("--user-consent)", self.text)
         self.assertIn("USER_CONSENT=$2", self.text)
-        # 值不能是另一个参数，否则 --user-consent --dry-run 就被当成同意了。
-        self.assertIn('"$2" != -*', self.text)
+        # 值不能是另一个参数，否则 --user-consent --dry-run 就被当成同意了；
+        # 但以 - 开头的用户原话（比如 "- 同意"）要照收，所以只认已知参数名。
+        self.assertIn("--allow-destructive-db|--require-local-backup|--help|-h)", self.text)
+        self.assertNotIn('"$2" != -*', self.text)
+
+    def test_user_consent_env_is_honored(self):
+        # publish 用环境变量传同意（旧发布脚本不认识该参数，红区机制要靠它落地）。
+        self.assertIn('USER_CONSENT="${TRADE_OS_USER_CONSENT:-}"', self.text)
 
     def test_tier_diffs_see_renamed_red_files(self):
         # 两处 diff（判档和提交说明）都要 --no-renames，否则改名会把红区路径藏起来。
-        self.assertEqual(self.text.count("git diff --no-renames --name-only"), 2)
+        self.assertEqual(self.text.count("diff --no-renames --name-only"), 2)
+        # 三处列路径的 diff 都要按原样输出非 ASCII 路径。
+        self.assertEqual(self.text.count("core.quotepath=false"), 3)
 
     def test_t2_without_consent_fails(self):
         self.assertIn("DRIVER_TIER", self.text)

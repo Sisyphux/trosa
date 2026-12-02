@@ -743,8 +743,9 @@ task_changed_paths() {
   [[ -n "$mb" ]] || mb="$base_ref"
   {
     # --no-renames：改名要同时报出旧路径，否则红区文件改个名字就能按新名字降档。
-    git -C "$wt" diff --no-renames --name-only "$mb" HEAD -- 2>/dev/null
-    git -C "$wt" status --porcelain --untracked-files=all 2>/dev/null \
+    # core.quotepath=false：中文等非 ASCII 路径按原样输出，不再是 "\344\270\255" 这种引号形式。
+    git -C "$wt" -c core.quotepath=false diff --no-renames --name-only "$mb" HEAD -- 2>/dev/null
+    git -C "$wt" -c core.quotepath=false status --porcelain --untracked-files=all 2>/dev/null \
       | awk '{ sub(/^.../, ""); if (index($0, " -> ")) { n = split($0, p, " -> "); for (i = 1; i <= n; i++) print p[i] } else print }'
   } | sed '/^$/d' | sort -u
 }
@@ -778,19 +779,24 @@ publish_tier() {
     mkdir -p "$tmp/tools"
     git -C "$MAIN_ROOT" show "origin/$TARGET_BRANCH:tools/release_tier.py" > "$tmp/tools/release_tier.py" 2>/dev/null || true
     git -C "$MAIN_ROOT" show "origin/$TARGET_BRANCH:REVIEW.md" > "$tmp/REVIEW.md" 2>/dev/null || true
-    [[ -r "$tmp/tools/release_tier.py" ]] && tier_tool="$tmp/tools/release_tier.py"
+    [[ -s "$tmp/tools/release_tier.py" && -s "$tmp/REVIEW.md" ]] \
+      && tier_tool="$tmp/tools/release_tier.py"
   fi
   [[ -n "$tier_tool" ]] || tier_tool="$MAIN_ROOT/tools/release_tier.py"
+  [[ -s "$tier_tool" ]] || { printf 'T2'; rm -rf "$tmp"; return; }
+  local tier
   if [[ $# -gt 0 ]]; then
-    printf '%s\n' "$@" | python3 "$tier_tool" 2>/dev/null || printf 'T2'
+    tier="$(printf '%s\n' "$@" | python3 "$tier_tool" 2>/dev/null || true)"
   else
     changed="$(task_changed_paths "$wt")"
     if [[ -z "$changed" ]]; then
-      printf 'T0'
-    else
-      printf '%s\n' "$changed" | python3 "$tier_tool" 2>/dev/null || printf 'T2'
+      printf 'T0'; rm -rf "$tmp"; return
     fi
+    tier="$(printf '%s\n' "$changed" | python3 "$tier_tool" 2>/dev/null || true)"
   fi
+  # 判定工具没给出结论（空输出、异常退出）时按红区处理，不能默默降档。
+  [[ "$tier" =~ ^T[012]$ ]] || tier=T2
+  printf '%s' "$tier"
   rm -rf "$tmp"
 }
 
@@ -1508,7 +1514,9 @@ cmd_publish() {
   local -a consent_meta=() publish_args=(--branch "$branch")
   if [[ -n "$consent" ]]; then
     consent_meta=("user_consent=$consent" "consent_at=$iso")
-    publish_args+=(--user-consent "$consent")
+    # 同意用环境变量传：origin/main 上还没认识 --user-consent 的旧发布脚本会忽略它，
+    # 红区机制本身才能借这一条发布落地；新脚本会读它并再过一次红区判定。
+    export TRADE_OS_USER_CONSENT="$consent"
     mkdir -p -- "$TASK_META_DIR"
     printf '\n[publish] 红区判定：%s\n[publish] 命中文件：%s\n[publish] 用户放行原话：%s\n[publish] 放行时间：%s\n' \
       "$tier" "${red_files//$'\n'/ }" "$consent" "$iso" >> "$log"

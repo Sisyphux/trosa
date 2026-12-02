@@ -337,6 +337,8 @@ run_python_regression() {
       while IFS= read -r id; do
         ids+=("$id")
       done < <(python_regression_ids "$shard")
+      # 第一次的输出挪到 .run1，重跑不覆盖它：两次失败原因可能不同。
+      mv -f -- "${logs[$shard]}" "${logs[$shard]}.run1" 2>/dev/null || true
       if ( run_python_regression_shard "$shard" "${ids[@]}" ) \
           >"${logs[$shard]}" 2>&1; then
         printf '分片 %s 第 2 次运行通过\n' "$shard" >&2
@@ -349,7 +351,10 @@ run_python_regression() {
         "${final_failed[*]}" >&2
       # 日志目录在退出时删除，失败原因必须先打出来，否则证据里只剩“分片失败”。
       for shard in "${final_failed[@]}"; do
-        printf '\n----- Python 回归分片 %s/%s 输出（两次均失败）-----\n' \
+        printf '\n----- Python 回归分片 %s/%s 输出（第 1 次）-----\n' \
+          "$((shard + 1))" "$SHARD_COUNT" >&2
+        cat "${logs[$shard]}.run1" >&2 || true
+        printf '\n----- Python 回归分片 %s/%s 输出（第 2 次）-----\n' \
           "$((shard + 1))" "$SHARD_COUNT" >&2
         cat "${logs[$shard]}" >&2 || true
       done
