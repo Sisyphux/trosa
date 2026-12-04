@@ -1628,10 +1628,12 @@ function customerNameOf(customer) {
 
 // The readable half of a customer address.  A name that looks like a number (or
 // already ends in one) carries its id too, so the segment can never be mistaken
-// for a different customer's id.
+// for a different customer's id.  A name with a slash cannot be one path
+// segment, so that customer keeps the id address.
 function customerAddressUrl(customer) {
   if (!customer || !customer.id) return '/customers';
   var name = customerNameOf(customer) || ('客户-' + customer.id);
+  if (name.indexOf('/') >= 0) return '/customers/' + customer.id;
   if (/^\d+$/.test(name) || /-\d+$/.test(name)) name += '-' + customer.id;
   return '/customers/' + encodeURIComponent(name);
 }
