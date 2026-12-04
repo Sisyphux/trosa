@@ -1625,3 +1625,44 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   #page-inbox .inbox-page-header,
   #page-customers .customer-page-workbar { width: calc(100% - 36px); }
 }
+
+/* A new build is announced, not forced: one quiet pill at the top, with a
+   refresh action.  It never takes focus and never blocks the page. */
+.version-notice {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  z-index: 2600;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid rgba(17, 17, 17, .14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .9);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 30px rgba(17, 17, 17, .1);
+  color: #444;
+  font-size: 13px;
+  line-height: 1.2;
+  opacity: 0;
+  transform: translate(-50%, -8px);
+  transition: opacity .18s ease, transform .18s ease;
+}
+.version-notice.show { opacity: 1; transform: translate(-50%, 0); }
+.version-notice button {
+  padding: 3px 10px;
+  border: 1px solid rgba(17, 17, 17, .16);
+  border-radius: 999px;
+  background: #fff;
+  color: #111;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.version-notice button:hover { background: #f5f5f5; }
+.version-notice button:focus-visible { outline: 2px solid #111; outline-offset: 2px; }
+@media (max-width: 520px) {
+  .version-notice { top: max(10px, env(safe-area-inset-top)); }
+}

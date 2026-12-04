@@ -662,15 +662,55 @@ def _calendar_now_text():
     return datetime.now(_CALENDAR_TZ).strftime('%Y-%m-%d %H:%M:%S')
 
 
-# 每次服务启动生成版本号；带版本的静态资源可安全长期缓存。
-APP_VERSION = str(int(time.time()))
+def _compute_app_version():
+    """Build version from the shipped shell, scripts and styles.
+
+    A plain restart must not change it: otherwise every deploy-less restart
+    makes open tabs think a new build arrived.  The hash changes only when one
+    of these files changes, and ``?v=`` still busts the long-lived asset cache.
+    """
+    root = os.path.dirname(os.path.abspath(__file__))
+    static_root = os.path.join(root, 'app', 'static')
+    parts = []
+    for path in (
+        os.path.join(root, 'app.py'),
+        os.path.join(static_root, 'app.js'),
+        os.path.join(static_root, 'index.html'),
+        os.path.join(static_root, 'swiss-d.css'),
+    ):
+        try:
+            with open(path, 'rb') as handle:
+                parts.append(hashlib.sha256(handle.read()).hexdigest())
+        except OSError:
+            parts.append('')
+    return hashlib.sha256(''.join(parts).encode('utf-8')).hexdigest()[:12]
+
+
+# 构建版本：内容不变时重启也不变；带版本的静态资源可安全长期缓存。
+APP_VERSION = _compute_app_version()
+
+# Every address that serves the same SPA shell.
+_APP_SHELL_PATHS = {
+    '/', '/today', '/inbox', '/customers', '/calendar', '/history',
+    '/logs', '/weekly', '/settings',
+}
+
+
+def _is_app_shell_path(path):
+    """True for the shell itself and for one customer's workspace address."""
+    value = path or ''
+    if value in _APP_SHELL_PATHS:
+        return True
+    return bool(re.fullmatch(r'/customers/\d+/?', value))
+
+
 @app.after_request
 def add_no_cache(response):
     content_type = response.content_type or ''
-    if request.path == '/' and 'text/html' in content_type and not getattr(g, 'readonly_viewer', False):
-        # 首页只包含应用外壳，登录状态和业务数据始终通过 API 获取。
-        # 允许 Cloudflare 短暂缓存它，降低手机重复打开时的首屏等待。
-        response.headers['Cache-Control'] = 'public, max-age=30, stale-while-revalidate=300'
+    if _is_app_shell_path(request.path) and 'text/html' in content_type and not getattr(g, 'readonly_viewer', False):
+        # 应用外壳不再交给 Cloudflare 缓存：发布后旧外壳会反复把页面刷回
+        # 首页，且外壳本身很小，每次取新的代价可以接受。
+        response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
         response.headers.pop('Pragma', None)
         response.headers.pop('Expires', None)
     elif any(t in content_type for t in ['text/html', 'application/json']):
@@ -875,6 +915,12 @@ def _log_slow_request(response):
 @app.before_request
 def before_request():
     """在每个请求前设置当前用户"""
+    # `/index.html` would otherwise be served by the static rule verbatim: no
+    # version meta, so every dialog close looks like a new build.  Send it to
+    # the canonical page address instead.
+    if request.path in ('/index.html', '/index.htm'):
+        suffix = ('?' + request.query_string.decode('utf-8', 'replace')) if request.query_string else ''
+        return redirect('/today' + suffix, code=302)
     # The former public-IP/cookie share remains retired.  The optional Mac LAN
     # gateway authenticates every proxied request independently and receives
     # only the existing read-only weekly permissions.
@@ -12318,10 +12364,33 @@ def index():
             # 注入版本号 meta 标签供 JS 读取
             html = html.replace('<meta charset="UTF-8">', '<meta charset="UTF-8">\n<meta name="app-version" content="' + APP_VERSION + '">')
             response = Response(html, mimetype='text/html')
-            response.headers['Cache-Control'] = 'public, max-age=30, stale-while-revalidate=300'
-            response.headers['ETag'] = APP_VERSION  # 每次重启 ETag 都不同
+            response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+            response.headers['ETag'] = APP_VERSION
             return response
     return jsonify({'error': 'index.html not found', 'tried': candidates}), 404
+
+
+@app.route('/today')
+@app.route('/inbox')
+@app.route('/customers')
+@app.route('/calendar')
+@app.route('/history')
+@app.route('/logs')
+@app.route('/weekly')
+@app.route('/settings')
+def app_shell_page():
+    """Serve the same SPA shell for every page address.
+
+    Reusing ``index()`` keeps the version meta and ``?v=`` rewriting in one
+    place; the address only tells the client which page to open.
+    """
+    return index()
+
+
+@app.route('/customers/<int:customer_id>')
+def app_shell_customer(customer_id):
+    """One customer's workspace has its own address; the shell loads it."""
+    return index()
 
 
 @app.route('/privacy')

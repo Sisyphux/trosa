@@ -1,0 +1,58 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18190",
+  "generatedAt": "2026-12-04T03:20:21.488Z",
+  "checks": [
+    {
+      "id": "version-mismatch-noticed",
+      "title": "版本不一致能被发现（后续检查的前提）",
+      "pass": true,
+      "detail": "已标记待刷新"
+    },
+    {
+      "id": "version-mismatch-close-no-reload",
+      "title": "发现新版本后关闭弹窗，页面不整页刷新",
+      "pass": true,
+      "detail": "页面没有重新加载，地址仍是 /customers"
+    },
+    {
+      "id": "version-mismatch-close-address-stable",
+      "title": "关闭客户详情后回到客户列表地址 /customers",
+      "pass": true,
+      "detail": "关闭后地址：/customers"
+    },
+    {
+      "id": "version-mismatch-notice-quiet",
+      "title": "有新版本时只显示一条可刷新的轻提示",
+      "pass": true,
+      "detail": "顶部提示已显示"
+    },
+    {
+      "id": "customer-deep-link-survives-refresh",
+      "title": "打开 /customers/<id> 再刷新，仍打开同一个客户",
+      "pass": true,
+      "detail": "刷新前客户 #2，刷新后 #2，页面 customers，地址 /customers/2"
+    },
+    {
+      "id": "inbox-deep-link-survives-refresh",
+      "title": "直接打开 /inbox 再刷新，地址和页面都留在Inbox",
+      "pass": true,
+      "detail": "刷新后地址 /inbox，激活区块 page-inbox，标题 Inbox - 操作台"
+    },
+    {
+      "id": "weekly-deep-link-survives-refresh",
+      "title": "直接打开 /weekly 再刷新，地址和页面都留在本周工作",
+      "pass": true,
+      "detail": "刷新后地址 /weekly，激活区块 page-overview，标题 本周工作 - 操作台"
+    }
+  ],
+  "measurements": {},
+  "screenshots": [
+    "01-after-close-version-notice.png",
+    "02-customer-deep-link-after-refresh.png",
+    "03-inbox-after-refresh.png",
+    "03-weekly-after-refresh.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12"
+}

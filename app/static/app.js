@@ -1481,7 +1481,9 @@ function initGlobalPageTools() {
   });
 }
 
-function switchPage(page) {
+function switchPage(page, options) {
+  options = options || {};
+  if (currentPage && !options.fromRoute) saveAppScrollNow();
   if (_cancelTodayTaskDrag) _cancelTodayTaskDrag();
   if (currentUser && page === 'overview' && userPreferences && userPreferences.modules && userPreferences.modules.weekly_overview === false) page = 'dashboard';
   var nextPage = page;
@@ -1514,6 +1516,10 @@ function switchPage(page) {
   };
   if (nextPage === currentPage) updatePageState();
   else runViewUpdate(updatePageState, 'page');
+  // The address follows real navigation; back/forward replays the page without
+  // pushing a second entry.
+  if (!options.fromRoute) syncAddressForPage(nextPage);
+  document.title = (ROOM_PAGE_NAMES[nextPage] || '工作台') + ' - 操作台';
   switch(nextPage) {
     case 'dashboard': loadDashboard(); break;
     case 'inbox': loadInbox(); break;
@@ -1521,10 +1527,11 @@ function switchPage(page) {
     case 'customers': loadCustomers(); break;
     case 'calendar': loadCalendar(); break;
     case 'history': loadHistory(); break;
-    case 'logs': loadLogs(); break;
+    case 'logs': loadLogs(_logsAction); break;
     case 'settings': loadSettings(); break;
     case 'overview': loadOverview(); break;
   }
+  if (!options.fromRoute || options.restoreScroll) setTimeout(restoreAppScroll, 80);
   // 切换页面后定位筛选器指示器（延迟确保布局完成）
   setTimeout(function() {
     if (nextPage === 'inbox') updateFilterIndicator(document.getElementById('inboxFilters'));
@@ -1564,6 +1571,196 @@ function updateRoomChrome(page) {
   if (page !== 'dashboard') setRoomStatus(ROOM_PAGE_NAMES[page] || '', '');
   else updateTodayRoomStatus();
 }
+
+// ========== URL routing ==========
+// One address per page. switchPage renders the page; this layer keeps the
+// address bar in sync and replays browser back / forward. Filters that change
+// the list live in the query string; scroll, the open tab and drafts stay in
+// local storage so they never clutter a shared link.
+var APP_PAGE_PATHS = {
+  dashboard: '/today', inbox: '/inbox', dialogue: '/inbox?tab=dialogue',
+  customers: '/customers', calendar: '/calendar', history: '/history',
+  logs: '/logs', overview: '/weekly', settings: '/settings'
+};
+var APP_PATH_PAGES = {
+  '/today': 'dashboard', '/inbox': 'inbox', '/customers': 'customers',
+  '/calendar': 'calendar', '/history': 'history', '/logs': 'logs',
+  '/weekly': 'overview', '/settings': 'settings'
+};
+var APP_CUSTOMER_PATH = /^\/customers\/(\d+)\/?$/;
+var CUSTOMER_FILTER_KEYS = [
+  'country', 'business_role', 'field', 'level', 'has_judgment', 'next_state',
+  'days_min', 'days_max', 'last_from', 'last_to', 'tag', 'source'
+];
+var _applyingPopState = false;
+var _customersListRoute = '/customers';
+var _logsAction = 'all';
+// True while the shared weekly board is the screen a visitor arrived on.  Its
+// address (/weekly) is not a deep link into an account, so signing in from it
+// starts the personal workbench at 今天 instead of replaying the board.
+var _loginFromOverviewBoard = false;
+var _routeScrollSaveTimer = null;
+
+if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
+
+function appRouteFromLocation() {
+  var path = window.location.pathname || '/';
+  var search = window.location.search || '';
+  var detail = APP_CUSTOMER_PATH.exec(path);
+  if (detail) return { page: 'customers', customerId: Number(detail[1]), search: search };
+  var page = APP_PATH_PAGES[path] || '';
+  if (!page && path === '/') page = 'dashboard';
+  if (page === 'inbox' && new URLSearchParams(search).get('tab') === 'dialogue') page = 'dialogue';
+  return { page: page, customerId: 0, search: search };
+}
+
+function routeUrlForPage(page) {
+  return APP_PAGE_PATHS[page] || '/today';
+}
+
+function currentLocationUrl() {
+  return window.location.pathname + window.location.search + window.location.hash;
+}
+
+function pushAppRoute(url) {
+  if (!url || url === currentLocationUrl()) return;
+  try { window.history.pushState({ trosaRoute: true }, '', url); } catch (e) {}
+}
+
+function replaceAppRoute(url) {
+  if (!url || url === currentLocationUrl()) return;
+  try { window.history.replaceState({ trosaRoute: true }, '', url); } catch (e) {}
+}
+
+function appScrollKey() {
+  var uid = currentUser && (typeof currentUser === 'object' ? currentUser.id : currentUser) || '';
+  return 'tradeos.scroll:' + uid + ':' + window.location.pathname;
+}
+
+function saveAppScrollNow() {
+  try { window.sessionStorage.setItem(appScrollKey(), String(window.scrollY || 0)); } catch (e) {}
+}
+
+function readSavedAppScroll() {
+  try {
+    var raw = window.sessionStorage.getItem(appScrollKey());
+    return raw === null ? null : Number(raw);
+  } catch (e) { return null; }
+}
+
+function restoreAppScroll() {
+  var saved = readSavedAppScroll();
+  if (saved === null || !isFinite(saved)) return;
+  window.scrollTo({ top: saved, behavior: 'auto' });
+  // Two late passes cover lists that render after the first frame.
+  setTimeout(function() { window.scrollTo({ top: saved, behavior: 'auto' }); }, 320);
+}
+
+// The address bar follows the page unless a page already owns it.
+function syncAddressForPage(page) {
+  var customerModal = document.getElementById('customerEditModal');
+  if (page === 'customers' && customerModal && customerModal.classList.contains('show')) return;
+  pushAppRoute(routeUrlForPage(page));
+}
+
+function applyRouteQuery(route) {
+  if (!route) return;
+  var params = new URLSearchParams(route.search || '');
+  if (route.page === 'customers' || route.customerId) {
+    var input = document.getElementById('globalPageSearch');
+    if (input) input.value = params.get('search') || '';
+    customerView = params.get('view') || 'all';
+    customerPage = Math.max(1, Number(params.get('page')) || 1);
+    customerFilters = {};
+    CUSTOMER_FILTER_KEYS.forEach(function(key) {
+      var value = params.get(key);
+      if (value) customerFilters[key] = value;
+    });
+    setCustomerFilterInputs(customerFilters);
+    document.querySelectorAll('.customer-view-chip').forEach(function(chip) {
+      chip.classList.toggle('active', chip.dataset.view === customerView);
+    });
+  } else if (route.page === 'logs') {
+    _logsAction = params.get('action') || 'all';
+  } else if (route.page === 'calendar') {
+    var month = /^(\d{4})-(\d{2})$/.exec(params.get('month') || '');
+    if (month) {
+      calendarYear = Number(month[1]);
+      calendarMonth = Number(month[2]) - 1;
+    }
+  }
+}
+
+function customersRouteUrl() {
+  var params = new URLSearchParams();
+  var search = getCustomerSearchQuery();
+  if (search) params.set('search', search);
+  if (customerView && customerView !== 'all') params.set('view', customerView);
+  if (customerPage > 1) params.set('page', String(customerPage));
+  Object.keys(customerFilters || {}).forEach(function(key) {
+    if (customerFilters[key] !== '' && customerFilters[key] != null) params.set(key, customerFilters[key]);
+  });
+  var query = params.toString();
+  return '/customers' + (query ? '?' + query : '');
+}
+
+// Keeps the list address current without adding a history entry per keystroke.
+function syncCustomersRoute() {
+  var url = customersRouteUrl();
+  _customersListRoute = url;
+  if (_applyingPopState) return;
+  // While one customer's workspace is on screen the detail address owns the
+  // URL; the list keeps its own address for when the workspace closes.
+  if (APP_CUSTOMER_PATH.test(window.location.pathname)) return;
+  replaceAppRoute(url);
+}
+
+function syncLogsRoute(action) {
+  _logsAction = action || 'all';
+  if (_applyingPopState) return;
+  replaceAppRoute('/logs' + (_logsAction !== 'all' ? '?action=' + encodeURIComponent(_logsAction) : ''));
+}
+
+function syncCalendarRoute() {
+  if (_applyingPopState) return;
+  var now = new Date();
+  var isThisMonth = calendarYear === now.getFullYear() && calendarMonth === now.getMonth();
+  var month = calendarYear + '-' + String(calendarMonth + 1).padStart(2, '0');
+  replaceAppRoute('/calendar' + (isThisMonth ? '' : '?month=' + month));
+}
+
+function closeCustomerRouteToList() {
+  var target = _customersListRoute || '/customers';
+  replaceAppRoute(target);
+}
+
+window.addEventListener('popstate', function() {
+  var route = appRouteFromLocation();
+  _applyingPopState = true;
+  try {
+    var customerModal = document.getElementById('customerEditModal');
+    var modalOpen = !!(customerModal && customerModal.classList.contains('show'));
+    if (route.customerId) {
+      applyRouteQuery(route);
+      switchPage('customers', { fromRoute: true, restoreScroll: true });
+      var loadedId = Number(document.getElementById('editCustomerId').value || 0);
+      if (!modalOpen || loadedId !== route.customerId) openEditModal(route.customerId, { fromRoute: true });
+    } else {
+      if (modalOpen) closeModal('customerEditModal', true);
+      applyRouteQuery(route);
+      switchPage(route.page || 'dashboard', { fromRoute: true, restoreScroll: true });
+    }
+  } finally {
+    setTimeout(function() { _applyingPopState = false; }, 0);
+  }
+});
+
+window.addEventListener('scroll', function() {
+  clearTimeout(_routeScrollSaveTimer);
+  _routeScrollSaveTimer = setTimeout(function() {
+    if (currentPage) saveAppScrollNow();
+  }, 200);
+}, { passive: true });
 
 // Inbox is one room with two tabs: sela's dialogue and everything else.
 var _inboxOtherCount = 0;
@@ -1991,9 +2188,66 @@ async function checkVersion() {
     var data = await resp.json();
     if (data.version && _pageVersion && data.version !== _pageVersion) {
       _pendingVersionRefresh = true;
+      maybeShowVersionRefresh();
     }
   } catch(e) {}
 }
+
+// A new build is announced quietly.  An idle page reloads on its own (address,
+// scroll and drafts are all restored); a page with a dialog open, a focused
+// field or unsaved edits only shows the notice and waits for the person.
+var _versionNoticeShown = false;
+var _versionIdleTimer = null;
+var VERSION_IDLE_DELAY = 60000;
+
+function versionRefreshHasBlockers() {
+  if (document.querySelector('.modal-overlay.show')) return true;
+  var active = document.activeElement;
+  if (active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return true;
+  return Object.keys(_modalCleanStates).some(function(id) { return customerModalIsDirty(id); });
+}
+
+function showVersionNotice() {
+  if (_versionNoticeShown || !document.body) return;
+  _versionNoticeShown = true;
+  var bar = document.createElement('div');
+  bar.id = 'versionNotice';
+  bar.className = 'version-notice';
+  bar.setAttribute('role', 'status');
+  bar.innerHTML = '<span>有新版本</span><button type="button">刷新</button>';
+  bar.querySelector('button').addEventListener('click', function() {
+    persistCustomerDraftNow();
+    saveAppScrollNow();
+    location.reload();
+  });
+  document.body.appendChild(bar);
+  requestAnimationFrame(function() { bar.classList.add('show'); });
+}
+
+function scheduleVersionIdleRefresh() {
+  clearTimeout(_versionIdleTimer);
+  if (!_pendingVersionRefresh) return;
+  _versionIdleTimer = setTimeout(function() {
+    if (!_pendingVersionRefresh || versionRefreshHasBlockers() || document.hidden) return;
+    persistCustomerDraftNow();
+    saveAppScrollNow();
+    location.reload();
+  }, VERSION_IDLE_DELAY);
+}
+
+function maybeShowVersionRefresh() {
+  showVersionNotice();
+  scheduleVersionIdleRefresh();
+}
+
+['keydown', 'input', 'pointerdown', 'focusin'].forEach(function(eventName) {
+  document.addEventListener(eventName, function() {
+    if (_pendingVersionRefresh) scheduleVersionIdleRefresh();
+  }, true);
+});
+document.addEventListener('visibilitychange', function() {
+  if (!document.hidden) scheduleVersionIdleRefresh();
+});
 
 function isTransientApiStatus(status) {
   return [408, 425, 429, 500, 502, 503, 504, 521, 522, 523, 524].indexOf(Number(status)) >= 0;
@@ -6843,6 +7097,7 @@ async function loadCustomers(options) {
   setCustomerMode('legacy');
   _pageDataLoadedAt = Date.now();
   options = options || {};
+  syncCustomersRoute();
   var loadToken = ++_customerLoadToken;
   var requestedView = customerView;
   var scrollY = options.preservePosition ? window.scrollY : null;
@@ -7085,6 +7340,7 @@ async function loadLedger(options) {
   options = options || {};
   ledgerInit();
   _pageDataLoadedAt = Date.now();
+  syncCustomersRoute();
   var token = ++LD.token;
   LD.view = customerView;
   LD.query = getCustomerSearchQuery();
@@ -8670,6 +8926,108 @@ function writeCustomerWorkspaceShell(customer) {
   try { sessionStorage.setItem(customerWorkspaceShellKey(customer.id), JSON.stringify(shell)); } catch (ignore) {}
 }
 
+// ---- Customer workspace memory: current tab, profile draft ----
+// Both are local conveniences only: they never leave this browser, they are
+// keyed by account and customer id, and they are dropped once saved/discarded.
+var CUSTOMER_TAB_IDS = ['editTabOutreach', 'editTabBasic', 'editTabContacts', 'editTabFiles', 'editTabTasks'];
+var CUSTOMER_DRAFT_FIELDS = ['editName', 'editCompany', 'editCountry', 'editLevel', 'editBusinessRole',
+  'editField', 'editBusinessStage', 'editSource', 'editSourceDetail', 'editNextFollowUp', 'editWebsite',
+  'editTags', 'editProfile', 'editNotes'];
+var _customerDraftTimer = null;
+
+function customerStateUid() {
+  return currentUser && (typeof currentUser === 'object' ? currentUser.id : currentUser) || '';
+}
+
+function customerTabStorageKey(customerId) {
+  var uid = customerStateUid();
+  if (!uid || !customerId) return '';
+  return 'tradeos.cw-tab:' + uid + ':' + Number(customerId);
+}
+
+function rememberCustomerSection(tabId) {
+  var id = (document.getElementById('editCustomerId') || {}).value;
+  var key = customerTabStorageKey(id);
+  if (!key || CUSTOMER_TAB_IDS.indexOf(tabId) < 0) return;
+  try { sessionStorage.setItem(key, tabId); } catch (e) {}
+}
+
+function restoreCustomerSection(customerId) {
+  var key = customerTabStorageKey(customerId);
+  if (!key) return;
+  var saved = '';
+  try { saved = sessionStorage.getItem(key) || ''; } catch (e) {}
+  if (saved && saved !== 'editTabOutreach' && CUSTOMER_TAB_IDS.indexOf(saved) >= 0) switchCustomerSection(saved);
+}
+
+function customerDraftStorageKey(customerId) {
+  var uid = customerStateUid();
+  if (!uid || !customerId) return '';
+  return 'tradeos.cw-draft:' + uid + ':' + Number(customerId);
+}
+
+function readCustomerDraft(customerId) {
+  var key = customerDraftStorageKey(customerId);
+  if (!key) return null;
+  try {
+    var raw = sessionStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+
+function clearCustomerDraft(customerId) {
+  var key = customerDraftStorageKey(customerId);
+  if (!key) return;
+  try { sessionStorage.removeItem(key); } catch (e) {}
+}
+
+function collectCustomerProfileValues() {
+  var values = {};
+  CUSTOMER_DRAFT_FIELDS.forEach(function(fieldId) {
+    var field = document.getElementById(fieldId);
+    if (field) values[fieldId] = field.value;
+  });
+  return values;
+}
+
+function persistCustomerDraftNow() {
+  clearTimeout(_customerDraftTimer);
+  var id = (document.getElementById('editCustomerId') || {}).value;
+  var modal = document.getElementById('customerEditModal');
+  if (!id || !modal || !modal.classList.contains('show')) return;
+  var key = customerDraftStorageKey(id);
+  if (!key) return;
+  try { sessionStorage.setItem(key, JSON.stringify(collectCustomerProfileValues())); } catch (e) {}
+}
+
+function scheduleCustomerDraftSave() {
+  clearTimeout(_customerDraftTimer);
+  _customerDraftTimer = setTimeout(persistCustomerDraftNow, 400);
+}
+
+function applyCustomerDraft(customerId) {
+  var draft = readCustomerDraft(customerId);
+  if (!draft) return;
+  CUSTOMER_DRAFT_FIELDS.forEach(function(fieldId) {
+    if (!Object.prototype.hasOwnProperty.call(draft, fieldId)) return;
+    var field = document.getElementById(fieldId);
+    if (field) field.value = draft[fieldId];
+  });
+}
+
+document.addEventListener('input', function(event) {
+  var target = event.target;
+  if (!target || !target.closest || !target.closest('#customerEditModal')) return;
+  if (CUSTOMER_DRAFT_FIELDS.indexOf(target.id) < 0) return;
+  scheduleCustomerDraftSave();
+}, true);
+document.addEventListener('change', function(event) {
+  var target = event.target;
+  if (!target || !target.closest || !target.closest('#customerEditModal')) return;
+  if (CUSTOMER_DRAFT_FIELDS.indexOf(target.id) < 0) return;
+  scheduleCustomerDraftSave();
+}, true);
+
 function fillCustomerProfileForm(c) {
   c = c || {};
   document.getElementById('editName').value = c.name || '';
@@ -8717,14 +9075,22 @@ function resetCustomerWorkspaceRoom() {
   showCustomerSection('editTabOutreach');
 }
 
-async function openEditModal(id) {
+async function openEditModal(id, options) {
   id = Number(id);
   if (!id) return;
+  options = options || {};
   var modal = document.getElementById('customerEditModal');
   if (!modal) return;
   _editingContactId = null;
   _editingContactOriginal = null;
   if (_customerDetailLoadingId === id && modal.classList.contains('is-loading') && !modal.classList.contains('is-error')) return;
+  if (!options.fromRoute) {
+    // The workspace has its own address.  The customer page sits behind it, so
+    // closing (or Back) lands on the list the workspace belongs to.  The address
+    // is pushed first: the customers loader must not replace it with the list.
+    pushAppRoute('/customers/' + id);
+    if (currentPage !== 'customers') switchPage('customers', { fromRoute: true });
+  }
 
   var requestToken = ++_customerDetailLoadToken;
   _customerDetailLoadingId = id;
@@ -8802,6 +9168,7 @@ async function openEditModal(id) {
     document.getElementById('editCustomerId').value = c.id;
     updateCustomerWorkspaceIdentity(c);
     fillCustomerProfileForm(c);
+    applyCustomerDraft(c.id);
     ['contactName', 'contactTitle', 'contactEmail', 'contactPhone', 'contactWhatsapp', 'contactLinkedin',
      'bulkContactEmails', 'followHistoryContent', 'followHistoryResult', 'followHistoryNextTask', 'followHistoryNext']
       .forEach(function(fieldId) { var field = document.getElementById(fieldId); if (field) { if (field.isContentEditable) field.innerHTML = ''; else field.value = ''; } });
@@ -8829,6 +9196,7 @@ async function openEditModal(id) {
     _customerSectionLoads = {};
     renderCustomerTimelineMore(c.timeline_pagination);
     showCustomerSection('editTabOutreach');
+    restoreCustomerSection(c.id);
 
     // 基础资料到达后立即显示详情；文件、联系人和待办等次级区块按需加载。
     setCustomerWorkspaceState('ready');
@@ -8841,6 +9209,13 @@ async function openEditModal(id) {
     else if (e && e.status === 404) detailErrorMessage = '这条客户资料可能已被删除或当前数据源已变化。请刷新客户列表后再试。';
     else if (e && e.status >= 500) detailErrorMessage = '本地数据服务暂时繁忙或被系统占用。请点击“重新加载”，不会影响已保存的数据。';
     else if (e && e.kind === 'parse') detailErrorMessage = '收到的数据不完整，系统已自动重试仍未成功。请点击“重新加载”。';
+    if (e && e.status === 404 && options.fromRoute) {
+      // A bookmarked address whose customer was archived or removed later.
+      showToast('客户不存在或已归档', 'error');
+      closeModal('customerEditModal', true);
+      closeCustomerRouteToList();
+      return;
+    }
     setCustomerWorkspaceState('error', '客户资料加载失败', detailErrorMessage, 100);
     showToast('客户资料加载失败，可以点击“重新加载”重试', 'error');
   } finally {
@@ -10038,6 +10413,7 @@ async function saveCustomer() {
     showToast(msg, 'success');
     finishActionStatus(actionId, 'success', '客户资料已保存');
     setActionFeedback(button, 'success', '已保存');
+    clearCustomerDraft(id);
     markModalClean('customerEditModal');
     if (currentPage === 'customers') loadCustomers({ preservePosition: true });
     else loadDashboard();
@@ -12493,11 +12869,14 @@ function changeMonth(delta) {
   calendarMonth += delta;
   if (calendarMonth > 11) { calendarMonth = 0; calendarYear++; }
   if (calendarMonth < 0) { calendarMonth = 11; calendarYear--; }
+  syncCalendarRoute();
   loadCalendar();
 }
 
 function goToday() {
-  var now = new Date(); calendarYear = now.getFullYear(); calendarMonth = now.getMonth(); loadCalendar();
+  var now = new Date(); calendarYear = now.getFullYear(); calendarMonth = now.getMonth();
+  syncCalendarRoute();
+  loadCalendar();
 }
 
 var _ephemeralModalSeq = 0;
@@ -12870,6 +13249,7 @@ async function loadLogs(action) {
   _pageDataLoadedAt = Date.now();
   var token = ++_logsLoadToken;
   var currentAction = action || 'all';
+  syncLogsRoute(currentAction);
   var el = document.getElementById('logsList');
 
   // 筛选按钮栏始终保留：失败后用户仍能切换筛选或重试。
@@ -13476,6 +13856,7 @@ function closeModal(id, force) {
     return false;
   }
   if (id === 'customerEditModal') {
+    if (!_applyingPopState) closeCustomerRouteToList();
     _customerDetailLoadToken++;
     _customerDetailLoadingId = null;
     // Closing the workspace ends every in-flight echo that captured its scope.
@@ -13501,10 +13882,9 @@ function closeModal(id, force) {
     if (!document.querySelector('.modal-overlay.show') && returnFocus && returnFocus.isConnected && !returnFocus.disabled) {
       returnFocus.focus({ preventScroll: true });
     }
-    if (_pendingVersionRefresh && !document.querySelector('.modal-overlay.show')) {
-      _pendingVersionRefresh = false;
-      setTimeout(function() { location.reload(); }, 30);
-    }
+    // Closing the last dialog used to reload the whole page.  Now it only
+    // becomes the quiet moment where a pending new build may refresh itself.
+    if (_pendingVersionRefresh) maybeShowVersionRefresh();
   };
   if (_motionReduced) finishClose();
   else _modalCloseTimers[id] = setTimeout(finishClose, 170);
@@ -13541,6 +13921,7 @@ function discardCustomerFormChanges() {
     _smartFillRequestToken++;
     _pendingSmartFill = null;
   }
+  if (target === 'customerEditModal') clearCustomerDraft((document.getElementById('editCustomerId') || {}).value);
   if (target) closeModal(target, true);
 }
 
@@ -13656,6 +14037,7 @@ function switchCustomerSection(tabId) {
   if (modal.dataset.section === tabId) return;
   loadCustomerSection(tabId);
   showCustomerSection(tabId);
+  rememberCustomerSection(tabId);
   if (window.refreshDaylightRest) window.refreshDaylightRest();
 }
 
@@ -13687,6 +14069,7 @@ function openCustomerProfileEdit() {
 }
 
 function cancelCustomerProfileEdit() {
+  clearCustomerDraft((document.getElementById('editCustomerId') || {}).value);
   if (_customerDetailCache) fillCustomerProfileForm(_customerDetailCache);
   setCwForm('cwProfileForm', false);
 }
@@ -13800,6 +14183,15 @@ async function checkLogin() {
   try {
     var response = await fetch('/api/auth/me', { credentials: 'include' });
     var data = await response.json();
+    // An address that names a personal page is a request for that page, even on
+    // the office LAN where visitors normally land on the shared weekly board.
+    var bootRoute = appRouteFromLocation();
+    var wantsPersonalPage = !!bootRoute.page && bootRoute.page !== 'overview';
+    if (data.logged_in && data.user && wantsPersonalPage) {
+      currentUser = data.user;
+      showApp();
+      return;
+    }
     if (data.weekly_viewer || data.internal_viewer) {
       enterOverview();
       return;
@@ -14520,8 +14912,14 @@ function enterOverview() {
   document.querySelectorAll('.room-personal-tool').forEach(function(button) { button.hidden = true; });
   currentUser = null;
   userPreferences = null;
+  _loginFromOverviewBoard = true;
   updateSidebarIdentity();
-  switchPage('overview');
+  applyRouteQuery(appRouteFromLocation());
+  switchPage('overview', { fromRoute: true, restoreScroll: true });
+  // `/share/weekly` 经 `/?weekly=1` 进来时保留这个参数，只把路径换成本周工作。
+  if (window.location.pathname === '/') {
+    replaceAppRoute('/weekly' + window.location.search + window.location.hash);
+  }
 }
 
 async function showApp() {
@@ -14538,15 +14936,30 @@ async function showApp() {
   if(o) o.style.display = 'none';
   document.querySelectorAll('.room-personal-tool').forEach(function(button) { button.hidden = false; });
   updateSidebarIdentity();
-  // 先显示默认页面，让手机用户可以立即开始工作；偏好设置在后台补齐。
+  // 先显示地址指向的页面，让手机用户可以立即开始工作；偏好设置在后台补齐。
   var now = new Date();
   calendarYear = now.getFullYear();
   calendarMonth = now.getMonth();
+  var initialRoute = appRouteFromLocation();
+  var fromOverviewBoard = _loginFromOverviewBoard && initialRoute.page === 'overview';
+  _loginFromOverviewBoard = false;
+  if (fromOverviewBoard) {
+    initialRoute = { page: 'dashboard', customerId: 0, search: window.location.search || '' };
+  }
+  var explicitRoute = window.location.pathname !== '/' && !fromOverviewBoard;
+  applyRouteQuery(initialRoute);
   document.getElementById('dashDate').textContent = formatChineseToday(now);
-  switchPage('dashboard');
+  switchPage(initialRoute.page || 'dashboard', { fromRoute: true, restoreScroll: true });
+  if (!explicitRoute) {
+    // `/` 打开今天，然后把地址换成今天，不额外跳转。
+    replaceAppRoute((initialRoute.page === 'overview' ? '/weekly' : '/today') + window.location.search + window.location.hash);
+  }
+  if (initialRoute.customerId) {
+    setTimeout(function() { openEditModal(initialRoute.customerId, { fromRoute: true }); }, 0);
+  }
   showGmailOAuthNotice();
   loadUserPreferences().then(function(preferences) {
-    if (preferences && preferences.default_page && preferences.default_page !== 'dashboard' && currentPage === 'dashboard') switchPage(preferences.default_page);
+    if (!explicitRoute && preferences && preferences.default_page && preferences.default_page !== 'dashboard' && currentPage === 'dashboard') switchPage(preferences.default_page);
   }).catch(function(error) { console.warn('偏好设置稍后重试', error); });
   refreshInboxBadge();
   startInboxAutoRefresh();

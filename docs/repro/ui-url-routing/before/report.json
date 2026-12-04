@@ -1,0 +1,58 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18191",
+  "generatedAt": "2026-12-04T03:17:23.856Z",
+  "checks": [
+    {
+      "id": "version-mismatch-noticed",
+      "title": "版本不一致能被发现（后续检查的前提）",
+      "pass": true,
+      "detail": "已标记待刷新"
+    },
+    {
+      "id": "version-mismatch-close-no-reload",
+      "title": "发现新版本后关闭弹窗，页面不整页刷新",
+      "pass": false,
+      "detail": "页面被整页刷新了（旧外壳行为）"
+    },
+    {
+      "id": "version-mismatch-close-address-stable",
+      "title": "关闭客户详情后回到客户列表地址 /customers",
+      "pass": false,
+      "detail": "关闭后地址：/"
+    },
+    {
+      "id": "version-mismatch-notice-quiet",
+      "title": "有新版本时只显示一条可刷新的轻提示",
+      "pass": false,
+      "detail": "没有看到“有新版本”的提示"
+    },
+    {
+      "id": "customer-deep-link-survives-refresh",
+      "title": "打开 /customers/<id> 再刷新，仍打开同一个客户",
+      "pass": false,
+      "detail": "/customers/2 返回 HTTP 404，没有页面外壳"
+    },
+    {
+      "id": "inbox-deep-link-survives-refresh",
+      "title": "直接打开 /inbox 再刷新，地址和页面都留在Inbox",
+      "pass": false,
+      "detail": "/inbox 返回 HTTP 404，没有页面外壳"
+    },
+    {
+      "id": "weekly-deep-link-survives-refresh",
+      "title": "直接打开 /weekly 再刷新，地址和页面都留在本周工作",
+      "pass": false,
+      "detail": "/weekly 返回 HTTP 404，没有页面外壳"
+    }
+  ],
+  "measurements": {},
+  "screenshots": [
+    "01-after-close-version-notice.png",
+    "99-customer-deep-link-failure.png",
+    "99-inbox-failure.png",
+    "99-weekly-failure.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12"
+}
