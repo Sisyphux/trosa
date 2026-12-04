@@ -1,0 +1,114 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18190",
+  "generatedAt": "2026-12-04T06:14:30.080Z",
+  "checks": [
+    {
+      "id": "startup-unavailable-shows-reconnect",
+      "title": "启动时服务暂时不可用（502），先显示「正在重连」",
+      "pass": true,
+      "detail": "提示条：正在重连…重试"
+    },
+    {
+      "id": "startup-unavailable-does-not-show-login",
+      "title": "启动时服务暂时不可用，不把用户踢到登录页",
+      "pass": true,
+      "detail": "重试期间登录页保持关闭"
+    },
+    {
+      "id": "startup-unavailable-recovers-in-place",
+      "title": "服务恢复后原地进入原来的地址（/customers）",
+      "pass": true,
+      "detail": "当前地址：/customers"
+    },
+    {
+      "id": "startup-no-page-errors",
+      "title": "重连过程中没有页面脚本错误",
+      "pass": true,
+      "detail": "无"
+    },
+    {
+      "id": "session-expiry-returns-to-login",
+      "title": "会话失效（401 + login_required）回到登录页并说明原因",
+      "pass": true,
+      "detail": "提示：登录已过期，请重新登录"
+    },
+    {
+      "id": "session-expiry-remembers-address",
+      "title": "登录成功后回到同一个客户地址（含客户名地址）",
+      "pass": true,
+      "detail": "登录前地址：/customers/%E9%87%8D%E8%BF%9E%E6%B5%8B%E8%AF%95%E5%AE%A2%E6%88%B7；登录后地址：/customers/%E9%87%8D%E8%BF%9E%E6%B5%8B%E8%AF%95%E5%AE%A2%E6%88%B7；客户工作区：已打开"
+    },
+    {
+      "id": "non-session-401-keeps-the-session",
+      "title": "401 但没有 login_required（Sela 凭据错误）只提示，不踢登录",
+      "pass": true,
+      "detail": "仍在工作台"
+    },
+    {
+      "id": "non-session-401-is-a-normal-failure",
+      "title": "这类 401 按普通请求失败处理（抛出错误，不假装没数据、不假装成功）",
+      "pass": true,
+      "detail": "调用结果：rejected:http:401"
+    },
+    {
+      "id": "non-session-401-explains-itself",
+      "title": "提示说明是这次请求失败，而不是登录过期",
+      "pass": true,
+      "detail": "请求失败: 需要有效的 Sela 服务凭据"
+    },
+    {
+      "id": "csv-401-does-not-navigate",
+      "title": "CSV 导出遇到 401 时，浏览器不导航到 JSON",
+      "pass": true,
+      "detail": "仍在：/customers"
+    },
+    {
+      "id": "csv-401-keeps-the-session",
+      "title": "CSV 导出遇到 401（不带 login_required）只提示，登录状态保持",
+      "pass": true,
+      "detail": "仍在工作台"
+    },
+    {
+      "id": "csv-401-explains-itself",
+      "title": "CSV 导出失败有明确提示",
+      "pass": true,
+      "detail": "导出失败：unauthorized"
+    },
+    {
+      "id": "permission-403-does-not-kick-login",
+      "title": "403（没权限）只提示，不踢登录",
+      "pass": true,
+      "detail": "仍在工作台"
+    },
+    {
+      "id": "permission-403-says-permission",
+      "title": "403 的文案说明是权限问题，而不是登录过期",
+      "pass": true,
+      "detail": "没有权限"
+    },
+    {
+      "id": "write-401-still-fails",
+      "title": "写入遇到 401（login_required）仍然抛出失败，不退化成“已保存”",
+      "pass": true,
+      "detail": "调用结果：rejected:auth:401"
+    },
+    {
+      "id": "write-401-returns-to-login",
+      "title": "写入 401 之后提示重新登录",
+      "pass": true,
+      "detail": "已回到登录页"
+    }
+  ],
+  "screenshots": [
+    "01-reconnect-during-service-gap.png",
+    "02-recovered-on-original-address.png",
+    "03-session-expired-login.png",
+    "04-back-on-the-same-customer.png",
+    "05-sela-credential-401.png",
+    "06-csv-export-401.png",
+    "07-permission-403.png",
+    "08-write-401-still-fails.png"
+  ],
+  "browser": "chromium 153.0.8010.12"
+}

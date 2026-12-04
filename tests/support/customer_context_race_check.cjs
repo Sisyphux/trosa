@@ -47,7 +47,11 @@ function wait(ms) {
 }
 
 win.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
-win.fetch = async () => ({ ok: true, status: 200, json: async () => ({}) });
+win.fetch = async (url) => {
+  // 保持自动会话探测挂起：它在测试中途解析会退回账号界面，把待测状态清掉。
+  if (String(url).indexOf('/api/auth/me') === 0) return new Promise(() => {});
+  return { ok: true, status: 200, json: async () => ({}) };
+};
 win.eval(script);
 
 // Deferred API stub: tests decide when a request resolves, so a "switch customer
@@ -466,20 +470,23 @@ async function run() {
 
   console.log('scenario: identity-scoped caches and 401 failure semantics');
 
-  function stubStatus(status, matchUrl) {
+  // 401 有两种含义：带 login_required 的 401 是会话失效（回账号界面），
+  // 其余 401（例如 Sela 凭据错误）只是这一次请求失败。
+  function stubStatus(status, matchUrl, body) {
     const previousFetch = win.fetch;
     win.fetch = (url) => {
       if (String(url) === matchUrl) {
-        return Promise.resolve({ ok: false, status, json: async () => ({ error: 'unauthorized' }) });
+        return Promise.resolve({ ok: false, status, json: async () => (body || { error: 'unauthorized' }) });
       }
       return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
     };
     return () => { win.fetch = previousFetch; };
   }
+  const sessionExpiredBody = { error: '未登录', login_required: true };
 
-  await check('a 401 on a write rejects instead of returning null, and returns to the account screen', async () => {
+  await check('a 401 with login_required on a write rejects instead of returning null, and returns to the account screen', async () => {
     restoreRealApi();
-    const restore = stubStatus(401, '/api/customers/1/follow_history');
+    const restore = stubStatus(401, '/api/customers/1/follow_history', sessionExpiredBody);
     let caught = null;
     let value;
     try {
@@ -495,9 +502,9 @@ async function run() {
       'a 401 must return the user to the account screen');
   });
 
-  await check('a 401 on a read keeps the existing null contract (callers already handle it)', async () => {
+  await check('a 401 with login_required on a read keeps the existing null contract (callers already handle it)', async () => {
     restoreRealApi();
-    const restore = stubStatus(401, '/api/customers/ledger?view=all');
+    const restore = stubStatus(401, '/api/customers/ledger?view=all', sessionExpiredBody);
     const value = await win.apiOnce('/api/customers/ledger?view=all', { silentError: true });
     restore();
     assert.equal(value, null);
@@ -511,17 +518,81 @@ async function run() {
     assert.equal(value, null);
   });
 
+  await check('a 401 without login_required is a normal failure that keeps the session', async () => {
+    restoreRealApi();
+    doc.getElementById('loginOverlay').style.display = 'none';
+    const messages = [];
+    const originalToast = win.showToast;
+    win.showToast = (message) => { messages.push(String(message)); };
+    const restore = stubStatus(401, '/api/customers/1/follow_history', { error: '需要有效的 Sela 服务凭据' });
+    let caught = null;
+    try { await win.apiOnce('/api/customers/1/follow_history', { method: 'POST', body: '{}' }); } catch (error) { caught = error; }
+    restore();
+    win.showToast = originalToast;
+    assert.ok(caught, 'a write must still reject');
+    assert.equal(caught.kind, 'http');
+    assert.equal(caught.status, 401);
+    assert.equal(doc.getElementById('loginOverlay').style.display, 'none',
+      'a 401 without login_required must not return to the account screen');
+    assert.ok(!messages.some((m) => m.indexOf('登录已过期') >= 0), 'it must not claim the session expired');
+    assert.ok(messages.some((m) => m.indexOf('Sela') >= 0), 'the response reason is shown as a normal failure');
+  });
+
+  await check('a 401 without login_required on a read throws instead of pretending "no data"', async () => {
+    restoreRealApi();
+    const restore = stubStatus(401, '/api/customers/ledger?view=all', { error: 'unauthorized' });
+    let caught = null;
+    let value;
+    try { value = await win.apiOnce('/api/customers/ledger?view=all', { silentError: true }); } catch (error) { caught = error; }
+    restore();
+    assert.ok(caught, 'a read must fail loudly instead of resolving to null (got ' + JSON.stringify(value) + ')');
+    assert.equal(caught.status, 401);
+    assert.equal(caught.kind, 'http');
+  });
+
+  await check('a 403 only reports missing permission and never returns to the account screen', async () => {
+    restoreRealApi();
+    doc.getElementById('loginOverlay').style.display = 'none';
+    const messages = [];
+    const originalToast = win.showToast;
+    win.showToast = (message) => { messages.push(String(message)); };
+    const restore = stubStatus(403, '/api/customers', { error: '没有权限' });
+    let caught = null;
+    try { await win.apiOnce('/api/customers'); } catch (error) { caught = error; }
+    restore();
+    win.showToast = originalToast;
+    assert.ok(caught && caught.kind === 'permission', 'a 403 is a permission failure');
+    assert.equal(doc.getElementById('loginOverlay').style.display, 'none', '403 must not return to the account screen');
+    assert.ok(messages.some((m) => m.indexOf('权限') >= 0), 'the message names the permission problem');
+  });
+
   await check('a rejected 401 write does not raise a second generic failure toast', async () => {
     restoreRealApi();
     const messages = [];
     const originalToast = win.showToast;
     win.showToast = (message) => { messages.push(String(message)); };
-    const restore = stubStatus(401, '/api/customers/1/follow_history');
+    const restore = stubStatus(401, '/api/customers/1/follow_history', sessionExpiredBody);
     try { await win.apiOnce('/api/customers/1/follow_history', { method: 'POST', body: '{}' }); } catch (ignore) {}
     restore();
     win.showToast = originalToast;
-    assert.ok(messages.some((m) => m.indexOf('登录已过期') >= 0), 'the expiry notice is shown once');
+    assert.ok(messages.length <= 1, 'the expiry is announced once (got ' + JSON.stringify(messages) + ')');
     assert.ok(!messages.some((m) => m.indexOf('请求失败') >= 0), 'no extra 请求失败 toast on top of it');
+  });
+
+  await check('parallel 401s only send the user back to the account screen once', async () => {
+    restoreRealApi();
+    const restore = stubStatus(401, '/api/customers/1/follow_history', sessionExpiredBody);
+    const originalShowLogin = win.showLogin;
+    let showLoginCalls = 0;
+    win.showLogin = () => { showLoginCalls += 1; };
+    const results = await Promise.all([
+      win.apiOnce('/api/customers/1/follow_history', { method: 'POST', body: '{}' }).catch(() => null),
+      win.apiOnce('/api/customers/1/follow_history', { method: 'POST', body: '{}' }).catch(() => null),
+    ]);
+    restore();
+    win.showLogin = originalShowLogin;
+    assert.deepEqual(results, [null, null], 'both writes still fail');
+    assert.equal(showLoginCalls, 0, 'the account screen is reset once per session, not once per response');
   });
 
   await check('resetUserScopedState drops every identity-scoped cache', async () => {

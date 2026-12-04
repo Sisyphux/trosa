@@ -2094,16 +2094,39 @@ var _networkFailureCount = 0;
 var _connectionRecoveryPromise = null;
 var _connectionHiddenAt = 0;
 var _connectionLastViewRefreshAt = 0;
-function setConnectionStatus(state, message) {
+function setConnectionStatus(state, message, retry) {
   var el = document.getElementById('connectionStatus'); var text = document.getElementById('connectionStatusText');
+  var retryButton = document.getElementById('connectionStatusRetry');
   if (!el || !text) return;
+  var showRetry = state === 'offline' && typeof retry === 'function';
+  if (retryButton) {
+    retryButton.hidden = !showRetry;
+    retryButton.disabled = false;
+    retryButton.onclick = showRetry ? function() {
+      retryButton.hidden = true;
+      retry();
+    } : null;
+  }
+  var showOffline = function() {
+    text.textContent = message || '网络中断，正在重连…';
+    el.hidden = false;
+    el.classList.remove('is-restored');
+    clearTimeout(_connectionRestoreTimer);
+    // 能让用户自己重试的提示条要一直留着，直到连接真的回来。
+    if (!showRetry) _connectionRestoreTimer = setTimeout(function() { el.hidden = true; }, 6000);
+  };
   if (state === 'offline') {
     clearTimeout(_connectionOfflineTimer);
-    _connectionOfflineTimer = setTimeout(function() {
-      text.textContent = message || '网络中断，正在重连…'; el.hidden = false; el.classList.remove('is-restored');
-      clearTimeout(_connectionRestoreTimer);
-      _connectionRestoreTimer = setTimeout(function() { el.hidden = true; }, 6000);
-    }, 1200);
+    // 启动阶段（还没有进入任何人的工作台）没有页面可看，立即说明正在重连；
+    // 已经在用的人只在抖动超过 1 秒后才看到提示，避免闪一下。
+    if (showRetry || !currentUser) {
+      // 这条提示可能是重新连上服务的唯一入口：页面其余部分可能因为打开的弹窗而
+      // inert，不能把按钮一起困在里面。
+      el.removeAttribute('inert');
+      showOffline();
+    } else {
+      _connectionOfflineTimer = setTimeout(showOffline, 1200);
+    }
   }
   else if (state === 'restored') { text.textContent = '连接已恢复'; el.hidden = false; el.classList.add('is-restored'); clearTimeout(_connectionRestoreTimer); _connectionRestoreTimer = setTimeout(function() { el.hidden = true; }, 1800); }
   else { clearTimeout(_connectionOfflineTimer); el.hidden = true; }
@@ -2351,6 +2374,48 @@ function api(url, options) {
   return promise;
 }
 
+// ---- 401 的两种含义 ----
+// 会话失效只认服务器明确说的 login_required；其余 401（Sela 凭据、网关拦截）
+// 是这一次请求失败，不能把人踢回账号界面。多个请求同时 401 时只处理一次。
+var _sessionExpiryHandled = false;
+var _loginReturnUrl = '';
+
+function apiUnauthorizedError(message, url, method, kind) {
+  var error = new Error(message);
+  error.kind = kind || 'http';
+  error.status = 401;
+  error.url = url;
+  error.method = method;
+  return error;
+}
+
+// 会话在某个客户页里失效时记住这个地址，登录后回到原处。地址原样保存（客户名
+// 地址是百分号编码的），只接受站内页面；共享周报不是账号里的页面，不记。
+function sessionReturnUrl() {
+  var path = window.location.pathname || '/';
+  if (path.charAt(0) !== '/' || path === '/' || path === '/weekly') return '';
+  if (path.indexOf('/api/') === 0 || path.indexOf('/invite/') === 0) return '';
+  return path + (window.location.search || '');
+}
+
+function handleSessionExpired() {
+  if (_sessionExpiryHandled) return;
+  _sessionExpiryHandled = true;
+  var returnUrl = sessionReturnUrl();
+  if (returnUrl) _loginReturnUrl = returnUrl;
+  showToast('登录已过期，请重新登录', 'error');
+  showLogin();
+}
+
+// 登录成功后先把地址还回失效前的位置，再让 showApp() 按这个地址渲染；从共享
+// 周报登录仍然按原规则回到今天。
+function restoreLoginReturnUrl() {
+  var url = _loginReturnUrl;
+  _loginReturnUrl = '';
+  if (!url || _loginFromOverviewBoard) return;
+  try { window.history.replaceState({ trosaRoute: true }, '', url); } catch (error) {}
+}
+
 async function apiOnce(url, options) {
   options = options || {};
   var method = String(options.method || 'GET').toUpperCase();
@@ -2374,17 +2439,21 @@ async function apiOnce(url, options) {
       try {
         resp = await fetch(url, fetchOptions);
         if (resp.status === 401) {
-          showToast('登录已过期，请重新登录', 'error');
-          showLogin();
-          // 读取沿用 null 约定（调用方已按它处理）。写入必须以失败抛出：否则调用方
-          // 会走成功分支，关闭弹窗并提示“已保存”，而这次写入其实没有发生。
-          if (method === 'GET' || url.indexOf('/api/auth/') === 0) return null;
-          var authError = new Error('登录已过期，请重新登录');
-          authError.kind = 'auth';
-          authError.status = 401;
-          authError.url = url;
-          authError.method = method;
-          throw authError;
+          var authPayload = {};
+          try { authPayload = await resp.json(); } catch (authBodyError) { authPayload = {}; }
+          var isAuthRoute = url.indexOf('/api/auth/') === 0;
+          // 只有服务器明确说 login_required 才是会话失效。Sela 凭据错误之类的 401
+          // 属于这一次请求失败，不能把人踢回账号界面。
+          if (!isAuthRoute && authPayload && authPayload.login_required === true) {
+            handleSessionExpired();
+            // 读取沿用 null 约定（调用方已按它处理）。写入必须以失败抛出：否则调用方
+            // 会走成功分支，关闭弹窗并提示“已保存”，而这次写入其实没有发生。
+            if (method === 'GET') return null;
+            throw apiUnauthorizedError('登录已过期，请重新登录', url, method, 'auth');
+          }
+          // 登录表单自己处理密码错误：它需要在表单里显示原因，不能被全局提示打断。
+          if (isAuthRoute) return null;
+          throw apiUnauthorizedError((authPayload && authPayload.error) || ('HTTP 401 ' + url.split('?')[0]), url, method);
         }
         if (!resp.ok) {
           var err = await resp.json().catch(function() { return {}; });
@@ -2394,6 +2463,8 @@ async function apiOnce(url, options) {
           requestError.url = url;
           requestError.method = method;
           Object.keys(err).forEach(function(key) { requestError[key] = err[key]; });
+          // 403 是权限问题，不是登录过期：只提示，绝不切回账号界面。
+          if (resp.status === 403) requestError.kind = 'permission';
           if (isTransientApiStatus(resp.status) && attempt + 1 < attempts && !(fetchOptions.signal && fetchOptions.signal.aborted)) {
             hadTransientFailure = true;
             setConnectionStatus('offline', '服务响应异常，正在重试…');
@@ -2447,6 +2518,12 @@ async function apiOnce(url, options) {
     } else if (e && e.kind === 'auth') {
       // 401 已经提示“登录已过期”并切回账号界面，不再叠加第二条报错；请求仍以
       // 失败抛出，调用方必须走失败分支。
+    } else if (e && e.kind === 'permission') {
+      // 没权限只说明这一次操作被拒绝，登录状态不变。
+      if (!options.silentError) {
+        var forbiddenText = String(e.message || '');
+        showToast(/权限/.test(forbiddenText) ? forbiddenText : '没有权限，无法完成这次操作', 'error');
+      }
     } else {
       if (!options.silentError) showToast('请求失败: ' + e.message, 'error');
     }
@@ -9316,8 +9393,51 @@ async function copyEmailsToClipboard(emails) {
     return false;
   }
 }
-function exportAllContacts() {
-  window.location.href = '/api/contacts/export.csv';
+// CSV 导出走 fetch：直接导航到接口的话，401 会把浏览器带到一段 JSON 上，
+// 用户既看不到提示，也回不到刚才的列表。
+function csvFilenameFromResponse(response) {
+  var header = response.headers && response.headers.get ? String(response.headers.get('Content-Disposition') || '') : '';
+  var match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(header);
+  if (!match) return '';
+  try { return decodeURIComponent(match[1].trim()); } catch (error) { return match[1].trim(); }
+}
+
+function defaultCsvFilename() {
+  var now = new Date();
+  var stamp = now.getFullYear() + String(now.getMonth() + 1).padStart(2, '0') + String(now.getDate()).padStart(2, '0');
+  return 'crm_contacts_' + stamp + '.csv';
+}
+
+async function exportAllContacts() {
+  var response;
+  try {
+    response = await fetch('/api/contacts/export.csv', { credentials: 'include', cache: 'no-store' });
+  } catch (error) {
+    showToast('导出失败：无法连接服务，请检查网络后重试', 'error');
+    return;
+  }
+  if (response.status === 401) {
+    var payload = {};
+    try { payload = await response.json(); } catch (bodyError) { payload = {}; }
+    if (payload && payload.login_required === true) { handleSessionExpired(); return; }
+    showToast('导出失败：' + ((payload && payload.error) || '服务没有接受这次请求'), 'error');
+    return;
+  }
+  if (response.status === 403) { showToast('没有权限导出客户', 'error'); return; }
+  if (!response.ok) { showToast('导出失败：服务暂时不可用，请稍后重试', 'error'); return; }
+  var blob;
+  try { blob = await response.blob(); } catch (error) {
+    showToast('导出失败：文件没有下载完整，请重试', 'error');
+    return;
+  }
+  var url = URL.createObjectURL(blob);
+  var link = document.createElement('a');
+  link.href = url;
+  link.download = csvFilenameFromResponse(response) || defaultCsvFilename();
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
 }
 
 function switchCustomerTab(tabId) {
@@ -14252,35 +14372,119 @@ function invitationTokenFromLocation() {
   return match ? decodeURIComponent(match[1]) : '';
 }
 
+// 启动时的会话探测：服务重启、Cloudflare 502/52x、网络瞬断都只是“暂时没答复”，
+// 不能当成“你被登出了”，否则刷新一下就掉到账号界面。只有真正的答复才决定去留：
+// 200（logged_in / logged_in:false）或明确的 401。
+var _loginCheckInFlight = null;
+var _loginRetryTimer = null;
+var LOGIN_RETRY_DELAYS = [800, 1600];
+var LOGIN_RETRY_INTERVAL = 5000;
+
+function isLoginProbeRetryable(error) {
+  if (!error) return false;
+  if (isApiNetworkError(error) || error.name === 'AbortError' || error.name === 'TimeoutError') return true;
+  if (error.name === 'SyntaxError') return true;   // 代理返回的 HTML 错误页
+  return isTransientApiStatus(error.status);
+}
+
+async function fetchSessionProbe() {
+  var controller = typeof AbortController === 'function' ? new AbortController() : null;
+  var timeout = setTimeout(function() { if (controller) controller.abort(); }, 8000);
+  try {
+    var response = await fetch('/api/auth/me', {
+      credentials: 'include', cache: 'no-store', signal: controller ? controller.signal : undefined
+    });
+    if (response.status === 401) return { loggedOut: true };
+    if (!response.ok) {
+      var httpError = new Error('HTTP ' + response.status);
+      httpError.status = response.status;
+      throw httpError;
+    }
+    return { data: await response.json() };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function scheduleLoginReconnectRetry() {
+  clearTimeout(_loginRetryTimer);
+  _loginRetryTimer = setTimeout(function() {
+    _loginRetryTimer = null;
+    checkLogin();
+  }, LOGIN_RETRY_INTERVAL);
+}
+
+// 服务还没回来：停在重连状态，给一个可点的「重试」，但不进账号界面，也不把
+// #appLayout 藏掉。之后每次自动重试成功就原地进入用户原来打开的地址。
+function stayDisconnectedWhileLogin() {
+  var overlay = document.getElementById('loginOverlay');
+  if (overlay) overlay.style.display = 'none';
+  setConnectionStatus('offline', '服务暂时不可用，正在重连…', function() {
+    clearTimeout(_loginRetryTimer);
+    _loginRetryTimer = null;
+    checkLogin();
+  });
+  scheduleLoginReconnectRetry();
+}
+
 async function checkLogin() {
   var invitationToken = invitationTokenFromLocation();
   if (invitationToken) {
     showInvitationAcceptance(invitationToken);
     return;
   }
-  try {
-    var response = await fetch('/api/auth/me', { credentials: 'include' });
-    var data = await response.json();
-    // An address that names a personal page is a request for that page, even on
-    // the office LAN where visitors normally land on the shared weekly board.
-    var bootRoute = appRouteFromLocation();
-    var wantsPersonalPage = !!bootRoute.page && bootRoute.page !== 'overview';
-    if (data.logged_in && data.user && wantsPersonalPage) {
-      currentUser = data.user;
-      showApp();
-      return;
+  if (_loginCheckInFlight) return _loginCheckInFlight;
+  _loginCheckInFlight = (async function() {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        var probe = await fetchSessionProbe();
+        clearTimeout(_loginRetryTimer);
+        _loginRetryTimer = null;
+        if (probe.loggedOut) { showLogin(); return; }
+        var data = probe.data || {};
+        // An address that names a personal page is a request for that page, even on
+        // the office LAN where visitors normally land on the shared weekly board.
+        var bootRoute = appRouteFromLocation();
+        var wantsPersonalPage = !!bootRoute.page && bootRoute.page !== 'overview';
+        if (data.logged_in && data.user && wantsPersonalPage) {
+          _sessionExpiryHandled = false;
+          _loginReturnUrl = '';
+          currentUser = data.user;
+          showApp();
+          return;
+        }
+        if (data.weekly_viewer || data.internal_viewer) {
+          _sessionExpiryHandled = false;
+          _loginReturnUrl = '';
+          enterOverview();
+          return;
+        }
+        if (data.logged_in && data.user) {
+          _sessionExpiryHandled = false;
+          _loginReturnUrl = '';
+          currentUser = data.user;
+          showApp();
+          return;
+        }
+        // 服务答复“没有登录”：这是正常的未登录，不是故障。
+        showLogin();
+        return;
+      } catch (error) {
+        // 只有“暂时不可用”才重试；别把正常的未登录答复也拖进重试。
+        if (!isLoginProbeRetryable(error)) { showLogin(); return; }
+        var overlay = document.getElementById('loginOverlay');
+        if (overlay) overlay.style.display = 'none';
+        if (attempt < LOGIN_RETRY_DELAYS.length) {
+          setConnectionStatus('offline', '正在重连…');
+          await waitForApiRetry(LOGIN_RETRY_DELAYS[attempt]);
+          continue;
+        }
+        stayDisconnectedWhileLogin();
+        return;
+      }
     }
-    if (data.weekly_viewer || data.internal_viewer) {
-      enterOverview();
-      return;
-    }
-    if (data.logged_in && data.user) {
-      currentUser = data.user;
-      showApp();
-      return;
-    }
-  } catch(e) {}
-  showLogin();
+  })();
+  try { await _loginCheckInFlight; } finally { _loginCheckInFlight = null; }
 }
 
 async function showInvitationAcceptance(token) {
@@ -14802,7 +15006,19 @@ function resetUserScopedState() {
   }
 }
 
+// 会话可能在客户工作区、编辑弹窗打开时失效。那些弹窗会让页面其余部分保持
+// inert（见 syncModalInert），不先关掉它们，账号界面既看不见也点不动；顺便也
+// 不再让上一个身份的客户资料留在屏幕上。
+function closeOverlaysForLogin() {
+  Array.prototype.forEach.call(document.querySelectorAll('.modal-overlay.show'), function(modal) {
+    closeModal(modal.id, true);
+  });
+}
+
 function showLogin() {
+  // 会话可能在客户工作区、编辑弹窗打开时失效：先关掉那些弹窗，账号界面才看得见、
+  // 点得到（否则它会被弹窗的 inert 挡住）。
+  closeOverlaysForLogin();
   // Account-specific preferences must not affect the shared weekly overview
   // available from the account-selection screen.
   var loginViewToken = ++_loginViewToken;
@@ -14810,6 +15026,10 @@ function showLogin() {
   _loginUsersController = typeof AbortController === 'function' ? new AbortController() : null;
   resetUserScopedState();
   currentUser = null;
+  // 服务刚刚答复过，重连提示条可以收起了。
+  clearTimeout(_loginRetryTimer);
+  _loginRetryTimer = null;
+  setConnectionStatus('online');
   resetActionStatus();
   var invitationOverlay = document.getElementById('invitationOverlay');
   if (invitationOverlay) { invitationOverlay.hidden = true; invitationOverlay.style.display = 'none'; }
@@ -14938,7 +15158,10 @@ async function loginUser(userId, pin) {
   try {
     var data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ user: userId, pin: pin || '', password: pin || '' }) });
     if (data && data.success) {
+      _sessionExpiryHandled = false;
       currentUser = data.user;
+      // 被动失效前停在哪一页，登录后回到哪一页；没有记录时按原规则回今天。
+      restoreLoginReturnUrl();
       showApp();
     }
   } catch (error) {
@@ -14951,7 +15174,9 @@ async function setupUserPin(userId, pin) {
   try {
     var data = await api('/api/auth/setup-pin', { method: 'POST', body: JSON.stringify({ user: userId, pin: pin }) });
     if (data && data.success) {
+      _sessionExpiryHandled = false;
       currentUser = data.user;
+      restoreLoginReturnUrl();
       showApp();
     }
   } catch (error) {
