@@ -701,7 +701,9 @@ def _is_app_shell_path(path):
     value = path or ''
     if value in _APP_SHELL_PATHS:
         return True
-    return bool(re.fullmatch(r'/customers/\d+/?', value))
+    # A customer workspace is addressed by the customer's name (or, for links
+    # written earlier, by the numeric id); both are one path segment.
+    return bool(re.fullmatch(r'/customers/[^/]+/?', value))
 
 
 @app.after_request
@@ -12390,6 +12392,16 @@ def app_shell_page():
 @app.route('/customers/<int:customer_id>')
 def app_shell_customer(customer_id):
     """One customer's workspace has its own address; the shell loads it."""
+    return index()
+
+
+@app.route('/customers/<customer_slug>')
+def app_shell_customer_slug(customer_slug):
+    """The same shell for a workspace addressed by the customer's name.
+
+    The name is only the address; the client resolves it through the API, so a
+    renamed or missing customer shows a message instead of a server error.
+    """
     return index()
 
 

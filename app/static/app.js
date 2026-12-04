@@ -1587,7 +1587,9 @@ var APP_PATH_PAGES = {
   '/calendar': 'calendar', '/history': 'history', '/logs': 'logs',
   '/weekly': 'overview', '/settings': 'settings'
 };
-var APP_CUSTOMER_PATH = /^\/customers\/(\d+)\/?$/;
+// A customer workspace is addressed by the customer's name; a numeric segment
+// is still read as the id, so links written before names keep working.
+var APP_CUSTOMER_PATH = /^\/customers\/([^/]+)\/?$/;
 var CUSTOMER_FILTER_KEYS = [
   'country', 'business_role', 'field', 'level', 'has_judgment', 'next_state',
   'days_min', 'days_max', 'last_from', 'last_to', 'tag', 'source'
@@ -1607,11 +1609,77 @@ function appRouteFromLocation() {
   var path = window.location.pathname || '/';
   var search = window.location.search || '';
   var detail = APP_CUSTOMER_PATH.exec(path);
-  if (detail) return { page: 'customers', customerId: Number(detail[1]), search: search };
+  if (detail) {
+    var segment = detail[1];
+    try { segment = decodeURIComponent(segment); } catch (e) {}
+    return { page: 'customers', customerId: /^\d+$/.test(segment) ? Number(segment) : 0,
+             customerRef: segment, search: search };
+  }
   var page = APP_PATH_PAGES[path] || '';
   if (!page && path === '/') page = 'dashboard';
   if (page === 'inbox' && new URLSearchParams(search).get('tab') === 'dialogue') page = 'dialogue';
-  return { page: page, customerId: 0, search: search };
+  return { page: page, customerId: 0, customerRef: '', search: search };
+}
+
+function customerNameOf(customer) {
+  return String((customer && customer.name) || '').replace(/\s+/g, ' ').trim()
+    || String((customer && customer.company) || '').replace(/\s+/g, ' ').trim();
+}
+
+// The readable half of a customer address.  A name that looks like a number (or
+// already ends in one) carries its id too, so the segment can never be mistaken
+// for a different customer's id.
+function customerAddressUrl(customer) {
+  if (!customer || !customer.id) return '/customers';
+  var name = customerNameOf(customer) || ('客户-' + customer.id);
+  if (/^\d+$/.test(name) || /-\d+$/.test(name)) name += '-' + customer.id;
+  return '/customers/' + encodeURIComponent(name);
+}
+
+async function findCustomerIdByName(name) {
+  var payload = await api('/api/customers?search=' + encodeURIComponent(name), {
+    silentError: true, retryAttempts: 2
+  });
+  var list = (payload && payload.customers) || [];
+  var exact = list.filter(function(customer) { return customerNameOf(customer) === name; });
+  return exact.length ? Number(exact[0].id) : 0;
+}
+
+// Resolve whatever the address carries to the one customer it names.  Names are
+// what the address shows; ids still resolve directly, and a name that carries
+// its id (a duplicated name) is checked against that id before use.
+async function resolveCustomerAddress(ref) {
+  var value = String(ref || '').trim();
+  if (!value) return 0;
+  if (/^\d+$/.test(value)) return Number(value);
+  var byName = await findCustomerIdByName(value);
+  if (byName) return byName;
+  var suffix = /^(.+)-(\d+)$/.exec(value);
+  if (suffix) {
+    var candidate = Number(suffix[2]);
+    try {
+      var customer = await api('/api/customers/' + candidate + '/summary', { silentError: true });
+      if (customer && customerNameOf(customer) === suffix[1]) return candidate;
+    } catch (e) {}
+  }
+  var missing = new Error('客户不存在或已归档');
+  missing.status = 404;
+  throw missing;
+}
+
+async function openCustomerAddress(ref, options) {
+  try {
+    var id = await resolveCustomerAddress(ref);
+    if (!id) throw new Error('客户不存在或已归档');
+    var modal = document.getElementById('customerEditModal');
+    var loadedId = Number((document.getElementById('editCustomerId') || {}).value || 0);
+    if (modal && modal.classList.contains('show') && loadedId === id) return;
+    await openEditModal(id, options || { fromRoute: true });
+  } catch (e) {
+    showToast(e && e.message ? e.message : '客户不存在或已归档', 'error');
+    closeCustomerRouteToList();
+    if (currentPage !== 'customers') switchPage('customers', { fromRoute: true });
+  }
 }
 
 function routeUrlForPage(page) {
@@ -1740,11 +1808,10 @@ window.addEventListener('popstate', function() {
   try {
     var customerModal = document.getElementById('customerEditModal');
     var modalOpen = !!(customerModal && customerModal.classList.contains('show'));
-    if (route.customerId) {
+    if (route.customerRef) {
       applyRouteQuery(route);
       switchPage('customers', { fromRoute: true, restoreScroll: true });
-      var loadedId = Number(document.getElementById('editCustomerId').value || 0);
-      if (!modalOpen || loadedId !== route.customerId) openEditModal(route.customerId, { fromRoute: true });
+      openCustomerAddress(route.customerRef, { fromRoute: true });
     } else {
       if (modalOpen) closeModal('customerEditModal', true);
       applyRouteQuery(route);
@@ -9088,7 +9155,11 @@ async function openEditModal(id, options) {
     // The workspace has its own address.  The customer page sits behind it, so
     // closing (or Back) lands on the list the workspace belongs to.  The address
     // is pushed first: the customers loader must not replace it with the list.
-    pushAppRoute('/customers/' + id);
+    // A remembered shell already knows the name; otherwise the id stands in
+    // until the detail arrives and the address becomes the name.
+    var cachedAddressShell = readCustomerWorkspaceShell(id);
+    pushAppRoute(cachedAddressShell && cachedAddressShell.name
+      ? customerAddressUrl(cachedAddressShell) : '/customers/' + id);
     if (currentPage !== 'customers') switchPage('customers', { fromRoute: true });
   }
 
@@ -9165,6 +9236,9 @@ async function openEditModal(id, options) {
     if (requestToken !== _customerDetailLoadToken) return;
     if (!c || !c.id) throw new Error('客户资料为空');
     writeCustomerWorkspaceShell(c);
+    // The name is the address; a link written with an id (or a name that has
+    // since changed) settles on the customer's current name.
+    replaceAppRoute(customerAddressUrl(c));
     document.getElementById('editCustomerId').value = c.id;
     updateCustomerWorkspaceIdentity(c);
     fillCustomerProfileForm(c);
@@ -10406,6 +10480,8 @@ async function saveCustomer() {
     if (cache) {
       Object.keys(data).forEach(function(key) { cache[key] = data[key]; });
       updateCustomerWorkspaceIdentity(cache);
+      // Renaming a customer renames the address that opens it.
+      if (cache.name) replaceAppRoute(customerAddressUrl(cache));
       renderCustomerFactsBrief(cache);
       if (previousNextFollowUp !== data.next_follow_up) await refreshCustomerWorkspace();
     }
@@ -14954,8 +15030,8 @@ async function showApp() {
     // `/` 打开今天，然后把地址换成今天，不额外跳转。
     replaceAppRoute((initialRoute.page === 'overview' ? '/weekly' : '/today') + window.location.search + window.location.hash);
   }
-  if (initialRoute.customerId) {
-    setTimeout(function() { openEditModal(initialRoute.customerId, { fromRoute: true }); }, 0);
+  if (initialRoute.customerRef) {
+    setTimeout(function() { openCustomerAddress(initialRoute.customerRef, { fromRoute: true }); }, 0);
   }
   showGmailOAuthNotice();
   loadUserPreferences().then(function(preferences) {

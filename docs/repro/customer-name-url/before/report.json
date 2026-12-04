@@ -1,0 +1,40 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18190",
+  "generatedAt": "2026-12-04T05:18:18.424Z",
+  "checks": [
+    {
+      "id": "customer-address-becomes-name",
+      "title": "打开 /customers/<id> 后，地址变成客户名",
+      "pass": false,
+      "detail": "地址 /customers/1，打开的客户 #1（期望 /customers/地址化重现客户-mx8j9a2i / #1）"
+    },
+    {
+      "id": "customer-name-address-survives-refresh",
+      "title": "刷新客户名地址，仍打开同一个客户",
+      "pass": false,
+      "detail": "刷新后地址 /customers/1，客户 #1"
+    },
+    {
+      "id": "customer-name-link-opens-customer",
+      "title": "直接打开 /customers/<客户名>，打开的是这个客户",
+      "pass": false,
+      "detail": "客户名地址返回 HTTP 404，没有页面外壳"
+    },
+    {
+      "id": "missing-customer-name-returns-to-list",
+      "title": "打开不存在的客户名，提示后回到客户列表",
+      "pass": false,
+      "detail": "不存在的客户名返回 HTTP 404，没有页面外壳"
+    }
+  ],
+  "measurements": {},
+  "screenshots": [
+    "01-customer-address-is-name.png",
+    "02-customer-name-after-refresh.png",
+    "99-customer-name-link-failure.png",
+    "99-missing-customer-name-failure.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12"
+}
