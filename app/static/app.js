@@ -2379,6 +2379,8 @@ function api(url, options) {
 // 是这一次请求失败，不能把人踢回账号界面。多个请求同时 401 时只处理一次。
 var _sessionExpiryHandled = false;
 var _loginReturnUrl = '';
+var _sessionExpiredUserId = '';
+var _keepOverlaysOnLogin = false;
 
 function apiUnauthorizedError(message, url, method, kind) {
   var error = new Error(message);
@@ -2403,6 +2405,10 @@ function handleSessionExpired() {
   _sessionExpiryHandled = true;
   var returnUrl = sessionReturnUrl();
   if (returnUrl) _loginReturnUrl = returnUrl;
+  // 记住是谁的会话失效了：弹窗里可能有还没保存的输入，同一个人重新登录后可以
+  // 接着用；换成别人登录时必须先关掉，不能把上一个人的资料留给下一个人。
+  _sessionExpiredUserId = currentUser && typeof currentUser === 'object' ? String(currentUser.id || '') : '';
+  _keepOverlaysOnLogin = true;
   showToast('登录已过期，请重新登录', 'error');
   showLogin();
 }
@@ -2414,6 +2420,15 @@ function restoreLoginReturnUrl() {
   _loginReturnUrl = '';
   if (!url || _loginFromOverviewBoard) return;
   try { window.history.replaceState({ trosaRoute: true }, '', url); } catch (error) {}
+}
+
+// 会话失效时留在屏幕上的弹窗（可能有没保存的输入）只对同一个人有效；换成别人
+// 登录就先关掉，避免把上一个身份的客户资料留给下一个人。
+function settleOverlaysAfterLogin(user) {
+  var userId = user && typeof user === 'object' ? String(user.id || '') : '';
+  var samePerson = !!_sessionExpiredUserId && userId === _sessionExpiredUserId;
+  _sessionExpiredUserId = '';
+  if (!samePerson) closeOverlaysForLogin();
 }
 
 async function apiOnce(url, options) {
@@ -2545,7 +2560,9 @@ var _LOAD_FAILURE_TEXT = {
 function loadFailureKind(error) {
   if (!error) return 'service';
   if (error.kind === 'auth') return 'auth';
-  if (Number(error.status || 0) === 401) return 'auth';
+  // 401 只有带 login_required 才是会话失效（调用方用 loadAuthError 标 auth）；
+  // 其它 401 是这次请求被服务拒绝，不能让人以为要重新登录。
+  if (Number(error.status || 0) === 401) return error.kind === 'http' ? 'service' : 'auth';
   if (error.kind === 'network' || isApiNetworkError(error)) return 'network';
   if (error.kind === 'parse') return 'parse';
   if (Number(error.status || 0) === 403) return 'permission';
@@ -14427,6 +14444,16 @@ function stayDisconnectedWhileLogin() {
   scheduleLoginReconnectRetry();
 }
 
+// 服务确实答复了：把重连提示条（带着「重试」按钮的那个）收起来。它不会自己
+// 超时消失，所以每条成功路径都必须走这里。
+function leaveLoginReconnect() {
+  clearTimeout(_loginRetryTimer);
+  _loginRetryTimer = null;
+  _networkFailureCount = 0;
+  if (_connectionState === 'offline') setConnectionStatus('restored');
+  else setConnectionStatus('online');
+}
+
 async function checkLogin() {
   var invitationToken = invitationTokenFromLocation();
   if (invitationToken) {
@@ -14438,8 +14465,8 @@ async function checkLogin() {
     for (var attempt = 0; ; attempt++) {
       try {
         var probe = await fetchSessionProbe();
-        clearTimeout(_loginRetryTimer);
-        _loginRetryTimer = null;
+        // 拿到真正的答复就走人：重连提示条不能留在屏幕上。
+        leaveLoginReconnect();
         if (probe.loggedOut) { showLogin(); return; }
         var data = probe.data || {};
         // An address that names a personal page is a request for that page, even on
@@ -15006,19 +15033,29 @@ function resetUserScopedState() {
   }
 }
 
-// 会话可能在客户工作区、编辑弹窗打开时失效。那些弹窗会让页面其余部分保持
-// inert（见 syncModalInert），不先关掉它们，账号界面既看不见也点不动；顺便也
-// 不再让上一个身份的客户资料留在屏幕上。
+// 退出登录 / 切换账号 / 换成别人登录：关掉上一个身份的弹窗，别把资料留在屏幕上。
+// 应用内确认框先按“取消”结算，否则它的 Promise 一直挂着，调用方停在那里。
 function closeOverlaysForLogin() {
+  var appDialog = document.getElementById('appDialogModal');
+  if (appDialog && appDialog.classList.contains('show')) dismissAppDialog();
   Array.prototype.forEach.call(document.querySelectorAll('.modal-overlay.show'), function(modal) {
     closeModal(modal.id, true);
   });
 }
 
 function showLogin() {
-  // 会话可能在客户工作区、编辑弹窗打开时失效：先关掉那些弹窗，账号界面才看得见、
-  // 点得到（否则它会被弹窗的 inert 挡住）。
-  closeOverlaysForLogin();
+  // 会话是被 401 踢回来的：弹窗里可能有还没保存的输入，先留着，同一个人登录后
+  // 还能接着用（换成别人登录时 settleOverlaysAfterLogin 会关掉）。
+  if (_keepOverlaysOnLogin) {
+    _keepOverlaysOnLogin = false;
+  } else {
+    _sessionExpiredUserId = '';
+    closeOverlaysForLogin();
+  }
+  // 打开着的弹窗会让页面其余部分（包括账号界面）保持 inert（见 syncModalInert），
+  // 账号界面必须点得到。
+  var loginOverlayEl = document.getElementById('loginOverlay');
+  if (loginOverlayEl) loginOverlayEl.removeAttribute('inert');
   // Account-specific preferences must not affect the shared weekly overview
   // available from the account-selection screen.
   var loginViewToken = ++_loginViewToken;
@@ -15160,6 +15197,7 @@ async function loginUser(userId, pin) {
     if (data && data.success) {
       _sessionExpiryHandled = false;
       currentUser = data.user;
+      settleOverlaysAfterLogin(data.user);
       // 被动失效前停在哪一页，登录后回到哪一页；没有记录时按原规则回今天。
       restoreLoginReturnUrl();
       showApp();
@@ -15176,6 +15214,7 @@ async function setupUserPin(userId, pin) {
     if (data && data.success) {
       _sessionExpiryHandled = false;
       currentUser = data.user;
+      settleOverlaysAfterLogin(data.user);
       restoreLoginReturnUrl();
       showApp();
     }

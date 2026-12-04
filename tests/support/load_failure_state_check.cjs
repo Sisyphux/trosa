@@ -44,7 +44,7 @@ const respond = (payload, status) => {
   const code = status || 200;
   return { ok: code >= 200 && code < 300, status: code, json: async () => payload };
 };
-const statusResponse = (status) => ({ ok: false, status, json: async () => ({ error: 'HTTP ' + status }) });
+const statusResponse = (status, body) => ({ ok: false, status, json: async () => (body || { error: 'HTTP ' + status }) });
 const networkResponse = () => Promise.reject(new TypeError('Failed to fetch'));
 const badJsonResponse = () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } });
 
@@ -70,11 +70,17 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 const failureHandler = (kind) => () => {
   if (kind === 'network') return networkResponse();
   if (kind === 'parse') return badJsonResponse();
-  if (kind === '401') return statusResponse(401);
+  if (kind === '401') return statusResponse(401, { error: '未登录', login_required: true });
+  if (kind === '401-no-session') return statusResponse(401, { error: 'unauthorized' });
   if (kind === '403') return statusResponse(403);
   return statusResponse(500);
 };
-const EXPECTED_KIND = { '401': 'auth', '403': 'permission', '500': 'service', network: 'network', parse: 'parse' };
+// 带 login_required 的 401 才是会话失效；不带的是“服务拒绝了这次请求”，
+// 不能显示成“登录已过期”（那样重新登录也解决不了）。
+const EXPECTED_KIND = {
+  '401': 'auth', '401-no-session': 'service', '403': 'permission', '500': 'service',
+  network: 'network', parse: 'parse',
+};
 
 function todayDateStr() {
   const d = new Date();
@@ -122,7 +128,7 @@ function assertLoaderFailures(expectedKind) {
   assert.ok(doc.getElementById('logsList').textContent.includes('暂无操作日志'), '空操作日志保留原文案');
 
   // 2) 每类失败都映射到各自的 data-state-kind（含 GET 401 → null 的 auth 路径）。
-  for (const kind of ['401', '403', '500', 'network', 'parse']) {
+  for (const kind of ['401', '401-no-session', '403', '500', 'network', 'parse']) {
     apiHandler = failureHandler(kind);
     await win.loadCalendar();
     await win.loadHistory();

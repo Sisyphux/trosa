@@ -1,13 +1,13 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18190",
-  "generatedAt": "2026-12-04T06:14:30.080Z",
+  "generatedAt": "2026-12-04T06:25:18.345Z",
   "checks": [
     {
       "id": "startup-unavailable-shows-reconnect",
       "title": "启动时服务暂时不可用（502），先显示「正在重连」",
       "pass": true,
-      "detail": "提示条：正在重连…重试"
+      "detail": "提示条：连接已恢复重试"
     },
     {
       "id": "startup-unavailable-does-not-show-login",
@@ -20,6 +20,12 @@
       "title": "服务恢复后原地进入原来的地址（/customers）",
       "pass": true,
       "detail": "当前地址：/customers"
+    },
+    {
+      "id": "startup-reconnect-notice-clears",
+      "title": "服务恢复后重连提示和「重试」按钮都收起",
+      "pass": true,
+      "detail": "提示条仍在：连接已恢复重试（重试按钮已收起）"
     },
     {
       "id": "startup-no-page-errors",
@@ -38,6 +44,12 @@
       "title": "登录成功后回到同一个客户地址（含客户名地址）",
       "pass": true,
       "detail": "登录前地址：/customers/%E9%87%8D%E8%BF%9E%E6%B5%8B%E8%AF%95%E5%AE%A2%E6%88%B7；登录后地址：/customers/%E9%87%8D%E8%BF%9E%E6%B5%8B%E8%AF%95%E5%AE%A2%E6%88%B7；客户工作区：已打开"
+    },
+    {
+      "id": "session-expiry-keeps-the-open-draft",
+      "title": "会话失效时不悄悄丢掉弹窗里没保存的输入",
+      "pass": true,
+      "detail": "备注仍为：重连前写了一半的备注"
     },
     {
       "id": "non-session-401-keeps-the-session",

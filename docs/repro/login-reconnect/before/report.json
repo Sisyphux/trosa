@@ -1,7 +1,7 @@
 {
   "label": "before",
   "url": "http://127.0.0.1:18190",
-  "generatedAt": "2026-12-04T06:12:50.550Z",
+  "generatedAt": "2026-12-04T06:26:10.501Z",
   "checks": [
     {
       "id": "startup-unavailable-shows-reconnect",
@@ -22,6 +22,12 @@
       "detail": "恢复失败；当前地址：/customers"
     },
     {
+      "id": "startup-reconnect-notice-clears",
+      "title": "服务恢复后重连提示和「重试」按钮都收起",
+      "pass": true,
+      "detail": "提示条已收起"
+    },
+    {
       "id": "startup-no-page-errors",
       "title": "重连过程中没有页面脚本错误",
       "pass": true,
@@ -38,6 +44,12 @@
       "title": "登录成功后回到同一个客户地址（含客户名地址）",
       "pass": false,
       "detail": "登录前地址：/customers/%E9%87%8D%E8%BF%9E%E6%B5%8B%E8%AF%95%E5%AE%A2%E6%88%B7；登录后地址：/customers/%E9%87%8D%E8%BF%9E%E6%B5%8B%E8%AF%95%E5%AE%A2%E6%88%B7；客户工作区：未打开；登录界面没法操作：page.click: Timeout 30000ms exceeded."
+    },
+    {
+      "id": "session-expiry-keeps-the-open-draft",
+      "title": "会话失效时不悄悄丢掉弹窗里没保存的输入",
+      "pass": true,
+      "detail": "备注仍为：重连前写了一半的备注"
     },
     {
       "id": "non-session-401-keeps-the-session",

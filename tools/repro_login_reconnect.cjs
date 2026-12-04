@@ -203,6 +203,16 @@ async function runScenario1(browser, options, shot, check) {
     ).then(() => true, () => false);
     await settle(page);
     await shot('02-recovered-on-original-address.png');
+    // 重连提示条带着「重试」按钮，不能恢复后还一直挂着。
+    const noticeAfterRecovery = await page.evaluate(() => {
+      const el = document.getElementById('connectionStatus');
+      const retry = document.getElementById('connectionStatusRetry');
+      return {
+        hidden: !el || el.hidden,
+        text: el ? el.textContent.replace(/\s+/g, ' ').trim() : '',
+        retryVisible: !!retry && !retry.hidden,
+      };
+    });
 
     check('startup-unavailable-shows-reconnect',
       '启动时服务暂时不可用（502），先显示「正在重连」',
@@ -216,6 +226,10 @@ async function runScenario1(browser, options, shot, check) {
       '服务恢复后原地进入原来的地址（/customers）',
       recovered && /\/customers$/.test(new URL(page.url()).pathname),
       recovered ? `当前地址：${new URL(page.url()).pathname}` : `恢复失败；当前地址：${new URL(page.url()).pathname}`);
+    check('startup-reconnect-notice-clears',
+      '服务恢复后重连提示和「重试」按钮都收起',
+      (noticeAfterRecovery.hidden || /连接已恢复/.test(noticeAfterRecovery.text)) && !noticeAfterRecovery.retryVisible,
+      noticeAfterRecovery.hidden ? '提示条已收起' : `提示条仍在：${noticeAfterRecovery.text}（重试按钮${noticeAfterRecovery.retryVisible ? '仍可见' : '已收起'}）`);
     check('startup-no-page-errors', '重连过程中没有页面脚本错误', pageErrors.length === 0, pageErrors.join(' | ') || '无');
   } finally {
     await context.close();
@@ -231,6 +245,14 @@ async function runScenario2(browser, options, shot, check) {
     await ensureCustomer(page);
     await openCustomerWorkspace(page, options.url);
     const workspaceUrl = new URL(page.url()).pathname;
+
+    // 备注里写了一半的草稿：会话失效不能把它悄悄丢掉。
+    const draftText = '重连前写了一半的备注';
+    await page.evaluate((text) => {
+      const notes = document.getElementById('editNotes');
+      notes.value = text;
+      notes.dispatchEvent(new Event('input', { bubbles: true }));
+    }, draftText);
 
     // A business request answers 401 with the server's logged-out shape.
     const stopExpiry401 = await intercept(page, '/api/customers', 'GET', (route) => route.fulfill({
@@ -262,6 +284,11 @@ async function runScenario2(browser, options, shot, check) {
     await settle(page);
     await shot('04-back-on-the-same-customer.png');
     const afterLoginUrl = new URL(page.url()).pathname;
+    const draftAfterLogin = await page.evaluate(() => {
+      const notes = document.getElementById('editNotes');
+      const modal = document.getElementById('customerEditModal');
+      return { open: !!modal && modal.classList.contains('show'), text: notes ? notes.value : '' };
+    });
 
     check('session-expiry-returns-to-login',
       '会话失效（401 + login_required）回到登录页并说明原因',
@@ -271,6 +298,10 @@ async function runScenario2(browser, options, shot, check) {
       '登录成功后回到同一个客户地址（含客户名地址）',
       backOnCustomer && afterLoginUrl === workspaceUrl,
       `登录前地址：${workspaceUrl}；登录后地址：${afterLoginUrl}；客户工作区：${backOnCustomer ? '已打开' : '未打开'}${signInProblem ? '；' + signInProblem : ''}`);
+    check('session-expiry-keeps-the-open-draft',
+      '会话失效时不悄悄丢掉弹窗里没保存的输入',
+      draftAfterLogin.open && draftAfterLogin.text === draftText,
+      draftAfterLogin.open ? `备注仍为：${draftAfterLogin.text || '(空)'}` : '客户弹窗已被关闭');
   } finally {
     await context.close();
   }
