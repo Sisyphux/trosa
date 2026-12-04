@@ -484,31 +484,39 @@ async function run() {
   }
   const sessionExpiredBody = { error: '未登录', login_required: true };
 
-  // 先真的登录一次：会话失效的“只处理一次”标记只在成功登录后复位，否则后面的
-  // “只提示一次 / 只回一次账号界面”在“什么都不做”时也会通过。
-  // 登录会走 showApp() 的真实渲染；那是另一批测试的范围，这里把 switchPage 暂时
-  // 停掉，避免 jsdom（没有 canvas）在页面绘制里报错干扰断言。
-  async function signInForTest() {
-    const previousFetch = win.fetch;
-    const previousSwitchPage = win.switchPage;
-    win.fetch = async (url) => {
-      if (String(url).indexOf('/api/auth/login') === 0) {
-        return { ok: true, status: 200, json: async () => ({ success: true, user: { id: 'hamid', name: 'Hamid' } }) };
-      }
-      return { ok: true, status: 200, json: async () => ({}) };
-    };
-    win.switchPage = () => {};
-    try {
-      await win.loginUser('hamid', '');
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    } finally {
-      win.switchPage = previousSwitchPage;
-      win.fetch = previousFetch;
-    }
+  // 会话失效“只处理一次”的标记在整套测试里只会从 false 变 true，所以这条必须先跑：
+  // 两个并发 401 只提示一次、只回一次账号界面，之后再来 401 也不重复重置。
+  await check('parallel 401s announce the expiry and reset the account screen once', async () => {
+    restoreRealApi();
     doc.getElementById('loginOverlay').style.display = 'none';
-  }
+    const originalShowLogin = win.showLogin;
+    const originalToast = win.showToast;
+    let showLoginCalls = 0;
+    const messages = [];
+    win.showLogin = function() { showLoginCalls += 1; return originalShowLogin.apply(this, arguments); };
+    win.showToast = (message) => { messages.push(String(message)); };
+    const restore = stubStatus(401, '/api/customers/1/follow_history', sessionExpiredBody);
+    let outcomes;
+    try {
+      outcomes = await Promise.all([
+        win.apiOnce('/api/customers/1/follow_history', { method: 'POST', body: '{}' }).then(() => 'resolved', (error) => error),
+        win.apiOnce('/api/customers/1/follow_history', { method: 'POST', body: '{}' }).then(() => 'resolved', (error) => error),
+      ]);
+    } finally {
+      restore();
+      win.showLogin = originalShowLogin;
+      win.showToast = originalToast;
+    }
+    assert.ok(outcomes.every((outcome) => outcome && outcome.kind === 'auth' && outcome.status === 401),
+      'both writes must reject as an expired session (got ' + JSON.stringify(outcomes.map((o) => o && o.kind)) + ')');
+    assert.equal(showLoginCalls, 1, 'the account screen is reset once per session, not once per response');
+    assert.equal(messages.filter((m) => m.indexOf('登录已过期') >= 0).length, 1,
+      'the expiry is announced exactly once (got ' + JSON.stringify(messages) + ')');
+    assert.ok(!messages.some((m) => m.indexOf('请求失败') >= 0), 'no extra 请求失败 toast on top of it');
+    assert.equal(doc.getElementById('loginOverlay').style.display, 'flex', 'the account screen is visible');
+  });
 
-  await check('a 401 with login_required on a write rejects instead of returning null, and returns to the account screen', async () => {
+  await check('a 401 with login_required on a write rejects instead of returning null', async () => {
     restoreRealApi();
     const restore = stubStatus(401, '/api/customers/1/follow_history', sessionExpiredBody);
     let caught = null;
@@ -522,8 +530,6 @@ async function run() {
     assert.ok(caught, 'a 401 write must reject so the caller takes its failure branch (got ' + JSON.stringify(value) + ')');
     assert.equal(caught.status, 401);
     assert.equal(caught.kind, 'auth');
-    assert.equal(doc.getElementById('loginOverlay').style.display, 'flex',
-      'a 401 must return the user to the account screen');
   });
 
   await check('a 401 with login_required on a read keeps the existing null contract (callers already handle it)', async () => {
@@ -590,35 +596,21 @@ async function run() {
     assert.ok(messages.some((m) => m.indexOf('权限') >= 0), 'the message names the permission problem');
   });
 
-  await check('a rejected 401 write does not raise a second generic failure toast', async () => {
+  await check('further 401s after the session is already handled stay quiet', async () => {
     restoreRealApi();
-    await signInForTest();
     const messages = [];
     const originalToast = win.showToast;
+    const originalShowLogin = win.showLogin;
+    let showLoginCalls = 0;
     win.showToast = (message) => { messages.push(String(message)); };
+    win.showLogin = () => { showLoginCalls += 1; };
     const restore = stubStatus(401, '/api/customers/1/follow_history', sessionExpiredBody);
     try { await win.apiOnce('/api/customers/1/follow_history', { method: 'POST', body: '{}' }); } catch (ignore) {}
     restore();
     win.showToast = originalToast;
-    assert.equal(messages.length, 1, 'the expiry is announced exactly once (got ' + JSON.stringify(messages) + ')');
-    assert.ok(messages[0].indexOf('登录已过期') >= 0, 'the one toast says the session expired');
-  });
-
-  await check('parallel 401s only send the user back to the account screen once', async () => {
-    restoreRealApi();
-    await signInForTest();
-    const restore = stubStatus(401, '/api/customers/1/follow_history', sessionExpiredBody);
-    const originalShowLogin = win.showLogin;
-    let showLoginCalls = 0;
-    win.showLogin = () => { showLoginCalls += 1; };
-    const results = await Promise.all([
-      win.apiOnce('/api/customers/1/follow_history', { method: 'POST', body: '{}' }).catch(() => null),
-      win.apiOnce('/api/customers/1/follow_history', { method: 'POST', body: '{}' }).catch(() => null),
-    ]);
-    restore();
     win.showLogin = originalShowLogin;
-    assert.deepEqual(results, [null, null], 'both writes still fail');
-    assert.equal(showLoginCalls, 1, 'the account screen is reset once per session, not once per response');
+    assert.equal(showLoginCalls, 0, 'the account screen is not reset again for the same expired session');
+    assert.equal(messages.length, 0, 'no repeated toast for the same expired session (got ' + JSON.stringify(messages) + ')');
   });
 
   await check('resetUserScopedState drops every identity-scoped cache', async () => {
