@@ -780,7 +780,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         self.assertIn('INPUT|TEXTAREA|SELECT', keys)
         self.assertIn('isContentEditable', keys)
         # Contacts, files and tasks stay on-demand: opening the workspace reads only summary + timeline.
-        opener = javascript[javascript.index('async function openEditModal(id) {'):javascript.index('async function copyEmailsToClipboard(')]
+        opener = javascript[javascript.index('async function openEditModal('):javascript.index('async function copyEmailsToClipboard(')]
         self.assertNotIn('/contacts', opener)
         self.assertNotIn('/files', opener)
         self.assertNotIn('/tasks', opener)
