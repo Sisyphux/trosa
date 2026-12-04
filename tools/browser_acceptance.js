@@ -123,7 +123,12 @@ await customerModal.getByRole('button', {name: '关闭'}).first().click();
 await customerModal.waitFor({state: 'hidden', timeout: 15000});
 await page.reload({waitUntil: 'domcontentloaded'});
 await page.locator('#loginOverlay').waitFor({state: 'hidden', timeout: 15000});
-await page.locator('#page-dashboard.active').waitFor({state: 'visible', timeout: 15000});
+// Every page has its own address: refreshing the customer list stays on
+// /customers instead of falling back to Today.
+await page.locator('#page-customers.active').waitFor({state: 'visible', timeout: 15000});
+if (new URL(page.url()).pathname !== '/customers') {
+  throw new Error('refreshing the customer list left /customers: ' + page.url());
+}
 await gotoPage('customers');
 await page.locator('#page-customers.active').waitFor({state: 'visible', timeout: 15000});
 await openLedgerRow();
