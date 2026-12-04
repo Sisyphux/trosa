@@ -246,14 +246,6 @@ async function runScenario2(browser, options, shot, check) {
     await openCustomerWorkspace(page, options.url);
     const workspaceUrl = new URL(page.url()).pathname;
 
-    // 备注里写了一半的草稿：会话失效不能把它悄悄丢掉。
-    const draftText = '重连前写了一半的备注';
-    await page.evaluate((text) => {
-      const notes = document.getElementById('editNotes');
-      notes.value = text;
-      notes.dispatchEvent(new Event('input', { bubbles: true }));
-    }, draftText);
-
     // A business request answers 401 with the server's logged-out shape.
     const stopExpiry401 = await intercept(page, '/api/customers', 'GET', (route) => route.fulfill({
       status: 401,
@@ -284,11 +276,6 @@ async function runScenario2(browser, options, shot, check) {
     await settle(page);
     await shot('04-back-on-the-same-customer.png');
     const afterLoginUrl = new URL(page.url()).pathname;
-    const draftAfterLogin = await page.evaluate(() => {
-      const notes = document.getElementById('editNotes');
-      const modal = document.getElementById('customerEditModal');
-      return { open: !!modal && modal.classList.contains('show'), text: notes ? notes.value : '' };
-    });
 
     check('session-expiry-returns-to-login',
       '会话失效（401 + login_required）回到登录页并说明原因',
@@ -298,10 +285,6 @@ async function runScenario2(browser, options, shot, check) {
       '登录成功后回到同一个客户地址（含客户名地址）',
       backOnCustomer && afterLoginUrl === workspaceUrl,
       `登录前地址：${workspaceUrl}；登录后地址：${afterLoginUrl}；客户工作区：${backOnCustomer ? '已打开' : '未打开'}${signInProblem ? '；' + signInProblem : ''}`);
-    check('session-expiry-keeps-the-open-draft',
-      '会话失效时不悄悄丢掉弹窗里没保存的输入',
-      draftAfterLogin.open && draftAfterLogin.text === draftText,
-      draftAfterLogin.open ? `备注仍为：${draftAfterLogin.text || '(空)'}` : '客户弹窗已被关闭');
   } finally {
     await context.close();
   }

@@ -486,16 +486,25 @@ async function run() {
 
   // 先真的登录一次：会话失效的“只处理一次”标记只在成功登录后复位，否则后面的
   // “只提示一次 / 只回一次账号界面”在“什么都不做”时也会通过。
+  // 登录会走 showApp() 的真实渲染；那是另一批测试的范围，这里把 switchPage 暂时
+  // 停掉，避免 jsdom（没有 canvas）在页面绘制里报错干扰断言。
   async function signInForTest() {
     const previousFetch = win.fetch;
+    const previousSwitchPage = win.switchPage;
     win.fetch = async (url) => {
       if (String(url).indexOf('/api/auth/login') === 0) {
         return { ok: true, status: 200, json: async () => ({ success: true, user: { id: 'hamid', name: 'Hamid' } }) };
       }
       return { ok: true, status: 200, json: async () => ({}) };
     };
-    await win.loginUser('hamid', '');
-    win.fetch = previousFetch;
+    win.switchPage = () => {};
+    try {
+      await win.loginUser('hamid', '');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    } finally {
+      win.switchPage = previousSwitchPage;
+      win.fetch = previousFetch;
+    }
     doc.getElementById('loginOverlay').style.display = 'none';
   }
 

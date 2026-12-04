@@ -2379,8 +2379,6 @@ function api(url, options) {
 // 是这一次请求失败，不能把人踢回账号界面。多个请求同时 401 时只处理一次。
 var _sessionExpiryHandled = false;
 var _loginReturnUrl = '';
-var _sessionExpiredUserId = '';
-var _keepOverlaysOnLogin = false;
 
 function apiUnauthorizedError(message, url, method, kind) {
   var error = new Error(message);
@@ -2405,10 +2403,6 @@ function handleSessionExpired() {
   _sessionExpiryHandled = true;
   var returnUrl = sessionReturnUrl();
   if (returnUrl) _loginReturnUrl = returnUrl;
-  // 记住是谁的会话失效了：弹窗里可能有还没保存的输入，同一个人重新登录后可以
-  // 接着用；换成别人登录时必须先关掉，不能把上一个人的资料留给下一个人。
-  _sessionExpiredUserId = currentUser && typeof currentUser === 'object' ? String(currentUser.id || '') : '';
-  _keepOverlaysOnLogin = true;
   showToast('登录已过期，请重新登录', 'error');
   showLogin();
 }
@@ -2420,15 +2414,6 @@ function restoreLoginReturnUrl() {
   _loginReturnUrl = '';
   if (!url || _loginFromOverviewBoard) return;
   try { window.history.replaceState({ trosaRoute: true }, '', url); } catch (error) {}
-}
-
-// 会话失效时留在屏幕上的弹窗（可能有没保存的输入）只对同一个人有效；换成别人
-// 登录就先关掉，避免把上一个身份的客户资料留给下一个人。
-function settleOverlaysAfterLogin(user) {
-  var userId = user && typeof user === 'object' ? String(user.id || '') : '';
-  var samePerson = !!_sessionExpiredUserId && userId === _sessionExpiredUserId;
-  _sessionExpiredUserId = '';
-  if (!samePerson) closeOverlaysForLogin();
 }
 
 async function apiOnce(url, options) {
@@ -15044,16 +15029,11 @@ function closeOverlaysForLogin() {
 }
 
 function showLogin() {
-  // 会话是被 401 踢回来的：弹窗里可能有还没保存的输入，先留着，同一个人登录后
-  // 还能接着用（换成别人登录时 settleOverlaysAfterLogin 会关掉）。
-  if (_keepOverlaysOnLogin) {
-    _keepOverlaysOnLogin = false;
-  } else {
-    _sessionExpiredUserId = '';
-    closeOverlaysForLogin();
-  }
-  // 打开着的弹窗会让页面其余部分（包括账号界面）保持 inert（见 syncModalInert），
-  // 账号界面必须点得到。
+  // 上一个身份打开的弹窗先关掉：账号界面才点得到，也不会把上一个身份的客户资料
+  // 留在屏幕上（共享周报这类未登录页面也能看到）。未保存的输入会随之丢弃——保留
+  // 弹窗会让它继续压住账号界面，代价更大。
+  closeOverlaysForLogin();
+  // 兜底：关掉最后一个弹窗后 inert 已经清空，这里再确保账号界面本身可点。
   var loginOverlayEl = document.getElementById('loginOverlay');
   if (loginOverlayEl) loginOverlayEl.removeAttribute('inert');
   // Account-specific preferences must not affect the shared weekly overview
@@ -15197,7 +15177,6 @@ async function loginUser(userId, pin) {
     if (data && data.success) {
       _sessionExpiryHandled = false;
       currentUser = data.user;
-      settleOverlaysAfterLogin(data.user);
       // 被动失效前停在哪一页，登录后回到哪一页；没有记录时按原规则回今天。
       restoreLoginReturnUrl();
       showApp();
@@ -15214,7 +15193,6 @@ async function setupUserPin(userId, pin) {
     if (data && data.success) {
       _sessionExpiryHandled = false;
       currentUser = data.user;
-      settleOverlaysAfterLogin(data.user);
       restoreLoginReturnUrl();
       showApp();
     }
