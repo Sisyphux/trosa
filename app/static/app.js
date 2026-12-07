@@ -2113,10 +2113,12 @@ function setConnectionStatus(state, message, retry) {
     el.classList.remove('is-restored');
     clearTimeout(_connectionRestoreTimer);
     // 能让用户自己重试的提示条要一直留着，直到连接真的回来。
-    if (!showRetry) _connectionRestoreTimer = setTimeout(function() { el.hidden = true; }, 6000);
+    if (!showRetry) _connectionRestoreTimer = setTimeout(function() { el.hidden = true; el.classList.remove('is-blocking'); }, 6000);
   };
   if (state === 'offline') {
     clearTimeout(_connectionOfflineTimer);
+    // 只有启动阶段或带重试按钮的提示条才允许压过 CSS 里的“静默恢复”规则。
+    el.classList.toggle('is-blocking', !!(showRetry || !currentUser));
     // 启动阶段（还没有进入任何人的工作台）没有页面可看，立即说明正在重连；
     // 已经在用的人只在抖动超过 1 秒后才看到提示，避免闪一下。
     if (showRetry || !currentUser) {
@@ -2128,8 +2130,8 @@ function setConnectionStatus(state, message, retry) {
       _connectionOfflineTimer = setTimeout(showOffline, 1200);
     }
   }
-  else if (state === 'restored') { text.textContent = '连接已恢复'; el.hidden = false; el.classList.add('is-restored'); clearTimeout(_connectionRestoreTimer); _connectionRestoreTimer = setTimeout(function() { el.hidden = true; }, 1800); }
-  else { clearTimeout(_connectionOfflineTimer); el.hidden = true; }
+  else if (state === 'restored') { text.textContent = '连接已恢复'; el.hidden = false; el.classList.add('is-restored'); clearTimeout(_connectionRestoreTimer); _connectionRestoreTimer = setTimeout(function() { el.hidden = true; el.classList.remove('is-blocking'); }, 1800); }
+  else { clearTimeout(_connectionOfflineTimer); el.hidden = true; el.classList.remove('is-blocking'); }
   _connectionState = state;
 }
 window.addEventListener('offline', function() { setConnectionStatus('offline'); });

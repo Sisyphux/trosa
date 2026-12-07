@@ -2630,8 +2630,10 @@ html:not(.supports-view-transitions) .page-section.active {
 }
 
 /* The page itself is usable once its active region is rendered; keep network
-   recovery silent instead of covering working content with a global banner. */
-#connectionStatus { display: none !important; }
+   recovery silent instead of covering working content with a global banner.
+   Exception: at startup (no workspace to look at yet) and for banners that carry
+   a retry button, app.js marks the banner .is-blocking so it stays visible. */
+#connectionStatus:not(.is-blocking) { display: none !important; }
 .customer-add-inline { display: inline-flex; margin-top: 10px; padding: 0; }
 .customer-search-row { display: flex; align-items: center; gap: 10px; width: min(610px, 100%); }
 .customer-search-row .search-box { flex: 1 1 auto; max-width: none; }
