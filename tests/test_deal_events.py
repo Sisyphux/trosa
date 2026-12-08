@@ -108,15 +108,18 @@ class DealEventsApiTest(unittest.TestCase):
         row = self._row(self._activity_id(self._post('问候一下')))
         self.assertEqual(row['deal_events'], [])
 
+    def test_no_ui_contract(self):
+        """The mark is internal: forms never send it, and the API has no
+        per-form detection endpoint. The server derives it on its own."""
+        with open(ROOT / 'app' / 'static' / 'app.js', encoding='utf-8') as handle:
+            script = handle.read()
+        self.assertNotIn('deal_events', script)
+        self.assertNotIn('这次涉及', script)
+        self.assertNotEqual(self.client.post('/api/deal_events/detect', json={}).status_code, 200)
+
     def test_channel_label_unchanged(self):
         row = self._row(self._activity_id(self._post('客户要样品', deal_events=['sample'])))
         self.assertEqual(row['activity_type'], '邮件')
-
-    def test_detect_endpoint_matches_domain_rule(self):
-        text = '客户要样品，请发 PI'
-        response = self.client.post('/api/deal_events/detect', json={'content': f'<p>{text}</p>'})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.get_json()['deal_events'], domain.detect_deal_events(text))
 
     def test_complete_task_accepts_marks(self):
         conn = sqlite3.connect(db.get_user_db_path('hamid'))
@@ -132,6 +135,30 @@ class DealEventsApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         saved = response.get_json()
         self.assertEqual(self._row(saved['activity_id'])['deal_events'], ['sample'])
+
+    def test_edit_can_change_marks(self):
+        saved = self._post('客户要样品')
+        activity_id = self._activity_id(saved)
+        response = self.client.put(f'/api/follow-history/{activity_id}', json={
+            'activity_type': '邮件', 'direction': 'inbound', 'content': '客户要样品，已报 PI',
+            'result': '', 'next_plan': '', 'deal_events': ['pi', 'sample']})
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        self.assertEqual(response.get_json()['deal_events'], ['sample', 'pi'])
+        self.assertEqual(self._row(activity_id)['deal_events'], ['sample', 'pi'])
+
+    def test_edit_without_marks_keeps_stored_ones(self):
+        saved = self._post('客户要样品', deal_events=['sample'])
+        activity_id = self._activity_id(saved)
+        response = self.client.put(f'/api/follow-history/{activity_id}', json={
+            'activity_type': '邮件', 'direction': 'inbound', 'content': '改了措辞', 'result': '', 'next_plan': ''})
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        self.assertEqual(self._row(activity_id)['deal_events'], ['sample'])
+
+    def test_follow_history_list_returns_lists(self):
+        self._post('客户要样品')
+        history = self.client.get(f'/api/customers/{self.customer_id}/follow_history').get_json()
+        self.assertTrue(history)
+        self.assertEqual(history[0]['deal_events'], ['sample'])
 
     def test_old_rows_read_as_empty(self):
         conn = sqlite3.connect(db.get_user_db_path('hamid'))

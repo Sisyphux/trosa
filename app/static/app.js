@@ -4513,6 +4513,9 @@ function resolvedCommunicationDirection(context) {
 }
 
 function updateAutoDirectionPreview(context) {
+  if (context === 'history') {
+    var historyContent = document.getElementById('followHistoryContent');
+  }
   var override = selectedCommunicationDirection(context);
   var direction = override === 'auto' ? resolvedCommunicationDirection(context) : override;
   var hint = document.getElementById(context === 'complete' ? 'completeDirectionHint' : 'historyDirectionHint');
@@ -4770,7 +4773,7 @@ async function saveInboxReply() {
         method: 'PUT', body: JSON.stringify({
           activity_content: content, activity_result: (_inboxReplyAnalysis && _inboxReplyAnalysis.summary) || '',
           activity_type: context.activityType || 'follow_up', direction: savedDirection,
-          next_task: next.task, next_follow_up: next.date, is_reported: reportIt ? 1 : 0
+          next_task: next.task, next_follow_up: next.date, is_reported: reportIt ? 1 : 0,
         })
       });
     } else {
@@ -4779,7 +4782,7 @@ async function saveInboxReply() {
           activity_content: content, activity_result: (_inboxReplyAnalysis && _inboxReplyAnalysis.summary) || '',
           activity_type: context.activityType || 'follow_up', direction: savedDirection,
           follow_date: followDate, next_task: next.task, next_follow_up: next.date, is_reported: reportIt,
-          source: context.source || 'manual', inbox_item_id: context.inboxItemId || '', contact_id: context.contactId || null
+          source: context.source || 'manual', inbox_item_id: context.inboxItemId || '', contact_id: context.contactId || null,
         })
       });
     }
@@ -11718,7 +11721,7 @@ async function addFollowHistory() {
     next_task: nextTask,
     next_follow_up: nextTask ? nextDate : '',
     follow_date: followDate,
-    is_reported: document.getElementById('followHistoryReport').checked
+    is_reported: document.getElementById('followHistoryReport').checked,
   };
   var workspaceModal = document.getElementById('customerEditModal');
   var workspaceOpen = !!(workspaceModal && workspaceModal.classList.contains('show'));
@@ -11740,7 +11743,7 @@ async function addFollowHistory() {
       document.getElementById('followHistoryNext').value = '';
       document.getElementById('followHistoryReport').checked = false;
       resetFollowHistoryDate();
-      document.getElementById('followHistoryDirectionOverride').value = 'auto';
+        document.getElementById('followHistoryDirectionOverride').value = 'auto';
       _communicationAnalyses.history = null;
       updateAutoDirectionPreview('history');
       setCwForm('followCompose', false);
@@ -12383,7 +12386,7 @@ async function runSubmitComplete() {
     activity_result: document.getElementById('completeOutcome').value.trim(),
     next_task: nextTask,
     next_follow_up: nextTask ? nextDate : '',
-    is_reported: document.getElementById('completeIsReported').checked ? 1 : 0
+    is_reported: document.getElementById('completeIsReported').checked ? 1 : 0,
   };
   _completeSubmitting = true;
   setCompleteSubmitting(true);

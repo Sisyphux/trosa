@@ -139,6 +139,7 @@ from trosa_domain import (
     human_owned_customer_ids as _human_owned_customer_ids,
     customer_relationship_facts as _customer_relationship_facts,
     record_external_interaction as _record_interaction,
+    normalize_deal_events as _normalize_deal_events,
     set_interaction_flag as _set_interaction_flag,
     set_outreach_reported as _set_outreach_reported,
     update_interaction as _update_interaction,
@@ -21204,9 +21205,14 @@ def complete_customer_task(reminder_id, data, before_commit=None):
         undo_description = f'撤销完成待办：{task_title}'
         undo_token = _create_undo_action(conn, 'COMPLETE_TASK', 'reminder', reminder_id,
                                          undo_entities, undo_description)
+        saved_activity = dict(c.execute(
+            '''SELECT id, customer_id, content, follow_date, result, next_plan, activity_type,
+                      direction, source, is_reported, deal_events, created_at
+                 FROM follow_up_logs WHERE id=?''', (activity_id,)).fetchone())
+        saved_activity['deal_events'] = _normalize_deal_events(saved_activity.get('deal_events'))
         return {
             'message': f'活动已保存{next_follow_message}', 'activity_id': activity_id, 'task_id': task_id,
-            'attention': None, 'undo_token': undo_token,
+            'activity': saved_activity, 'attention': None, 'undo_token': undo_token,
             'undo_description': undo_description, 'customer_id': customer_id,
             'log_detail': f'记录活动: {reminder["customer_name"]} - {actual_content}{next_follow_message}',
         }
@@ -21214,21 +21220,6 @@ def complete_customer_task(reminder_id, data, before_commit=None):
     result = _run_crm_write(operation, before_commit)
     log_operation('FOLLOW_UP', 'reminder', reminder_id, result['log_detail'])
     return result
-
-
-@app.route('/api/deal_events/detect', methods=['POST'])
-@login_required
-def detect_communication_deal_events():
-    """Which of quote / sample / pi a draft communication is about.
-
-    The forms call this while the user types so the checkboxes are pre-ticked
-    with the same rule the server applies on save; there is no second copy of
-    the patterns in the browser.
-    """
-    from trosa_domain import detect_deal_events
-    data = request.get_json(silent=True) or {}
-    text = ' '.join(str(data.get(key) or '') for key in ('content', 'result'))
-    return jsonify({'deal_events': detect_deal_events(re.sub(r'<[^>]+>', ' ', text))})
 
 
 @app.route('/api/reminders/<int:reminder_id>', methods=['PUT'])
@@ -21417,6 +21408,8 @@ def get_follow_history(customer_id):
         c = conn.cursor()
         c.execute('SELECT f.*, c.name as customer_name FROM follow_up_logs f JOIN customers c ON f.customer_id = c.id WHERE f.customer_id = ? AND (f.is_deleted = 0 OR f.is_deleted IS NULL) ORDER BY f.follow_date DESC, f.created_at DESC', (customer_id,))
         history = [dict(row) for row in c.fetchall()]
+        for item in history:
+            item['deal_events'] = _normalize_deal_events(item.get('deal_events'))
     conn.close()
     return jsonify(history)
 
@@ -21584,8 +21577,9 @@ def record_customer_communication(customer_id, data, before_commit=None):
         else:
             activity = dict(c.execute('''SELECT id, customer_id, content, follow_date, result, next_plan,
                                                 activity_type, direction, contact_id, related_task_id,
-                                                source, is_reported, created_at
+                                                source, is_reported, deal_events, created_at
                                          FROM follow_up_logs WHERE id=?''', (activity_id,)).fetchone())
+            activity['deal_events'] = _normalize_deal_events(activity.get('deal_events'))
             next_task_row = c.execute('''SELECT id, title, content, reason, remind_date, reminder_type,
                                                 source_activity_id, created_at
                                          FROM reminders WHERE customer_id=? AND is_done=0
@@ -22880,6 +22874,7 @@ def update_follow_history(log_id):
         direction=direction, content=sanitize_mark_html(data.get('content', '')),
         result=sanitize_mark_html(data.get('result', '')),
         next_plan=sanitize_mark_html(data.get('next_plan', '')),
+        deal_events=data.get('deal_events') if 'deal_events' in data else None,
     )
     _recalculate_customer_dates(c, existing['customer_id'], now)
     conn.commit()
@@ -22892,6 +22887,7 @@ def update_follow_history(log_id):
     else:
         c.execute('SELECT f.*, c.name as customer_name FROM follow_up_logs f JOIN customers c ON f.customer_id = c.id WHERE f.id = ?', (log_id,))
         updated = dict(c.fetchone())
+        updated['deal_events'] = _normalize_deal_events(updated.get('deal_events'))
     conn.close()
     return jsonify(updated)
 

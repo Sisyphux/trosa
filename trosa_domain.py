@@ -1154,15 +1154,28 @@ def create_inbox_item(
 
 def update_interaction(
     conn: Any, *, interaction_id: int, occurred_on: str, activity_type: str, direction: str,
-    content: str, result: str, next_plan: str,
+    content: str, result: str, next_plan: str, deal_events: Any = None,
 ) -> None:
-    """Edit one Interaction's canonical event fields."""
+    """Edit one Interaction's canonical event fields.
+
+    ``deal_events`` is only written when the caller passes it; an edit that does
+    not touch the marks leaves the stored ones alone.
+    """
+    events = normalize_deal_events(deal_events) if deal_events is not None else None
     if not postgres_mode():
-        conn.execute(
-            '''UPDATE follow_up_logs SET follow_date=?, activity_type=?, direction=?, content=?,
-                   result=?, next_plan=?, updated_at=datetime('now','localtime') WHERE id=?''',
-            (occurred_on, activity_type, direction, content, result, next_plan, interaction_id),
-        )
+        if events is None:
+            conn.execute(
+                '''UPDATE follow_up_logs SET follow_date=?, activity_type=?, direction=?, content=?,
+                       result=?, next_plan=?, updated_at=datetime('now','localtime') WHERE id=?''',
+                (occurred_on, activity_type, direction, content, result, next_plan, interaction_id),
+            )
+        else:
+            conn.execute(
+                '''UPDATE follow_up_logs SET follow_date=?, activity_type=?, direction=?, content=?,
+                       result=?, next_plan=?, deal_events=?, updated_at=datetime('now','localtime') WHERE id=?''',
+                (occurred_on, activity_type, direction, content, result, next_plan,
+                 json.dumps(events) if events else '', interaction_id),
+            )
         return
     changed = conn.execute(
         '''UPDATE trosa.timeline_events event
@@ -1174,6 +1187,15 @@ def update_interaction(
     )
     if not changed.rowcount:
         raise ValueError('interaction is not visible to the current user')
+    if events is not None:
+        conn.execute(
+            '''UPDATE trosa.timeline_events event
+                  SET payload=coalesce(payload, '{}'::jsonb) || jsonb_build_object('deal_events', ?::jsonb)
+                 FROM trosa.legacy_row_refs ref
+                WHERE ref.organization_id=trosa.compat_org_id() AND ref.legacy_user_id=trosa.compat_current_user()
+                  AND ref.table_name='follow_up_logs' AND ref.legacy_id=? AND event.id=ref.target_id''',
+            (json.dumps(events), interaction_id),
+        )
 
 
 def set_interaction_flag(conn: Any, *, interaction_id: int, field: str, value: bool) -> None:

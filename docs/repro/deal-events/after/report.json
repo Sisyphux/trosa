@@ -1,0 +1,90 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18291",
+  "generatedAt": "2026-12-08T15:16:48.742Z",
+  "checks": [
+    {
+      "id": "no-ui-in-history-form",
+      "title": "客户页记录表单里没有「这次涉及 / 报价 / 寄样 / PI」这类控件或文字",
+      "pass": true,
+      "detail": "未出现"
+    },
+    {
+      "id": "no-checkbox-control",
+      "title": "表单里没有报价 / 寄样 / PI 的复选框",
+      "pass": true,
+      "detail": "找到 0 个"
+    },
+    {
+      "id": "auto-marks-on-save",
+      "title": "不勾任何东西直接保存，系统自己识别出寄样和报价",
+      "pass": true,
+      "detail": "deal_events=[\"quote\",\"sample\"]"
+    },
+    {
+      "id": "no-pi-guess",
+      "title": "没提到 PI 就不标 PI",
+      "pass": true,
+      "detail": "deal_events=[\"quote\",\"sample\"]"
+    },
+    {
+      "id": "channel-untouched",
+      "title": "沟通方式没被标签改写",
+      "pass": true,
+      "detail": "activity_type=WhatsApp"
+    },
+    {
+      "id": "ordinary-record-has-no-marks",
+      "title": "普通沟通不会凭空多出标签",
+      "pass": true,
+      "detail": "deal_events=[]"
+    },
+    {
+      "id": "no-marks-on-page-1440",
+      "title": "在 1440px 宽时，页面（含时间线）不显示这些标签词",
+      "pass": true,
+      "detail": "未出现"
+    },
+    {
+      "id": "no-marks-on-page-1024",
+      "title": "在 1024px 宽时，页面（含时间线）不显示这些标签词",
+      "pass": true,
+      "detail": "未出现"
+    },
+    {
+      "id": "no-marks-on-page-375",
+      "title": "在 375px 宽时，页面（含时间线）不显示这些标签词",
+      "pass": true,
+      "detail": "未出现"
+    },
+    {
+      "id": "no-ui-in-complete-modal",
+      "title": "完成跟进弹窗里同样没有这些词或控件",
+      "pass": true,
+      "detail": "未出现"
+    },
+    {
+      "id": "complete-auto-marks",
+      "title": "完成跟进保存后，系统自己标出寄样",
+      "pass": true,
+      "detail": "deal_events=[\"sample\"]"
+    }
+  ],
+  "screenshots": [
+    "01-history-form.png",
+    "02-customer-375.png",
+    "03-complete-modal.png"
+  ],
+  "pageErrors": [],
+  "unauthorizedPaths": [],
+  "browser": "chromium 153.0.8010.12",
+  "customerId": 2,
+  "taskId": 2,
+  "savedMarks": [
+    "quote",
+    "sample"
+  ],
+  "completeMarks": [
+    "sample"
+  ]
+}
