@@ -280,7 +280,49 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         module = self._app_module()
         with mock.patch.object(self.connection, 'execute', wraps=self.connection.execute) as execute:
             module._customer_search_match_contexts(self.connection, ids, ['rehearsal'])
-            self.assertEqual(execute.call_count, 5)
+            # 6: the batch interaction read also carries the internal deal-event
+            # marks, fetched with one statement for the whole id set (not one per
+            # Customer), so the count still does not grow with the list.
+            self.assertEqual(execute.call_count, 6)
+
+    def test_deal_event_marks_round_trip_on_postgres(self):
+        """The internal quote/sample/pi marks survive the canonical write and read.
+
+        The read view carries no payload, so the marks are joined back by record
+        id.  That join is PostgreSQL-specific (the placeholder and the jsonb
+        operator must not collide), which is exactly what this rehearsal covers.
+        """
+        import trosa_domain
+
+        customer_id = trosa_domain.create_customer(self.connection, values={
+            'name': 'Deal Event Customer',
+            'company': 'Deal Event Co',
+        })
+        self.connection.commit()
+        detected = trosa_domain.record_external_interaction(
+            self.connection, customer_id=customer_id, content='客户要样品，反馈价格太高',
+            occurred_on='2026-08-11', direction='inbound', source='manual',
+        )
+        explicit = trosa_domain.record_external_interaction(
+            self.connection, customer_id=customer_id, content='随便聊聊',
+            occurred_on='2026-08-12', direction='inbound', source='manual',
+            deal_events=['pi'],
+        )
+        self.connection.commit()
+
+        rows = {row['id']: row for row in trosa_domain.customer_interactions(self.connection, customer_id)}
+        self.assertEqual(rows[detected]['deal_events'], ['quote', 'sample'])
+        self.assertEqual(rows[explicit]['deal_events'], ['pi'])
+        # The marks never leak into the channel label.
+        self.assertNotIn('sample', str(rows[detected]['activity_type']))
+        # And an unrelated record reads as an empty list, not a missing key.
+        plain = trosa_domain.record_external_interaction(
+            self.connection, customer_id=customer_id, content='问候一下',
+            occurred_on='2026-08-13', direction='inbound', source='manual',
+        )
+        self.connection.commit()
+        rows = {row['id']: row for row in trosa_domain.customer_interactions(self.connection, customer_id)}
+        self.assertEqual(rows[plain]['deal_events'], [])
 
     def test_sela_prospect_upsert_issues_the_same_statements_for_any_customer_count(self):
         """Matching a prospect must not read contacts once per Customer.

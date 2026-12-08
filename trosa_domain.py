@@ -1870,7 +1870,7 @@ def _attach_deal_events(conn: Any, items: list[dict]) -> None:
                      WHERE ref.organization_id=trosa.compat_org_id()
                        AND ref.legacy_user_id=trosa.compat_current_user()
                        AND ref.table_name='follow_up_logs' AND ref.legacy_id IN ({holders})
-                       AND event.payload ? 'deal_events'""", ids).fetchall()
+                       AND jsonb_exists(event.payload, 'deal_events')""", ids).fetchall()
         else:
             rows = conn.execute(
                 f"SELECT id, deal_events FROM follow_up_logs WHERE id IN ({holders}) AND deal_events<>''", ids,

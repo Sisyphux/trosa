@@ -21205,11 +21205,15 @@ def complete_customer_task(reminder_id, data, before_commit=None):
         undo_description = f'撤销完成待办：{task_title}'
         undo_token = _create_undo_action(conn, 'COMPLETE_TASK', 'reminder', reminder_id,
                                          undo_entities, undo_description)
-        saved_activity = dict(c.execute(
-            '''SELECT id, customer_id, content, follow_date, result, next_plan, activity_type,
-                      direction, source, is_reported, deal_events, created_at
-                 FROM follow_up_logs WHERE id=?''', (activity_id,)).fetchone())
-        saved_activity['deal_events'] = _normalize_deal_events(saved_activity.get('deal_events'))
+        if postgres_mode():
+            saved_activity = next((item for item in _customer_interactions(conn, customer_id)
+                                   if int(item.get('id') or 0) == int(activity_id)), None) or {}
+        else:
+            saved_activity = dict(c.execute(
+                '''SELECT id, customer_id, content, follow_date, result, next_plan, activity_type,
+                          direction, source, is_reported, deal_events, created_at
+                     FROM follow_up_logs WHERE id=?''', (activity_id,)).fetchone())
+            saved_activity['deal_events'] = _normalize_deal_events(saved_activity.get('deal_events'))
         return {
             'message': f'活动已保存{next_follow_message}', 'activity_id': activity_id, 'task_id': task_id,
             'activity': saved_activity, 'attention': None, 'undo_token': undo_token,
