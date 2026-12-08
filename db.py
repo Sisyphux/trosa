@@ -1973,6 +1973,8 @@ USER_MIGRATIONS = {
         'is_deleted': "INTEGER DEFAULT 0",
         'deleted_at': "TEXT DEFAULT ''",
         'updated_at': "TEXT DEFAULT ''",
+        # JSON array of business events this record is about (quote/sample/pi).
+        'deal_events': "TEXT DEFAULT ''",
     },
     'outreach_emails': {
         'is_reported': "INTEGER DEFAULT 0",

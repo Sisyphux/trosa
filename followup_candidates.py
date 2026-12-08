@@ -46,12 +46,14 @@ from trosa_domain import (
     _RE_NEG_QUOTE,
     _RE_NEG_SAMPLE,
     _RE_ONEWAY,
+    _RE_PI,
     _RE_QUOTE,
     _RE_QUOTE_STRONG,
     _RE_REJECT,
     _RE_SAMPLE_CUST,
     _RE_STRONG_ORDER,
     _relationship_bucket,
+    detect_deal_events,
 )
 
 
@@ -204,7 +206,6 @@ class ScanResult:
 # Small helpers
 # ---------------------------------------------------------------------------
 
-_RE_PI = re.compile(r'(?<![A-Za-z])PI(?![A-Za-z])|proforma|形式发票', re.I)
 _RE_NEG_ORDER = re.compile(r'(没有|没|无|暂无|未|尚未|还没|不)[^，。,.;；\s]{0,3}(订单|下单|合同|付款|定金|预付款)')
 # The customer said no: not a conversation worth chasing.
 _RE_DECLINED = re.compile(
@@ -509,15 +510,8 @@ def _deal_kinds(event: Mapping) -> list[str]:
         add('quote')
     if 'sample' in label or '样' in label:
         add('sample')
-    text = _text(event, 'content', 'result')
-    if _RE_QUOTE.search(text) and not (_RE_NEG_QUOTE.search(text) and not _RE_QUOTE_STRONG.search(text)):
-        add('quote')
-    if _RE_SAMPLE_CUST.search(text) and not (
-            _RE_NEG_SAMPLE.search(text)
-            and not re.search(r'(样品(寄|到|收|测|反馈|已|确认)|已寄样|拿了.{0,6}样品|寄送.{0,4}样|寄出|送达)', text)):
-        add('sample')
-    if _RE_PI.search(text):
-        add('pi')
+    for kind in detect_deal_events(_text(event, 'content', 'result')):
+        add(kind)
     return kinds
 
 

@@ -111,6 +111,44 @@ _RE_NEG_QUOTE = re.compile(r"(是否|要不要|需不需要|想不想要|有没�
 _RE_CUST = re.compile(r"((?<!历史)客户[\w\u4e00-\u9fff\.\-\s]{0,20}(回复|表示|问|要求|询问|确认|同意|拒绝|接受|反馈|说|称|发来|提供|给出|想要|需要|感兴趣|决定|下单|付款|采购|明确|告知|抱怨)|对方(回复|表示|问|要求)|回复[:：])")
 _RE_SAMPLE_CUST = re.compile(r"(要.{0,6}样品|需要.{0,6}样品|索取.{0,6}样品|寄.{0,4}样|寄送.{0,4}样|样品(寄|到|收|测|反馈|已|确认)|已寄样|拿了.{0,6}样品|样品.{0,4}测试|测试.{0,4}样品|样品.{0,4}反馈)")
 _RE_NEG_SAMPLE = re.compile(r"(是否|要不要|需不需要|有没有|询问|问|想要|可|可以).{0,6}(要|需要)?寄?样")
+_RE_PI = re.compile(r'(?<![A-Za-z])PI(?![A-Za-z])|proforma|形式发票', re.I)
+_RE_SAMPLE_SENT = re.compile(r"(样品(寄|到|收|测|反馈|已|确认)|已寄样|拿了.{0,6}样品|寄送.{0,4}样|寄出|送达)")
+DEAL_EVENT_KINDS = ('quote', 'sample', 'pi')
+
+
+def detect_deal_events(text: str) -> list[str]:
+    """Business events (quote / sample / pi) a communication text is about.
+
+    The one shared definition: the follow-up rules and the record writer both
+    call it, so a saved mark and a rule decision can never disagree.
+    """
+    text = text or ''
+    found: list[str] = []
+    if _RE_QUOTE.search(text) and not (_RE_NEG_QUOTE.search(text) and not _RE_QUOTE_STRONG.search(text)):
+        found.append('quote')
+    if _RE_SAMPLE_CUST.search(text) and not (_RE_NEG_SAMPLE.search(text) and not _RE_SAMPLE_SENT.search(text)):
+        found.append('sample')
+    if _RE_PI.search(text):
+        found.append('pi')
+    return found
+
+
+def normalize_deal_events(value: Any) -> list[str]:
+    """Canonical, de-duplicated, ordered list; unknown values are dropped."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value) if value.strip() else []
+        except ValueError:
+            value = [part for part in re.split(r'[,，\s]+', value) if part]
+    if not isinstance(value, (list, tuple, set)):
+        return []
+    picked = set()
+    for item in value:
+        item = str(item).strip().lower()
+        picked.add('pi' if item == 'proforma' else item)
+    return [kind for kind in DEAL_EVENT_KINDS if kind in picked]
+
+
 _RE_MEET = re.compile(r"(见面|会面|来访|参观|拜访|工厂参观|到访|来访工厂|会议上|面谈|约见)")
 _RE_MEET_ONEWAY = re.compile(r"(展会邀请|邀请参展|是否.{0,4}去.{0,4}展会|是否参加.{0,4}展会|展会确认|参加本次展会|告知参与本次展会|询问.{0,6}展会)")
 _RE_REJECT = re.compile(r"(暂时没有需求|没有需求|暂无需求|无需求|目前没有需求|忠于|保留.{0,6}信息|不匹配|not matching|不感兴趣|不需要|已转告采购|转告.{0,4}采购部门|等有需求|有需求会通知)")
@@ -435,6 +473,7 @@ def record_external_interaction(
     direction: str, source: str, activity_type: str = 'email', result: str = '',
     next_plan: str = '', source_reference: str = '', contact_id: int | None = None,
     is_reported: bool = False, related_task_id: int | None = None,
+    deal_events: Any = None,
 ) -> int:
     """Persist an adapter-observed fact as one Interaction.
 
@@ -450,6 +489,10 @@ def record_external_interaction(
         content = clean_legacy_sela_content(content)
     if result and looks_like_legacy_sela_content(result):
         result = clean_legacy_sela_content(result)
+    # A caller-supplied list (even an empty one) is the human's decision and is
+    # kept as is; callers that pass nothing get server-side detection.
+    events = (detect_deal_events(f'{content or ""}\n{result or ""}')
+              if deal_events is None else normalize_deal_events(deal_events))
     if postgres_mode():
         account = conn.execute(
             '''SELECT account_id FROM trosa.account_legacy_refs
@@ -497,6 +540,7 @@ def record_external_interaction(
             'customer_id': int(customer_id),
             'is_reported': bool(is_reported),
             **({'related_task_id': int(related_task_id)} if related_task_id else {}),
+            **({'deal_events': events} if events else {}),
         }
         conn.execute(
             '''INSERT INTO trosa.timeline_events
@@ -523,10 +567,10 @@ def record_external_interaction(
     cursor = conn.execute(
         '''INSERT INTO follow_up_logs
            (customer_id, content, follow_date, result, next_plan, activity_type, direction, contact_id,
-            related_task_id, is_reported, source, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))''',
+            related_task_id, is_reported, source, deal_events, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))''',
         (customer_id, content, occurred_on, result, next_plan, activity_type, direction, contact_id,
-         related_task_id, 1 if is_reported else 0, source),
+         related_task_id, 1 if is_reported else 0, source, json.dumps(events) if events else ''),
     )
     return int(cursor.lastrowid)
 
@@ -1646,6 +1690,7 @@ def customer_interactions(
             params.extend([max(1, int(limit)), max(0, int(offset))])
         items = [dict(row) for row in conn.execute(query, params).fetchall()]
         _add_compatibility_aliases(items)
+        _attach_deal_events(conn, items)
         return items
     query = '''SELECT * FROM (
                    SELECT 'communication' AS kind, f.id, f.customer_id,
@@ -1675,6 +1720,7 @@ def customer_interactions(
     # ``type`` and ``date`` keep existing API clients working during the
     # endpoint transition. New consumers use ``kind`` and ``occurred_on``.
     _add_compatibility_aliases(items)
+    _attach_deal_events(conn, items)
     return items
 
 
@@ -1732,6 +1778,7 @@ def recent_interactions(
             params.extend([max(1, int(limit)), max(0, int(offset))])
         items = [dict(row) for row in conn.execute(query, params).fetchall()]
         _add_compatibility_aliases(items)
+        _attach_deal_events(conn, items)
         return items
     params = []
     where = []
@@ -1779,7 +1826,37 @@ def recent_interactions(
         params.extend([max(1, int(limit)), max(0, int(offset))])
     items = [dict(row) for row in conn.execute(query, params).fetchall()]
     _add_compatibility_aliases(items)
+    _attach_deal_events(conn, items)
     return items
+
+
+def _attach_deal_events(conn: Any, items: list[dict]) -> None:
+    """Add ``deal_events`` (list) to communication rows; one batched lookup.
+
+    The read view carries no payload, so marks are fetched by record id.
+    Channel labels (``activity_type``) are never touched.
+    """
+    ids = sorted({int(item['id']) for item in items if item.get('kind') == 'communication' and item.get('id')})
+    marks: dict[int, list[str]] = {}
+    if ids:
+        holders = ','.join('?' for _ in ids)
+        if postgres_mode():
+            rows = conn.execute(
+                f"""SELECT ref.legacy_id AS id, event.payload->'deal_events' AS deal_events
+                      FROM trosa.legacy_row_refs ref
+                      JOIN trosa.timeline_events event ON event.id=ref.target_id
+                     WHERE ref.organization_id=trosa.compat_org_id()
+                       AND ref.legacy_user_id=trosa.compat_current_user()
+                       AND ref.table_name='follow_up_logs' AND ref.legacy_id IN ({holders})
+                       AND event.payload ? 'deal_events'""", ids).fetchall()
+        else:
+            rows = conn.execute(
+                f"SELECT id, deal_events FROM follow_up_logs WHERE id IN ({holders}) AND deal_events<>''", ids,
+            ).fetchall()
+        for row in rows:
+            marks[int(row['id'])] = normalize_deal_events(row['deal_events'])
+    for item in items:
+        item['deal_events'] = marks.get(int(item['id']), []) if item.get('kind') == 'communication' and item.get('id') else []
 
 
 def _add_compatibility_aliases(items: list[dict]) -> None:

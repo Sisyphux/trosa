@@ -21163,6 +21163,7 @@ def complete_customer_task(reminder_id, data, before_commit=None):
             next_plan=sanitize_mark_html(recorded_next_plan), activity_type=activity_type,
             direction=direction, source=str(data.get('source', 'manual')),
             is_reported=bool(is_reported), related_task_id=reminder_id,
+            deal_events=data.get('deal_events') if 'deal_events' in data else None,
         )
         _complete_task(conn, task_id=reminder_id, completed_at=now,
                        source_interaction_id=activity_id)
@@ -21213,6 +21214,21 @@ def complete_customer_task(reminder_id, data, before_commit=None):
     result = _run_crm_write(operation, before_commit)
     log_operation('FOLLOW_UP', 'reminder', reminder_id, result['log_detail'])
     return result
+
+
+@app.route('/api/deal_events/detect', methods=['POST'])
+@login_required
+def detect_communication_deal_events():
+    """Which of quote / sample / pi a draft communication is about.
+
+    The forms call this while the user types so the checkboxes are pre-ticked
+    with the same rule the server applies on save; there is no second copy of
+    the patterns in the browser.
+    """
+    from trosa_domain import detect_deal_events
+    data = request.get_json(silent=True) or {}
+    text = ' '.join(str(data.get(key) or '') for key in ('content', 'result'))
+    return jsonify({'deal_events': detect_deal_events(re.sub(r'<[^>]+>', ' ', text))})
 
 
 @app.route('/api/reminders/<int:reminder_id>', methods=['PUT'])
@@ -21523,6 +21539,7 @@ def record_customer_communication(customer_id, data, before_commit=None):
             direction=direction, source=str(data.get('source', 'manual')), contact_id=contact_id,
             source_reference=str(data.get('source_reference') or '').strip()[:1000],
             is_reported=bool(data.get('is_reported')), related_task_id=completed_reminder_id,
+            deal_events=data.get('deal_events') if 'deal_events' in data else None,
         )
         if inbox_item and inbox_item['item_type'] == 'gmail_capture':
             attach_gmail_capture_to_activity(c, inbox_item, activity_id, customer_id, contact_id)
