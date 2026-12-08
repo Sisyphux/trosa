@@ -3172,7 +3172,7 @@ function inboxQuestionFrameHtml(q, current) {
 }
 
 function inboxLightboxIdleHtml() {
-  return '<div class="inbox-lightbox-idle" title="' + escapeHtml(INBOX_KEY_HINTS) + '"><span class="inbox-eyebrow">待处理</span><h3>选择一条信息，查看详情</h3></div>';
+  return '<div class="inbox-lightbox-idle" title="' + escapeHtml(INBOX_KEY_HINTS) + '"><h3>选择一条信息，查看详情</h3></div>';
 }
 
 function inboxFootHtml() {
@@ -3188,7 +3188,7 @@ function inboxTrayHtml() {
         : '<small class="inbox-tray-note">本步不可撤销</small>') +
       '</li>';
   }).join('');
-  return '<aside class="inbox-tray" aria-label="最近处理"><div class="inbox-tray-head"><strong>最近处理</strong><span>已处理</span></div>' +
+  return '<aside class="inbox-tray" aria-label="最近处理"><div class="inbox-tray-head"><strong>最近处理</strong></div>' +
     (items ? '<ul>' + items + '</ul>' : '<p class="inbox-tray-empty">还没有处理过任何信息。</p>') + '</aside>';
 }
 
@@ -3316,7 +3316,7 @@ function renderInboxQuestionWorkspace(counts) {
   var list = document.getElementById('inboxList'); if (!list) return;
   var actionable = actionableQuestions.filter(function(q) { return inboxState.activeFilter === 'all' || q.kind === inboxState.activeFilter; });
   var retired = inboxState.activeFilter === 'all' ? inboxState.questions.filter(isRetiredInboxSendApproval) : [];
-  if (!actionable.length && !retired.length) { list.innerHTML = '<div class="inbox-empty"><strong>当前没有需要你判断的问题</strong><span>' + (inboxState.activeFilter === 'all' ? '新回复或待确认归属会出现在这里。' : '当前分类没有待处理事项。') + '</span></div>'; renderInboxLower(); return; }
+  if (!actionable.length && !retired.length) { list.innerHTML = '<div class="inbox-empty"><strong>当前没有需要你判断的问题</strong></div>'; renderInboxLower(); return; }
   var openQuestion = actionable.filter(function(q) { return q.id === inboxState.expandedQuestionId; })[0] || null;
   var banner = inboxState.loadError
     ? '<div class="inbox-load-banner" role="status"><span>' + escapeHtml(inboxState.loadError) + '</span><button type="button" class="text-action" onclick="refreshInboxManually()">重试</button></div>'
@@ -3418,13 +3418,13 @@ function renderInboxQuestionCard(q) {
     : '';
   var effectsHtml = '<p class="inbox-effects"><b>会发生什么：</b>' + escapeHtml((q.completion_effects || []).join(' ')) + '<br><b>不会发生什么：</b>' + escapeHtml((q.will_not_do || []).join(' ')) + '</p>';
   var decision = transactional
-    ? '<p class="inbox-field-help">选择下面一项后，系统会打开确认窗口，并把结果记到客户记录。</p><div class="inbox-options">' + optionsHtml + '</div>' + aiSuggestion + effectsHtml
+    ? '<div class="inbox-options">' + optionsHtml + '</div>' + aiSuggestion + effectsHtml
     : (q.response_schema && q.response_schema.retired_send_approval
       ? '<div class="inbox-retired-request"><strong>旧发送审批类型已停用</strong><span>关闭这条旧请求不会发送邮件。</span></div>'
       : fields + attachment + contactSaveHtml) + effectsHtml + '<p class="inbox-inline-error" aria-live="polite"></p><button class="btn btn-primary" onclick="submitInboxQuestion(\'' + escapeHtml(q.id) + '\')">' + (q.response_schema && q.response_schema.retired_send_approval ? '关闭旧请求（不发送）' : '保存回答') + '</button>';
   var title = q.headline || q.question;
   var summary = q.summary && q.summary !== title ? '<p>' + escapeHtml(q.summary) + '</p>' : '';
-  return '<article class="inbox-question-active" id="inbox-question-' + escapeHtml(q.id) + '"><section class="inbox-question-queue"><button class="text-action" onclick="closeInboxQuestion()">返回队列</button><h3>' + escapeHtml(title) + '</h3>' + subjectLine + summary + (humanReason ? '<p><b>为什么需要你：</b>' + escapeHtml(humanReason) + '</p>' : '') + '</section><section class="inbox-question-evidence"><h4>相关证据 <small>按业务相关度排序</small></h4><ol>' + evidence + '</ol></section><section class="inbox-question-decision"><h4>请你提供</h4>' + decision + '</section></article>';
+  return '<article class="inbox-question-active" id="inbox-question-' + escapeHtml(q.id) + '"><section class="inbox-question-queue"><button class="text-action" onclick="closeInboxQuestion()">返回队列</button><h3>' + escapeHtml(title) + '</h3>' + subjectLine + summary + (humanReason ? '<p><b>为什么需要你：</b>' + escapeHtml(humanReason) + '</p>' : '') + '</section><section class="inbox-question-evidence"><h4>相关证据</h4><ol>' + evidence + '</ol></section><section class="inbox-question-decision"><h4>请你提供</h4>' + decision + '</section></article>';
 }
 var INBOX_MATCH_BASIS_LABELS = {
   email: '邮箱完全一致',
@@ -4149,11 +4149,9 @@ async function openCommunicationConfirm(options) {
   var rawDetails = document.getElementById('inboxReplyRawSource');
   var rawText = document.getElementById('inboxReplyRawSourceText');
   var title = document.getElementById('communicationConfirmTitle');
-  var kicker = document.getElementById('communicationConfirmKicker');
   var subtitle = document.getElementById('communicationConfirmSubtitle');
   var contentLabel = document.getElementById('communicationConfirmContentLabel');
   if (title) title.textContent = context.source === 'today' ? '完成并记录' : '记录沟通';
-  if (kicker) kicker.textContent = context.source === 'today' ? '今日待办' : '沟通确认';
   if (subtitle) {
     subtitle.textContent = context.subtitle || '';
     subtitle.hidden = !context.subtitle;
@@ -5001,20 +4999,6 @@ function formatChineseToday(date) {
   return (value.getMonth() + 1) + '月' + value.getDate() + '日 · ' + weekdays[value.getDay()];
 }
 
-function updateTodaySummary(reminders) {
-  var today = localDateString();
-  var uniqueCustomers = new Set();
-  var overdueCount = 0;
-  (reminders || []).forEach(function(reminder) {
-    var customerKey = reminder.customer_id || reminder.customer_company || reminder.customer_name || reminder.id;
-    uniqueCustomers.add(String(customerKey));
-    if ((reminder.remind_date || '').substring(0, 10) < today) overdueCount++;
-  });
-  document.getElementById('statPending').textContent = uniqueCustomers.size;
-  document.getElementById('statOverdue').textContent = overdueCount;
-  var summary = document.querySelector('#page-dashboard .today-summary');
-  if (summary) summary.hidden = uniqueCustomers.size === 0 && overdueCount === 0;
-}
 
 function arrangeOverdueReminders(button) {
   var today = localDateString();
@@ -5514,7 +5498,6 @@ async function loadDashboard() {
     dashboardReminders = todayRes.value || [];
     _todayRendered = true;
     clearTodayStale();
-    updateTodaySummary(dashboardReminders);
     renderTodayTasks(dashboardReminders);
   } else if (_todayRendered) {
     // Keep what is already on screen; say that the refresh failed instead of
@@ -6644,12 +6627,12 @@ async function submitTodayQuickEdit() {
 
 // ========== PERSONAL PREFERENCES ==========
 var MODULE_LABELS = {
-  ai_assistant: ['沟通整理', '按需总结沟通记录'],
-  email_validation: ['邮箱验证', '邮箱检查与批量导入'],
-  calendar_sync: ['完整日历', '按月查看待办安排'],
-  weekly_overview: ['本周工作', '周度工作汇总'],
-  outreach: ['开发邮件', '开发信与回复记录'],
-  excel_import: ['导入 Excel', '历史表格导入与恢复']
+  ai_assistant: ['沟通整理'],
+  email_validation: ['邮箱验证'],
+  calendar_sync: ['完整日历'],
+  weekly_overview: ['本周工作'],
+  outreach: ['开发邮件'],
+  excel_import: ['导入 Excel']
 };
 var NAV_LABELS = { dashboard: '今天', inbox: 'Inbox', customers: '客户', overview: '本周工作' };
 var CUSTOMER_COLUMN_LABELS = { country: '国家', type: '客户类型', field: '行业领域', level: '客户等级', last_activity: '最近发生', next_step: '下一步', website: '网站' };
@@ -6781,8 +6764,7 @@ function renderPersonalSettings() {
   var modules = userPreferences.modules || {};
   var moduleGrid = document.getElementById('moduleSettingsGrid');
   if (moduleGrid) moduleGrid.innerHTML = Object.keys(MODULE_LABELS).map(function(key) {
-    var label = MODULE_LABELS[key];
-    return '<label class="module-setting"><span><strong>' + label[0] + '</strong><small>' + label[1] + '</small></span><input type="checkbox" data-setting-module="' + key + '" ' + (modules[key] !== false ? 'checked' : '') + '></label>';
+    return '<label class="module-setting"><span><strong>' + MODULE_LABELS[key][0] + '</strong></span><input type="checkbox" data-setting-module="' + key + '" ' + (modules[key] !== false ? 'checked' : '') + '></label>';
   }).join('');
   renderNavOrderSettings();
   var defaultPage = document.getElementById('preferenceDefaultPage');
@@ -6951,7 +6933,7 @@ function updateAiConfigProviderFields() {
       ? '自动模式只会从已配置连接中选择一套共享连接；如需新增或替换 Key，请选择具体服务商。'
       : (info.local
         ? '本地服务不会离开当前设备；请先启动 ' + info.label.replace('（本地）', '') + '，再测试连接。'
-        : 'API Key 只存在系统后台，不会显示在页面上。改完后，新的 AI 操作会用新 Key，已经在进行的不受影响。');
+        : 'API Key 只存在系统后台，不会显示在页面上。');
   }
 }
 
@@ -8064,7 +8046,7 @@ function ledgerShowState(kind) {
     for (var i = 0; i < 10; i++) lines += '<i class="ld-sk-row"></i>';
     html = '<div class="ld-st" role="status"><h3>正在读取客户…</h3><div class="ld-sks">' + lines + '</div></div>';
   } else if (kind === 'empty') {
-    html = '<div class="ld-st">' + emptyIllustration('customers') + '<p class="ld-micro">尚无客户</p><h3>这里还没有客户</h3><p>添加第一位客户，或导入 Excel 与邮件里的联系人。有了沟通记录，「最近发生」会自动排好。</p>' +
+    html = '<div class="ld-st">' + emptyIllustration('customers') + '<h3>这里还没有客户</h3><p>添加第一位客户，或导入 Excel 与邮件里的联系人。</p>' +
       '<div class="ld-acts"><button type="button" class="ld-open ld-open-solid" data-ld-act="add">添加客户</button><button type="button" class="ld-ghost" data-ld-act="import">批量添加</button></div></div>';
   } else if (kind === 'error') {
     var error = LD.error || ledgerDescribeError(null);
@@ -8072,11 +8054,11 @@ function ledgerShowState(kind) {
       '<div class="ld-acts"><button type="button" class="ld-open ld-open-solid" data-ld-act="retry">重新加载</button></div></div>';
   } else if (kind === 'none-view') {
     var view = LEDGER_VIEWS.filter(function(item) { return item.id === LD.view; })[0];
-    html = '<div class="ld-st"><p class="ld-micro">此视图为空</p><h3>「' + escapeHtml(view ? view.label : '') + '」里暂时没有客户</h3><p>视图由实际活动自动计算，无需手动维护。</p>' +
+    html = '<div class="ld-st"><h3>「' + escapeHtml(view ? view.label : '') + '」里暂时没有客户</h3>' +
       '<div class="ld-acts"><button type="button" class="ld-ghost" data-ld-act="all-view">回到全部</button></div></div>';
   } else {
     var subject = query ? '没有找到「<em>' + escapeHtml(query) + '</em>」' : '没有客户符合当前筛选';
-    html = '<div class="ld-st" role="status">' + emptyIllustration('search') + '<p class="ld-micro">没有匹配</p><h3>' + subject + '</h3><p>已搜索公司、联系人、国家、行业、网站、邮箱、沟通与待办。</p>' +
+    html = '<div class="ld-st" role="status">' + emptyIllustration('search') + '<h3>' + subject + '</h3>' +
       '<div class="ld-acts">' + (query ? '<button type="button" class="ld-ghost" data-ld-act="clear-search">清除搜索</button>' : '') +
       (Object.keys(customerFilters || {}).some(function(key) { return customerFilters[key] !== ''; }) ? '<button type="button" class="ld-ghost" data-ld-act="clear-filters">清空筛选</button>' : '') + '</div></div>';
   }
@@ -12003,8 +11985,6 @@ function onCompleteReportedChange() {
   var checked = document.getElementById('completeIsReported').checked;
   var section = document.getElementById('reportCatSection');
   if (section) section.style.display = checked ? 'block' : 'none';
-  var badge = document.getElementById('completeMoreBadge');
-  if (badge) badge.hidden = !checked;
 }
 
 function setCompleteSubmitting(on) {
@@ -12150,8 +12130,6 @@ function fillCompleteModal(r) {
   document.getElementById('completeIsReported').checked = false;
   var moreOptions = document.querySelector('#completeModal .complete-more-options');
   if (moreOptions) moreOptions.open = false;
-  var badge = document.getElementById('completeMoreBadge');
-  if (badge) badge.hidden = true;
   document.getElementById('reportCatSection').style.display = 'none';
   document.querySelectorAll('#reportCatPills .cat-pill').forEach(function(p,i){
     p.style.background = i===0 ? 'var(--brand-500)' : '';
@@ -15533,7 +15511,7 @@ function renderWeeklyBoard() {
   var host = document.getElementById('ovReports');
   if (!host) return;
   if (!host.querySelector('#weeklyMemberContent')) {
-    host.innerHTML = '<div class="wk-board" id="weeklyMemberContent"></div><p class="wk-footnote">只显示在“完成跟进”里勾选了“同步到周报”的沟通。</p>';
+    host.innerHTML = '<div class="wk-board" id="weeklyMemberContent"></div>';
   }
   if (!OV.labels[OV._lit]) OV._lit = weeklyMemberIds()[0] || '';
   document.getElementById('weeklyMemberContent').innerHTML = weeklyMemberIds().map(function(uid) {
@@ -15723,7 +15701,7 @@ function showOverviewCustomerLoading(owner) {
   var existing = document.getElementById('ovDetailModal');
   if (existing) existing.remove();
   var div = document.createElement('div');
-  div.innerHTML = '<div class="modal-overlay show" id="ovDetailModal" role="dialog" aria-modal="true" aria-labelledby="ovDetailTitle" onclick="if(event.target===this)overviewCloseCustDetail()"><div class="modal ov-customer-workspace"><div class="modal-header ov-customer-header"><div><div class="workspace-kicker">客户详情 · 只读</div><h3 id="ovDetailTitle">正在加载客户详情…</h3><div class="workspace-meta"><span>' + escapeHtml(OV.labels[owner] || owner || '') + '</span></div></div><button type="button" class="modal-close" aria-label="返回本周工作" onclick="event.preventDefault();event.stopPropagation();overviewCloseCustDetail()">' + uiIcon('close') + '</button></div><div class="modal-body ov-customer-body"><div class="ov-customer-loading">' + waitHtml('正在读取本周进展和最近沟通…', 'block') + '</div></div></div></div>';
+  div.innerHTML = '<div class="modal-overlay show" id="ovDetailModal" role="dialog" aria-modal="true" aria-labelledby="ovDetailTitle" onclick="if(event.target===this)overviewCloseCustDetail()"><div class="modal ov-customer-workspace"><div class="modal-header ov-customer-header"><div><h3 id="ovDetailTitle">正在加载客户详情…</h3><div class="workspace-meta"><span>' + escapeHtml(OV.labels[owner] || owner || '') + '</span></div></div><button type="button" class="modal-close" aria-label="返回本周工作" onclick="event.preventDefault();event.stopPropagation();overviewCloseCustDetail()">' + uiIcon('close') + '</button></div><div class="modal-body ov-customer-body"><div class="ov-customer-loading">' + waitHtml('正在读取本周进展和最近沟通…', 'block') + '</div></div></div></div>';
   document.body.appendChild(div.firstElementChild);
   var close = document.getElementById('ovDetailModal').querySelector('.modal-close');
   if (close) close.focus({preventScroll:true});
@@ -16144,8 +16122,8 @@ function renderDialogueList() {
     // one explanation and one next step there.
     var narrow = !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches);
     listEl.innerHTML = narrow
-      ? emptyStateHtml('inbox', '现在没有对话', '需要你决定的事，会放在这里。', '<button type="button" class="cw-link" onclick="switchPage(\'dashboard\')">去看今天要跟进的客户</button>')
-      : emptyStateHtml('inbox', '现在没有对话', '需要你决定的事，会放在这里。', '', { compact: true, noArt: true });
+      ? emptyStateHtml('inbox', '现在没有对话', '', '<button type="button" class="cw-link" onclick="switchPage(\'dashboard\')">去看今天要跟进的客户</button>')
+      : emptyStateHtml('inbox', '现在没有对话', '', '', { compact: true, noArt: true });
     return;
   }
   var ordered = orderedDialogueThreads();

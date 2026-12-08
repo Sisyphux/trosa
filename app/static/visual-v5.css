@@ -828,15 +828,6 @@ html { scroll-padding-top: 72px; scroll-padding-bottom: 76px; }
 }
 #trosa .today-tide .tide-win.is-gone { border-color: transparent; background: var(--dl-hair-strong); opacity: .55; }
 #trosa .today-tide .tide-head-win { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
-#trosa .today-tide .tide-legend { display: inline-flex; align-items: center; gap: .35rem; text-transform: none; letter-spacing: .04em; }
-#trosa .today-tide .tide-legend .lg {
-  display: inline-block; width: 1.3rem; height: .45rem; margin-left: .55rem;
-  border-radius: 999px; border: 1px solid var(--dl-gold);
-}
-#trosa .today-tide .tide-legend .lg:first-child { margin-left: 0; }
-#trosa .today-tide .tide-legend .lg-open { background: var(--dl-gold); }
-#trosa .today-tide .tide-legend .lg-later { background: var(--dl-gold-soft); }
-#trosa .today-tide .tide-legend .lg-gone { border-color: transparent; background: var(--dl-hair-strong); opacity: .55; }
 #trosa .today-tide .tide-nowtick { display: none; }
 #trosa .today-tide .tide-c3 { min-width: 0; padding-left: .6rem; text-align: right; }
 #trosa .today-tide .tide-status { display: block; font-size: .8rem; color: var(--dl-ink-2); }
@@ -2760,17 +2751,6 @@ html.motion-lite #trosa .ld-lens, html.motion-reduced #trosa .ld-lens { transiti
 #trosa .ui-menu-item-check { flex: 0 0 auto; color: var(--dl-gold-ink); font-size: .82em; visibility: hidden; }
 #trosa .ui-menu-item.is-selected .ui-menu-item-check { visibility: visible; }
 
-/* --- 补充与周报: a badge rides beside the collapsed summary --- */
-#trosa .modal .complete-more-badge {
-  margin-left: .5rem;
-  padding: 1px 7px;
-  border-radius: var(--dl-r-pill);
-  background: var(--dl-gold-soft);
-  color: var(--dl-gold-ink);
-  font-size: var(--dl-fs-micro);
-  letter-spacing: .06em;
-}
-
 /* --- AI direction row now lives inside the result card --- */
 #trosa .modal .complete-direction-row {
   display: flex;
@@ -2782,17 +2762,6 @@ html.motion-lite #trosa .ld-lens, html.motion-reduced #trosa .ld-lens { transiti
   font-size: .76rem;
 }
 #trosa .modal .complete-direction-row strong { font-weight: 400; color: var(--dl-ink); }
-
-/* --- footer: a shortcut whisper on the left, then the verbs --- */
-#trosa .modal .complete-kbd-hint {
-  margin-right: auto;
-  color: var(--dl-mut);
-  font-size: var(--dl-fs-micro);
-  letter-spacing: .04em;
-}
-@media (pointer: coarse) {
-  #trosa .modal .complete-kbd-hint { display: none; }
-}
 
 /* --- submitting: the whole dialog holds still until the write returns --- */
 #trosa .modal.is-submitting .modal-body { pointer-events: none; }
