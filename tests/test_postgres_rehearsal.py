@@ -400,7 +400,7 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         from tools.unified_postgres_migration import SCHEMA_PATHS
         from tools.unified_postgres_migration import verify_schema
 
-        result = verify_schema(self.dsn)
+        result = verify_schema(os.environ['TRADE_OS_DATABASE_URL'])
         self.assertTrue(result["ok"], result)
         self.assertTrue(all(result["migrations"].values()), result["migrations"])
         # Keep the two startup/apply registries aligned with the migration
