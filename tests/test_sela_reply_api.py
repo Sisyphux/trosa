@@ -215,10 +215,12 @@ class SelaReplyApiTest(unittest.TestCase):
                 ).fetchone()[0],
                 1,
             )
+            with self.module.app.app_context():
+                receipt_key = self.module._sela_receipt_key(reply['idempotency_key'])
             self.assertEqual(
                 conn.execute(
-                    "SELECT COUNT(*) FROM integration_sync_receipts WHERE idempotency_key=?",
-                    (reply['idempotency_key'],),
+                    "SELECT COUNT(*) FROM audit.integration_receipts WHERE idempotency_key=?",
+                    (receipt_key,),
             ).fetchone()[0],
                 1,
             )

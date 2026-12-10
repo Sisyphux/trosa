@@ -29,6 +29,40 @@ class FakeResponse:
         return self.payload
 
 
+def _state_row(conn):
+    """(match_status, customer_id, activity_id) of the single stored Gmail message, on either backend."""
+    if db.postgres_mode():
+        return conn.execute(
+            """SELECT r.match_status, ar.legacy_customer_id, r.timeline_event_id
+                 FROM trosa.email_message_receipts r
+                 LEFT JOIN trosa.account_legacy_refs ar
+                   ON ar.account_id=r.account_id AND ar.legacy_user_id=r.legacy_user_id
+                WHERE r.legacy_user_id='hamid'""").fetchone()
+    return conn.execute('SELECT match_status, customer_id, activity_id FROM gmail_message_states').fetchone()
+
+
+def _source_channel(conn):
+    table = 'trosa.communication_sources' if db.postgres_mode() else 'communication_sources'
+    return conn.execute(f'SELECT channel FROM {table}').fetchone()[0]
+
+
+def _source_fingerprint(conn):
+    table = 'trosa.communication_source_items' if db.postgres_mode() else 'communication_source_items'
+    return conn.execute(f'SELECT source_fingerprint FROM {table}').fetchone()[0]
+
+
+def _bounce_event(conn):
+    """(email, contact_id, event_type, source, message_id) of the stored bounce, on either backend."""
+    if db.postgres_mode():
+        return conn.execute(
+            """SELECT e.legacy_payload->'recipients'->>0, cl.legacy_contact_id, e.event_type, e.source, e.provider_message_id
+                 FROM trosa.email_delivery_events e
+                 LEFT JOIN trosa.contact_legacy_refs cl
+                   ON cl.contact_method_id=e.contact_method_id AND cl.legacy_user_id='hamid'""").fetchone()
+    return conn.execute(
+        'SELECT email, contact_id, event_type, source, message_id FROM email_delivery_events').fetchone()
+
+
 class GmailSyncTest(unittest.TestCase):
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
@@ -113,10 +147,10 @@ class GmailSyncTest(unittest.TestCase):
             activity = conn.execute('''SELECT customer_id, contact_id, source, activity_type, direction
                                        FROM follow_up_logs''').fetchone()
             self.assertEqual(tuple(activity), (self.customer_id, self.contact_id, 'gmail', 'email', 'inbound'))
-            self.assertEqual(conn.execute("SELECT channel FROM communication_sources").fetchone()[0], 'gmail')
-            self.assertEqual(conn.execute("SELECT source_fingerprint FROM communication_source_items").fetchone()[0],
+            self.assertEqual(_source_channel(conn), 'gmail')
+            self.assertEqual(_source_fingerprint(conn),
                              'gmail:owner@example.com:gmail-message-1')
-            self.assertEqual(conn.execute("SELECT match_status FROM gmail_message_states").fetchone()[0], 'matched')
+            self.assertEqual(_state_row(conn)[0], 'matched')
         finally:
             conn.close()
 
@@ -130,7 +164,7 @@ class GmailSyncTest(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM reminders").fetchone()[0], 0)
             inbox = conn.execute("SELECT item_type, customer_id, status FROM inbox_items").fetchone()
             self.assertEqual(tuple(inbox), ('gmail_capture', None, 'open'))
-            self.assertEqual(conn.execute("SELECT match_status FROM gmail_message_states").fetchone()[0], 'unmatched')
+            self.assertEqual(_state_row(conn)[0], 'unmatched')
         finally:
             conn.close()
 
@@ -154,7 +188,7 @@ class GmailSyncTest(unittest.TestCase):
         try:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM follow_up_logs").fetchone()[0], 0)
             self.assertEqual(conn.execute("SELECT customer_id FROM inbox_items").fetchone()[0], None)
-            self.assertEqual(conn.execute("SELECT match_status FROM gmail_message_states").fetchone()[0], 'ambiguous')
+            self.assertEqual(_state_row(conn)[0], 'ambiguous')
         finally:
             conn.close()
 
@@ -173,10 +207,10 @@ class GmailSyncTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.get_json())
         conn = pg_isolation.user_conn('hamid')
         try:
-            state = conn.execute('SELECT match_status, customer_id, activity_id FROM gmail_message_states').fetchone()
+            state = _state_row(conn)
             self.assertEqual(tuple(state[:2]), ('matched', self.customer_id))
             self.assertTrue(state[2])
-            self.assertEqual(conn.execute("SELECT channel FROM communication_sources").fetchone()[0], 'gmail')
+            self.assertEqual(_source_channel(conn), 'gmail')
             self.assertEqual(conn.execute("SELECT status FROM inbox_items WHERE id=?", (stored['inbox_item_id'],)).fetchone()[0],
                              'resolved')
         finally:
@@ -313,12 +347,9 @@ class GmailNoiseStoreBehaviorTest(unittest.TestCase):
         conn = pg_isolation.user_conn('hamid')
         try:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM inbox_items").fetchone()[0], 0)
-            event = conn.execute(
-                "SELECT email, contact_id, event_type, source, message_id FROM email_delivery_events"
-            ).fetchone()
+            event = _bounce_event(conn)
             self.assertEqual(event, ('buyer@example.com', self.contact_id, 'bounced', 'gmail-bounce', 'bounce-1'))
-            self.assertEqual(conn.execute(
-                "SELECT match_status FROM gmail_message_states").fetchone()[0], 'ignored')
+            self.assertEqual(_state_row(conn)[0], 'ignored')
         finally:
             conn.close()
 

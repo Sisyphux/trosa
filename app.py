@@ -1891,6 +1891,17 @@ def _undo_entity_matches(conn, table_name, entity_id, expected):
             current_value = str(current_value)
         if isinstance(value, UUID):
             value = str(value)
+        # The stored after-snapshot went through JSON, so a timestamp that
+        # PostgreSQL returns as a datetime is a string there.  Compare them as
+        # the same instant; anything unparsable or a different instant still
+        # counts as a real edit, so the guard stays strict.
+        if isinstance(current_value, datetime) and isinstance(value, str):
+            try:
+                value = datetime.fromisoformat(value)
+            except ValueError:
+                return False
+            if (value.tzinfo is None) != (current_value.tzinfo is None):
+                return False
         if current_value != value:
             return False
     return True
@@ -4073,7 +4084,7 @@ def _sela_match_candidate_rows(conn, candidate_id, payload, wanted_email, wanted
         query_params = selector_params
     rows = [dict(row) for row in conn.execute(
         'SELECT * FROM trosa.customer_records WHERE ' + ' AND '.join(where) +
-        ' ORDER BY updated_at DESC, id DESC',
+        ' ORDER BY id',
         query_params,
     ).fetchall()]
     active_ids = {int(row['id']) for row in rows}
@@ -7068,6 +7079,10 @@ def _sela_customer_outreach_rows(conn, customer_ids):
                    AND account_ref.legacy_user_id=trosa.compat_current_user()
                  WHERE message.sent_at IS NOT NULL
                    AND account_ref.legacy_customer_id IN ({marks})
+                   AND trosa.compat_customer_binding(
+                         message.legacy_payload, account_ref.organization_id,
+                         account_ref.legacy_user_id, account_ref.account_id,
+                         account_ref.legacy_customer_id)
                  ORDER BY account_ref.legacy_customer_id, message.sent_at, message.created_at''',
             ids,
         ).fetchall()
@@ -12172,6 +12187,7 @@ def sela_integration_reply():
                     _update_outreach_message(
                         transaction, outreach_id=outreach_row['id'],
                         reply_status='pending', reply_content='', reply_on='',
+                        external_updated_at=now,
                     )
             else:
                 cursor.execute(
@@ -12191,6 +12207,7 @@ def sela_integration_reply():
                     transaction, outreach_id=outreach_row['id'],
                     reply_status='bounced' if reply_event == 'BOUNCED' else 'replied',
                     reply_content=body or subject, reply_on=follow_date,
+                    external_updated_at=received_at or now,
                 )
         else:
             outreach_row = cursor.execute(
@@ -12660,13 +12677,21 @@ def _customer_search_match_contexts(cursor, customer_ids, search_tokens, coverag
         for item in _modern_inbox_rows(cursor):
             customer_id = item.get('customer_id')
             if customer_id in customer_ids and matches((item.get('title'), item.get('content')), customer_id):
+                capture = (_inbox_capture_context(item.get('content'), item.get('created_at'))
+                           if item.get('item_type') in _CAPTURE_INBOX_TYPES else {})
                 add_context(customer_id, {
                     'type': 'inbox', 'label': 'Inbox 条目', 'id': item.get('id'),
                     'item_type': item.get('item_type') or '', 'title': item.get('title') or '',
-                    'content': (item.get('content') or '')[:240],
-                    'date': (item.get('created_at') or '')[:10], 'source': 'inbox',
-                    'source_label': 'Inbox', 'direction': 'unknown',
-                    'activity_type': item.get('item_type') or 'inbox',
+                    'content': capture.get('content') or (item.get('content') or '')[:240],
+                    'date': capture.get('date') or (item.get('created_at') or '')[:10],
+                    'source': ('gmail' if item.get('item_type') == 'gmail_capture'
+                               else ('browser_extension' if item.get('item_type') == 'browser_capture' else 'inbox')),
+                    'source_label': capture.get('platform') or ('Inbox 客户回复' if item.get('item_type') == 'customer_reply' else '待归属沟通'),
+                    'source_url': capture.get('source_url') or '',
+                    'direction': capture.get('direction') or ('inbound' if item.get('item_type') == 'customer_reply' else 'unknown'),
+                    'activity_type': capture.get('activity_type') or ('customer_reply' if item.get('item_type') == 'customer_reply' else 'follow_up'),
+                    'contact_id': None,
+                    'contact_name': '',
                     'status': item.get('status') or '',
                     'action': 'record' if item.get('status') == 'open' else 'view',
                 })
@@ -12681,6 +12706,17 @@ def _customer_search_match_contexts(cursor, customer_ids, search_tokens, coverag
                 outreach_by_customer[item['customer_id']].append(item)
         for item in _customer_contacts(cursor, None, customer_ids=customer_ids):
             contacts_by_customer[item['customer_id']].append(item)
+        # Inbox contexts name a contact only when it is unambiguous (exactly one
+        # primary, or the sole contact).  Reuse the contacts loaded above so the
+        # statement count does not grow with the number of matched customers.
+        for customer_id, context in contexts.items():
+            if context.get('type') != 'inbox':
+                continue
+            rows = contacts_by_customer.get(customer_id) or []
+            primary = [row for row in rows if int(row.get('is_primary') or 0) == 1]
+            reliable = primary[0] if len(primary) == 1 else (rows[0] if len(rows) == 1 else None)
+            context['contact_id'] = (reliable or {}).get('id')
+            context['contact_name'] = (reliable or {}).get('name', '')
         for item in _customer_tasks(cursor, None, include_done=True, customer_ids=customer_ids):
             tasks_by_customer[item['customer_id']].append(item)
         for customer_id in customer_ids:

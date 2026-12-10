@@ -536,9 +536,12 @@ def record_external_interaction(
                       AND legacy_customer_id=?''', (contact_id, customer_id),
             ).fetchone()
             contact_method_id = contact['contact_method_id'] if contact else None
+            if not contact:
+                contact_id = None
         payload = {
             'customer_id': int(customer_id),
             'is_reported': bool(is_reported),
+            **({'contact_id': int(contact_id)} if contact_id else {}),
             **({'related_task_id': int(related_task_id)} if related_task_id else {}),
             **({'deal_events': events} if events else {}),
         }
@@ -1407,14 +1410,24 @@ def create_outreach_message(conn: Any, *, customer_id: int, subject: str, conten
     return int(legacy_id)
 
 
-def update_outreach_message(conn: Any, *, outreach_id: int, reply_status: str, reply_content: str, reply_on: str) -> None:
+def update_outreach_message(conn: Any, *, outreach_id: int, reply_status: str, reply_content: str, reply_on: str,
+                            external_updated_at: str = '') -> None:
+    """Record a reply on an outreach; ``external_updated_at`` stamps the source revision when given."""
     if not postgres_mode():
         conn.execute('UPDATE outreach_emails SET reply_status=?, reply_content=?, reply_date=? WHERE id=?',
-                     (reply_status, reply_content, reply_on, outreach_id)); return
-    changed=conn.execute('''UPDATE trosa.outreach_messages message SET reply_status=?,reply_content=?,reply_at=trosa.compat_time(?)
+                     (reply_status, reply_content, reply_on, outreach_id))
+        if external_updated_at:
+            conn.execute('UPDATE outreach_emails SET external_updated_at=? WHERE id=?',
+                         (external_updated_at, outreach_id))
+        return
+    changed=conn.execute('''UPDATE trosa.outreach_messages message SET reply_status=?,reply_content=?,reply_at=trosa.compat_time(?),
+                             legacy_payload=CASE WHEN ?::text='' THEN message.legacy_payload
+                                 ELSE coalesce(message.legacy_payload,'{}'::jsonb)
+                                      || jsonb_build_object('external_updated_at', ?::text) END
                              FROM trosa.legacy_row_refs ref WHERE ref.organization_id=trosa.compat_org_id()
                              AND ref.legacy_user_id=trosa.compat_current_user() AND ref.table_name='outreach_emails'
-                             AND ref.legacy_id=? AND message.id=ref.target_id''',(reply_status,reply_content,reply_on,outreach_id))
+                             AND ref.legacy_id=? AND message.id=ref.target_id''',
+                         (reply_status,reply_content,reply_on,external_updated_at,external_updated_at,outreach_id))
     if not changed.rowcount: raise ValueError('outreach is not visible')
 
 

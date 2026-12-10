@@ -1439,11 +1439,14 @@ class CalendarAndAccessTest(unittest.TestCase):
             inbox_customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("INSERT INTO contacts (customer_id, name, email, is_primary) VALUES (?, ?, ?, 1)",
                          (inbox_customer_id, 'Search Contact', 'search-contact@example.com'))
-            conn.execute("""INSERT INTO inbox_items
-                         (item_type, customer_id, title, content, dedupe_key, status, created_at)
-                         VALUES ('customer_reply', ?, '需要确认交期', '唯一待确认片段-交期', ?, 'open', '2026-08-29 10:00:00')""",
-                         (inbox_customer_id, 'search-context-inbox'))
-            inbox_id = pg_isolation.last_id(conn, 'inbox_items')
+            # The production writer keeps created_at on PostgreSQL; a bare INSERT
+            # through the legacy compatibility view stamps the current time.
+            import trosa_domain
+            inbox_id = trosa_domain.create_inbox_item(
+                conn, item_type='customer_reply', customer_id=inbox_customer_id,
+                title='需要确认交期', content='唯一待确认片段-交期',
+                dedupe_key='search-context-inbox', status='open',
+                created_at='2026-08-29 10:00:00')
             conn.execute("INSERT INTO customers (name, company, created_at, updated_at) VALUES (?, ?, ?, ?)",
                          ('Search Timeline Buyer', 'Search Timeline Co.', '2026-08-29', '2026-08-29'))
             communication_customer_id = pg_isolation.last_id(conn, 'customers')

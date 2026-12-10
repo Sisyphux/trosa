@@ -60,7 +60,8 @@ class PostgresSourceInventoryTests(unittest.TestCase):
             ("emma", "emma", 1),
         ])
         try:
-            with patch.object(db, "DB_DIR", str(root)):
+            # This covers the SQLite snapshot path; PostgreSQL mode defers backups to the operator.
+            with patch.object(db, "DB_DIR", str(root)), patch.object(db, "postgres_mode", return_value=False):
                 result = db.backup_database("dynamic-user-test")
             self.assertEqual(result["failed"], [])
             self.assertEqual(

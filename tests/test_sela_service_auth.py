@@ -95,14 +95,16 @@ class SelaServiceAuthTest(unittest.TestCase):
     def test_company_ownership_lookup_is_a_narrow_service_read(self):
         service = self.module.app.test_client()
         service_headers = {'Authorization': f'Bearer {SERVICE_TOKEN}'}
-        # The lookup is deliberately unavailable in the SQLite auth fixture;
-        # the formal PostgreSQL-only behavior is exercised in rehearsal tests.
-        # It must still be routed through the fixed Sela service credential.
-        self.assertEqual(
-            service.get('/api/integrations/sela/company-ownership?domain=example.test',
-                        headers=service_headers).status_code,
-            503,
-        )
+        # PostgreSQL is the only data kernel: the lookup is a real, narrow read
+        # through the fixed Sela service credential (ownership summary only).
+        lookup = service.get('/api/integrations/sela/company-ownership?domain=example.test',
+                             headers=service_headers)
+        self.assertEqual(lookup.status_code, 200, lookup.get_data(as_text=True))
+        lookup_body = lookup.get_json()
+        self.assertTrue(lookup_body['success'])
+        self.assertFalse(lookup_body['matched'])
+        self.assertEqual(lookup_body['matches'], [])
+        self.assertEqual(lookup_body['scope'], 'org')
         self.assertEqual(
             service.get('/api/integrations/sela/company-ownership?domain=example.test').status_code,
             401,

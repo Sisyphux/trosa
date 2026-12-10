@@ -54,19 +54,27 @@ class InboxDialoguePostgresTest(unittest.TestCase):
                 connection.execute('SELECT 1')
         except Exception as exc:  # pragma: no cover - local service dependent
             raise unittest.SkipTest(f'local PostgreSQL is unavailable: {exc}')
+        names = ('TRADE_OS_DATA_BACKEND', 'TRADE_OS_DATABASE_URL',
+                 'TRADE_OS_INBOX_DIALOGUE_MIGRATION')
+        cls._saved_env = {name: os.environ.get(name) for name in names}
         os.environ['TRADE_OS_DATA_BACKEND'] = 'postgres'
         os.environ['TRADE_OS_DATABASE_URL'] = dsn
         os.environ['TRADE_OS_INBOX_DIALOGUE_MIGRATION'] = '1'
         import db
-        db.init_postgres_store()
-        cls.dsn = dsn
+        from tests import pg_isolation
+        # A throwaway database per class: rows written by other modules in the
+        # same run must never reach these assertions.
+        pg_isolation.fresh_database()
+        cls.dsn = os.environ['TRADE_OS_DATABASE_URL']
 
     @classmethod
     def tearDownClass(cls):
-        """Do not leak PostgreSQL mode into the rest of the suite."""
-        for name in ('TRADE_OS_DATA_BACKEND', 'TRADE_OS_DATABASE_URL',
-                     'TRADE_OS_INBOX_DIALOGUE_MIGRATION'):
-            os.environ.pop(name, None)
+        """Put the environment back exactly as found; popping would drop later modules to SQLite."""
+        for name, value in getattr(cls, '_saved_env', {}).items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
     def setUp(self):
         import db

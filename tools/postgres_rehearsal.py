@@ -536,7 +536,7 @@ def verify() -> dict[str, Any]:
     return result
 
 
-def run_integration_tests() -> int:
+def run_integration_tests(unittest_args: list[str] | None = None) -> int:
     env = os.environ.copy()
     _configure_environment()
     env.update({
@@ -548,11 +548,11 @@ def run_integration_tests() -> int:
         "TROSA_REHEARSAL_DB": _database(),
     })
     result = subprocess.run(
-        [sys.executable, "-m", "unittest",
-         "tests.test_sela_send_barrier_postgres",
-         "tests.test_inbox_dialogue_postgres",
-         "tests.test_followup_store_postgres",
-         "tests.test_postgres_rehearsal", "-v"],
+        [sys.executable, "-m", "unittest", *(unittest_args or [
+            "tests.test_sela_send_barrier_postgres",
+            "tests.test_inbox_dialogue_postgres",
+            "tests.test_followup_store_postgres",
+            "tests.test_postgres_rehearsal", "-v"])],
         cwd=ROOT,
         env=env,
     )
@@ -586,7 +586,7 @@ def parser() -> argparse.ArgumentParser:
     value = argparse.ArgumentParser(description=__doc__)
     value.add_argument(
         "command",
-        choices=("start", "stop", "status", "init", "reset", "migrate", "fixture", "verify", "test", "env"),
+        choices=("start", "stop", "status", "init", "reset", "migrate", "fixture", "verify", "test", "test-all", "env"),
         help="rehearsal lifecycle action",
     )
     return value
@@ -621,6 +621,12 @@ def main(argv: list[str] | None = None) -> int:
         verified = verify()
         print(json.dumps({"fixture": fixture, "schema": verified}, ensure_ascii=False, indent=2))
         return run_integration_tests()
+    elif args.command == "test-all":
+        # Whole suite on PostgreSQL: starts the loopback cluster if needed and
+        # sets the backend variables itself, so a bare shell never falls back to
+        # SQLite.  Each test gets its own cloned database (tests/pg_isolation.py).
+        ensure_database()
+        return run_integration_tests(["discover", "-s", "tests", "-t", "."])
     elif args.command == "env":
         print(f'export TRADE_OS_DATA_BACKEND=postgres')
         print(f'export TRADE_OS_DATABASE_URL={_dsn()!r}')

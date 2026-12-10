@@ -257,7 +257,10 @@ class SelaProspectApiTest(unittest.TestCase):
             ).fetchone()
             self.assertEqual(tuple(outreach), ('2026-09-09', 'pending', 'message-1'))
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM outreach_emails').fetchone()[0], 1)
-            self.assertEqual(conn.execute('SELECT COUNT(*) FROM email_delivery_events').fetchone()[0], 1)
+            events = conn.execute(
+                'SELECT event_type, provider_message_id FROM trosa.email_delivery_events'
+            ).fetchall()
+            self.assertEqual([tuple(row) for row in events], [('sent', 'message-1')])
         finally:
             conn.close()
 
@@ -1919,19 +1922,20 @@ class SelaProspectApiTest(unittest.TestCase):
         try:
             # The offset-aware event is lexically first, but the naive local
             # timestamp is the earlier instant in Asia/Shanghai.
-            conn.executemany(
-                '''INSERT INTO email_delivery_events
-                   (email, outreach_email_id, event_type, message_id, source, occurred_at)
-                   VALUES (?, ?, ?, ?, 'test', ?)''',
-                [
-                    (f'buyer@{source_id}.example', outreach_id, 'sent', 'later-utc',
-                     '2026-09-17T22:30:00Z'),
-                    (f'buyer@{source_id}.example', outreach_id, 'sent', 'earlier-local',
-                     '2026-09-18 00:10:00'),
-                    (f'buyer@{source_id}.example', outreach_id, 'bounced', 'bounce',
-                     '2026-09-01 00:00:00'),
-                ],
-            )
+            for event in (
+                (f'buyer@{source_id}.example', outreach_id, 'sent', 'later-utc',
+                 '2026-09-17T22:30:00Z'),
+                (f'buyer@{source_id}.example', outreach_id, 'sent', 'earlier-local',
+                 '2026-09-18 00:10:00'),
+                (f'buyer@{source_id}.example', outreach_id, 'bounced', 'bounce',
+                 '2026-09-01 00:00:00'),
+            ):
+                conn.execute(
+                    '''INSERT INTO email_delivery_events
+                       (email, outreach_email_id, event_type, message_id, source, occurred_at)
+                       VALUES (?, ?, ?, ?, 'test', ?)''',
+                    event,
+                )
             conn.commit()
         finally:
             conn.close()

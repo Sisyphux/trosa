@@ -8,6 +8,7 @@ SQLite this is a no-op.
 """
 import atexit
 import os
+import re
 import time
 from urllib.parse import urlsplit, urlunsplit
 
@@ -58,6 +59,27 @@ def _drop(name):
             admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
+def _pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _sweep_stale(base_name):
+    """Drop template/clone databases left by test processes that were killed before atexit ran."""
+    pattern = re.compile(r'^' + re.escape(base_name) + r'_tpl_(\d+)(?:_t)?$')
+    with _admin() as admin:
+        names = [row[0] for row in admin.execute('SELECT datname FROM pg_database')]
+    for name in names:
+        match = pattern.match(name)
+        if match and not _pid_alive(int(match.group(1))):
+            _drop(name)
+
+
 def _cleanup():
     if _state['base']:
         _drop(_state['current'])
@@ -74,6 +96,7 @@ def fresh_database():
         _state['base'] = base
         atexit.register(_cleanup)
         base_name = urlsplit(base).path.lstrip('/')
+        _sweep_stale(base_name)
         template = f'{base_name}_tpl_{os.getpid()}'
         _drop(template)
         _create_empty(template)
