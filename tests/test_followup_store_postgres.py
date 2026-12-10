@@ -114,12 +114,18 @@ class FollowupStorePostgresTest(unittest.TestCase):
         conn = db.get_db()
         try:
             conn.execute('DELETE FROM trosa.followup_suggestions')
+            # Create the record-less customer here instead of relying on rows other
+            # tests leave in the shared rehearsal database; rolled back below.
+            import uuid
+            import trosa_domain
+            customer_id = trosa_domain.create_customer(conn, values={
+                'name': 'Followup Demo', 'company': 'Followup Demo ' + uuid.uuid4().hex[:8],
+                'country': 'US', 'website': ''})
             account = conn.execute(
-                'SELECT r.account_id FROM trosa.customer_records r WHERE r.deleted_at IS NULL '
-                'AND NOT EXISTS (SELECT 1 FROM trosa.timeline_events e WHERE e.account_id=r.account_id) '
-                'AND NOT EXISTS (SELECT 1 FROM trosa.tasks t WHERE t.account_id=r.account_id AND t.status=\'open\') '
-                'LIMIT 1').fetchone()
-            self.assertIsNotNone(account, 'the fixture needs a customer with no records')
+                'SELECT account_id FROM trosa.account_legacy_refs '
+                'WHERE legacy_user_id=%s AND legacy_customer_id=%s',
+                ('hamid', customer_id)).fetchone()
+            self.assertIsNotNone(account, 'create_customer must register the account')
             conn.execute(
                 'INSERT INTO trosa.timeline_events (id, account_id, event_type, direction, content, occurred_at) '
                 "VALUES (gen_random_uuid(), ?, '客户回复', 'inbound', "
