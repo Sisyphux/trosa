@@ -137,8 +137,12 @@ gateway 11、reminders 9、inbox 8、agent 8）+ 4 非API（`/`、favicon、invi
 1. **兼容层是最大风险源**：`trade_os_compat` 可写触发器与 `search_path` 共存，
    同一名称在不同上下文可能解析到不同对象；已有 `uuid=text`、`""`双引号、
    日期投影漏待办三类真实故障史。新增 SQL 必须显式限定 schema，跨层连接禁止裸`id`。
-2. **共享 account 字段所有权未完全分开**：约90个 `trosa.accounts` 被多用户映射；
-   0013 只标记无域名依据合并为 review，共享 payload 内备注/跟进状态仍有串扰风险。
+2. **归属只靠 `account_id` 间接推出，没有独立的所有者字段**：2026-12-10 对正式库只读核对
+   （数据比当时线上落后约21小时），被多个业务员映射的 `trosa.accounts` 为 **0**（拆分迁移后已消除，
+   旧说法“约90个共享 account”已作废）；沟通历史、开发信联系方式、待办经映射表核对均无串号。
+   剩余结构性弱点：`trosa.tasks.assigned_to_user_id` 全部为空（3383/3383，从未被写入），待办归属完全
+   依赖 `account_id`，数据库层没有约束防止以后写错；决定不新增冗余归属字段，保持 `account_id` 为唯一来源。
+   收件回执表当前为空，该链路未被核对覆盖。
 3. **运行角色权限过大**：`tradeos_app` 疑似 SUPERUSER+BYPASSRLS，无 RLS；需独立 owner/runtime
    角色与权限矩阵演练，不可在生产库直接试改。
 4. **发布链路依赖远端控制面**：Workbench 偶发超时时必须使用已配置的 SSH 回退；

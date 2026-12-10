@@ -6585,6 +6585,19 @@ def _sela_cross_owner_conflicts(ownership, current_owner):
     return conflicts
 
 
+def _sela_race_conflict_candidates(current, company, current_owner):
+    """Foreign accounts behind a database-guard refusal, never the caller's own.
+
+    Uses the same filter as the pre-write check so both paths report the same
+    conflicts. An unreadable snapshot yields no candidates, which the caller
+    turns into a single unresolved placeholder rather than a guess.
+    """
+    try:
+        return _sela_cross_owner_conflicts(current, current_owner)
+    except ValueError:
+        return []
+
+
 def _sela_upsert_prospect(conn, prospect):
     """Create or update a Trosa-owned Prospect before outreach happens."""
     if not isinstance(prospect, dict):
@@ -6777,18 +6790,8 @@ def _sela_upsert_prospect(conn, prospect):
                         )
                     except Exception:
                         current = {'matches': []}
-                    conflict_candidates = []
-                    for matched_company in current.get('matches') or []:
-                        for account in matched_company.get('accounts') or [{}]:
-                            conflict_candidates.append({
-                                'company_id': matched_company.get('company_id'),
-                                'company': matched_company.get('canonical_name') or company,
-                                'owner_username': account.get('owner_username') or '',
-                                'owner_display_name': account.get('owner_display_name') or '',
-                                'account_id': account.get('account_id') or '',
-                                'account_status': account.get('account_status') or '',
-                                'matched_by': matched_company.get('matched_by') or ['database_guard'],
-                            })
+                    conflict_candidates = _sela_race_conflict_candidates(
+                        current, company, str(_sela_prospect_user() or ''))
                     if not conflict_candidates:
                         conflict_candidates = [{
                             'company': company, 'owner_username': '',
