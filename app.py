@@ -1880,6 +1880,12 @@ def _undo_entity_matches(conn, table_name, entity_id, expected):
     for key, value in expected.items():
         if key in volatile:
             continue
+        # An after-snapshot built from a joined projection (for example
+        # _reminder_with_customer) carries derived columns such as status or
+        # the customer's field that the stored row does not have; only the
+        # columns the row really holds can show that it was edited again.
+        if key not in current:
+            continue
         current_value = current.get(key)
         if isinstance(current_value, UUID):
             current_value = str(current_value)
@@ -19551,6 +19557,16 @@ def search_agent_messages():
             if customers:
                 for interaction in _customer_interactions(conn, None, customer_ids=list(customers.keys())):
                     interactions_by_customer.setdefault(int(interaction['customer_id']), []).append(interaction)
+            # The interaction projection carries an email's subject only; the
+            # body lives on the message row.  Search must see it, as the SQLite
+            # branch does, so a quote described in the body is still found.
+            email_bodies: dict[int, str] = {}
+            if customers:
+                marks = ','.join('?' for _ in customers)
+                for body_row in conn.execute(
+                        f'SELECT id, content FROM outreach_emails WHERE customer_id IN ({marks})',
+                        list(customers.keys())).fetchall():
+                    email_bodies[int(body_row['id'])] = str(body_row['content'] or '')
             for current_id, customer in customers.items():
                 for item in interactions_by_customer.get(current_id, ()):
                     event_date = str(item.get('occurred_on') or '')[:10]
@@ -19569,10 +19585,13 @@ def search_agent_messages():
                         'content', 'result', 'next_plan', 'activity_type', 'subject',
                         'reply_status', 'delivery_status',
                     )) + ' ' + ' '.join(str(customer.get(key) or '') for key in ('name', 'company', 'country'))
+                    if item.get('kind') == 'email' and item.get('id') is not None:
+                        haystack += ' ' + email_bodies.get(int(item['id']), '')
                     if terms and any(term.casefold() not in haystack.casefold() for term in terms):
                         continue
                     items.append({
-                        'event_type': item.get('kind') or 'communication',
+                        # Same public values as the SQLite branch: 'communication' or 'outreach_email'.
+                        'event_type': 'outreach_email' if item.get('kind') == 'email' else 'communication',
                         'event_id': item.get('id'),
                         'customer_id': current_id,
                         'customer_name': customer.get('name') or '',

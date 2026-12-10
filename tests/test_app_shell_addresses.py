@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db  # noqa: E402
+from tests import pg_isolation  # noqa: E402
 
 
 class AppShellAddressTest(unittest.TestCase):
@@ -27,6 +28,7 @@ class AppShellAddressTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         spec = importlib.util.spec_from_file_location('crm_app_shell_address_test', ROOT / 'app.py')
         self.module = importlib.util.module_from_spec(spec)

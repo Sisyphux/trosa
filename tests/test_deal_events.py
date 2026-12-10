@@ -7,7 +7,6 @@ nothing is ever required.
 
 import importlib.util
 import os
-import sqlite3
 import sys
 import tempfile
 import unittest
@@ -17,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db
+from tests import pg_isolation
 import trosa_domain as domain
 
 
@@ -48,13 +48,14 @@ class DealEventsApiTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         spec = importlib.util.spec_from_file_location('crm_app_deal_events_test', ROOT / 'app.py')
         self.module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.module)
         self.client = self.module.app.test_client()
         self.assertEqual(self.client.post('/api/auth/login', json={'user': 'hamid'}).status_code, 200)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.customer_id = conn.execute(
                 'INSERT INTO customers (name, company, country, created_at, updated_at) VALUES (?,?,?,?,?)',
@@ -80,8 +81,7 @@ class DealEventsApiTest(unittest.TestCase):
         return response.get_json()
 
     def _timeline(self):
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
-        conn.row_factory = sqlite3.Row
+        conn = db.get_db()
         try:
             return domain.customer_interactions(conn, self.customer_id)
         finally:
@@ -122,7 +122,7 @@ class DealEventsApiTest(unittest.TestCase):
         self.assertEqual(row['activity_type'], '邮件')
 
     def test_complete_task_accepts_marks(self):
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             reminder_id = conn.execute(
                 "INSERT INTO reminders (customer_id, title, remind_date, is_done, reminder_type, created_at) VALUES (?,?,?,0,'follow_up',?)",
@@ -161,7 +161,7 @@ class DealEventsApiTest(unittest.TestCase):
         self.assertEqual(history[0]['deal_events'], ['sample'])
 
     def test_old_rows_read_as_empty(self):
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute(
                 "INSERT INTO follow_up_logs (customer_id, content, follow_date, activity_type, direction, source) VALUES (?,?,?,?,?,?)",

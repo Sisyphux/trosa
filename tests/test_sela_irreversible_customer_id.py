@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db  # noqa: E402
+from tests import pg_isolation  # noqa: E402
 
 
 TOKEN = 'test-sela-irreversible-customer-id-token'
@@ -60,6 +61,7 @@ class SelaIrreversibleCustomerIdTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         conn = db.get_system_db()
         conn.execute(
@@ -163,11 +165,18 @@ class SelaIrreversibleCustomerIdTest(unittest.TestCase):
     def identity_targets(self, source_id):
         conn = self.hamid_db()
         try:
-            return [int(row['customer_id']) for row in conn.execute(
-                'SELECT customer_id FROM identity_link_facts '
-                "WHERE identifier_type='source' AND identifier_value LIKE ? "
-                "AND (revoked_at='' OR revoked_at IS NULL)", (f'%{source_id}',),
-            ).fetchall()]
+            if db.postgres_mode():
+                # PostgreSQL keys identity facts by account; map back to the legacy customer id.
+                sql = ('SELECT ref.legacy_customer_id AS customer_id FROM trosa.identity_link_facts fact '
+                       'JOIN trosa.account_legacy_refs ref ON ref.account_id=fact.account_id '
+                       'AND ref.organization_id=fact.organization_id '
+                       "WHERE fact.identifier_type='source' AND fact.identifier_value LIKE ? "
+                       'AND fact.revoked_at IS NULL')
+            else:
+                sql = ('SELECT customer_id FROM identity_link_facts '
+                       "WHERE identifier_type='source' AND identifier_value LIKE ? "
+                       "AND (revoked_at='' OR revoked_at IS NULL)")
+            return [int(row['customer_id']) for row in conn.execute(sql, (f'%{source_id}',)).fetchall()]
         finally:
             conn.close()
 

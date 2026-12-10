@@ -314,11 +314,16 @@ def init_postgres_store():
                          role=identity.users.role,
                          active=identity.users.active,
                          status=CASE WHEN identity.users.active THEN 'active' ELSE 'inactive' END,
-                         updated_at=now()''',
+                         updated_at=now()
+                       RETURNING id''',
                     (_postgres_user_id(user_id), org_id, user_id, user_id,
                      info.get('name', user_id), info.get('label', user_id),
                      info.get('color', '#8B7355'), role),
                 )
+                # A row created earlier (e.g. by the invite path) may carry a
+                # different id than the deterministic uuid5; the membership
+                # must follow the row that actually exists.
+                stored_user_id = cursor.fetchone()[0]
                 cursor.execute(
                     '''INSERT INTO identity.memberships (organization_id, user_id, role)
                        VALUES (%s, %s, %s)
@@ -327,7 +332,7 @@ def init_postgres_store():
                          status=CASE WHEN (SELECT active FROM identity.users
                                              WHERE id=identity.memberships.user_id)
                                      THEN 'active' ELSE 'inactive' END ''',
-                    (org_id, _postgres_user_id(user_id), role),
+                    (org_id, stored_user_id, role),
                 )
         conn.commit()
     return True

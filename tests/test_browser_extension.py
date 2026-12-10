@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 import db
+from tests import pg_isolation
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -16,10 +17,12 @@ class BrowserExtensionApiTest(unittest.TestCase):
         self.tempdir = tempfile.TemporaryDirectory()
         self.original_db_dir = db.DB_DIR
         db.DB_DIR = self.tempdir.name
+        pg_isolation.fresh_database()
         db.init_all_dbs()
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        db.set_db_user('hamid')
+        conn = db.get_db()
         conn.execute("INSERT INTO customers (name, company, website) VALUES ('Buyer', 'Gold Coast Plastics', '')")
-        customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+        customer_id = pg_isolation.last_id(conn, 'customers')
         conn.execute("INSERT INTO contacts (customer_id, name, email, phone, whatsapp) VALUES (?, 'Mina', 'BUYER@EXAMPLE.COM', '', '+86 138 0000 0000')", (customer_id,))
         conn.commit()
         conn.close()
@@ -51,7 +54,7 @@ class BrowserExtensionApiTest(unittest.TestCase):
         duplicate = self.client.post('/api/extension/communications', json=payload)
         self.assertEqual(duplicate.status_code, 200)
         self.assertTrue(duplicate.get_json()['duplicate'])
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         self.assertEqual(conn.execute('SELECT COUNT(*) FROM follow_up_logs').fetchone()[0], 1)
         self.assertEqual(conn.execute('SELECT COUNT(*) FROM communication_source_items').fetchone()[0], 1)
         self.assertEqual(json.loads(conn.execute('SELECT raw_payload FROM communication_sources').fetchone()[0])[0]['text'], message['text'])
@@ -66,9 +69,9 @@ class BrowserExtensionApiTest(unittest.TestCase):
         self.assertEqual(payload['domain_candidates'][0]['customer']['company'], 'Gold Coast Plastics')
 
     def test_conflicting_exact_contact_and_company_domain_requires_confirmation(self):
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         conn.execute("INSERT INTO customers (name, company) VALUES ('Brad', '2M Graphics')")
-        wrong_customer = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+        wrong_customer = pg_isolation.last_id(conn, 'customers')
         conn.execute("INSERT INTO contacts (customer_id, name, email) VALUES (?, 'Brad', 'sales@goldcoastplastics.com.au')", (wrong_customer,))
         conn.commit()
         conn.close()
@@ -98,11 +101,11 @@ class BrowserExtensionApiTest(unittest.TestCase):
         self.assertEqual(payload['domain_candidates'], [])
 
     def test_save_rejects_contact_from_another_customer(self):
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         conn.execute("INSERT INTO customers (name, company) VALUES ('Other', 'Other Company')")
-        other_customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+        other_customer_id = pg_isolation.last_id(conn, 'customers')
         conn.execute("INSERT INTO contacts (customer_id, name, email) VALUES (?, 'Other Contact', 'other@example.com')", (other_customer_id,))
-        other_contact_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+        other_contact_id = pg_isolation.last_id(conn, 'contacts')
         conn.commit()
         conn.close()
         response = self.client.post('/api/extension/communications', json={
@@ -122,7 +125,7 @@ class BrowserExtensionApiTest(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 200, response.get_json())
         self.assertEqual(response.get_json()['new_message_count'], 1)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         self.assertEqual(conn.execute('SELECT COUNT(*) FROM communication_source_items').fetchone()[0], 1)
         conn.close()
 
@@ -133,7 +136,7 @@ class BrowserExtensionApiTest(unittest.TestCase):
             'messages': [{'fingerprint': 'history-only-plan', 'text': '项目仍在评估'}],
         })
         self.assertEqual(response.status_code, 200, response.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT next_plan FROM follow_up_logs').fetchone()[0], '下月了解评估结果')
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM reminders WHERE is_done=0').fetchone()[0], 0)
@@ -148,7 +151,7 @@ class BrowserExtensionApiTest(unittest.TestCase):
         self.assertEqual(saved.status_code, 200, saved.get_json())
         undone = self.client.post('/api/undo/' + saved.get_json()['undo_token'])
         self.assertEqual(undone.status_code, 200, undone.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM follow_up_logs').fetchone()[0], 0)
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM communication_sources').fetchone()[0], 0)
@@ -157,13 +160,13 @@ class BrowserExtensionApiTest(unittest.TestCase):
             conn.close()
 
     def test_legacy_inbox_reply_entry_uses_shared_durable_write(self):
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute('''INSERT INTO inbox_items
                          (item_type, customer_id, title, content, dedupe_key, status, created_at)
                          VALUES ('customer_reply', ?, '客户回复', '请确认交期。', 'legacy-inbox-reply', 'open', '2026-09-11')''',
                          (self.customer_id,))
-            item_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            item_id = pg_isolation.last_id(conn, 'inbox_items')
             conn.commit()
         finally:
             conn.close()
@@ -171,7 +174,7 @@ class BrowserExtensionApiTest(unittest.TestCase):
         self.assertEqual(recorded.status_code, 200, recorded.get_json())
         undone = self.client.post('/api/undo/' + recorded.get_json()['undo_token'])
         self.assertEqual(undone.status_code, 200, undone.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM follow_up_logs').fetchone()[0], 0)
             self.assertEqual(conn.execute('SELECT status FROM inbox_items WHERE id=?', (item_id,)).fetchone()[0], 'open')
@@ -179,7 +182,7 @@ class BrowserExtensionApiTest(unittest.TestCase):
             conn.close()
 
     def test_outreach_delivery_does_not_change_customer_work_state(self):
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute('''UPDATE customers
                          SET status='未建联', customer_type='new', last_contact='2026-08-01',
@@ -192,7 +195,7 @@ class BrowserExtensionApiTest(unittest.TestCase):
             'subject': '产品资料', 'content': '请查收产品资料。', 'sent_date': '2026-09-11',
         })
         self.assertEqual(saved.status_code, 201, saved.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             state = conn.execute('''SELECT status, customer_type, last_contact, next_follow_up,
                                            attention_state, attention_reason
@@ -204,7 +207,7 @@ class BrowserExtensionApiTest(unittest.TestCase):
         self.assertEqual(undone.status_code, 200, undone.get_json())
 
     def test_backfilled_communication_does_not_replace_newer_last_contact(self):
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute('''INSERT INTO follow_up_logs (customer_id, content, follow_date, created_at)
                          VALUES (?, '较新的沟通', '2026-09-10', '2026-09-10')''', (self.customer_id,))
@@ -215,7 +218,7 @@ class BrowserExtensionApiTest(unittest.TestCase):
             'activity_content': '补录较早沟通', 'follow_date': '2026-08-01', 'direction': 'inbound',
         })
         self.assertEqual(saved.status_code, 200, saved.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT last_contact FROM customers WHERE id=?',
                                           (self.customer_id,)).fetchone()[0], '2026-09-10')

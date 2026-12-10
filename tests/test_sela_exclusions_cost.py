@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db  # noqa: E402
+from tests import pg_isolation  # noqa: E402
 
 URL = '/api/integrations/sela/exclusions'
 
@@ -40,6 +41,7 @@ class SelaExclusionsCostTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         self.module = load_app()
         self.client = self.module.app.test_client()
@@ -89,7 +91,15 @@ class SelaExclusionsCostTest(unittest.TestCase):
         conn = self.db()
         seen = []
         try:
-            conn.set_trace_callback(seen.append)
+            if hasattr(conn, 'set_trace_callback'):
+                conn.set_trace_callback(seen.append)
+            else:  # PostgreSQL compat connection: count statements at execute()
+                original_execute = conn.execute
+
+                def counting_execute(sql, *args, **kwargs):
+                    seen.append(sql)
+                    return original_execute(sql, *args, **kwargs)
+                conn.execute = counting_execute
             with self.module.app.test_request_context():
                 records = self.module._sela_exclusion_snapshot_records(conn)
         finally:
@@ -194,8 +204,9 @@ class SelaExclusionsCostTest(unittest.TestCase):
 
         def rename():
             conn = self.db()
-            conn.execute("UPDATE customers SET company='Renamed Co', "
-                         "updated_at=datetime('now','localtime','+1 minute') WHERE id=?", (cid,))
+            from datetime import datetime, timedelta
+            later = (datetime.now() + timedelta(minutes=1)).strftime('%Y-%m-%d %H:%M:%S')
+            conn.execute("UPDATE customers SET company='Renamed Co', updated_at=? WHERE id=?", (later, cid))
             conn.commit()
             conn.close()
         self.assert_invalidates(rename, str(cid))

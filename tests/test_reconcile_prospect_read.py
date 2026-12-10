@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import db  # noqa: E402
+from tests import pg_isolation  # noqa: E402
 
 TOKEN = 'test-reconcile-token'
 
@@ -62,6 +63,7 @@ class ReconcileProspectReadTest(unittest.TestCase):
         self.original_db_dir = db.DB_DIR
         self.original_seed = os.environ.pop('CRM_SEED_DEMO_DATA', None)
         db.DB_DIR = self.tempdir.name
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         conn = db.get_system_db()
         conn.execute(

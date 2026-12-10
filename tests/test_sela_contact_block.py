@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db  # noqa: E402
+from tests import pg_isolation  # noqa: E402
 
 
 TOKEN = 'test-sela-contact-block-service-token'
@@ -66,6 +67,7 @@ class SelaContactBlockTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         conn = db.get_system_db()
         conn.execute(
@@ -315,7 +317,7 @@ class SelaContactBlockTest(unittest.TestCase):
             self.assertIn('Competitor', row['reason'])  # kept for audit, only deactivated
             audit = conn.execute(
                 "SELECT details FROM operation_logs WHERE action='UNBLOCK' AND target_type='sela_prospect'"
-                " ORDER BY rowid DESC LIMIT 1"
+                " ORDER BY id DESC LIMIT 1"
             ).fetchone()
             self.assertIn(f'business-exclusion:{row["id"]}', audit['details'])
         finally:

@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db
+from tests import pg_isolation
 import identity_link
 import gmail_sync
 
@@ -48,6 +49,7 @@ class IdentityLinkTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         self.module = load_app()
         self.client = self.module.app.test_client()
@@ -78,7 +80,7 @@ class IdentityLinkTest(unittest.TestCase):
                 + ', '.join('?' for _ in columns) + ')',
                 tuple(columns.values()),
             )
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.commit()
             return customer_id
         finally:
@@ -103,7 +105,7 @@ class IdentityLinkTest(unittest.TestCase):
                    VALUES (?, NULL, ?, ?, ?, 'open', '2026-09-01 10:00:00')''',
                 (item_type, '待归属', content, dedupe),
             )
-            item_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            item_id = pg_isolation.last_id(conn, 'inbox_items')
             conn.commit()
             return item_id
         finally:

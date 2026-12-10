@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db  # noqa: E402
+from tests import pg_isolation  # noqa: E402
 
 
 class CustomerContextExportTest(unittest.TestCase):
@@ -32,6 +33,7 @@ class CustomerContextExportTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         spec = importlib.util.spec_from_file_location('crm_app_context_export_test', ROOT / 'app.py')
         self.module = importlib.util.module_from_spec(spec)
@@ -51,7 +53,7 @@ class CustomerContextExportTest(unittest.TestCase):
 
     # -- fixtures ---------------------------------------------------------
     def _connection(self):
-        return sqlite3.connect(db.get_user_db_path('hamid'))
+        return db.get_db()
 
     def _seed_customer(self, *, with_tasks=True, with_research=True):
         conn = self._connection()

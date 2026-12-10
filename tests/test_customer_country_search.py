@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db
+from tests import pg_isolation
 import customer_country_search as country_search
 
 
@@ -51,6 +52,7 @@ class CustomerCountrySearchTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         spec = importlib.util.spec_from_file_location('crm_app_country_search_test', ROOT / 'app.py')
         self.module = importlib.util.module_from_spec(spec)
@@ -59,7 +61,7 @@ class CustomerCountrySearchTest(unittest.TestCase):
         self.assertEqual(self.client.post('/api/auth/login', json={'user': 'hamid'}).status_code, 200)
         # Stored values exactly as they arrive from imports (not via normalize_country).
         self.ids = {}
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             for key, company, country, email in (
                 ('se_en', 'Nordic Pack AB', 'Sweden', 'buyer@nordicpack.se'),

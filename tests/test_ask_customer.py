@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 import ask_customer as ask  # noqa: E402
 import db  # noqa: E402
+from tests import pg_isolation  # noqa: E402
 
 
 class ParseTest(unittest.TestCase):
@@ -92,6 +93,7 @@ class ConversationTest(unittest.TestCase):
         self.old_dir = db.DB_DIR
         self.old_demo = os.environ.pop('CRM_SEED_DEMO_DATA', None)
         db.DB_DIR = self.tmp.name
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         self.module = load_app()
         self.today = self.module._calendar_today()

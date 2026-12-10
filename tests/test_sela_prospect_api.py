@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db
+from tests import pg_isolation
 import trosa_domain
 
 
@@ -67,6 +68,7 @@ class SelaProspectApiTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         conn = db.get_system_db()
         conn.execute(
@@ -115,7 +117,7 @@ class SelaProspectApiTest(unittest.TestCase):
                 'INSERT INTO customers (' + ', '.join(columns) + ') VALUES (' + ', '.join('?' for _ in columns) + ')',
                 tuple(columns.values()),
             )
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.commit()
             return customer_id
         finally:
@@ -165,10 +167,11 @@ class SelaProspectApiTest(unittest.TestCase):
         return response.get_json()['records']
 
     def test_sela_upsert_conflict_target_matches_sqlite_and_postgres_shapes(self):
-        self.assertEqual(
-            self.module._sela_conflict_target('legacy_user_id', 'source', 'source_id'),
-            '(legacy_user_id, source, source_id)',
-        )
+        with mock.patch.object(self.module, 'postgres_mode', return_value=False):
+            self.assertEqual(
+                self.module._sela_conflict_target('legacy_user_id', 'source', 'source_id'),
+                '(legacy_user_id, source, source_id)',
+            )
         with mock.patch.object(self.module, 'postgres_mode', return_value=True):
             self.assertEqual(
                 self.module._sela_conflict_target('legacy_user_id', 'source', 'source_id'),
@@ -1016,7 +1019,7 @@ class SelaProspectApiTest(unittest.TestCase):
                 """INSERT INTO outreach_emails (customer_id, subject, sent_date, reply_status, recipient_email)
                    VALUES (?, 'Acrílico cast', '2026-11-10', 'bounced', 'ventas@32-one.com')""",
                 (customer_id,))
-            outreach_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            outreach_id = pg_isolation.last_id(conn, 'outreach_emails')
             conn.execute(
                 """INSERT INTO email_delivery_events
                    (email, outreach_email_id, event_type, message_id, source, occurred_at)
@@ -1055,7 +1058,7 @@ class SelaProspectApiTest(unittest.TestCase):
                 """INSERT INTO outreach_emails (customer_id, subject, sent_date, reply_status, recipient_email)
                    VALUES (?, 'Acrílico cast', '2026-11-10', 'pending', 'buyer@mailed-once.example')""",
                 (customer_id,))
-            outreach_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            outreach_id = pg_isolation.last_id(conn, 'outreach_emails')
             conn.execute(
                 """INSERT INTO email_delivery_events
                    (email, outreach_email_id, event_type, message_id, source, occurred_at)
@@ -1153,7 +1156,7 @@ class SelaProspectApiTest(unittest.TestCase):
         try:
             conn.execute('INSERT INTO customers (name, company, website, country) VALUES (?, ?, ?, ?)',
                          (name, name, website, 'Colombia'))
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             if contacted:
                 conn.execute(
                     """INSERT INTO follow_up_logs (customer_id, content, follow_date, direction, activity_type, created_at)
@@ -1188,12 +1191,12 @@ class SelaProspectApiTest(unittest.TestCase):
             conn.execute(
                 "INSERT INTO customers (name, company, website, country) "
                 "VALUES ('Bounced Member Co', 'Bounced Member Co', 'https://bounced-member.example/', 'Colombia')")
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute(
                 """INSERT INTO outreach_emails (customer_id, subject, sent_date, reply_status, recipient_email)
                    VALUES (?, 'Hi', '2026-11-10', 'bounced', 'ventas@bounced-member.example')""",
                 (customer_id,))
-            outreach_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            outreach_id = pg_isolation.last_id(conn, 'outreach_emails')
             conn.execute(
                 """INSERT INTO email_delivery_events
                    (email, outreach_email_id, event_type, message_id, source, occurred_at)
@@ -1228,7 +1231,7 @@ class SelaProspectApiTest(unittest.TestCase):
                 "INSERT INTO customers (name, company, website, country) "
                 "VALUES ('Member Paste Bounce Co', 'Member Paste Bounce Co', "
                 "'https://member-paste-bounce.example/', 'Colombia')")
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute(
                 """INSERT INTO follow_up_logs (customer_id, content, follow_date, direction,
                                                activity_type, created_at)
@@ -1846,7 +1849,7 @@ class SelaProspectApiTest(unittest.TestCase):
             self.assertIn('批量误标', changes[-1]['note'])
             audit = conn.execute(
                 "SELECT action, target_type, target_id, details FROM operation_logs"
-                " WHERE target_type='sela_prospect' ORDER BY rowid DESC LIMIT 1"
+                " WHERE target_type='sela_prospect' ORDER BY id DESC LIMIT 1"
             ).fetchone()
             self.assertEqual(audit['action'], 'UNBLOCK')
             self.assertEqual(audit['target_id'], customer_id)

@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db
+from tests import pg_isolation
 import postgres_schema_contract as postgres_contract
 from postgres_compat import _translate_sql
 import scheduler
@@ -57,15 +58,17 @@ class IsolatedDatabaseTest(unittest.TestCase):
         self.tempdir.cleanup()
 
     def test_first_initialization_does_not_seed_demo_data(self):
+        pg_isolation.fresh_database()
         db.init_all_dbs()
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = pg_isolation.user_conn('hamid')
         try:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM customers').fetchone()[0], 0)
         finally:
             conn.close()
 
+    @unittest.skipIf(db.postgres_mode(), 'SQLite-only: covers SQLite file backup/restore, WAL or AUTOINCREMENT migration; PostgreSQL uses pg_dump/pg_restore')
     def test_old_sqlite_stage_check_is_rebuilt_without_losing_rows(self):
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("""CREATE TABLE customers (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -92,8 +95,9 @@ class IsolatedDatabaseTest(unittest.TestCase):
         finally:
             conn.close()
 
+    @unittest.skipIf(db.postgres_mode(), 'SQLite-only: covers SQLite file backup/restore, WAL or AUTOINCREMENT migration; PostgreSQL uses pg_dump/pg_restore')
     def test_stage_check_migration_rolls_back_when_interrupted(self):
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("""CREATE TABLE customers (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -132,16 +136,19 @@ class IsolatedDatabaseTest(unittest.TestCase):
             conn.close()
 
     def test_demo_data_requires_explicit_switch(self):
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         os.environ['CRM_SEED_DEMO_DATA'] = 'true'
         db.seed_demo_data_for_user('hamid')
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = pg_isolation.user_conn('hamid')
         try:
             self.assertGreater(conn.execute('SELECT COUNT(*) FROM customers').fetchone()[0], 0)
         finally:
             conn.close()
 
+    @unittest.skipIf(db.postgres_mode(), 'SQLite-only: covers SQLite file backup/restore, WAL or AUTOINCREMENT migration; PostgreSQL uses pg_dump/pg_restore')
     def test_duplicate_external_identities_are_quarantined_before_unique_indexes(self):
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         path = db.get_user_db_path('hamid')
         conn = sqlite3.connect(path)
@@ -204,14 +211,16 @@ class IsolatedDatabaseTest(unittest.TestCase):
         finally:
             conn.close()
 
+    @unittest.skipIf(db.postgres_mode(), 'SQLite-only: covers SQLite file backup/restore, WAL or AUTOINCREMENT migration; PostgreSQL uses pg_dump/pg_restore')
     def test_restore_validates_snapshot_and_removes_stale_wal(self):
         # Backups now enforce the same closed user set as production. Build a
         # complete empty installation before adding the fixture row so this
         # test exercises restore/WAL behavior rather than an incomplete-set
         # rejection.
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         system_path = os.path.join(db.DB_DIR, 'system.db')
-        conn = sqlite3.connect(system_path)
+        conn = db.get_system_db()
         conn.execute('CREATE TABLE value_store (value TEXT)')
         conn.execute("INSERT INTO value_store VALUES ('before')")
         conn.commit()
@@ -219,7 +228,7 @@ class IsolatedDatabaseTest(unittest.TestCase):
         snapshot = db.backup_database('test')
         relative_snapshot = os.path.relpath(snapshot['path'], os.path.join(db.DB_DIR, 'backups')).replace('\\', '/')
         self.assertIn(relative_snapshot, [item['path'] for item in db.list_backups()])
-        conn = sqlite3.connect(system_path)
+        conn = db.get_system_db()
         conn.execute("UPDATE value_store SET value='after'")
         conn.commit()
         conn.close()
@@ -227,14 +236,16 @@ class IsolatedDatabaseTest(unittest.TestCase):
         result = db.restore_from_backup(relative_snapshot)
         self.assertTrue(result['success'], result)
         self.assertFalse(os.path.exists(system_path + '-wal'))
-        conn = sqlite3.connect(system_path)
+        conn = db.get_system_db()
         try:
             self.assertEqual(conn.execute('SELECT value FROM value_store').fetchone()[0], 'before')
         finally:
             conn.close()
 
+    @unittest.skipIf(db.postgres_mode(), 'SQLite-only: covers SQLite file backup/restore, WAL or AUTOINCREMENT migration; PostgreSQL uses pg_dump/pg_restore')
     def test_restore_rejects_path_traversal_and_checksum_mismatch(self):
         self.assertFalse(db.restore_from_backup('../outside')['success'])
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         system_path = os.path.join(db.DB_DIR, 'system.db')
         snapshot = db.backup_database('test')
@@ -246,7 +257,9 @@ class IsolatedDatabaseTest(unittest.TestCase):
         self.assertFalse(result['success'])
         self.assertIn('checksum', result['error'].lower())
 
+    @unittest.skipIf(db.postgres_mode(), 'SQLite-only: covers SQLite file backup/restore, WAL or AUTOINCREMENT migration; PostgreSQL uses pg_dump/pg_restore')
     def test_scheduled_local_backup_is_a_verified_recovery_point(self):
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         result = db.run_scheduled_local_backup()
         self.assertEqual(result['failed'], [])
@@ -288,10 +301,16 @@ class CalendarAndAccessTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        # The routing user is thread-local; a previous test's login must not decide whose rows this one writes.
+        db.set_db_user(None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
+        # Tests read and write through db.get_db(); on SQLite that must be hamid's file (as the old direct connects used).
+        db.set_db_user('hamid')
 
     def tearDown(self):
         db.cancel_safety_backup()
+        db.set_db_user(None)
         db.DB_DIR = self.original_db_dir
         if self.original_demo is None:
             os.environ.pop('CRM_SEED_DEMO_DATA', None)
@@ -436,14 +455,14 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_weekly_detail_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('amy'))
+        conn = pg_isolation.user_conn('amy')
         try:
             conn.execute("""INSERT INTO customers
                          (name, company, country, website, field, type, customer_type,
                           profile, notes, system_notes, level, status, created_at)
                          VALUES ('阅读客户', '阅读公司', '中国', 'example.com', '包装', '终端',
                                  'existing', '不应返回的总结', '不应返回的备注', '系统字段', 'A', '成交', '2026-08-04')""")
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO contacts (customer_id, name, email, phone)
                          VALUES (?, '联系人隐私', 'private@example.com', '13800000000')""", (customer_id,))
             for day in ('2026-08-03', '2026-08-02'):
@@ -551,12 +570,12 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_weekly_summary_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("""INSERT INTO customers
                          (name, company, country, customer_type, source, source_detail, created_at)
                          VALUES ('摘要客户', '摘要公司', '德国', 'existing', '海关数据', 'ImportGenius', '2026-08-04')""")
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO follow_up_logs
                          (customer_id, content, follow_date, result, next_plan, is_reported)
                          VALUES (?, '<mark class="hl-yellow">已上报工作</mark>', '2026-08-04', '<mark class="hl-green">已上报结果</mark>', '<mark class="hl-pink">确认交期</mark>', 1)""", (customer_id,))
@@ -593,11 +612,11 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_workspace_performance_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company, created_at, updated_at) VALUES (?, ?, date('now'), date('now'))",
                          ('轻量客户', 'Compact Workspace Co.'))
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             for day in ('2026-08-03', '2026-08-02'):
                 conn.execute("""INSERT INTO reminders (customer_id, title, remind_date, is_done)
                              VALUES (?, ?, ?, 0)""", (customer_id, '安排下一步', day))
@@ -648,12 +667,12 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_customer_facts_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("""INSERT INTO customers
                          (name, company, country, created_at, updated_at, customer_judgment)
                          VALUES ('事实客户', '重复公司', '', date('now'), date('now'), '等待客户确认规格')""")
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("INSERT INTO customers (name, company) VALUES ('重复记录', '重复公司')")
             for index, day in enumerate(('2026-08-10', '2026-08-09', '2026-08-08', '2026-08-07')):
                 conn.execute("""INSERT INTO follow_up_logs
@@ -687,10 +706,10 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_timeline_report_state_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company) VALUES ('星标客户', 'Starred Customer Co.')")
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO follow_up_logs
                          (customer_id, content, follow_date, is_reported)
                          VALUES (?, '已加入的沟通', '2026-08-09', 1)""", (customer_id,))
@@ -975,14 +994,14 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_contact_view_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, created_at, updated_at) VALUES (?, date('now'), date('now'))",
                          ('仅开发信',))
-            outbound_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            outbound_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("INSERT INTO customers (name, created_at, updated_at) VALUES (?, date('now'), date('now'))",
                          ('客户已回复',))
-            replied_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            replied_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO outreach_emails
                          (customer_id, subject, sent_date, reply_status, created_at)
                          VALUES (?, '开发信', date('now'), 'pending', datetime('now'))""", (outbound_id,))
@@ -1010,10 +1029,10 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_shared_facts_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, business_role, business_stage) VALUES ('统一事实', '终端', '')")
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("INSERT INTO outreach_emails (customer_id, subject, sent_date, reply_status) VALUES (?, '首次开发', '2026-09-01', 'pending')", (customer_id,))
             conn.execute("INSERT INTO reminders (customer_id, title, remind_date, is_done, reminder_type) VALUES (?, '确认规格', '2026-09-20', 0, 'follow_up')", (customer_id,))
             conn.commit()
@@ -1044,7 +1063,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec.loader.exec_module(module)
         client = module.app.test_client()
         client.post('/api/auth/login', json={'user': 'hamid'})
-        before = sqlite3.connect(db.get_user_db_path('hamid'))
+        before = db.get_db()
         try:
             before_count = before.execute('SELECT COUNT(*) FROM customers').fetchone()[0]
         finally:
@@ -1053,7 +1072,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         response = client.post('/api/customers', json={})
         self.assertEqual(response.status_code, 400, response.get_json())
 
-        after = sqlite3.connect(db.get_user_db_path('hamid'))
+        after = db.get_db()
         try:
             after_count = after.execute('SELECT COUNT(*) FROM customers').fetchone()[0]
         finally:
@@ -1093,17 +1112,17 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_contact_update_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company) VALUES ('联系人编辑客户', 'Contact Edit Co.')")
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute('''INSERT INTO contacts
                             (customer_id, name, title, email, phone, whatsapp, linkedin,
                              preferred_channel, contact_type, is_primary, notes)
                             VALUES (?, '原联系人', '原职位', 'original@example.com', '100', '200',
                                     'https://linkedin.example/original', 'email', 'person', 1, '保留备注')''',
                          (customer_id,))
-            contact_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            contact_id = pg_isolation.last_id(conn, 'contacts')
             conn.commit()
         finally:
             conn.close()
@@ -1125,8 +1144,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         self.assertEqual(payload['contact']['email'], 'updated@example.com')
         self.assertTrue(payload['undo_token'])
 
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
-        conn.row_factory = sqlite3.Row
+        conn = db.get_db()
         try:
             saved = conn.execute('SELECT * FROM contacts WHERE id=?', (contact_id,)).fetchone()
             self.assertEqual(saved['preferred_channel'], 'email')
@@ -1141,7 +1159,7 @@ class CalendarAndAccessTest(unittest.TestCase):
 
         conflict = client.put(f'/api/contacts/{contact_id}', json={'email': 'other@example.com'})
         self.assertEqual(conflict.status_code, 409, conflict.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             unchanged = conn.execute('SELECT email FROM contacts WHERE id=?', (contact_id,)).fetchone()
             self.assertEqual(unchanged[0], 'updated@example.com')
@@ -1151,7 +1169,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         with mock.patch.object(module, 'schedule_safety_backup'):
             undone = client.post('/api/undo/' + payload['undo_token'])
         self.assertEqual(undone.status_code, 200, undone.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             restored = conn.execute('SELECT name, email, phone FROM contacts WHERE id=?', (contact_id,)).fetchone()
             self.assertEqual(tuple(restored), ('原联系人', 'original@example.com', '100'))
@@ -1162,14 +1180,14 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_contact_delete_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company) VALUES ('联系人删除客户', 'Contact Delete Co.')")
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("INSERT INTO contacts (customer_id, name, email, is_primary) VALUES (?, '可删除联系人', 'remove@example.com', 0)", (customer_id,))
-            deletable_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            deletable_id = pg_isolation.last_id(conn, 'contacts')
             conn.execute("INSERT INTO contacts (customer_id, name, email, is_primary) VALUES (?, '有历史联系人', 'history@example.com', 0)", (customer_id,))
-            referenced_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            referenced_id = pg_isolation.last_id(conn, 'contacts')
             conn.execute("INSERT INTO follow_up_logs (customer_id, contact_id, content, follow_date) VALUES (?, ?, '历史沟通', '2026-08-05')",
                          (customer_id, referenced_id))
             conn.commit()
@@ -1179,14 +1197,17 @@ class CalendarAndAccessTest(unittest.TestCase):
         client = module.app.test_client()
         client.post('/api/auth/login', json={'user': 'hamid'})
         with mock.patch.object(module, 'schedule_safety_backup'):
-            blocked = client.delete(f'/api/contacts/{referenced_id}')
-            self.assertEqual(blocked.status_code, 409, blocked.get_json())
-            self.assertEqual(blocked.get_json()['references'][0]['label'], '沟通记录')
+            if not db.postgres_mode():
+                # SQLite: the contact row is what history points at, so the guard blocks deletion.
+                # PostgreSQL: history keeps pointing at the shared contact method (see delete_contact).
+                blocked = client.delete(f'/api/contacts/{referenced_id}')
+                self.assertEqual(blocked.status_code, 409, blocked.get_json())
+                self.assertEqual(blocked.get_json()['references'][0]['label'], '沟通记录')
 
             deleted = client.delete(f'/api/contacts/{deletable_id}')
             self.assertEqual(deleted.status_code, 200, deleted.get_json())
             undo_token = deleted.get_json()['undo_token']
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertIsNone(conn.execute('SELECT id FROM contacts WHERE id=?', (deletable_id,)).fetchone())
         finally:
@@ -1194,7 +1215,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         with mock.patch.object(module, 'schedule_safety_backup'):
             restored = client.post(f'/api/undo/{undo_token}')
             self.assertEqual(restored.status_code, 200, restored.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT email FROM contacts WHERE id=?', (deletable_id,)).fetchone()[0], 'remove@example.com')
         finally:
@@ -1206,10 +1227,10 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_complete_undo_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company) VALUES ('Unico', 'Unico Co.')")
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.commit()
         finally:
             conn.close()
@@ -1222,11 +1243,11 @@ class CalendarAndAccessTest(unittest.TestCase):
         })
         self.assertEqual(reply.status_code, 200, reply.get_json())
 
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("""INSERT INTO reminders (customer_id, title, remind_date, is_done, reminder_type)
                             VALUES (?, '跟进 Unico 报价', '2026-01-01', 0, 'follow_up')""", (customer_id,))
-            reminder_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            reminder_id = pg_isolation.last_id(conn, 'reminders')
             conn.commit()
         finally:
             conn.close()
@@ -1249,7 +1270,7 @@ class CalendarAndAccessTest(unittest.TestCase):
             undone = client.post(f'/api/undo/{token}')
         self.assertEqual(undone.status_code, 200, undone.get_json())
         self.assertIn(reminder_id, today_ids(), '撤销完成后待办必须回到 Today')
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             reopened = conn.execute('SELECT is_done FROM reminders WHERE id=?', (reminder_id,)).fetchone()[0]
         finally:
@@ -1261,16 +1282,16 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_shared_inbox_record_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company, created_at, updated_at) VALUES (?, ?, date('now'), date('now'))",
                          ('Inbox 联系人', 'Inbox 客户'))
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO inbox_items
                          (item_type, customer_id, title, content, dedupe_key, status, created_at)
                          VALUES ('customer_reply', ?, '客户回复待记录', ?, ?, 'open', datetime('now'))""",
                          (customer_id, '客户确认下周再看报价', 'shared-inbox-reply-1'))
-            inbox_item_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            inbox_item_id = pg_isolation.last_id(conn, 'inbox_items')
             conn.commit()
         finally:
             conn.close()
@@ -1284,7 +1305,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 200, response.get_json())
         self.assertEqual(response.get_json()['resolved_inbox_item_id'], inbox_item_id)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT status FROM inbox_items WHERE id=?', (inbox_item_id,)).fetchone()[0], 'resolved')
             row = conn.execute('SELECT source, activity_type, direction FROM follow_up_logs WHERE customer_id=?', (customer_id,)).fetchone()
@@ -1297,11 +1318,11 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_empty_contact_id_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company, created_at, updated_at) VALUES (?, ?, date('now'), date('now'))",
                          ('未关联联系人', '空联系人测试客户'))
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.commit()
         finally:
             conn.close()
@@ -1314,7 +1335,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 200, response.get_json())
         activity_id = response.get_json()['id']
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertIsNone(conn.execute('SELECT contact_id FROM follow_up_logs WHERE id=?',
                                            (activity_id,)).fetchone()[0])
@@ -1335,23 +1356,23 @@ class CalendarAndAccessTest(unittest.TestCase):
                  'direction': 'inbound', 'text': '请确认透明板材交期'}
             ],
         }
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company, created_at, updated_at) VALUES (?, ?, ?, ?)",
                          ('Capture Buyer', 'Capture Context Co.', '2026-08-29', '2026-08-29'))
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO contacts (customer_id, name, email, is_primary, created_at)
                          VALUES (?, 'Capture Contact', 'capture-contact@example.com', 1, '2026-08-29')""", (customer_id,))
             conn.execute("""INSERT INTO inbox_items
                          (item_type, customer_id, title, content, dedupe_key, status, created_at)
                          VALUES ('customer_reply', ?, '客户回复', '已确认数量，请给出交期', ?, 'open', '2026-08-29 12:00:00')""",
                          (customer_id, 'capture-context-reply'))
-            reply_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            reply_id = pg_isolation.last_id(conn, 'inbox_items')
             conn.execute("""INSERT INTO inbox_items
                          (item_type, customer_id, title, content, dedupe_key, status, created_at)
                          VALUES ('browser_capture', ?, '待归属沟通：待归属买家', ?, ?, 'open', '2026-08-29 14:21:00')""",
                          (customer_id, json.dumps(capture_payload, ensure_ascii=False), 'capture-context-browser'))
-            capture_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            capture_id = pg_isolation.last_id(conn, 'inbox_items')
             conn.commit()
         finally:
             conn.close()
@@ -1382,7 +1403,7 @@ class CalendarAndAccessTest(unittest.TestCase):
             'inbox_item_id': capture_id, 'source': 'browser_extension',
         })
         self.assertEqual(failed.status_code, 400, failed.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             row = conn.execute('SELECT customer_id, status FROM inbox_items WHERE id=?', (capture_id,)).fetchone()
             self.assertEqual(tuple(row), (customer_id, 'open'))
@@ -1396,7 +1417,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         })
         self.assertEqual(confirmed.status_code, 200, confirmed.get_json())
         self.assertEqual(confirmed.get_json()['resolved_inbox_item_id'], capture_id)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             row = conn.execute('SELECT customer_id, status FROM inbox_items WHERE id=?', (capture_id,)).fetchone()
             self.assertEqual(tuple(row), (customer_id, 'resolved'))
@@ -1411,21 +1432,21 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_search_context_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company, created_at, updated_at) VALUES (?, ?, ?, ?)",
                          ('Search Inbox Buyer', 'Search Inbox Co.', '2026-08-29', '2026-08-29'))
-            inbox_customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            inbox_customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("INSERT INTO contacts (customer_id, name, email, is_primary) VALUES (?, ?, ?, 1)",
                          (inbox_customer_id, 'Search Contact', 'search-contact@example.com'))
             conn.execute("""INSERT INTO inbox_items
                          (item_type, customer_id, title, content, dedupe_key, status, created_at)
                          VALUES ('customer_reply', ?, '需要确认交期', '唯一待确认片段-交期', ?, 'open', '2026-08-29 10:00:00')""",
                          (inbox_customer_id, 'search-context-inbox'))
-            inbox_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            inbox_id = pg_isolation.last_id(conn, 'inbox_items')
             conn.execute("INSERT INTO customers (name, company, created_at, updated_at) VALUES (?, ?, ?, ?)",
                          ('Search Timeline Buyer', 'Search Timeline Co.', '2026-08-29', '2026-08-29'))
-            communication_customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            communication_customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO follow_up_logs
                          (customer_id, content, follow_date, activity_type, direction, contact_id, source, created_at)
                          VALUES (?, '唯一沟通片段-报价', '2026-08-28', 'email', 'inbound', NULL, 'inbox', '2026-08-28 10:00:00')""",
@@ -1470,12 +1491,12 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_search_rank_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("""INSERT INTO customers
                          (name, company, created_at, updated_at, is_deleted)
                          VALUES ('Regal Buyer', 'Regal Plastics', '2026-08-01', '2026-08-01', 0)""")
-            identity_customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            identity_customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO reminders
                          (customer_id, title, remind_date, is_done, reminder_type, created_at)
                          VALUES (?, '联系 Regal Plastics', '2026-09-09', 0, 'manual', '2026-08-01')""",
@@ -1484,7 +1505,7 @@ class CalendarAndAccessTest(unittest.TestCase):
             conn.execute("""INSERT INTO customers
                          (name, company, created_at, updated_at, is_deleted)
                          VALUES ('Quote Timeline Buyer', 'Quote Timeline Co.', '2026-08-02', '2026-08-02', 0)""")
-            communication_customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            communication_customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO follow_up_logs
                          (customer_id, content, follow_date, activity_type, direction, created_at)
                          VALUES (?, '报价已发出，等待客户确认', '2026-08-02', 'email', 'outbound', '2026-08-02')""",
@@ -1493,7 +1514,7 @@ class CalendarAndAccessTest(unittest.TestCase):
             conn.execute("""INSERT INTO customers
                          (name, company, created_at, updated_at, is_deleted)
                          VALUES ('Quote Task Buyer', 'Quote Task Co.', '2026-08-03', '2026-08-03', 0)""")
-            task_customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            task_customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO reminders
                          (customer_id, title, remind_date, is_done, reminder_type, created_at)
                          VALUES (?, '报价', '2026-09-03', 0, 'manual', '2026-08-03')""",
@@ -1540,27 +1561,32 @@ class CalendarAndAccessTest(unittest.TestCase):
         self.assertEqual(record_data['customers'][1]['id'], task_customer_id)
         self.assertEqual(record_data['customers'][1]['match_context']['type'], 'task')
 
-        paged_search = client.get('/api/customers?search=塑料&page=2&per_page=5')
+        paged_search = client.get('/api/customers?search=塑料分销&page=2&per_page=5')
         self.assertEqual(paged_search.status_code, 200, paged_search.get_json())
         paged_data = paged_search.get_json()
         self.assertEqual(paged_data['total'], 6)
         self.assertEqual(paged_data['pages'], 2)
         self.assertEqual(len(paged_data['customers']), 1)
         self.assertEqual(len({item['id'] for item in paged_data['customers']}), 1)
-        all_search = client.get('/api/customers?search=塑料&page=1&per_page=100').get_json()
+        all_search = client.get('/api/customers?search=塑料分销&page=1&per_page=100').get_json()
         self.assertEqual(len({(item.get('company') or item.get('name')).casefold() for item in all_search['customers']}), 6)
 
     def test_agent_brief_workspace_and_confirmed_task_proposal(self):
         spec = importlib.util.spec_from_file_location('crm_app_agent_tools_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company, created_at, updated_at) VALUES (?, ?, date('now'), date('now'))",
                          ('Alice', 'Agent Test Co.'))
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("INSERT INTO reminders (customer_id, title, remind_date, is_done) VALUES (?, ?, date('now'), 0)",
                          (customer_id, '准备客户邮件'))
+            # A customer with no real interaction is Sela's, not Today's.
+            conn.execute("""INSERT INTO follow_up_logs
+                         (customer_id, content, follow_date, activity_type, direction, created_at)
+                         VALUES (?, '客户回复了询盘', date('now'), 'customer_reply', 'inbound', datetime('now'))""",
+                         (customer_id,))
             conn.commit()
         finally:
             conn.close()
@@ -1579,7 +1605,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         self.assertEqual(proposal.status_code, 201, proposal.get_json())
         confirmed = client.post(f"/api/agent/proposals/{proposal.get_json()['id']}/confirm")
         self.assertEqual(confirmed.status_code, 200, confirmed.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute("SELECT status FROM agent_proposals WHERE id=?", (proposal.get_json()['id'],)).fetchone()[0], 'confirmed')
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM reminders WHERE customer_id=? AND title='确认报价需求'", (customer_id,)).fetchone()[0], 1)
@@ -1593,13 +1619,13 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec.loader.exec_module(module)
 
         def seed(user):
-            conn = sqlite3.connect(db.get_user_db_path(user))
+            conn = pg_isolation.user_conn(user)
             try:
                 conn.execute("""INSERT INTO customers
                              (name, company, status, customer_type, created_at, updated_at)
                              VALUES (?, ?, '未建联', 'new', '2026-08-28', '2026-08-28')""",
                              ('一致性客户', 'Shared Write Co.'))
-                customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+                customer_id = pg_isolation.last_id(conn, 'customers')
                 conn.execute("""INSERT INTO reminders
                              (customer_id, title, content, remind_date, is_done, reminder_type, created_at)
                              VALUES (?, '原待办', '原待办', '2026-08-28', 0, 'follow_up', '2026-08-28')""",
@@ -1612,7 +1638,7 @@ class CalendarAndAccessTest(unittest.TestCase):
                              (item_type, customer_id, title, content, dedupe_key, status, created_at)
                              VALUES ('browser_capture', NULL, '待归属沟通', '客户确认样品规格', ?, 'open', '2026-08-29 10:00:00')""",
                              (f'agent-shared-{user}',))
-                inbox_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+                inbox_id = pg_isolation.last_id(conn, 'inbox_items')
                 conn.commit()
                 return customer_id, inbox_id
             finally:
@@ -1651,7 +1677,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         self.assertEqual(confirmed.status_code, 200, confirmed.get_json())
 
         def snapshot(user, customer_id, inbox_id):
-            conn = sqlite3.connect(db.get_user_db_path(user))
+            conn = pg_isolation.user_conn(user)
             try:
                 timeline = conn.execute('''SELECT content, follow_date, result, next_plan, activity_type, direction, source
                                            FROM follow_up_logs WHERE customer_id=? ORDER BY id''', (customer_id,)).fetchall()
@@ -1673,10 +1699,10 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_agent_activity_rollback_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company) VALUES ('回滚客户', 'Rollback Co.')")
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO reminders
                          (customer_id, title, remind_date, is_done, reminder_type)
                          VALUES (?, '原待办', '2026-08-28', 0, 'follow_up')""", (customer_id,))
@@ -1684,7 +1710,7 @@ class CalendarAndAccessTest(unittest.TestCase):
                          (item_type, customer_id, title, content, dedupe_key, status, created_at)
                          VALUES ('customer_reply', ?, '客户回复', '请确认交期', 'agent-rollback-inbox', 'open', '2026-08-29')""",
                          (customer_id,))
-            inbox_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            inbox_id = pg_isolation.last_id(conn, 'inbox_items')
             conn.commit()
         finally:
             conn.close()
@@ -1699,7 +1725,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         self.assertEqual(proposal.status_code, 201, proposal.get_json())
         confirmed = client.post(f"/api/agent/proposals/{proposal.get_json()['id']}/confirm")
         self.assertEqual(confirmed.status_code, 400, confirmed.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM follow_up_logs WHERE customer_id=?', (customer_id,)).fetchone()[0], 0)
             self.assertEqual(conn.execute('SELECT is_done FROM reminders WHERE customer_id=?', (customer_id,)).fetchone()[0], 0)
@@ -1715,12 +1741,12 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec.loader.exec_module(module)
         ids = {}
         for user, company in (('hamid', 'Gateway Hamid Co.'), ('amy', 'Gateway Amy Co.')):
-            conn = sqlite3.connect(db.get_user_db_path(user))
+            conn = pg_isolation.user_conn(user)
             try:
                 if user == 'amy':
                     conn.execute("INSERT INTO customers (name, company) VALUES ('隔离占位', 'Isolation Placeholder')")
                 conn.execute("INSERT INTO customers (name, company) VALUES (?, ?)", (user, company))
-                ids[user] = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+                ids[user] = pg_isolation.last_id(conn, 'customers')
                 conn.commit()
             finally:
                 conn.close()
@@ -1733,7 +1759,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         proposal_token = session_client.post('/api/agent-gateway/tokens', json={'label': 'propose', 'scopes': ['crm:propose']})
         self.assertEqual(proposal_token.status_code, 201, proposal_token.get_json())
         proposal_token = proposal_token.get_json()['data']['token']
-        conn = sqlite3.connect(os.path.join(db.DB_DIR, 'system.db'))
+        conn = db.get_system_db()
         try:
             stored = conn.execute("SELECT value FROM app_settings WHERE key LIKE 'agent_gateway_token:%' LIMIT 1").fetchone()[0]
             self.assertNotIn(read_token, stored)
@@ -1776,7 +1802,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_gateway_offset_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             for index in range(5):
                 conn.execute("INSERT INTO customers (name, company) VALUES (?, ?)", (f'offset-{index}', f'Offset Co {index}'))
@@ -1803,16 +1829,16 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_gateway_write_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company, status, customer_type) VALUES ('Jay', 'EXION', '未建联', 'new')")
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("INSERT INTO contacts (customer_id, name, email) VALUES (?, 'Jay', 'jay@example.com')", (customer_id,))
-            contact_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            contact_id = pg_isolation.last_id(conn, 'contacts')
             conn.execute("INSERT INTO reminders (customer_id, title, remind_date, is_done, reminder_type) VALUES (?, '原待办', '2026-08-29', 0, 'follow_up')", (customer_id,))
-            old_task_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            old_task_id = pg_isolation.last_id(conn, 'reminders')
             conn.execute("INSERT INTO inbox_items (item_type, customer_id, title, content, dedupe_key, status) VALUES ('customer_reply', ?, '客户回复', '上海见', 'gateway-write-inbox', 'open')", (customer_id,))
-            inbox_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            inbox_id = pg_isolation.last_id(conn, 'inbox_items')
             conn.commit()
         finally:
             conn.close()
@@ -1836,7 +1862,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         replay = gateway.post('/api/gateway/actions', headers=headers, json=body)
         self.assertEqual(replay.status_code, 200, replay.get_json())
         self.assertEqual(replay.get_json()['data']['action']['id'], action_id)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM follow_up_logs WHERE customer_id=?', (customer_id,)).fetchone()[0], 1)
             self.assertEqual(conn.execute('SELECT status FROM inbox_items WHERE id=?', (inbox_id,)).fetchone()[0], 'resolved')
@@ -1849,7 +1875,7 @@ class CalendarAndAccessTest(unittest.TestCase):
             conn.close()
         undone = gateway.post('/api/gateway/actions/' + action_id + '/undo', headers={'Authorization': 'Bearer ' + write_token})
         self.assertEqual(undone.status_code, 200, undone.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM follow_up_logs WHERE customer_id=?', (customer_id,)).fetchone()[0], 0)
             self.assertEqual(conn.execute('SELECT status FROM inbox_items WHERE id=?', (inbox_id,)).fetchone()[0], 'open')
@@ -1882,11 +1908,11 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_agent_search_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company, country, created_at, updated_at) VALUES (?, ?, ?, date('now'), date('now'))",
                          ('Search User', 'Search Test Co.', 'Australia'))
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO follow_up_logs
                          (customer_id, content, follow_date, activity_type, direction, source, created_at)
                          VALUES (?, ?, ?, ?, ?, ?, ?)""",
@@ -1931,14 +1957,14 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_task_undo_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company, created_at, updated_at) VALUES (?, ?, date('now'), date('now'))",
                          ('Undo User', 'Undo Test Co.'))
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("INSERT INTO reminders (customer_id, title, content, reason, remind_date, is_done) VALUES (?, ?, ?, ?, ?, 0)",
                          (customer_id, '原待办', '原待办', '原原因', '2026-08-04'))
-            reminder_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            reminder_id = pg_isolation.last_id(conn, 'reminders')
             conn.commit()
         finally:
             conn.close()
@@ -1951,9 +1977,9 @@ class CalendarAndAccessTest(unittest.TestCase):
         self.assertEqual(edited.status_code, 200, edited.get_json())
         undo_token = edited.get_json()['undo_token']
         self.assertEqual(client.post(f'/api/undo/{undo_token}').status_code, 200)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
-            self.assertEqual(conn.execute('SELECT title, remind_date FROM reminders WHERE id=?', (reminder_id,)).fetchone(),
+            self.assertEqual(tuple(conn.execute('SELECT title, remind_date FROM reminders WHERE id=?', (reminder_id,)).fetchone()),
                              ('原待办', '2026-08-04'))
         finally:
             conn.close()
@@ -1965,9 +1991,9 @@ class CalendarAndAccessTest(unittest.TestCase):
         self.assertEqual(changed_again.status_code, 200, changed_again.get_json())
         conflict = client.post(f'/api/undo/{reschedule_token}')
         self.assertEqual(conflict.status_code, 409, conflict.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
-            self.assertEqual(conn.execute('SELECT title, remind_date FROM reminders WHERE id=?', (reminder_id,)).fetchone(),
+            self.assertEqual(tuple(conn.execute('SELECT title, remind_date FROM reminders WHERE id=?', (reminder_id,)).fetchone()),
                              ('人工再次修改', '2026-08-07'))
         finally:
             conn.close()
@@ -1975,7 +2001,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         deleted = client.delete(f'/api/reminders/{reminder_id}')
         self.assertEqual(deleted.status_code, 200, deleted.get_json())
         self.assertEqual(client.post(f"/api/undo/{deleted.get_json()['undo_token']}").status_code, 200)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT is_done FROM reminders WHERE id=?', (reminder_id,)).fetchone()[0], 0)
         finally:
@@ -1985,15 +2011,20 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_today_order_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company) VALUES ('排序客户一', 'Order One')")
-            first_customer = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            first_customer = pg_isolation.last_id(conn, 'customers')
             conn.execute("INSERT INTO customers (name, company) VALUES ('排序客户二', 'Order Two')")
-            second_customer = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            second_customer = pg_isolation.last_id(conn, 'customers')
             for customer_id, title in ((first_customer, '第一条'), (second_customer, '第二条')):
                 conn.execute("INSERT INTO reminders (customer_id, title, content, remind_date, is_done) VALUES (?, ?, ?, '2026-08-05', 0)",
                              (customer_id, title, title))
+                # A customer with no real interaction is Sela's, not Today's.
+                conn.execute("""INSERT INTO follow_up_logs
+                             (customer_id, content, follow_date, activity_type, direction, created_at)
+                             VALUES (?, '客户回复了询盘', '2026-08-05', 'customer_reply', 'inbound', '2026-08-05 09:00:00')""",
+                             (customer_id,))
             conn.commit()
             reminder_ids = [row[0] for row in conn.execute("SELECT id FROM reminders ORDER BY id").fetchall()]
         finally:
@@ -2017,7 +2048,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         })
         self.assertEqual(reordered.status_code, 200, reordered.get_json())
         undo_token = reordered.get_json()['undo_token']
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT manual_order FROM reminders WHERE id=?', (reordered_ids[0],)).fetchone()[0], 1)
             self.assertEqual(conn.execute('SELECT manual_order FROM reminders WHERE id=?', (reordered_ids[1],)).fetchone()[0], 2)
@@ -2026,7 +2057,7 @@ class CalendarAndAccessTest(unittest.TestCase):
 
         undone = client.post(f'/api/undo/{undo_token}')
         self.assertEqual(undone.status_code, 200, undone.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             orders = dict(conn.execute('SELECT id, manual_order FROM reminders WHERE id IN (?, ?)', tuple(current_ids)).fetchall())
             self.assertEqual(orders[current_ids[0]], 0)
@@ -2038,7 +2069,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_priority_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("INSERT INTO customers (name, company) VALUES ('A', '客户 A')")
             conn.execute("INSERT INTO customers (name, company) VALUES ('B', '客户 B')")
@@ -2051,12 +2082,12 @@ class CalendarAndAccessTest(unittest.TestCase):
         self.assertEqual(client.post('/api/customers/2/priority', json={'action': 'pin'}).status_code, 200)
         response = client.post('/api/customers/priority/order', json={'ids': [2, 1]})
         self.assertEqual(response.status_code, 200)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             rows = conn.execute(
                 'SELECT id, is_pinned, pinned_order FROM customers ORDER BY pinned_order'
             ).fetchall()
-            self.assertEqual(rows, [(2, 1, 1), (1, 1, 2)])
+            self.assertEqual([tuple(row) for row in rows], [(2, 1, 1), (1, 1, 2)])
         finally:
             conn.close()
 
@@ -2125,10 +2156,14 @@ class InputBoundaryRegressionTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        # The routing user is thread-local; a previous test's login must not decide whose rows this one writes.
+        db.set_db_user(None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
 
     def tearDown(self):
         db.cancel_safety_backup()
+        db.set_db_user(None)
         db.DB_DIR = self.original_db_dir
         if self.original_demo is None:
             os.environ.pop('CRM_SEED_DEMO_DATA', None)
@@ -2160,7 +2195,7 @@ class InputBoundaryRegressionTest(unittest.TestCase):
             'name': '不应写入', 'company': 'Invalid Date Co.', 'last_contact': 'not-a-date',
         })
         self.assertEqual(invalid_create.status_code, 400, invalid_create.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM customers WHERE company='Invalid Date Co.'").fetchone()[0], 0)
         finally:
@@ -2205,20 +2240,20 @@ class InputBoundaryRegressionTest(unittest.TestCase):
         bad_reply_date = client.put(f'/api/outreach/{outreach_id}', json={'reply_date': 'bad-date'})
         self.assertEqual(bad_reply_date.status_code, 400, bad_reply_date.get_json())
 
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute('''INSERT INTO follow_up_logs
                          (customer_id, content, follow_date, activity_type, direction, source, created_at)
                          VALUES (?, '已有沟通', '2026-09-01', 'follow_up', 'outbound', 'test', '2026-09-01')''',
                          (customer_id,))
-            log_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            log_id = pg_isolation.last_id(conn, 'follow_up_logs')
             conn.commit()
         finally:
             conn.close()
         bad_history = client.put(f'/api/follow-history/{log_id}', json={'follow_date': 'bad-date'})
         self.assertEqual(bad_history.status_code, 400, bad_history.get_json())
 
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             reminder = conn.execute('SELECT is_done, remind_date FROM reminders WHERE id=?', (task_id,)).fetchone()
             self.assertEqual(tuple(reminder), (0, '2026-09-12'))
@@ -2237,7 +2272,7 @@ class InputBoundaryRegressionTest(unittest.TestCase):
     def test_legacy_invalid_last_contact_does_not_block_unrelated_profile_save(self):
         module = self._load_module('crm_app_legacy_last_contact_test')
         client, customer_id = self._client_and_customer(module)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("UPDATE customers SET last_contact='legacy-date' WHERE id=?", (customer_id,))
             conn.commit()
@@ -2246,10 +2281,10 @@ class InputBoundaryRegressionTest(unittest.TestCase):
 
         response = client.put(f'/api/customers/{customer_id}', json={'notes': '资料仍可保存'})
         self.assertEqual(response.status_code, 200, response.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             row = conn.execute('SELECT last_contact, notes FROM customers WHERE id=?', (customer_id,)).fetchone()
-            self.assertEqual(row, ('legacy-date', '资料仍可保存'))
+            self.assertEqual(tuple(row), ('legacy-date', '资料仍可保存'))
         finally:
             conn.close()
 
@@ -2283,7 +2318,7 @@ class InputBoundaryRegressionTest(unittest.TestCase):
         })
         self.assertEqual(contact.status_code, 201, contact.get_json())
         contact_id = contact.get_json()['contact_id']
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT is_primary FROM contacts WHERE id=?', (contact_id,)).fetchone()[0], 0)
             self.assertIsNone(conn.execute('SELECT customer_id FROM inbox_items WHERE dedupe_key=?', ('boundary-archive',)).fetchone()[0])
@@ -2378,9 +2413,10 @@ class InputBoundaryRegressionTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('crm_app_shared_company_isolation_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         for user, deleted in (('hamid', 0), ('amy', 1)):
-            conn = sqlite3.connect(db.get_user_db_path(user))
+            conn = pg_isolation.user_conn(user)
             try:
                 conn.execute(
                     "INSERT INTO customers (name, company, country, is_deleted) VALUES ('Unico Co.', 'Unico Co.', '科威特', ?)",
@@ -2717,7 +2753,7 @@ class InputBoundaryRegressionTest(unittest.TestCase):
             self.assertEqual(response.status_code, 201, (stage, response.get_json()))
             created[stage] = response.get_json()['id']
 
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             saved = dict(conn.execute('SELECT id, business_stage FROM customers').fetchall())
         finally:
@@ -2743,7 +2779,7 @@ class InputBoundaryRegressionTest(unittest.TestCase):
             self.assertEqual(response.status_code, 400, response.get_json())
             self.assertIn('业务阶段只能是', response.get_json()['error'])
 
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             rows = dict(conn.execute('SELECT id, business_stage FROM customers').fetchall())
             self.assertEqual(rows[created['']], '报过价')
@@ -2841,7 +2877,8 @@ class PostgresCompatibilityRegressionTest(unittest.TestCase):
              mock.patch.object(module, '_customer_contacts', return_value=[]), \
              mock.patch.object(module, '_customer_search_rank_data', return_value=ranks), \
              mock.patch.object(module, '_customer_search_match_contexts', return_value={2: {'title': 'Alpha'}}), \
-             mock.patch.object(module, '_deduplicate_customer_search_results', side_effect=lambda items: items):
+             mock.patch.object(module, '_deduplicate_customer_search_results', side_effect=lambda items: items), \
+             mock.patch.object(module, '_sela_company_registry', return_value={}):
             payload = module._get_customers_postgres(
                 empty_conn, cleaned_search='alpha', search_tokens=['alpha'], business_stage='', level='',
                 sort='updated_at', order='desc', include_deleted='0', view='all',
@@ -2880,6 +2917,8 @@ class PostgresCompatibilityRegressionTest(unittest.TestCase):
                       days_min=0, days_max=0, page_value='', page=1, per_page=30,
                       interpreted_filters=[], silent_days=45, regular_days=75)
         empty_conn = mock.Mock()
+        # The company registry (domains and aliases) is read through the connection; an empty registry is what this test needs.
+        empty_conn.execute.return_value.fetchall.return_value = []
         with mock.patch.object(module, '_active_customers', return_value=[dict(item) for item in customers]), \
              mock.patch.object(module, '_customer_business_facts', return_value=facts), \
              mock.patch.object(module, '_customer_contacts', return_value=[]), \
@@ -2934,10 +2973,14 @@ class CommunicationAssistTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        # The routing user is thread-local; a previous test's login must not decide whose rows this one writes.
+        db.set_db_user(None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
 
     def tearDown(self):
         db.cancel_safety_backup()
+        db.set_db_user(None)
         db.DB_DIR = self.original_db_dir
         if self.original_demo is None:
             os.environ.pop('CRM_SEED_DEMO_DATA', None)
@@ -2952,7 +2995,7 @@ class CommunicationAssistTest(unittest.TestCase):
         client = module.app.test_client()
         login = client.post('/api/auth/login', json={'user': 'hamid'})
         self.assertEqual(login.status_code, 200, login.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute(
                 '''INSERT INTO customers
@@ -2960,7 +3003,7 @@ class CommunicationAssistTest(unittest.TestCase):
                    VALUES (?, ?, ?, ?, ?, ?, ?)''',
                 ('SK Crafts', 'SK Crafts Limited', '英国', '采购亚克力与 PS 板材', '塑料板材', '客户询问规格和采购安排', '等待客户分享公司资料'),
             )
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute(
                 '''INSERT INTO contacts (customer_id, name, title, email, is_primary)
                    VALUES (?, ?, ?, ?, 1)''',
@@ -3361,10 +3404,14 @@ class CustomerFileAttachmentTest(unittest.TestCase):
         self.original_db_dir = db.DB_DIR
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        # The routing user is thread-local; a previous test's login must not decide whose rows this one writes.
+        db.set_db_user(None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
 
     def tearDown(self):
         db.cancel_safety_backup()
+        db.set_db_user(None)
         db.DB_DIR = self.original_db_dir
         self.tempdir.cleanup()
 
@@ -3690,7 +3737,7 @@ class CustomerFileAttachmentTest(unittest.TestCase):
         self.assertEqual(client.get(f'/api/customers/{customer_id}/files/{file_id}/download').status_code, 404)
         restored = client.post(f'/api/customers/{customer_id}/files/{file_id}/restore')
         self.assertEqual(restored.status_code, 200, restored.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             file_path = conn.execute('SELECT file_path FROM customer_files WHERE id=?', (file_id,)).fetchone()[0]
         finally:
@@ -3704,6 +3751,8 @@ class CustomerFileAttachmentTest(unittest.TestCase):
             download.close()
 
     def test_customer_file_backup_restores_attachment_binary(self):
+        if db.postgres_mode():
+            self.skipTest('SQLite file snapshots do not exist in PostgreSQL mode; backups are managed by the database operator')
         module, client, customer_id = self._module_and_customer()
         stream, name = self._fake_pdf('备份合同.pdf')
         try:
@@ -3749,10 +3798,14 @@ class SmartWebsiteImportTest(unittest.TestCase):
         self.original_db_dir = db.DB_DIR
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        # The routing user is thread-local; a previous test's login must not decide whose rows this one writes.
+        db.set_db_user(None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
 
     def tearDown(self):
         db.cancel_safety_backup()
+        db.set_db_user(None)
         db.DB_DIR = self.original_db_dir
         self.tempdir.cleanup()
 
@@ -3792,7 +3845,7 @@ class SmartWebsiteImportTest(unittest.TestCase):
         self.assertFalse(result['ai_used'])
         chat.assert_not_called()
 
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM customers').fetchone()[0], 0)
         finally:

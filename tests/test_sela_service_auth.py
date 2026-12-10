@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, str(ROOT))
 
 import db
+from tests import pg_isolation
 
 
 SERVICE_TOKEN = 'trosa_sela_test_service_token'
@@ -37,6 +38,7 @@ class SelaServiceAuthTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         conn = db.get_system_db()
         conn.execute(
@@ -252,7 +254,7 @@ class SelaServiceAuthTest(unittest.TestCase):
         token = response.get_json()['token']
         self.assertTrue(token.startswith('trosa_sela_'))
 
-        conn = sqlite3.connect(os.path.join(db.DB_DIR, 'system.db'))
+        conn = db.get_system_db()
         try:
             stored = conn.execute(
                 'SELECT value FROM app_settings WHERE key=?',

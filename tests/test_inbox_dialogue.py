@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db  # noqa: E402
+from tests import pg_isolation  # noqa: E402
 import inbox_dialogue as dialogue  # noqa: E402
 
 FIXTURE_DIR = Path(__file__).resolve().parent / 'fixtures' / 'inbox_contract'
@@ -41,6 +42,7 @@ class DialogueTestCase(unittest.TestCase):
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
         os.environ.pop('TRADE_OS_DATA_BACKEND', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         db.set_db_user('hamid')
         self.conn = db.get_db()

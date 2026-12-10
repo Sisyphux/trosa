@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db  # noqa: E402
+from tests import pg_isolation  # noqa: E402
 import followup_store as store  # noqa: E402
 from followup_candidates import Candidate  # noqa: E402
 
@@ -29,6 +30,7 @@ class StoreCase(unittest.TestCase):
         self.old_backend = os.environ.pop('TRADE_OS_DATA_BACKEND', None)
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
         db.DB_DIR = self.tmp.name
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         db.set_db_user('hamid')
         self.conn = db.get_db()

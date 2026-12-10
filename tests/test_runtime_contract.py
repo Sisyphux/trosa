@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import db
+from tests import pg_isolation
 import serve
 import serve_rehearsal
 
@@ -27,6 +28,7 @@ class RuntimeContractTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, '必须同时设置'):
                 db.require_formal_postgres_runtime()
             with self.assertRaisesRegex(RuntimeError, '必须同时设置'):
+                pg_isolation.fresh_database()
                 db.init_all_dbs()
 
     def test_formal_runtime_accepts_only_explicit_postgresql(self):

@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tools'))
 
 import db  # noqa: E402
+from tests import pg_isolation  # noqa: E402
 import trosa_cli  # noqa: E402
 
 
@@ -30,6 +31,7 @@ class AgentDataFreedomTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
 
     def tearDown(self):
@@ -61,10 +63,10 @@ class AgentDataFreedomTest(unittest.TestCase):
 
     @staticmethod
     def _insert_customer(user, name, company, email=''):
-        conn = sqlite3.connect(db.get_user_db_path(user))
+        conn = pg_isolation.user_conn(user)
         try:
             conn.execute('INSERT INTO customers (name, company) VALUES (?, ?)', (name, company))
-            customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            customer_id = pg_isolation.last_id(conn, 'customers')
             if email:
                 conn.execute('INSERT INTO contacts (customer_id, name, email) VALUES (?, ?, ?)',
                              (customer_id, name, email))
@@ -80,7 +82,7 @@ class AgentDataFreedomTest(unittest.TestCase):
 
     @staticmethod
     def _customer_field(customer_id, column):
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             row = conn.execute(f'SELECT {column} FROM customers WHERE id=?', (customer_id,)).fetchone()
             return row[0] if row else None
@@ -89,7 +91,7 @@ class AgentDataFreedomTest(unittest.TestCase):
 
     @staticmethod
     def _open_task_count(customer_id):
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             return conn.execute(
                 'SELECT COUNT(*) FROM reminders WHERE customer_id=? AND is_done=0',
@@ -99,7 +101,7 @@ class AgentDataFreedomTest(unittest.TestCase):
 
     @staticmethod
     def _action_status(action_id):
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             row = conn.execute('SELECT status FROM agent_actions WHERE action_id=?',
                                (action_id,)).fetchone()
@@ -150,13 +152,13 @@ class AgentDataFreedomTest(unittest.TestCase):
                   'Sent from my iPhone\n'
                   'On Monday Buyer wrote:\n'
                   '> old thread')
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute('''INSERT INTO follow_up_logs
                             (customer_id, content, follow_date, activity_type, direction, source, created_at)
                             VALUES (?, ?, '2026-09-01', 'email', 'inbound', 'trosa', '2026-09-01 09:00:00')''',
                          (customer_id, quoted))
-            log_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            log_id = pg_isolation.last_id(conn, 'follow_up_logs')
             conn.commit()
         finally:
             conn.close()
@@ -168,7 +170,7 @@ class AgentDataFreedomTest(unittest.TestCase):
         action = updated.get_json()['data']['action']
         self.assertEqual(action['related_type'], 'follow_up_log')
         self.assertEqual(action['related_id'], log_id)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             content = conn.execute('SELECT content FROM follow_up_logs WHERE id=?', (log_id,)).fetchone()[0]
         finally:
@@ -177,7 +179,7 @@ class AgentDataFreedomTest(unittest.TestCase):
         undone = gateway.post('/api/gateway/actions/' + action['id'] + '/undo',
                               headers={'Authorization': 'Bearer ' + token})
         self.assertEqual(undone.status_code, 200, undone.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             restored = conn.execute('SELECT content FROM follow_up_logs WHERE id=?', (log_id,)).fetchone()[0]
         finally:
@@ -187,13 +189,13 @@ class AgentDataFreedomTest(unittest.TestCase):
     def test_update_communication_can_leave_the_weekly_report_and_undo(self):
         module = self._load_module()
         customer_id = self._insert_customer('hamid', 'Auto', 'Auto Co')
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute('''INSERT INTO follow_up_logs
                             (customer_id, content, follow_date, activity_type, direction, source, is_reported, created_at)
                             VALUES (?, 'Thanks for your request', '2026-09-01', 'customer_reply', 'inbound', 'trosa', 1,
                                     '2026-09-01 09:00:00')''', (customer_id,))
-            log_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            log_id = pg_isolation.last_id(conn, 'follow_up_logs')
             conn.commit()
         finally:
             conn.close()
@@ -201,7 +203,7 @@ class AgentDataFreedomTest(unittest.TestCase):
         gateway = module.app.test_client()
 
         def reported():
-            conn = sqlite3.connect(db.get_user_db_path('hamid'))
+            conn = db.get_db()
             try:
                 return conn.execute('SELECT is_reported FROM follow_up_logs WHERE id=?', (log_id,)).fetchone()[0]
             finally:
@@ -227,7 +229,7 @@ class AgentDataFreedomTest(unittest.TestCase):
     def test_agent_message_search_pages_with_offset(self):
         module = self._load_module()
         customer_id = self._insert_customer('hamid', 'Msg', 'Msg Co')
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             for index in range(5):
                 conn.execute('''INSERT INTO follow_up_logs
@@ -264,7 +266,7 @@ class AgentDataFreedomTest(unittest.TestCase):
         body = duplicate.get_json()['data']
         self.assertFalse(body['created'])
         self.assertEqual(body['duplicate_candidate']['customer_id'], existing_id)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute(
                 "SELECT COUNT(*) FROM customers WHERE company='Duplicate Co'").fetchone()[0], 0)
@@ -287,7 +289,7 @@ class AgentDataFreedomTest(unittest.TestCase):
         undone = gateway.post('/api/gateway/actions/' + action['id'] + '/undo',
                               headers={'Authorization': 'Bearer ' + token})
         self.assertEqual(undone.status_code, 200, undone.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             row = conn.execute('SELECT is_deleted FROM customers WHERE id=?', (new_id,)).fetchone()
             self.assertIsNotNone(row)
@@ -305,7 +307,7 @@ class AgentDataFreedomTest(unittest.TestCase):
         archived = self._action(gateway, token, 'archive_customer', customer_id, {}, 'archive-1')
         self.assertEqual(archived.status_code, 201, archived.get_json())
         archive_action = archived.get_json()['data']['action']
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT is_deleted FROM customers WHERE id=?',
                                           (customer_id,)).fetchone()[0], 1)
@@ -314,7 +316,7 @@ class AgentDataFreedomTest(unittest.TestCase):
         read_back = gateway.post('/api/gateway/actions/' + archive_action['id'] + '/undo',
                                  headers={'Authorization': 'Bearer ' + token})
         self.assertEqual(read_back.status_code, 200, read_back.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT is_deleted FROM customers WHERE id=?',
                                           (customer_id,)).fetchone()[0], 0)
@@ -331,7 +333,7 @@ class AgentDataFreedomTest(unittest.TestCase):
         undone = gateway.post('/api/gateway/actions/' + restore_action['id'] + '/undo',
                               headers={'Authorization': 'Bearer ' + token})
         self.assertEqual(undone.status_code, 200, undone.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT is_deleted FROM customers WHERE id=?',
                                           (customer_id,)).fetchone()[0], 1)
@@ -389,7 +391,7 @@ class AgentDataFreedomTest(unittest.TestCase):
         second = self._action(gateway, token, 'create_customer', None, body, 'create-dedupe-1')
         self.assertEqual(second.status_code, 200, second.get_json())
         self.assertEqual(second.get_json()['data']['action']['id'], action_id)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute(
                 "SELECT COUNT(*) FROM customers WHERE company='Dedupe Co'").fetchone()[0], 1)
@@ -469,7 +471,7 @@ class AgentDataFreedomTest(unittest.TestCase):
         ], 'batch-good-1')
         self.assertEqual(good.status_code, 201, good.get_json())
         batch_action = good.get_json()['data']['action']
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute(
                 'SELECT COUNT(*) FROM reminders WHERE customer_id=? AND is_done=0',
@@ -479,7 +481,7 @@ class AgentDataFreedomTest(unittest.TestCase):
         undone = gateway.post('/api/gateway/actions/' + batch_action['id'] + '/undo',
                               headers={'Authorization': 'Bearer ' + token})
         self.assertEqual(undone.status_code, 200, undone.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute(
                 'SELECT COUNT(*) FROM reminders WHERE customer_id=? AND is_done=0',
@@ -495,7 +497,7 @@ class AgentDataFreedomTest(unittest.TestCase):
              'payload': {'title': '不存在客户', 'due_date': '2026-10-12'}},
         ], 'batch-fail-1')
         self.assertEqual(failed.status_code, 404, failed.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             self.assertEqual(conn.execute(
                 "SELECT COUNT(*) FROM reminders WHERE customer_id=? AND title='不应留下'",
@@ -544,7 +546,7 @@ class AgentDataFreedomTest(unittest.TestCase):
     def test_agent_reads_stay_isolated_to_the_token_member(self):
         module = self._load_module()
         amy_customer = self._insert_customer('amy', 'Amy Secret', 'Amy Secret Co', email='amy@secret.test')
-        conn = sqlite3.connect(db.get_user_db_path('amy'))
+        conn = pg_isolation.user_conn('amy')
         try:
             conn.execute('''INSERT INTO follow_up_logs
                             (customer_id, content, follow_date, activity_type, direction, source, created_at)
@@ -565,7 +567,7 @@ class AgentDataFreedomTest(unittest.TestCase):
     def test_gateway_task_list_pages_with_offset(self):
         module = self._load_module()
         customer_id = self._insert_customer('hamid', 'Page', 'Page Co')
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             for index in range(5):
                 conn.execute('''INSERT INTO reminders (customer_id, title, remind_date, is_done, reminder_type)
@@ -592,7 +594,7 @@ class AgentDataFreedomTest(unittest.TestCase):
         module = self._load_module('crm_app_gateway_dates_test')
         contacted = self._insert_customer('hamid', '事实客户', 'Fact Dates Co')
         stale_only = self._insert_customer('hamid', '残留客户', 'Stale Dates Co')
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             # Stale cached rollups that must not leak through the gateway.
             conn.execute("UPDATE customers SET last_contact='2020-01-01', next_follow_up='2020-01-02' WHERE id=?", (contacted,))
@@ -643,7 +645,7 @@ class AgentDataFreedomTest(unittest.TestCase):
         self.assertTrue(data['renew_hint'])
 
         # Force the stored record into the past: the token must stop working.
-        conn = sqlite3.connect(os.path.join(db.DB_DIR, 'system.db'))
+        conn = db.get_system_db()
         try:
             key = 'agent_gateway_token:' + token_id
             record = json.loads(conn.execute('SELECT value FROM app_settings WHERE key=?',
@@ -701,15 +703,15 @@ class AgentDataFreedomTest(unittest.TestCase):
                           '--industry', 'Plastics distribution', '--company-size', '51-200',
                           '--website', 'https://example.test')
             update_action = updated['data']['action']['id']
-            conn = sqlite3.connect(db.get_user_db_path('hamid'))
+            conn = db.get_db()
             try:
-                self.assertEqual(conn.execute('SELECT industry, company_size FROM customers WHERE id=?',
-                                              (customer_id,)).fetchone(), ('Plastics distribution', '51-200'))
+                self.assertEqual(tuple(conn.execute('SELECT industry, company_size FROM customers WHERE id=?',
+                                                    (customer_id,)).fetchone()), ('Plastics distribution', '51-200'))
             finally:
                 conn.close()
             undo = run('undo', update_action)
             self.assertEqual(undo['data']['action']['status'], 'undone')
-            conn = sqlite3.connect(db.get_user_db_path('hamid'))
+            conn = db.get_db()
             try:
                 self.assertEqual(conn.execute('SELECT notes FROM customers WHERE id=?',
                                               (customer_id,)).fetchone()[0], '')
@@ -717,7 +719,7 @@ class AgentDataFreedomTest(unittest.TestCase):
                 conn.close()
 
             # The two business fields travel through --json, not dedicated flags.
-            conn = sqlite3.connect(db.get_user_db_path('hamid'))
+            conn = db.get_db()
             try:
                 conn.execute("UPDATE customers SET business_role='中间商', business_stage='成交' WHERE id=?",
                              (customer_id,))
@@ -728,19 +730,19 @@ class AgentDataFreedomTest(unittest.TestCase):
                 'business_role': '终端', 'business_stage': '报过价',
             }, ensure_ascii=False))
             business_action = business_update['data']['action']['id']
-            conn = sqlite3.connect(db.get_user_db_path('hamid'))
+            conn = db.get_db()
             try:
-                self.assertEqual(conn.execute(
+                self.assertEqual(tuple(conn.execute(
                     'SELECT business_role, business_stage, notes FROM customers WHERE id=?',
-                    (customer_id,)).fetchone(), ('终端', '报过价', ''))
+                    (customer_id,)).fetchone()), ('终端', '报过价', ''))
             finally:
                 conn.close()
             run('undo', business_action)
-            conn = sqlite3.connect(db.get_user_db_path('hamid'))
+            conn = db.get_db()
             try:
-                self.assertEqual(conn.execute(
+                self.assertEqual(tuple(conn.execute(
                     'SELECT business_role, business_stage, notes FROM customers WHERE id=?',
-                    (customer_id,)).fetchone(), ('中间商', '成交', ''))
+                    (customer_id,)).fetchone()), ('中间商', '成交', ''))
             finally:
                 conn.close()
             with self.assertRaises(trosa_cli.CliError) as invalid:
@@ -748,11 +750,11 @@ class AgentDataFreedomTest(unittest.TestCase):
                     'business_role': '经销商', 'business_stage': '报过价',
                 }, ensure_ascii=False))
             self.assertIn('客户角色', str(invalid.exception))
-            conn = sqlite3.connect(db.get_user_db_path('hamid'))
+            conn = db.get_db()
             try:
-                self.assertEqual(conn.execute(
+                self.assertEqual(tuple(conn.execute(
                     'SELECT business_role, business_stage FROM customers WHERE id=?',
-                    (customer_id,)).fetchone(), ('中间商', '成交'))
+                    (customer_id,)).fetchone()), ('中间商', '成交'))
             finally:
                 conn.close()
             with self.assertRaises(trosa_cli.CliError) as invalid_stage:
@@ -760,11 +762,11 @@ class AgentDataFreedomTest(unittest.TestCase):
                     'business_stage': '已报价',
                 }, ensure_ascii=False))
             self.assertIn('业务阶段只能是', str(invalid_stage.exception))
-            conn = sqlite3.connect(db.get_user_db_path('hamid'))
+            conn = db.get_db()
             try:
-                self.assertEqual(conn.execute(
+                self.assertEqual(tuple(conn.execute(
                     'SELECT business_role, business_stage FROM customers WHERE id=?',
-                    (customer_id,)).fetchone(), ('中间商', '成交'))
+                    (customer_id,)).fetchone()), ('中间商', '成交'))
             finally:
                 conn.close()
 
@@ -776,7 +778,7 @@ class AgentDataFreedomTest(unittest.TestCase):
             reschedule_action = rescheduled['data']['action']['id']
             self.assertTrue(reschedule_action)
             run('undo', reschedule_action)
-            conn = sqlite3.connect(db.get_user_db_path('hamid'))
+            conn = db.get_db()
             try:
                 self.assertEqual(conn.execute('SELECT remind_date FROM reminders WHERE id=?',
                                               (task_id,)).fetchone()[0], '2026-10-20')
@@ -784,7 +786,7 @@ class AgentDataFreedomTest(unittest.TestCase):
                 conn.close()
 
             run('archive-customer', str(customer_id))
-            conn = sqlite3.connect(db.get_user_db_path('hamid'))
+            conn = db.get_db()
             try:
                 self.assertEqual(conn.execute('SELECT is_deleted FROM customers WHERE id=?',
                                               (customer_id,)).fetchone()[0], 1)
@@ -792,7 +794,7 @@ class AgentDataFreedomTest(unittest.TestCase):
                 conn.close()
 
             run('restore-customer', str(customer_id))
-            conn = sqlite3.connect(db.get_user_db_path('hamid'))
+            conn = db.get_db()
             try:
                 self.assertEqual(conn.execute('SELECT is_deleted FROM customers WHERE id=?',
                                               (customer_id,)).fetchone()[0], 0)

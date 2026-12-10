@@ -73,10 +73,26 @@ class CompatRow(dict):
         super().__init__(zip(columns, values))
         self._columns = columns
 
+    def __iter__(self):
+        # sqlite3.Row iterates over values, so tuple(row) and unpacking behave the same.
+        # dict(row)/**row/items() still go through keys().
+        return iter(self.values())
+
     def __getitem__(self, key: Any) -> Any:
         if isinstance(key, int):
             return super().__getitem__(self._columns[key])
         return super().__getitem__(key)
+
+    def __eq__(self, other: Any) -> bool:
+        # Tests and callers compare fetched rows with plain tuples/lists.
+        if isinstance(other, (tuple, list)):
+            return tuple(self.values()) == tuple(other)
+        return dict.__eq__(self, other)
+
+    def __ne__(self, other: Any) -> bool:
+        return not self.__eq__(other)
+
+    __hash__ = None
 
 
 class _SyntheticCursor:
@@ -186,9 +202,15 @@ class CompatCursor:
                 pass
         return None
 
+    def _wrap(self, columns, row):
+        # row_factory = None means plain tuples, like a bare sqlite3 connection.
+        if self.connection.row_factory is None:
+            return tuple(row)
+        return CompatRow(columns, row)
+
     def _as_rows(self, values):
         columns = [item.name for item in (self.raw.description or ())]
-        return [CompatRow(columns, row) for row in values]
+        return [self._wrap(columns, row) for row in values]
 
     def execute(self, sql: str, params: Any = None):
         self._synthetic = None
@@ -243,6 +265,8 @@ class CompatCursor:
             raise sqlite3.IntegrityError(str(exc)) from exc
         except errors.ForeignKeyViolation as exc:
             raise sqlite3.IntegrityError(str(exc)) from exc
+        except (errors.CheckViolation, errors.NotNullViolation) as exc:
+            raise sqlite3.IntegrityError(str(exc)) from exc
         return self
 
     def executemany(self, sql: str, params_seq):
@@ -255,13 +279,15 @@ class CompatCursor:
             raise sqlite3.IntegrityError(str(exc)) from exc
         except errors.ForeignKeyViolation as exc:
             raise sqlite3.IntegrityError(str(exc)) from exc
+        except (errors.CheckViolation, errors.NotNullViolation) as exc:
+            raise sqlite3.IntegrityError(str(exc)) from exc
         return self
 
     def fetchone(self):
         if self._synthetic is not None:
             return self._synthetic.fetchone()
         row = self.raw.fetchone()
-        return None if row is None else CompatRow([item.name for item in (self.raw.description or ())], row)
+        return None if row is None else self._wrap([item.name for item in (self.raw.description or ())], row)
 
     def fetchall(self):
         if self._synthetic is not None:
@@ -285,7 +311,9 @@ class CompatCursor:
 class CompatConnection:
     def __init__(self, raw):
         self.raw = raw
-        self._row_factory = None
+        # Default is CompatRow (mapping + index access).  Assigning None gives
+        # plain tuples; any other value (sqlite3.Row) keeps CompatRow.
+        self._row_factory = CompatRow
 
     @property
     def in_transaction(self):
@@ -297,9 +325,9 @@ class CompatConnection:
 
     @row_factory.setter
     def row_factory(self, value):
-        # The application assigns sqlite3.Row.  CompatCursor supplies the
-        # same mapping/index behavior and deliberately ignores that setting.
-        self._row_factory = value
+        # The application assigns sqlite3.Row: treat it as CompatRow.  None
+        # selects plain tuples.
+        self._row_factory = None if value is None else CompatRow
 
     def cursor(self, *args, **kwargs):
         return CompatCursor(self, self.raw.cursor(row_factory=tuple_row))

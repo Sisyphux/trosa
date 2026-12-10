@@ -1,5 +1,4 @@
 import importlib.util
-import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +6,7 @@ from urllib.parse import urlparse
 from unittest import mock
 
 import db
+from tests import pg_isolation
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +19,7 @@ class TeamMembersApiTest(unittest.TestCase):
         self.original_users = dict(db.USERS)
         self.original_users_list = list(db.USERS_LIST)
         db.DB_DIR = self.tempdir.name
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         spec = importlib.util.spec_from_file_location('trosa_team_members_test_app', ROOT / 'app.py')
         self.module = importlib.util.module_from_spec(spec)
@@ -37,15 +38,15 @@ class TeamMembersApiTest(unittest.TestCase):
         self.tempdir.cleanup()
 
     def test_legacy_users_are_migrated_without_losing_identity(self):
-        conn = sqlite3.connect(Path(db.DB_DIR) / 'system.db')
-        columns = {row[1] for row in conn.execute('PRAGMA table_info(users)')}
-        self.assertTrue({'username', 'password_hash', 'name', 'role', 'created_by', 'created_at', 'active'} <= columns)
-        hamid = conn.execute("SELECT username, name, role, active FROM users WHERE id='hamid'").fetchone()
-        self.assertEqual(hamid, ('hamid', 'Hamid', 'admin', 1))
-        conn.close()
+        rows = db.get_registered_users(include_inactive=True)
+        self.assertTrue({'username', 'password_hash', 'name', 'role', 'created_by', 'created_at', 'active'} <= set(rows[0]))
+        hamid = next(row for row in rows if row['id'] == 'hamid')
+        self.assertEqual(
+            (hamid['username'], hamid['name'], hamid['role'], int(hamid['active'])),
+            ('hamid', 'Hamid', 'admin', 1))
 
     def test_inactive_member_stays_durable_but_is_not_routable(self):
-        conn = sqlite3.connect(Path(db.DB_DIR) / 'system.db')
+        conn = db.get_system_db()
         conn.execute(
             '''INSERT INTO users
                (id, username, name, label, color, role, created_by, active)
@@ -66,7 +67,7 @@ class TeamMembersApiTest(unittest.TestCase):
         self.assertNotIn('retired-member', db.USERS_LIST)
 
     def test_disabled_builtin_is_not_resurrected_on_registry_refresh(self):
-        conn = sqlite3.connect(Path(db.DB_DIR) / 'system.db')
+        conn = db.get_system_db()
         conn.execute("UPDATE users SET active=0 WHERE username='amy'")
         conn.commit()
         conn.close()
@@ -101,7 +102,7 @@ class TeamMembersApiTest(unittest.TestCase):
         })
         self.assertEqual(accepted.status_code, 201, accepted.get_json())
         self.assertEqual(accepted.get_json()['user']['id'], '李 雷')
-        self.assertTrue(Path(db.get_user_db_path('李 雷')).exists())
+        self.assertIn('李 雷', {row['id'] for row in db.get_registered_users()})
 
         self.client.post('/api/auth/logout')
         logged_in = self.client.post('/api/auth/login', json={
@@ -160,7 +161,7 @@ class TeamMembersApiTest(unittest.TestCase):
 
     def test_operation_log_records_authenticated_user(self):
         self.assertEqual(self.client.post('/api/team/invitations', json={}).status_code, 201)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         row = conn.execute("SELECT user_id FROM operation_logs WHERE target_type='team_invitation' ORDER BY id DESC LIMIT 1").fetchone()
         self.assertEqual(row[0], 'hamid')
         conn.close()

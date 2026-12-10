@@ -23,6 +23,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import db
+from tests import pg_isolation
 
 
 class TodayTimezoneApiTest(unittest.TestCase):
@@ -32,6 +33,7 @@ class TodayTimezoneApiTest(unittest.TestCase):
         self.original_demo = os.environ.get("CRM_SEED_DEMO_DATA")
         db.DB_DIR = self.tempdir.name
         os.environ.pop("CRM_SEED_DEMO_DATA", None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
 
     def tearDown(self):

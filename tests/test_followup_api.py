@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db  # noqa: E402
+from tests import pg_isolation  # noqa: E402
 import followup_store as store  # noqa: E402
 from followup_candidates import Candidate  # noqa: E402
 
@@ -31,6 +32,7 @@ class FollowupApiTest(unittest.TestCase):
         self.old_dir = db.DB_DIR
         self.old_demo = os.environ.pop('CRM_SEED_DEMO_DATA', None)
         db.DB_DIR = self.tmp.name
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         self.module = load_app()
         self.today = self.module._calendar_today()
@@ -42,9 +44,18 @@ class FollowupApiTest(unittest.TestCase):
                      "VALUES (?, '客户问了报价,说下周回复', '2026-10-20', 'inbound')", (cid,))
         self.event = conn.execute('SELECT id FROM follow_up_logs').fetchone()[0]
         self.cid = cid
+        # Suggestions key on the account/timeline-event ids. On PostgreSQL those are
+        # uuids (trosa.accounts / trosa.timeline_events), not the legacy integers.
+        self.account_id, self.event_ref = cid, self.event
+        if store.is_postgres():
+            self.account_id = conn.execute(
+                'SELECT account_id FROM trosa.customer_records WHERE id=?', (cid,)).fetchone()[0]
+            self.event_ref = conn.execute(
+                'SELECT id FROM trosa.timeline_events WHERE account_id=? ORDER BY occurred_at LIMIT 1',
+                (self.account_id,)).fetchone()[0]
         conn.commit()
         conn.close()
-        self.suggestion = self._add('R1', self.event)
+        self.suggestion = self._add('R1', self.event_ref)
         self.client = self.module.app.test_client()
         with self.client.session_transaction() as s:
             s['user'] = 'hamid'
@@ -60,10 +71,10 @@ class FollowupApiTest(unittest.TestCase):
     def _add(self, rule, event):
         db.set_db_user('hamid')
         conn = db.get_db()
-        cand = Candidate(account_id=str(self.cid), rule=rule, certainty='certain',
+        cand = Candidate(account_id=str(self.account_id), rule=rule, certainty='certain',
                          evidence_event_id=str(event), evidence_event_ids=(str(event),),
                          facts={}, reason='客户 10 月 20 日来信,还没有回复', owner='hamid',
-                         priority=1, dedupe_key=f'hamid:{self.cid}:{rule}:{event}')
+                         priority=1, dedupe_key=f'hamid:{self.account_id}:{rule}:{event}')
         store.upsert_candidates(conn, [cand], self.today)
         conn.commit()
         sid = store.list_by_status(conn, 'new')[0]['id']

@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import db
+from tests import pg_isolation
 import trosa_domain
 
 
@@ -29,6 +30,7 @@ class TodayDuplicateRegressionTest(unittest.TestCase):
         self.original_demo = os.environ.get("CRM_SEED_DEMO_DATA")
         db.DB_DIR = self.tempdir.name
         os.environ.pop("CRM_SEED_DEMO_DATA", None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
 
     def tearDown(self):
@@ -59,7 +61,7 @@ class TodayDuplicateRegressionTest(unittest.TestCase):
         return client, created.get_json()["id"]
 
     def _open_count(self, customer_id, due_date):
-        connection = sqlite3.connect(db.get_user_db_path("hamid"))
+        connection = db.get_db()
         try:
             return connection.execute(
                 """SELECT COUNT(*) FROM reminders
@@ -124,7 +126,7 @@ class TodayDuplicateRegressionTest(unittest.TestCase):
                   "follow_date": "2026-09-01"},
         )
         self.assertEqual(recorded.status_code, 200, recorded.get_json())
-        connection = sqlite3.connect(db.get_user_db_path("hamid"))
+        connection = db.get_db()
         try:
             connection.execute("DROP INDEX IF EXISTS idx_reminders_one_open_follow_up_per_day")
             for index in range(3):
@@ -147,7 +149,7 @@ class TodayDuplicateRegressionTest(unittest.TestCase):
 
         db.init_user_tables("hamid")
         self.assertEqual(self._open_count(customer_id, "2026-09-14"), 1)
-        connection = sqlite3.connect(db.get_user_db_path("hamid"))
+        connection = db.get_db()
         try:
             with self.assertRaises(sqlite3.IntegrityError):
                 connection.execute(

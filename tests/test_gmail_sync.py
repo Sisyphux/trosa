@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db
+from tests import pg_isolation
 import gmail_sync
 import scheduler
 
@@ -44,14 +45,15 @@ class GmailSyncTest(unittest.TestCase):
         self.environment = mock.patch.dict(os.environ, self.env, clear=False)
         self.environment.start()
         db.DB_DIR = self.tempdir.name
+        pg_isolation.fresh_database()
         db.init_all_dbs()
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = pg_isolation.user_conn('hamid')
         try:
             conn.execute("INSERT INTO customers (name, company) VALUES ('Mina', 'Buyer Co.')")
-            self.customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            self.customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO contacts (customer_id, name, email, is_primary)
                             VALUES (?, 'Mina Buyer', 'buyer@example.com', 1)""", (self.customer_id,))
-            self.contact_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            self.contact_id = pg_isolation.last_id(conn, 'contacts')
             conn.commit()
         finally:
             conn.close()
@@ -106,7 +108,7 @@ class GmailSyncTest(unittest.TestCase):
         self.assertEqual(first['status'], 'completed')
         self.assertEqual(first['matched'], 1)
         self.assertEqual(second['duplicate'], 1)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = pg_isolation.user_conn('hamid')
         try:
             activity = conn.execute('''SELECT customer_id, contact_id, source, activity_type, direction
                                        FROM follow_up_logs''').fetchone()
@@ -122,7 +124,7 @@ class GmailSyncTest(unittest.TestCase):
         message = gmail_sync.normalize_gmail_message(self._raw_message('unmatched-1', 'new@example.com'), 'owner@example.com')
         result = gmail_sync._store_message('hamid', 'owner@example.com', message, '新联系人来信')
         self.assertEqual(result['state'], 'unmatched')
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = pg_isolation.user_conn('hamid')
         try:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM customers").fetchone()[0], 1)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM reminders").fetchone()[0], 0)
@@ -133,10 +135,10 @@ class GmailSyncTest(unittest.TestCase):
             conn.close()
 
     def test_same_email_on_multiple_customers_requires_inbox_confirmation(self):
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = pg_isolation.user_conn('hamid')
         try:
             conn.execute("INSERT INTO customers (name, company) VALUES ('Other', 'Other Buyer Co.')")
-            other_customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            other_customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO contacts (customer_id, name, email)
                             VALUES (?, 'Other Buyer', 'shared@example.com')""", (other_customer_id,))
             conn.execute("""INSERT INTO contacts (customer_id, name, email)
@@ -148,7 +150,7 @@ class GmailSyncTest(unittest.TestCase):
                                                      'owner@example.com')
         result = gmail_sync._store_message('hamid', 'owner@example.com', message, '冲突邮箱来信')
         self.assertEqual(result['state'], 'ambiguous')
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = pg_isolation.user_conn('hamid')
         try:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM follow_up_logs").fetchone()[0], 0)
             self.assertEqual(conn.execute("SELECT customer_id FROM inbox_items").fetchone()[0], None)
@@ -169,7 +171,7 @@ class GmailSyncTest(unittest.TestCase):
             'follow_date': '2026-05-28', 'inbox_item_id': stored['inbox_item_id'], 'source': 'gmail',
         })
         self.assertEqual(response.status_code, 200, response.get_json())
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = pg_isolation.user_conn('hamid')
         try:
             state = conn.execute('SELECT match_status, customer_id, activity_id FROM gmail_message_states').fetchone()
             self.assertEqual(tuple(state[:2]), ('matched', self.customer_id))
@@ -208,7 +210,7 @@ class GmailSyncTest(unittest.TestCase):
         message = gmail_sync.normalize_gmail_message(raw, 'owner@example.com')
         stored = gmail_sync._store_message('hamid', 'owner@example.com', message, '新联系人来信')
         self.assertEqual(stored['state'], 'unmatched')
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = pg_isolation.user_conn('hamid')
         try:
             content = conn.execute('SELECT content FROM inbox_items WHERE id=?',
                                    (stored['inbox_item_id'],)).fetchone()[0]
@@ -276,14 +278,15 @@ class GmailNoiseStoreBehaviorTest(unittest.TestCase):
         self.environment = mock.patch.dict(os.environ, env, clear=False)
         self.environment.start()
         db.DB_DIR = self.tempdir.name
+        pg_isolation.fresh_database()
         db.init_all_dbs()
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = pg_isolation.user_conn('hamid')
         try:
             conn.execute("INSERT INTO customers (name, company) VALUES ('Mina', 'Buyer Co.')")
-            self.customer_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            self.customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO contacts (customer_id, name, email, is_primary)
                             VALUES (?, 'Mina Buyer', 'buyer@example.com', 1)""", (self.customer_id,))
-            self.contact_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+            self.contact_id = pg_isolation.last_id(conn, 'contacts')
             conn.commit()
         finally:
             conn.close()
@@ -307,7 +310,7 @@ class GmailNoiseStoreBehaviorTest(unittest.TestCase):
         }
         result = gmail_sync._store_message('hamid', 'owner@example.com', message, '')
         self.assertEqual(result['state'], 'delivery_notice')
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = pg_isolation.user_conn('hamid')
         try:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM inbox_items").fetchone()[0], 0)
             event = conn.execute(
@@ -330,7 +333,7 @@ class GmailNoiseStoreBehaviorTest(unittest.TestCase):
         }
         result = gmail_sync._store_message('hamid', 'owner@example.com', message, '')
         self.assertEqual(result['state'], 'noise')
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = pg_isolation.user_conn('hamid')
         try:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM inbox_items").fetchone()[0], 0)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM email_delivery_events").fetchone()[0], 0)

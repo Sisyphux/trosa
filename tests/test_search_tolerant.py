@@ -112,8 +112,11 @@ class TolerantCustomerListTests(unittest.TestCase):
              mock.patch.object(app_module, '_customer_business_facts', return_value=facts), \
              mock.patch.object(app_module, '_customer_contacts', return_value=[]), \
              mock.patch.object(app_module, '_customer_search_match_contexts', return_value={}):
+            empty_conn = mock.Mock()
+            # The company registry (domains and aliases) is read through the connection; empty is what these tests need.
+            empty_conn.execute.return_value.fetchall.return_value = []
             payload = app_module._get_customers_postgres(
-                mock.Mock(), cleaned_search=query, search_tokens=query.split(), **kwargs)
+                empty_conn, cleaned_search=query, search_tokens=query.split(), **kwargs)
         return [item['id'] for item in payload['customers']]
 
     def test_loose_and_typo_queries_find_the_customer(self):

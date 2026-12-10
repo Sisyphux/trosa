@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db
+from tests import pg_isolation
 import inbox_reconcile
 
 
@@ -46,6 +47,7 @@ class InboxQuestionModelTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         self.module = load_app()
         self.client = self.module.app.test_client()
@@ -79,7 +81,7 @@ class InboxQuestionModelTest(unittest.TestCase):
                  question_key or ('identity:' + sender_email)),
             )
             conn.commit()
-            return conn.execute('SELECT last_insert_rowid() AS id').fetchone()['id']
+            return pg_isolation.last_id(conn, 'inbox_items')
         finally:
             conn.close()
 
@@ -158,7 +160,7 @@ class InboxQuestionModelTest(unittest.TestCase):
                              'reason': 'MULTIPLE_TROSA_MATCHES'}),),
             )
             conn.commit()
-            item_id = conn.execute('SELECT last_insert_rowid() AS id').fetchone()['id']
+            item_id = pg_isolation.last_id(conn, 'inbox_items')
         finally:
             conn.close()
         response = self.client.post('/api/inbox/%d/decide' % item_id,
@@ -302,10 +304,10 @@ class InboxQuestionModelTest(unittest.TestCase):
         conn = self._conn()
         try:
             conn.execute("INSERT INTO customers (name, company, country) VALUES ('CW Plastic', 'CW Plastic', 'UK')")
-            customer_id = conn.execute('SELECT last_insert_rowid() AS id').fetchone()['id']
+            customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute('INSERT INTO contacts (customer_id, name, email, is_primary) VALUES (?, ?, ?, 1)',
                          (customer_id, 'Buyer', email))
-            contact_id = conn.execute('SELECT last_insert_rowid() AS id').fetchone()['id']
+            contact_id = pg_isolation.last_id(conn, 'contacts')
             conn.commit()
             return customer_id, contact_id
         finally:
@@ -322,7 +324,7 @@ class InboxQuestionModelTest(unittest.TestCase):
                    VALUES (?, ?, ?, ?, ?, 'open', '2026-09-18 09:00:00', ?, ?, 'sela', ?)''',
                 (item_type, customer_id, title, content, dedupe_key, question_kind, dedupe_key, request_json))
             conn.commit()
-            return conn.execute('SELECT last_insert_rowid() AS id').fetchone()['id']
+            return pg_isolation.last_id(conn, 'inbox_items')
         finally:
             conn.close()
 
@@ -690,7 +692,7 @@ class InboxQuestionModelTest(unittest.TestCase):
         conn = self._conn()
         try:
             conn.execute("INSERT INTO customers (name, company, country) VALUES ('Other Co', 'Other Co', 'US')")
-            other_id = conn.execute('SELECT last_insert_rowid() AS id').fetchone()['id']
+            other_id = pg_isolation.last_id(conn, 'customers')
             conn.execute('INSERT INTO contacts (customer_id, name, email, is_primary) VALUES (?, ?, ?, 0)',
                          (other_id, 'Other Buyer', 'claimed@other.example'))
             with self.module.app.app_context():

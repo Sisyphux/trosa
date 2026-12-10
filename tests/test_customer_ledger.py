@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db
+from tests import pg_isolation
 
 ROW_KEYS = {
     'id', 'company', 'person', 'country', 'timezone', 'timezone_source', 'field', 'source', 'website',
@@ -35,6 +36,7 @@ class CustomerLedgerTest(unittest.TestCase):
         self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         spec = importlib.util.spec_from_file_location('crm_app_customer_ledger_test', ROOT / 'app.py')
         self.module = importlib.util.module_from_spec(spec)
@@ -60,7 +62,7 @@ class CustomerLedgerTest(unittest.TestCase):
              reply_status='pending', next_in=None, snippet='讨论了报价'):
         """Seed one customer. ``reply_days`` = inbound communication that many days ago,
         ``sent_days`` = outreach email that many days ago, ``next_in`` = open task in N days."""
-        conn = sqlite3.connect(db.get_user_db_path(user))
+        conn = pg_isolation.user_conn(user)
         try:
             cursor = conn.execute(
                 "INSERT INTO customers (name, company, country, field, created_at, updated_at) VALUES (?,?,?,?,?,?)",
@@ -352,7 +354,7 @@ class CustomerLedgerTest(unittest.TestCase):
 
     def test_row_carries_recorded_customer_source(self):
         customer_id = self._add('hamid', 'Source Fair Co', reply_days=2)
-        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn = db.get_db()
         try:
             conn.execute("UPDATE customers SET source='展会', source_detail='SIGN CHINA 2026' WHERE id=?", (customer_id,))
             conn.commit()

@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import db
+from tests import pg_isolation
 
 
 def load_app():
@@ -29,6 +30,7 @@ class SlowRequestLogTest(unittest.TestCase):
         self.original_db_dir = db.DB_DIR
         db.DB_DIR = self.tempdir.name
         os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         self.module = load_app()
         self.client = self.module.app.test_client()

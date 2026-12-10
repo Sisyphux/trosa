@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, str(ROOT))
 
 import db
+from tests import pg_isolation
 
 
 class PrivacyPageTest(unittest.TestCase):
@@ -18,6 +19,7 @@ class PrivacyPageTest(unittest.TestCase):
         self.tempdir = tempfile.TemporaryDirectory()
         self.original_db_dir = db.DB_DIR
         db.DB_DIR = self.tempdir.name
+        pg_isolation.fresh_database()
         db.init_all_dbs()
         spec = importlib.util.spec_from_file_location('trosa_privacy_page_test', ROOT / 'app.py')
         self.module = importlib.util.module_from_spec(spec)
