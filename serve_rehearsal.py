@@ -11,6 +11,7 @@ import atexit
 import importlib.util
 import logging
 import os
+from tools.postgres_rehearsal import rehearsal_port as _rehearsal_port
 import signal
 from pathlib import Path
 from urllib.parse import urlparse
@@ -49,7 +50,7 @@ def main():
     if not database_url:
         raise RuntimeError("演练入口必须设置 TRADE_OS_DATABASE_URL")
     parsed = urlparse(database_url)
-    rehearsal_port = int(os.environ.get("TROSA_REHEARSAL_PORT", "55432"))
+    rehearsal_port = _rehearsal_port()
     if parsed.scheme not in {"postgres", "postgresql"} or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
         raise RuntimeError("演练入口只允许连接 loopback PostgreSQL")
     if parsed.port != rehearsal_port or parsed.path.lstrip("/") != "trosa_rehearsal":

@@ -9,6 +9,7 @@ same tests with real PostgreSQL and the production compatibility adapter.
 from __future__ import annotations
 
 import os
+from tools.postgres_rehearsal import rehearsal_port as _rehearsal_port
 import uuid
 import sys
 import unittest
@@ -34,7 +35,7 @@ def _dsn() -> str:
 
 def _loopback(dsn: str) -> bool:
     parsed = urlparse(dsn)
-    expected_port = int(os.environ.get("TROSA_REHEARSAL_PORT", "55432"))
+    expected_port = _rehearsal_port()
     expected_database = os.environ.get("TROSA_REHEARSAL_DB", "trosa_rehearsal")
     return (
         parsed.scheme in {"postgres", "postgresql"}

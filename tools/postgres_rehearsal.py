@@ -2,7 +2,7 @@
 """Manage the isolated local PostgreSQL rehearsal database.
 
 The rehearsal is intentionally self-contained: a native PostgreSQL cluster is
-kept below ``.local/postgres-rehearsal`` and listens only on 127.0.0.1:55432.
+kept below ``.local/postgres-rehearsal`` and listens only on 127.0.0.1 on a per-worktree port.
 No production DSN, ECS service, Docker volume, or application data directory
 is ever used by this tool.
 
@@ -44,7 +44,6 @@ DATA_DIR = STATE_DIR / "data"
 _SOCKET_KEY = hashlib.sha256(str(DATA_DIR).encode("utf-8")).hexdigest()[:12]
 SOCKET_DIR = Path(tempfile.gettempdir()) / f"trosa-pg-{_SOCKET_KEY}"
 LOG_PATH = STATE_DIR / "postgres.log"
-DEFAULT_PORT = 55432
 DEFAULT_DATABASE = "trosa_rehearsal"
 FIXTURE_KEY = "trosa-postgres-rehearsal-v1"
 FIXTURE_USER = "hamid"
@@ -56,8 +55,32 @@ _POSTGRES_BIN_DIRS = (
 )
 
 
+PORT_FILE = STATE_DIR / "port"
+# Every worktree owns its own cluster, so each one also needs its own port.
+# The default is derived from the (already per-worktree) data directory; the
+# first start moves it to a free port if another process holds it and records
+# the choice in PORT_FILE.
+_PORT_BASE = 56000
+_PORT_SPAN = 3000
+
+
+def _derived_port() -> int:
+    return _PORT_BASE + int(_SOCKET_KEY, 16) % _PORT_SPAN
+
+
+def _port_in_use(port: int) -> bool:
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.3)
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
 def _port() -> int:
-    value = os.environ.get("TROSA_REHEARSAL_PORT", str(DEFAULT_PORT)).strip()
+    value = os.environ.get("TROSA_REHEARSAL_PORT", "").strip()
+    if not value and PORT_FILE.is_file():
+        value = PORT_FILE.read_text().strip()
+    if not value:
+        value = str(_derived_port())
     try:
         port = int(value)
     except ValueError as exc:
@@ -65,6 +88,26 @@ def _port() -> int:
     if not 1024 <= port <= 65535:
         raise RuntimeError("TROSA_REHEARSAL_PORT must be between 1024 and 65535")
     return port
+
+
+def rehearsal_port() -> int:
+    """Public accessor so servers and tests never hard-code a port."""
+    return _port()
+
+
+def _claim_free_port() -> None:
+    """Pick and persist a free port for this worktree on first start."""
+    if os.environ.get("TROSA_REHEARSAL_PORT", "").strip() or PORT_FILE.is_file():
+        return
+    port = _derived_port()
+    for _ in range(_PORT_SPAN):
+        if not _port_in_use(port):
+            break
+        port = _PORT_BASE + (port - _PORT_BASE + 1) % _PORT_SPAN
+    else:
+        raise RuntimeError("no free local port for the rehearsal cluster")
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    PORT_FILE.write_text(str(port))
 
 
 def _database() -> str:
@@ -163,6 +206,7 @@ def _ensure_cluster() -> None:
 
 def start_server() -> None:
     _ensure_cluster()
+    _claim_free_port()
     if _pg_ctl_status():
         if not _ready():
             # A previous acceptance process may have sent fast-shutdown and
