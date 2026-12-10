@@ -237,6 +237,7 @@ class SelaProspectApiTest(unittest.TestCase):
         conflict = self.post_prospect(changed)
         self.assertEqual(conflict.status_code, 409)
 
+    @unittest.skipUnless(db.postgres_mode(), 'PostgreSQL-only behaviour; covered by the PostgreSQL rehearsal run')
     def test_confirmed_gmail_receipt_updates_the_same_trosa_outreach(self):
         created = self.post_prospect(prospect())
         self.assertEqual(created.status_code, 200)

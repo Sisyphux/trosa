@@ -118,6 +118,7 @@ class SelaReplyApiTest(unittest.TestCase):
         db.set_db_user('hamid')
         return db.get_db()
 
+    @unittest.skipUnless(db.postgres_mode(), 'PostgreSQL-only behaviour; covered by the PostgreSQL rehearsal run')
     def test_reply_writes_inbound_timeline_and_dated_task_idempotently(self):
         outbound = outbound_payload()
         conn = self.hamid_db()

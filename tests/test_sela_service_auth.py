@@ -92,6 +92,7 @@ class SelaServiceAuthTest(unittest.TestCase):
             401,
         )
 
+    @unittest.skipUnless(db.postgres_mode(), 'PostgreSQL-only behaviour; covered by the PostgreSQL rehearsal run')
     def test_company_ownership_lookup_is_a_narrow_service_read(self):
         service = self.module.app.test_client()
         service_headers = {'Authorization': f'Bearer {SERVICE_TOKEN}'}
