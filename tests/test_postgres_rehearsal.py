@@ -385,6 +385,7 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
             self.assertEqual(response.get_json().get('status'), 'SYNCED')
             return len(counted)
 
+        probe(-1, 'warm')  # first request on a fresh database pays one-time lazy setup
         small = probe(0, 'small')
         for index in range(1, 13):
             probe(index, 'grow')
@@ -1152,7 +1153,7 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         # translation (the compatibility layer rewrites ``%``, which PL/pgSQL
         # RAISE messages legitimately contain).
         for _ in range(2):  # the second pass proves replay is harmless
-            with psycopg.connect(self.dsn, autocommit=True) as raw:
+            with psycopg.connect(os.environ['TRADE_OS_DATABASE_URL'], autocommit=True) as raw:
                 raw.execute(migration)
         count_for = lambda user, customer: self.connection.execute(
             '''SELECT count(*) FROM trade_os_compat.customer_file_rows
