@@ -198,11 +198,50 @@ def stop_server() -> None:
     _run([_tool("pg_ctl"), "-D", str(DATA_DIR), "-m", "fast", "-w", "stop"])
 
 
+_CLONE_PATTERN = re.compile(rf"{DEFAULT_DATABASE}_c\d+_\d+")
+
+
+def _active_database() -> str:
+    """The golden rehearsal database, or a per-test clone of it chosen by the test harness."""
+    value = os.environ.get("TROSA_REHEARSAL_ACTIVE_DB", "").strip().lower()
+    if not value:
+        return _database()
+    if value != DEFAULT_DATABASE and not _CLONE_PATTERN.fullmatch(value):
+        raise RuntimeError("TROSA_REHEARSAL_ACTIVE_DB must be the rehearsal database or one of its clones")
+    return value
+
+
 def _dsn(database: str | None = None) -> str:
     return (
         f"postgresql://{quote(_user(), safe='')}@127.0.0.1:{_port()}"
-        f"/{quote(database or _database(), safe='')}"
+        f"/{quote(database or _active_database(), safe='')}"
     )
+
+
+def clone_database(name: str) -> str:
+    """Clone the migrated, fixture-loaded golden database into a throwaway one."""
+    import time
+    import psycopg
+    if not _CLONE_PATTERN.fullmatch(name):
+        raise RuntimeError("clone names look like trosa_rehearsal_c<pid>_<n>")
+    deadline = time.time() + 30
+    while True:
+        try:
+            with _connect("postgres") as connection:
+                connection.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+                connection.execute(f'CREATE DATABASE "{name}" TEMPLATE "{_database()}"')
+            return name
+        except psycopg.errors.ObjectInUse:
+            if time.time() > deadline:
+                raise
+            time.sleep(0.2)
+
+
+def drop_clone(name: str) -> None:
+    if not _CLONE_PATTERN.fullmatch(name):
+        raise RuntimeError("only rehearsal clones can be dropped")
+    with _connect("postgres") as connection:
+        connection.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
 def _assert_local_dsn(dsn: str) -> None:

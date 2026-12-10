@@ -96,19 +96,37 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
             raise AssertionError(f"schema contract is incomplete: {contract}")
         cls.dsn = dsn
 
+    _clone_counter = 0
+
     def setUp(self):
         import db
+        from tools import postgres_rehearsal as rehearsal
 
+        # Every test runs on its own clone of the migrated fixture database, so
+        # rows, sequences and uniqueness checks never leak between tests.
+        type(self)._clone_counter += 1
+        self._clone = f"{rehearsal.DEFAULT_DATABASE}_c{os.getpid()}_{type(self)._clone_counter}"
+        rehearsal.clone_database(self._clone)
+        self._saved_env = {k: os.environ.get(k) for k in ("TRADE_OS_DATABASE_URL", "TROSA_REHEARSAL_ACTIVE_DB")}
+        os.environ["TROSA_REHEARSAL_ACTIVE_DB"] = self._clone
+        os.environ["TRADE_OS_DATABASE_URL"] = rehearsal._dsn(self._clone)
         db.set_db_user("hamid")
         self.connection = db.get_db()
 
     def tearDown(self):
+        from tools import postgres_rehearsal as rehearsal
         try:
             self.connection.close()
         finally:
             import db
 
             db.set_db_user(None)
+            for key, value in self._saved_env.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+            rehearsal.drop_clone(self._clone)
 
     @classmethod
     def _app_module(cls):
