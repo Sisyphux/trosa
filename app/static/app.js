@@ -9380,21 +9380,23 @@ function customerSectionIndicatorGeometry() {
   var rect = active.getBoundingClientRect();
   // 工作区还没显示出来时量不到尺寸：等它显示后再定位。
   if (!navRect.width || !rect.width) return null;
-  var left, right, bottom;
-  if (active.offsetParent === nav) {
-    // 用标签在标签栏内部的布局坐标：页面被整体缩放时，屏幕像素会被放大，
-    // 布局坐标不会，线的位移也就不会被放大两次。
-    left = active.offsetLeft;
-    right = left + active.offsetWidth;
-    bottom = nav.offsetHeight - (active.offsetTop + active.offsetHeight);
-  } else {
-    left = Math.round(rect.left - navRect.left + nav.scrollLeft);
-    right = Math.round(rect.right - navRect.left + nav.scrollLeft);
-    bottom = Math.round(navRect.bottom - rect.bottom);
-  }
+  // 标签栏自身被缩放（页面整体缩放、祖先元素的缩放变换）时，屏幕像素要先换算回
+  // 标签栏自己的坐标，否则线的位移会被放大两次。
+  var navWidth = parseFloat(window.getComputedStyle(nav).width);
+  var scale = navWidth > 0 && navRect.width > 0 ? navRect.width / navWidth : 1;
+  if (!(scale > 0)) scale = 1;
+  // 线的两端落在设备像素上：线只有 1px 高，落在半像素上会发虚。底边保持标签原来的
+  // 差值不取整：标签底边本来就在半像素上，浏览器画原来的底边时也是先贴到设备像素再画。
+  var ratio = window.devicePixelRatio || 1;
+  var snap = function(value) { return Math.round(value * ratio) / ratio; };
+  // 线是标签栏内容里的绝对定位元素：标签栏横向滚动时，线跟着内容一起走，
+  // 所以要把滚动量加回去。
+  var originLeft = navRect.left + nav.clientLeft - nav.scrollLeft;
+  var left = (snap(rect.left) - originLeft) / scale;
+  var right = (snap(rect.right) - originLeft) / scale;
   return {
     nav: nav, key: active.dataset.customerTab,
-    x: left, w: Math.max(0, right - left), bottom: Math.max(0, bottom)
+    x: left, w: Math.max(0, right - left), bottom: Math.max(0, (navRect.bottom - rect.bottom) / scale)
   };
 }
 
