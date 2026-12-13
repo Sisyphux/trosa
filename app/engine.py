@@ -62,6 +62,88 @@ def budget_timeout(timeout):
     return max(0.1, min(float(timeout), deadline - time.monotonic()))
 
 
+def _resolve_public_addresses(host: str):
+    """Resolve ``host`` once and return only its globally routable addresses.
+
+    The CRM fetches a URL supplied by a signed-in member (``smart-import``), so
+    an unguarded fetch would let that member's request reach loopback, the
+    office LAN, or a cloud metadata endpoint from inside the server.  A name
+    that answers with any private, loopback, link-local, reserved or otherwise
+    non-global address is rejected outright rather than tried.
+
+    Returns ``None`` for a non-public target and ``[]`` for an always-public
+    host that simply does not resolve — a misspelt domain must keep its normal
+    "网站无法读取" result, not turn into a policy refusal.
+    """
+    import ipaddress
+    import socket
+
+    name = str(host or '').strip().strip('[]').rstrip('.').lower()
+    if not name:
+        return None
+    if name in {'localhost', 'localhost.localdomain'} or name.endswith(('.local', '.internal', '.localhost')):
+        return None
+    try:
+        literal = ipaddress.ip_address(name.split('%', 1)[0])
+    except ValueError:
+        literal = None
+    if literal is not None:
+        candidates = [literal]
+    else:
+        try:
+            infos = socket.getaddrinfo(name, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
+        except (OSError, UnicodeError):
+            return []
+        candidates = []
+        for info in infos:
+            try:
+                candidates.append(ipaddress.ip_address(str(info[4][0]).split('%', 1)[0]))
+            except ValueError:
+                return None
+        if not candidates:
+            return []
+    public = []
+    for candidate in candidates:
+        if candidate.version == 6 and candidate.ipv4_mapped is not None:
+            candidate = candidate.ipv4_mapped
+        if not candidate.is_global:
+            return None
+        if candidate not in public:
+            public.append(candidate)
+    return public
+
+
+def _host_is_public(host: str) -> bool:
+    """Whether every address ``host`` resolves to is globally routable."""
+    return _resolve_public_addresses(host) is not None
+
+
+def _public_url_error(url: str) -> str:
+    """Return an error message when ``url`` is not a public http(s) target.
+
+    A host that does not resolve at all is allowed through: the fetch then
+    fails the ordinary way ("网站无法读取"), which keeps the existing
+    error reporting for a misspelt domain.
+    """
+    try:
+        parsed = urlparse(str(url or '').strip())
+        host = parsed.hostname or ''
+        _ = parsed.port
+    except (TypeError, ValueError):
+        return '网址格式无效'
+    if parsed.scheme not in ('http', 'https'):
+        return '只支持 http / https 网址'
+    if parsed.username or parsed.password:
+        return '网址不能包含账号或密码'
+    if _resolve_public_addresses(host) is None:
+        return '只允许访问公开网站'
+    return ''
+
+
+# The old name is what the fetch path and the regression tests call.
+_reject_non_public_url = _public_url_error
+
+
 def _website_ssl_context():
     """Return a verified TLS context that also trusts Windows certificate stores.
 
@@ -1472,7 +1554,20 @@ def fetch_website_content(url: str, timeout: int = 15, return_meta: bool = False
     def finish(content):
         return (content, meta) if return_meta else content
 
+    # Every exit path below (direct, redirect, About-page crawl, browser and
+    # Exa fallbacks) talks to the same host, so validate it once up front and
+    # return a normal empty result instead of raising: callers already treat
+    # an empty read as "网站无法读取".
+    blocked_reason = _reject_non_public_url(url)
+    if blocked_reason:
+        meta.update(error_code='blocked_url', error_message=blocked_reason)
+        return finish('')
+
     def read_page(target_url):
+        blocked = _reject_non_public_url(target_url)
+        if blocked:
+            meta.update(error_code='blocked_url', error_message=blocked)
+            raise urllib.error.URLError(f'blocked_url: {blocked}')
         req = urllib.request.Request(
             target_url,
             headers={

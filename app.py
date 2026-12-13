@@ -2884,9 +2884,26 @@ def auth_login():
     registered = next((item for item in get_registered_users() if item.get('username') == user_id), {})
     password_hash = registered.get('password_hash') or ''
     supplied_password = str(data.get('password', ''))
-    if password_hash:
-        if not supplied_password or not check_password_hash(password_hash, supplied_password):
-            return jsonify({'error': '账号或密码不正确'}), 400
+
+    def _record_login_failure():
+        """Count one failed attempt and report whether this one locked the account.
+
+        Password and access-code logins share the same budget: a member who
+        keeps guessing must be stopped whichever credential they are guessing.
+        """
+        with _PIN_ATTEMPTS_LOCK:
+            attempt = _PIN_ATTEMPTS.setdefault(user_id, {'failures': 0, 'locked_until': 0})
+            attempt['failures'] += 1
+            if attempt['failures'] >= _PIN_FAILURE_LIMIT:
+                attempt['failures'] = 0
+                attempt['locked_until'] = time.monotonic() + _PIN_LOCK_SECONDS
+                return True
+        return False
+
+    def _locked_role():
+        """Name the credential being guessed, so the message stays accurate."""
+        return '密码' if password_hash else '访问码'
+
     if _production_mode:
         now = time.monotonic()
         with _PIN_ATTEMPTS_LOCK:
@@ -2894,7 +2911,22 @@ def auth_login():
             locked_until = attempt.get('locked_until', 0)
             if locked_until > now:
                 remaining = max(1, int(locked_until - now))
-                return jsonify({'error': f'访问码尝试次数过多，请在 {remaining // 60 + 1} 分钟后重试'}), 429
+                return jsonify({'error': f'{_locked_role()}尝试次数过多，请在 {remaining // 60 + 1} 分钟后重试'}), 429
+
+    if password_hash:
+        # A stored password replaces the access code for this member.  A wrong
+        # password used to return before the failure counter, so an attacker
+        # could guess it without limit; it now spends the same budget.
+        if not supplied_password or not check_password_hash(password_hash, supplied_password):
+            if _production_mode:
+                locked = _record_login_failure()
+            else:
+                locked = False
+            if locked:
+                return jsonify({'error': f'密码尝试次数过多，请在 {_PIN_LOCK_SECONDS // 60} 分钟后重试'}), 429
+            return jsonify({'error': '账号或密码不正确'}), 400
+
+    if _production_mode:
         supplied_pin = str(data.get('pin', '')).strip()
         pin_hash = _user_pin_hash(user_id) if not password_hash else ''
         if password_hash:
@@ -2902,12 +2934,9 @@ def auth_login():
         if not pin_hash and not password_hash:
             return jsonify({'error': '请先创建个人访问码', 'pin_setup_required': True}), 409
         if not password_hash and not check_password_hash(pin_hash, supplied_pin):
-            with _PIN_ATTEMPTS_LOCK:
-                attempt = _PIN_ATTEMPTS.setdefault(user_id, {'failures': 0, 'locked_until': 0})
-                attempt['failures'] += 1
-                if attempt['failures'] >= _PIN_FAILURE_LIMIT:
-                    attempt['failures'] = 0
-                    attempt['locked_until'] = time.monotonic() + _PIN_LOCK_SECONDS
+            locked = _record_login_failure()
+            if locked:
+                return jsonify({'error': f'访问码尝试次数过多，请在 {_PIN_LOCK_SECONDS // 60} 分钟后重试'}), 429
             return jsonify({'error': '账号或访问码不正确'}), 400
         with _PIN_ATTEMPTS_LOCK:
             _PIN_ATTEMPTS.pop(user_id, None)

@@ -4415,5 +4415,113 @@ class ActionFeedbackRegressionTest(unittest.TestCase):
         self.assertIn('let selectedNewPool = new Set();', javascript)
 
 
+class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
+    """密码登录必须和访问码共用失败预算；抓网页不得访问内网。"""
+
+    def _app_module(self, name):
+        spec = importlib.util.spec_from_file_location(name, ROOT / 'app.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def _production_client(self, module):
+        """Return a client whose requests take the production login path.
+
+        ``_production_mode`` is read once at import, so the request-time check
+        is what a test can flip; mirrored here to keep the test honest.
+        """
+        module._production_mode = True
+        return module.app.test_client()
+
+    def test_wrong_password_counts_towards_the_lock(self):
+        """A stored password used to return before the failure counter.
+
+        Without this budget an attacker could guess unlimited passwords; the
+        attempt that reaches the limit must answer 429, not another 400.
+        """
+        module = self._app_module('crm_app_password_lock_test')
+        module._PIN_ATTEMPTS.clear()
+        module.USERS['emma'] = {'name': 'Emma', 'label': 'Emma', 'color': '#000000'}
+        try:
+            with mock.patch.object(module, '_production_mode', True), \
+                    mock.patch.object(module, 'get_registered_users',
+                                      return_value=[{'username': 'emma', 'password_hash': 'hashed'}]), \
+                    mock.patch.object(module, 'check_password_hash', return_value=False):
+                client = module.app.test_client()
+                codes = [
+                    client.post('/api/auth/login', json={'user': 'emma', 'password': 'wrong'}).status_code
+                    for _ in range(module._PIN_FAILURE_LIMIT)
+                ]
+            self.assertEqual(codes, [400] * (module._PIN_FAILURE_LIMIT - 1) + [429])
+            with mock.patch.object(module, '_production_mode', True), \
+                    mock.patch.object(module, 'get_registered_users',
+                                      return_value=[{'username': 'emma', 'password_hash': 'hashed'}]):
+                blocked = module.app.test_client().post(
+                    '/api/auth/login', json={'user': 'emma', 'password': 'right'})
+            self.assertEqual(blocked.status_code, 429)
+            self.assertIn('密码尝试次数过多', blocked.get_json()['error'])
+        finally:
+            module._PIN_ATTEMPTS.clear()
+            module.USERS.pop('emma', None)
+
+    def test_successful_login_resets_the_failure_budget(self):
+        module = self._app_module('crm_app_password_reset_test')
+        module._PIN_ATTEMPTS.clear()
+        module.USERS['emma'] = {'name': 'Emma', 'label': 'Emma', 'color': '#000000'}
+        try:
+            client = module.app.test_client()
+            with mock.patch.object(module, '_production_mode', True), \
+                    mock.patch.object(module, 'get_registered_users',
+                                      return_value=[{'username': 'emma', 'password_hash': 'hashed'}]):
+                with mock.patch.object(module, 'check_password_hash', return_value=False):
+                    for _ in range(module._PIN_FAILURE_LIMIT - 1):
+                        self.assertEqual(client.post(
+                            '/api/auth/login', json={'user': 'emma', 'password': 'wrong'}).status_code, 400)
+                with mock.patch.object(module, 'check_password_hash', return_value=True):
+                    self.assertEqual(client.post(
+                        '/api/auth/login', json={'user': 'emma', 'password': 'right'}).status_code, 200)
+                self.assertNotIn('emma', module._PIN_ATTEMPTS)
+                with mock.patch.object(module, 'check_password_hash', return_value=False):
+                    self.assertEqual(client.post(
+                        '/api/auth/login', json={'user': 'emma', 'password': 'wrong'}).status_code, 400)
+        finally:
+            module._PIN_ATTEMPTS.clear()
+            module.USERS.pop('emma', None)
+
+    def test_public_and_internal_hosts_are_classified_correctly(self):
+        from app import engine
+        for blocked in ('http://127.0.0.1/', 'http://localhost:8080/',
+                        'http://169.254.0.23/latest/meta-data/', 'http://[::1]/',
+                        'http://192.168.0.1/', 'http://10.0.0.5/',
+                        'http://metadata.google.internal/', 'file:///etc/passwd',
+                        'https://user:pass@example.com/'):
+            self.assertTrue(engine._reject_non_public_url(blocked), blocked)
+        self.assertEqual(engine._reject_non_public_url('https://example.com/about'), '')
+        self.assertEqual(engine._reject_non_public_url('http://93.184.216.34/'), '')
+
+    def test_blocked_host_makes_no_network_call(self):
+        from app import engine
+        with mock.patch.object(engine.urllib.request, 'urlopen') as urlopen, \
+                mock.patch.object(engine, '_read_with_web_reader') as web_reader, \
+                mock.patch.object(engine, '_browser_tools_content') as browser_tools, \
+                mock.patch.object(engine, 'exa_fetch') as exa_fetch:
+            text, meta = engine.fetch_website_content(
+                'http://169.254.0.23/latest/meta-data/', return_meta=True)
+        self.assertEqual(text, '')
+        self.assertEqual(meta['error_code'], 'blocked_url')
+        urlopen.assert_not_called()
+        web_reader.assert_not_called()
+        browser_tools.assert_not_called()
+        exa_fetch.assert_not_called()
+
+    def test_private_host_is_blocked_before_any_fallback(self):
+        from app import engine
+        with mock.patch.object(engine.urllib.request, 'urlopen') as urlopen:
+            text, meta = engine.fetch_website_content('http://127.0.0.1/', return_meta=True)
+        self.assertEqual(text, '')
+        self.assertEqual(meta['error_code'], 'blocked_url')
+        urlopen.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
