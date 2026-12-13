@@ -14392,8 +14392,9 @@ function setModalOrigin(modal) {
   var reach = distance > 1 ? Math.min(4, distance) / distance : 0;
   card.style.setProperty('--dl-modal-origin-x', (originX * 100).toFixed(1) + '%');
   card.style.setProperty('--dl-modal-origin-y', (originY * 100).toFixed(1) + '%');
-  card.style.setProperty('--dl-modal-from-x', (-towardX * reach).toFixed(2) + 'px');
-  card.style.setProperty('--dl-modal-from-y', (-towardY * reach).toFixed(2) + 'px');
+  // 起点朝触发元素一侧偏一点（不超过 4px），缩放从那一侧展开。
+  card.style.setProperty('--dl-modal-from-x', (towardX * reach).toFixed(2) + 'px');
+  card.style.setProperty('--dl-modal-from-y', (towardY * reach).toFixed(2) + 'px');
 }
 
 function openModal(id) {
