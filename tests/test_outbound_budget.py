@@ -54,11 +54,15 @@ class OutboundBudgetTest(unittest.TestCase):
     def test_website_read_is_capped_inside_a_budget(self):
         timeouts = []
 
-        def refuse(request, timeout=None, context=None):
-            timeouts.append(timeout)
+        def refuse(*args, **kwargs):
+            timeouts.append(kwargs.get('timeout') if kwargs.get('timeout') is not None else args[2])
             raise TimeoutError('timed out')
 
-        with mock.patch.object(engine.urllib.request, 'urlopen', side_effect=refuse), \
+        # The fetch validates the public address first, so the cap is asserted
+        # on the opener that now performs the request.
+        with mock.patch.object(engine, '_public_url_error', return_value=''), \
+                mock.patch.object(engine, '_resolve_target', return_value=('https://93.184.216.34/', 'slow.example.test')), \
+                mock.patch.object(engine, '_open_pinned', side_effect=refuse), \
                 mock.patch.object(engine, '_browser_tools_content', return_value=('', {'attempted': False})), \
                 mock.patch.object(engine, 'exa_fetch', return_value=('', {'error': 'skipped'})):
             with engine.outbound_budget(5):

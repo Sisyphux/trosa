@@ -4424,14 +4424,20 @@ class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
         spec.loader.exec_module(module)
         return module
 
-    def _production_client(self, module):
-        """Return a client whose requests take the production login path.
+    def _login(self, module, user, password, source='203.0.113.10'):
+        client = module.app.test_client()
+        with mock.patch.object(module, '_production_mode', True), \
+                mock.patch.object(module, 'get_registered_users',
+                                  return_value=[{'username': user, 'password_hash': 'hashed'}]):
+            return client.post(
+                '/api/auth/login',
+                json={'user': user, 'password': password},
+                headers={'CF-Connecting-IP': source},
+            )
 
-        ``_production_mode`` is read once at import, so the request-time check
-        is what a test can flip; mirrored here to keep the test honest.
-        """
-        module._production_mode = True
-        return module.app.test_client()
+    def _reset(self, module, user):
+        module._PIN_ATTEMPTS.clear()
+        module.USERS.pop(user, None)
 
     def test_wrong_password_counts_towards_the_lock(self):
         """A stored password used to return before the failure counter.
@@ -4440,53 +4446,72 @@ class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
         attempt that reaches the limit must answer 429, not another 400.
         """
         module = self._app_module('crm_app_password_lock_test')
-        module._PIN_ATTEMPTS.clear()
         module.USERS['emma'] = {'name': 'Emma', 'label': 'Emma', 'color': '#000000'}
         try:
-            with mock.patch.object(module, '_production_mode', True), \
-                    mock.patch.object(module, 'get_registered_users',
-                                      return_value=[{'username': 'emma', 'password_hash': 'hashed'}]), \
-                    mock.patch.object(module, 'check_password_hash', return_value=False):
-                client = module.app.test_client()
+            with mock.patch.object(module, 'check_password_hash', return_value=False):
                 codes = [
-                    client.post('/api/auth/login', json={'user': 'emma', 'password': 'wrong'}).status_code
+                    self._login(module, 'emma', 'wrong').status_code
                     for _ in range(module._PIN_FAILURE_LIMIT)
                 ]
             self.assertEqual(codes, [400] * (module._PIN_FAILURE_LIMIT - 1) + [429])
-            with mock.patch.object(module, '_production_mode', True), \
-                    mock.patch.object(module, 'get_registered_users',
-                                      return_value=[{'username': 'emma', 'password_hash': 'hashed'}]):
-                blocked = module.app.test_client().post(
-                    '/api/auth/login', json={'user': 'emma', 'password': 'right'})
+            with mock.patch.object(module, 'check_password_hash', return_value=True):
+                blocked = self._login(module, 'emma', 'right')
             self.assertEqual(blocked.status_code, 429)
             self.assertIn('密码尝试次数过多', blocked.get_json()['error'])
         finally:
-            module._PIN_ATTEMPTS.clear()
-            module.USERS.pop('emma', None)
+            self._reset(module, 'emma')
+
+    def test_guessing_from_one_address_does_not_lock_the_owner_out(self):
+        """The member half of the budget is per source, not global.
+
+        Anyone can reach the login page, so a global per-member lock would let
+        a stranger lock a colleague out by guessing five times every quarter of
+        an hour.  The owner signing in from another address must still work.
+        """
+        module = self._app_module('crm_app_lockout_scope_test')
+        module.USERS['emma'] = {'name': 'Emma', 'label': 'Emma', 'color': '#000000'}
+        try:
+            with mock.patch.object(module, 'check_password_hash', return_value=False):
+                attacker = [
+                    self._login(module, 'emma', 'guess', source='198.51.100.7').status_code
+                    for _ in range(module._PIN_FAILURE_LIMIT)
+                ]
+            self.assertEqual(attacker[-1], 429)
+            with mock.patch.object(module, 'check_password_hash', return_value=True):
+                owner = self._login(module, 'emma', 'right', source='203.0.113.44')
+            self.assertEqual(owner.status_code, 200, owner.get_json())
+        finally:
+            self._reset(module, 'emma')
 
     def test_successful_login_resets_the_failure_budget(self):
         module = self._app_module('crm_app_password_reset_test')
-        module._PIN_ATTEMPTS.clear()
         module.USERS['emma'] = {'name': 'Emma', 'label': 'Emma', 'color': '#000000'}
         try:
-            client = module.app.test_client()
-            with mock.patch.object(module, '_production_mode', True), \
-                    mock.patch.object(module, 'get_registered_users',
-                                      return_value=[{'username': 'emma', 'password_hash': 'hashed'}]):
-                with mock.patch.object(module, 'check_password_hash', return_value=False):
-                    for _ in range(module._PIN_FAILURE_LIMIT - 1):
-                        self.assertEqual(client.post(
-                            '/api/auth/login', json={'user': 'emma', 'password': 'wrong'}).status_code, 400)
-                with mock.patch.object(module, 'check_password_hash', return_value=True):
-                    self.assertEqual(client.post(
-                        '/api/auth/login', json={'user': 'emma', 'password': 'right'}).status_code, 200)
-                self.assertNotIn('emma', module._PIN_ATTEMPTS)
-                with mock.patch.object(module, 'check_password_hash', return_value=False):
-                    self.assertEqual(client.post(
-                        '/api/auth/login', json={'user': 'emma', 'password': 'wrong'}).status_code, 400)
+            with mock.patch.object(module, 'check_password_hash', return_value=False):
+                for _ in range(module._PIN_FAILURE_LIMIT - 1):
+                    self.assertEqual(self._login(module, 'emma', 'wrong').status_code, 400)
+            with mock.patch.object(module, 'check_password_hash', return_value=True):
+                self.assertEqual(self._login(module, 'emma', 'right').status_code, 200)
+            self.assertEqual(module._PIN_ATTEMPTS, {})
+            with mock.patch.object(module, 'check_password_hash', return_value=False):
+                self.assertEqual(self._login(module, 'emma', 'wrong').status_code, 400)
         finally:
-            module._PIN_ATTEMPTS.clear()
-            module.USERS.pop('emma', None)
+            self._reset(module, 'emma')
+
+    def test_non_production_login_keeps_working_without_counting(self):
+        module = self._app_module('crm_app_dev_login_test')
+        module.USERS['emma'] = {'name': 'Emma', 'label': 'Emma', 'color': '#000000'}
+        try:
+            with mock.patch.object(module, '_production_mode', False), \
+                    mock.patch.object(module, 'get_registered_users',
+                                      return_value=[{'username': 'emma', 'password_hash': 'hashed'}]), \
+                    mock.patch.object(module, 'check_password_hash', return_value=False):
+                for _ in range(module._PIN_FAILURE_LIMIT + 2):
+                    self.assertEqual(module.app.test_client().post(
+                        '/api/auth/login', json={'user': 'emma', 'password': 'x'}).status_code, 400)
+            self.assertEqual(module._PIN_ATTEMPTS, {})
+        finally:
+            self._reset(module, 'emma')
 
     def test_public_and_internal_hosts_are_classified_correctly(self):
         from app import engine
@@ -4494,14 +4519,18 @@ class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
                         'http://169.254.0.23/latest/meta-data/', 'http://[::1]/',
                         'http://192.168.0.1/', 'http://10.0.0.5/',
                         'http://metadata.google.internal/', 'file:///etc/passwd',
-                        'https://user:pass@example.com/'):
-            self.assertTrue(engine._reject_non_public_url(blocked), blocked)
-        self.assertEqual(engine._reject_non_public_url('https://example.com/about'), '')
-        self.assertEqual(engine._reject_non_public_url('http://93.184.216.34/'), '')
+                        'https://user:pass@example.com/', 'http://2130706433/',
+                        'http://0x7f000001/', 'http://127.1/', 'http://0.0.0.0/',
+                        'http://[::ffff:127.0.0.1]/', 'http://127.0.0.1.nip.io/',
+                        'http://does-not-resolve.invalid/'):
+            self.assertTrue(engine._public_url_error(blocked), blocked)
+        self.assertEqual(engine._public_url_error('https://example.com/about'), '')
+        self.assertEqual(engine._public_url_error('http://93.184.216.34/'), '')
 
     def test_blocked_host_makes_no_network_call(self):
         from app import engine
         with mock.patch.object(engine.urllib.request, 'urlopen') as urlopen, \
+                mock.patch.object(engine, '_open_pinned') as open_pinned, \
                 mock.patch.object(engine, '_read_with_web_reader') as web_reader, \
                 mock.patch.object(engine, '_browser_tools_content') as browser_tools, \
                 mock.patch.object(engine, 'exa_fetch') as exa_fetch:
@@ -4509,18 +4538,50 @@ class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
                 'http://169.254.0.23/latest/meta-data/', return_meta=True)
         self.assertEqual(text, '')
         self.assertEqual(meta['error_code'], 'blocked_url')
-        urlopen.assert_not_called()
-        web_reader.assert_not_called()
-        browser_tools.assert_not_called()
-        exa_fetch.assert_not_called()
+        for call in (urlopen, open_pinned, web_reader, browser_tools, exa_fetch):
+            call.assert_not_called()
 
-    def test_private_host_is_blocked_before_any_fallback(self):
+    def test_request_goes_to_the_checked_address_not_a_fresh_lookup(self):
+        """A name that resolves public at check time and loopback later must fail.
+
+        The connection is made to the address chosen during the check, so the
+        second answer from the resolver can never be connected to.
+        """
+        import socket
         from app import engine
-        with mock.patch.object(engine.urllib.request, 'urlopen') as urlopen:
-            text, meta = engine.fetch_website_content('http://127.0.0.1/', return_meta=True)
-        self.assertEqual(text, '')
-        self.assertEqual(meta['error_code'], 'blocked_url')
-        urlopen.assert_not_called()
+        real = socket.getaddrinfo
+        answers = {'n': 0}
+
+        def rebinding(host, *args, **kwargs):
+            if host == 'rebind.example':
+                answers['n'] += 1
+                address = '93.184.216.34' if answers['n'] <= 2 else '127.0.0.1'
+                return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (address, 0))]
+            return real(host, *args, **kwargs)
+
+        with mock.patch.object(socket, 'getaddrinfo', side_effect=rebinding):
+            target, host_header = engine._resolve_target('http://rebind.example/x', 5)
+        self.assertIn('93.184.216.34', target)
+        self.assertNotIn('127.0.0.1', target)
+        self.assertEqual(host_header, 'rebind.example')
+
+    def test_redirect_to_a_private_address_is_refused(self):
+        from app import engine
+        handler = engine._CheckedRedirectHandler(5)
+        request = engine.urllib.request.Request('http://93.184.216.34/')
+        for private in ('http://169.254.169.254/latest/meta-data/',
+                        'http://127.0.0.1:8080/api/network/ping',
+                        'http://192.168.0.1/', 'http://[::1]/'):
+            with self.assertRaises(engine.urllib.error.URLError, msg=private):
+                handler.redirect_request(request, None, 302, 'Found', {}, private)
+
+    def test_redirect_to_another_public_address_is_followed(self):
+        from app import engine
+        handler = engine._CheckedRedirectHandler(5)
+        request = engine.urllib.request.Request('http://93.184.216.34/')
+        followed = handler.redirect_request(
+            request, None, 302, 'Found', {}, 'http://example.com/next')
+        self.assertIsNotNone(followed)
 
 
 if __name__ == '__main__':

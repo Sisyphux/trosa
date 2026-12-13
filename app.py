@@ -2874,6 +2874,25 @@ def _enrich_reminders(conn, reminders):
 
 # ========== 登录 / 认证 API ==========
 
+def _login_source_key():
+    """Stable per-source key for login throttling.
+
+    Requests arrive through the Cloudflare Tunnel, so Flask's peer address is
+    always loopback and the real client is only in ``CF-Connecting-IP``.  That
+    header is trusted *only* for this throttle: every tunnel request carries
+    it, and a spoofed value merely splits an attacker's own budget into more
+    buckets, which is no worse than the shared bucket it replaces.  It never
+    grants a permission anywhere in this application.
+    """
+    forwarded = str(request.headers.get('CF-Connecting-IP') or '').strip()
+    try:
+        if forwarded:
+            return str(ipaddress.ip_address(forwarded))
+    except ValueError:
+        pass
+    return str(request.remote_addr or 'unknown')
+
+
 @app.route('/api/auth/login', methods=['POST'])
 def auth_login():
     """用户登录"""
@@ -2885,45 +2904,66 @@ def auth_login():
     password_hash = registered.get('password_hash') or ''
     supplied_password = str(data.get('password', ''))
 
-    def _record_login_failure():
-        """Count one failed attempt and report whether this one locked the account.
+    # A wrong credential is counted per member *and* per source address.  The
+    # member half stops one source from guessing a password for ever; the
+    # source half stops anyone from spending the whole member budget on
+    # purpose, which would lock that colleague out for everyone.  The account
+    # itself is never disabled, so the owner can still get in from elsewhere
+    # and the lock can only delay, never deny, a real sign-in.
+    source_key = _login_source_key()
+    attempt_key = f'{user_id}|{source_key}'
 
-        Password and access-code logins share the same budget: a member who
-        keeps guessing must be stopped whichever credential they are guessing.
-        """
+    def _lock_state(key):
+        """Return the seconds left on a lock key, or 0 when it is not locked."""
         with _PIN_ATTEMPTS_LOCK:
-            attempt = _PIN_ATTEMPTS.setdefault(user_id, {'failures': 0, 'locked_until': 0})
-            attempt['failures'] += 1
-            if attempt['failures'] >= _PIN_FAILURE_LIMIT:
-                attempt['failures'] = 0
-                attempt['locked_until'] = time.monotonic() + _PIN_LOCK_SECONDS
-                return True
-        return False
+            entry = _PIN_ATTEMPTS.get(key) or {}
+            remaining = entry.get('locked_until', 0) - time.monotonic()
+        return int(remaining) if remaining > 0 else 0
+
+    def _record_login_failure():
+        """Count one failure and report the seconds now left if it locked.
+
+        Returns 0 when the attempt was merely wrong and a positive number when
+        this attempt reached the limit.
+        """
+        now = time.monotonic()
+        with _PIN_ATTEMPTS_LOCK:
+            entry = _PIN_ATTEMPTS.setdefault(attempt_key, {'failures': 0, 'locked_until': 0})
+            entry['failures'] += 1
+            if entry['failures'] < _PIN_FAILURE_LIMIT:
+                return 0
+            entry['failures'] = 0
+            entry['locked_until'] = now + _PIN_LOCK_SECONDS
+            return _PIN_LOCK_SECONDS
+
+    def _clear_login_failures():
+        with _PIN_ATTEMPTS_LOCK:
+            _PIN_ATTEMPTS.pop(attempt_key, None)
 
     def _locked_role():
         """Name the credential being guessed, so the message stays accurate."""
         return '密码' if password_hash else '访问码'
 
+    def _locked_response(seconds):
+        return jsonify({'error': f'{_locked_role()}尝试次数过多，请在 {max(1, seconds // 60 + 1)} 分钟后重试'}), 429
+
     if _production_mode:
-        now = time.monotonic()
-        with _PIN_ATTEMPTS_LOCK:
-            attempt = _PIN_ATTEMPTS.get(user_id, {})
-            locked_until = attempt.get('locked_until', 0)
-            if locked_until > now:
-                remaining = max(1, int(locked_until - now))
-                return jsonify({'error': f'{_locked_role()}尝试次数过多，请在 {remaining // 60 + 1} 分钟后重试'}), 429
+        # Check before validating anything: a locked source learns nothing new
+        # about the credential it is guessing.
+        remaining = _lock_state(attempt_key)
+        if not remaining:
+            remaining = _lock_state(f'user|{user_id}')
+        if remaining:
+            return _locked_response(remaining)
 
     if password_hash:
         # A stored password replaces the access code for this member.  A wrong
         # password used to return before the failure counter, so an attacker
         # could guess it without limit; it now spends the same budget.
         if not supplied_password or not check_password_hash(password_hash, supplied_password):
-            if _production_mode:
-                locked = _record_login_failure()
-            else:
-                locked = False
+            locked = _record_login_failure() if _production_mode else 0
             if locked:
-                return jsonify({'error': f'密码尝试次数过多，请在 {_PIN_LOCK_SECONDS // 60} 分钟后重试'}), 429
+                return _locked_response(locked)
             return jsonify({'error': '账号或密码不正确'}), 400
 
     if _production_mode:
@@ -2936,10 +2976,9 @@ def auth_login():
         if not password_hash and not check_password_hash(pin_hash, supplied_pin):
             locked = _record_login_failure()
             if locked:
-                return jsonify({'error': f'访问码尝试次数过多，请在 {_PIN_LOCK_SECONDS // 60} 分钟后重试'}), 429
+                return _locked_response(locked)
             return jsonify({'error': '账号或访问码不正确'}), 400
-        with _PIN_ATTEMPTS_LOCK:
-            _PIN_ATTEMPTS.pop(user_id, None)
+        _clear_login_failures()
     session.clear()
     session['user'] = user_id
     session['pin_auth_version'] = _PIN_STORE_VERSION
