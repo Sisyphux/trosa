@@ -9380,11 +9380,21 @@ function customerSectionIndicatorGeometry() {
   var rect = active.getBoundingClientRect();
   // 工作区还没显示出来时量不到尺寸：等它显示后再定位。
   if (!navRect.width || !rect.width) return null;
-  var left = Math.round(rect.left - navRect.left + nav.scrollLeft);
-  var right = Math.round(rect.right - navRect.left + nav.scrollLeft);
+  var left, right, bottom;
+  if (active.offsetParent === nav) {
+    // 用标签在标签栏内部的布局坐标：页面被整体缩放时，屏幕像素会被放大，
+    // 布局坐标不会，线的位移也就不会被放大两次。
+    left = active.offsetLeft;
+    right = left + active.offsetWidth;
+    bottom = nav.offsetHeight - (active.offsetTop + active.offsetHeight);
+  } else {
+    left = Math.round(rect.left - navRect.left + nav.scrollLeft);
+    right = Math.round(rect.right - navRect.left + nav.scrollLeft);
+    bottom = Math.round(navRect.bottom - rect.bottom);
+  }
   return {
     nav: nav, key: active.dataset.customerTab,
-    x: left, w: Math.max(0, right - left), bottom: Math.round(navRect.bottom - rect.bottom)
+    x: left, w: Math.max(0, right - left), bottom: Math.max(0, bottom)
   };
 }
 
