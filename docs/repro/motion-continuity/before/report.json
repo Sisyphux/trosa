@@ -1,0 +1,899 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18191",
+  "fixture": "seeded via API",
+  "checks": [
+    {
+      "name": "wide: 打开工作区指示器直接到位",
+      "ok": false,
+      "detail": "{\"exists\":false,\"lines\":0,\"active\":\"editTabOutreach\",\"armed\":false,\"lineColor\":\"\",\"gold\":\"rgb(143, 143, 143)\",\"activeBorder\":\"rgb(143, 143, 143)\",\"transition\":\"\",\"dLeft\":null,\"dRight\":null,\"dBottom\":null,\"height\":null}"
+    },
+    {
+      "name": "wide: 指示线用现有的 --dl-gold，标签自身不再带底边",
+      "ok": false,
+      "detail": " / rgb(143, 143, 143) / rgb(143, 143, 143)"
+    },
+    {
+      "name": "wide: 点 editTabBasic 线滑到新标签下、内容直接换好",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabBasic\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "wide: 点 editTabContacts 线滑到新标签下、内容直接换好",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabContacts\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "wide: 点 editTabFiles 线滑到新标签下、内容直接换好",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabFiles\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "wide: 点 editTabTasks 线滑到新标签下、内容直接换好",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabTasks\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "wide: 快速连点后线直接停在最后点的标签下",
+      "ok": false,
+      "detail": "{\"running\":-1,\"aligned\":false,\"active\":\"editTabTasks\"}"
+    },
+    {
+      "name": "wide: 键盘 3 / 4 / 0 与左右方向键切换分区，线跟随",
+      "ok": false,
+      "detail": "{\"keyResults\":[{\"key\":\"3\",\"active\":\"editTabContacts\",\"expected\":\"editTabContacts\",\"aligned\":false},{\"key\":\"4\",\"active\":\"editTabFiles\",\"expected\":\"editTabFiles\",\"aligned\":false},{\"key\":\"0\",\"active\":\"editTabOutreach\",\"expected\":\"editTabOutreach\",\"aligned\":false}],\"arrows\":[{\"key\":\"ArrowRight\",\"from\":\"editTabOutreach\",\"to\":\"editTabBasic\",\"aligned\":false},{\"key\":\"ArrowLeft\",\"from\":\"editTabBasic\",\"to\":\"editTabOutreach\",\"aligned\":false}]}"
+    },
+    {
+      "name": "wide: 标签栏在此宽度不滚动，指示器仍对齐",
+      "ok": false,
+      "detail": "{\"scrollable\":false,\"maxScroll\":0,\"results\":[{\"tabId\":\"editTabFiles\",\"scrollLeft\":0,\"aligned\":false},{\"tabId\":\"editTabTasks\",\"scrollLeft\":0,\"aligned\":false},{\"tabId\":\"editTabOutreach\",\"scrollLeft\":0,\"aligned\":false}]}"
+    },
+    {
+      "name": "wide: 关闭后重开另一个客户，指示器直接到位",
+      "ok": false,
+      "detail": "{\"armedAtOnce\":false,\"aligned\":false,\"active\":\"editTabOutreach\"}"
+    },
+    {
+      "name": "wide: 直接打开客户地址，指示器直接到位",
+      "ok": false,
+      "detail": "{\"exists\":false,\"lines\":0,\"active\":\"editTabOutreach\",\"armed\":false,\"lineColor\":\"\",\"gold\":\"rgb(143, 143, 143)\",\"activeBorder\":\"rgb(143, 143, 143)\",\"transition\":\"\",\"dLeft\":null,\"dRight\":null,\"dBottom\":null,\"height\":null}"
+    },
+    {
+      "name": "wide: 今天 · 最近沟通 没变的行节点原样保留、没有整块重绘",
+      "ok": true,
+      "detail": "same=4/4 replaced=false emptied=0"
+    },
+    {
+      "name": "wide: 今天 · 最近沟通 其余行到了新位置、宽度不变、到位后没有残留位移",
+      "ok": false,
+      "detail": "moved= widthChanged=0 leftovers=0"
+    },
+    {
+      "name": "wide: 今天 · 最近沟通 新行进入时带出现动画",
+      "ok": false,
+      "detail": "new= enters=0"
+    },
+    {
+      "name": "wide: 今天 · 最近沟通 被删的行移出列表、在原位淡出后移除",
+      "ok": false,
+      "detail": "left= inList=0 afterFade=0"
+    },
+    {
+      "name": "wide: 今天 · 最近沟通 其余行是滑过去的",
+      "ok": false,
+      "detail": "sliding=0"
+    },
+    {
+      "name": "wide: 今天 · 最近沟通 行的先后与数据一致",
+      "ok": false,
+      "detail": ",,, / "
+    },
+    {
+      "name": "wide: Inbox 列表 没变的行节点原样保留、没有整块重绘",
+      "ok": true,
+      "detail": "same=4/4 replaced=false emptied=0"
+    },
+    {
+      "name": "wide: Inbox 列表 其余行到了新位置、宽度不变、到位后没有残留位移",
+      "ok": false,
+      "detail": "moved=,,, widthChanged=4 leftovers=0"
+    },
+    {
+      "name": "wide: Inbox 列表 新行进入时带出现动画",
+      "ok": false,
+      "detail": "new= enters=0"
+    },
+    {
+      "name": "wide: Inbox 列表 被删的行移出列表、在原位淡出后移除",
+      "ok": false,
+      "detail": "left= inList=0 afterFade=0"
+    },
+    {
+      "name": "wide: Inbox 列表 其余行是滑过去的",
+      "ok": true,
+      "detail": "sliding=4"
+    },
+    {
+      "name": "wide: Inbox 列表 行的先后与数据一致",
+      "ok": false,
+      "detail": ",,, / motion-new,4,1,2,3"
+    },
+    {
+      "name": "wide: Inbox 刷新后条目成行成列（条子有宽度）",
+      "ok": true,
+      "detail": "176"
+    },
+    {
+      "name": "wide: Inbox 刷新后条目可点、选中态正确、焦点可落",
+      "ok": false,
+      "detail": "{\"missing\":true}"
+    },
+    {
+      "name": "wide: Sela 对话列表 没变的行节点原样保留、没有整块重绘",
+      "ok": false,
+      "detail": "same=0/3 replaced=true emptied=0"
+    },
+    {
+      "name": "wide: Sela 对话列表 其余行到了新位置、宽度不变、到位后没有残留位移",
+      "ok": false,
+      "detail": "moved= widthChanged=0 leftovers=0"
+    },
+    {
+      "name": "wide: Sela 对话列表 新行进入时带出现动画",
+      "ok": false,
+      "detail": "new=,,, enters=0"
+    },
+    {
+      "name": "wide: Sela 对话列表 被删的行移出列表、在原位淡出后移除",
+      "ok": false,
+      "detail": "left= inList=0 afterFade=0"
+    },
+    {
+      "name": "wide: Sela 对话列表 其余行是滑过去的",
+      "ok": false,
+      "detail": "sliding=0"
+    },
+    {
+      "name": "wide: Sela 对话列表 行的先后与数据一致",
+      "ok": false,
+      "detail": ",,, / motion-new-thread,8a7515b9-f842-4967-97d5-dad6b7ea3f4d,e9e279cc-d839-466b-87f2-2e85598a8040,ddfb0bdf-9856-40b6-976f-a04de59b6811"
+    },
+    {
+      "name": "wide: 对话列表刷新后分组不乱、每行都在自己的分组里",
+      "ok": true,
+      "detail": "{\"groups\":\"awaiting,sela\",\"rowsInGroups\":true}"
+    },
+    {
+      "name": "wide: 对话列表刷新后条目可点、选中态正确、焦点保留",
+      "ok": false,
+      "detail": "{\"missing\":true}"
+    },
+    {
+      "name": "wide: 点按钮弹出弹层，起点在按钮一侧",
+      "ok": false,
+      "detail": "{\"animation\":\"trade-os-modal-in\",\"duration\":\"0.28s\",\"transform\":\"matrix(1, 0, 0, 1, 0, 0)\",\"opacity\":\"1\",\"origin\":\"380px 251.738px\",\"dOrigin\":670,\"dCenter\":676,\"toward\":3703,\"triggerOnScreen\":true,\"focusInside\":true}"
+    },
+    {
+      "name": "wide: 退场比进场快",
+      "ok": false,
+      "detail": "0.28s → 0.14s"
+    },
+    {
+      "name": "wide: 关闭后焦点回到触发按钮",
+      "ok": true,
+      "detail": "{\"closed\":true,\"focusReturned\":true}"
+    },
+    {
+      "name": "wide: 没有触发元素时从中间淡入，起始缩放 0.97、不透明度 0、位移不超过 4px",
+      "ok": false,
+      "detail": "{\"animation\":\"trade-os-modal-in\",\"opacity\":\"0\",\"scale\":0.992,\"shift\":7,\"centered\":true,\"vars\":\"|||\"}"
+    },
+    {
+      "name": "wide: 触发元素很远时退回中间淡入",
+      "ok": true,
+      "detail": "{\"kind\":\"far\",\"focused\":true,\"gap\":514,\"limit\":360,\"centered\":true,\"vars\":\"|||\"}"
+    },
+    {
+      "name": "wide: 客户工作区整屏打开保持现状",
+      "ok": true,
+      "detail": "{\"transform\":\"none\",\"hasModalChild\":false}"
+    },
+    {
+      "name": "wide: 工作区时间线新增一条沟通，原有行保留、新行出现",
+      "ok": true,
+      "detail": "{\"before\":3,\"afterAdd\":3,\"keptAfterAdd\":2,\"newRow\":true,\"stuckAfterAdd\":0,\"afterDelete\":3,\"keptAfterDelete\":2,\"gone\":true,\"stuckAfterDelete\":0}"
+    },
+    {
+      "name": "wide: 工作区时间线删除一条沟通，原有行保留、删掉的行消失",
+      "ok": true,
+      "detail": "{\"before\":3,\"afterAdd\":3,\"keptAfterAdd\":2,\"newRow\":true,\"stuckAfterAdd\":0,\"afterDelete\":3,\"keptAfterDelete\":2,\"gone\":true,\"stuckAfterDelete\":0}"
+    },
+    {
+      "name": "wide: 工作区待办新增一条，原有行保留、新行出现",
+      "ok": true,
+      "detail": "{\"before\":1,\"after\":2,\"kept\":1,\"enters\":1,\"modalClosed\":true,\"widths\":true}"
+    },
+    {
+      "name": "wide: Inbox 加载中显示「笔在写」等待，没有骨架屏",
+      "ok": false,
+      "detail": "{\"wait\":false,\"skeleton\":5,\"html\":\"<div class=\\\"inbox-skeleton\\\" role=\\\"status\\\"><p class=\\\"inbox-skeleton-label\\\">正在加载 Inbox</p><span class=\",\"page\":\"inbox\"}"
+    },
+    {
+      "name": "wide: 对话列表加载中显示「笔在写」等待",
+      "ok": false,
+      "detail": "{\"wait\":true,\"text\":\"正在加载对话…\",\"same\":true,\"visible\":true,\"lines\":[\"waitL1\",\"waitL2\",\"waitL3\"],\"skeleton\":4,\"page\":\"dialogue\"}"
+    },
+    {
+      "name": "wide: 今天待办刷新后行保留、选中态不变",
+      "ok": true,
+      "detail": "{\"before\":1,\"after\":1,\"kept\":1,\"selectedKept\":true,\"selectedCount\":1}"
+    },
+    {
+      "name": "wide: 客户列表刷新后行数、顺序、宽度不变",
+      "ok": true,
+      "detail": "{\"before\":5,\"after\":5,\"sameOrder\":true,\"widths\":true}"
+    },
+    {
+      "name": "wide: 切换分区、刷新列表、开关弹层时没有慢帧",
+      "ok": true,
+      "detail": "motion=[] other=[] pageTotal={\"frames\":2682,\"slowFrames\":2,\"longestFrame\":33,\"longTasks\":0,\"longestTask\":0,\"elapsed\":44743}"
+    },
+    {
+      "name": "wide: 无横向滚动",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "ipad: 打开工作区指示器直接到位",
+      "ok": false,
+      "detail": "{\"exists\":false,\"lines\":0,\"active\":\"editTabOutreach\",\"armed\":false,\"lineColor\":\"\",\"gold\":\"rgb(143, 143, 143)\",\"activeBorder\":\"rgb(143, 143, 143)\",\"transition\":\"\",\"dLeft\":null,\"dRight\":null,\"dBottom\":null,\"height\":null}"
+    },
+    {
+      "name": "ipad: 指示线用现有的 --dl-gold，标签自身不再带底边",
+      "ok": false,
+      "detail": " / rgb(143, 143, 143) / rgb(143, 143, 143)"
+    },
+    {
+      "name": "ipad: 点 editTabBasic 线滑到新标签下、内容直接换好",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabBasic\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "ipad: 点 editTabContacts 线滑到新标签下、内容直接换好",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabContacts\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "ipad: 点 editTabFiles 线滑到新标签下、内容直接换好",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabFiles\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "ipad: 点 editTabTasks 线滑到新标签下、内容直接换好",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabTasks\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "ipad: 快速连点后线直接停在最后点的标签下",
+      "ok": false,
+      "detail": "{\"running\":-1,\"aligned\":false,\"active\":\"editTabTasks\"}"
+    },
+    {
+      "name": "ipad: 键盘 3 / 4 / 0 与左右方向键切换分区，线跟随",
+      "ok": false,
+      "detail": "{\"keyResults\":[{\"key\":\"3\",\"active\":\"editTabContacts\",\"expected\":\"editTabContacts\",\"aligned\":false},{\"key\":\"4\",\"active\":\"editTabFiles\",\"expected\":\"editTabFiles\",\"aligned\":false},{\"key\":\"0\",\"active\":\"editTabOutreach\",\"expected\":\"editTabOutreach\",\"aligned\":false}],\"arrows\":[{\"key\":\"ArrowRight\",\"from\":\"editTabOutreach\",\"to\":\"editTabBasic\",\"aligned\":false},{\"key\":\"ArrowLeft\",\"from\":\"editTabBasic\",\"to\":\"editTabOutreach\",\"aligned\":false}]}"
+    },
+    {
+      "name": "ipad: 标签栏在此宽度不滚动，指示器仍对齐",
+      "ok": false,
+      "detail": "{\"scrollable\":false,\"maxScroll\":0,\"results\":[{\"tabId\":\"editTabFiles\",\"scrollLeft\":0,\"aligned\":false},{\"tabId\":\"editTabTasks\",\"scrollLeft\":0,\"aligned\":false},{\"tabId\":\"editTabOutreach\",\"scrollLeft\":0,\"aligned\":false}]}"
+    },
+    {
+      "name": "ipad: 关闭后重开另一个客户，指示器直接到位",
+      "ok": false,
+      "detail": "{\"armedAtOnce\":false,\"aligned\":false,\"active\":\"editTabOutreach\"}"
+    },
+    {
+      "name": "ipad: 直接打开客户地址，指示器直接到位",
+      "ok": false,
+      "detail": "{\"exists\":false,\"lines\":0,\"active\":\"editTabOutreach\",\"armed\":false,\"lineColor\":\"\",\"gold\":\"rgb(143, 143, 143)\",\"activeBorder\":\"rgb(143, 143, 143)\",\"transition\":\"\",\"dLeft\":null,\"dRight\":null,\"dBottom\":null,\"height\":null}"
+    },
+    {
+      "name": "ipad: 窄屏下今天右栏按设计不显示，最近沟通不在此验收",
+      "ok": true,
+      "detail": "room-panel 不可见"
+    },
+    {
+      "name": "ipad: Inbox 列表 没变的行节点原样保留、没有整块重绘",
+      "ok": true,
+      "detail": "same=4/4 replaced=false emptied=0"
+    },
+    {
+      "name": "ipad: Inbox 列表 其余行到了新位置、宽度不变、到位后没有残留位移",
+      "ok": false,
+      "detail": "moved=,,, widthChanged=4 leftovers=0"
+    },
+    {
+      "name": "ipad: Inbox 列表 新行进入时带出现动画",
+      "ok": false,
+      "detail": "new= enters=0"
+    },
+    {
+      "name": "ipad: Inbox 列表 被删的行移出列表、在原位淡出后移除",
+      "ok": false,
+      "detail": "left= inList=0 afterFade=0"
+    },
+    {
+      "name": "ipad: Inbox 列表 其余行是滑过去的",
+      "ok": true,
+      "detail": "sliding=4"
+    },
+    {
+      "name": "ipad: Inbox 列表 行的先后与数据一致",
+      "ok": false,
+      "detail": ",,, / motion-new,4,1,2,3"
+    },
+    {
+      "name": "ipad: Inbox 刷新后条目成行成列（条子有宽度）",
+      "ok": true,
+      "detail": "176"
+    },
+    {
+      "name": "ipad: Inbox 刷新后条目可点、选中态正确、焦点可落",
+      "ok": false,
+      "detail": "{\"missing\":true}"
+    },
+    {
+      "name": "ipad: Sela 对话列表 没变的行节点原样保留、没有整块重绘",
+      "ok": false,
+      "detail": "same=0/3 replaced=true emptied=0"
+    },
+    {
+      "name": "ipad: Sela 对话列表 其余行到了新位置、宽度不变、到位后没有残留位移",
+      "ok": false,
+      "detail": "moved= widthChanged=0 leftovers=0"
+    },
+    {
+      "name": "ipad: Sela 对话列表 新行进入时带出现动画",
+      "ok": false,
+      "detail": "new=,,, enters=0"
+    },
+    {
+      "name": "ipad: Sela 对话列表 被删的行移出列表、在原位淡出后移除",
+      "ok": false,
+      "detail": "left= inList=0 afterFade=0"
+    },
+    {
+      "name": "ipad: Sela 对话列表 其余行是滑过去的",
+      "ok": false,
+      "detail": "sliding=0"
+    },
+    {
+      "name": "ipad: Sela 对话列表 行的先后与数据一致",
+      "ok": false,
+      "detail": ",,, / motion-new-thread,8a7515b9-f842-4967-97d5-dad6b7ea3f4d,e9e279cc-d839-466b-87f2-2e85598a8040,ddfb0bdf-9856-40b6-976f-a04de59b6811"
+    },
+    {
+      "name": "ipad: 对话列表刷新后分组不乱、每行都在自己的分组里",
+      "ok": true,
+      "detail": "{\"groups\":\"awaiting,sela\",\"rowsInGroups\":true}"
+    },
+    {
+      "name": "ipad: 对话列表刷新后条目可点、选中态正确、焦点保留",
+      "ok": false,
+      "detail": "{\"missing\":true}"
+    },
+    {
+      "name": "ipad: 点按钮弹出弹层，起点在按钮一侧",
+      "ok": false,
+      "detail": "{\"animation\":\"trade-os-modal-in\",\"duration\":\"0.28s\",\"transform\":\"matrix(1, 0, 0, 1, 0, 0)\",\"opacity\":\"1\",\"origin\":\"380px 251.738px\",\"dOrigin\":564,\"dCenter\":573,\"toward\":4952,\"triggerOnScreen\":true,\"focusInside\":true}"
+    },
+    {
+      "name": "ipad: 退场比进场快",
+      "ok": false,
+      "detail": "0.28s → 0.14s"
+    },
+    {
+      "name": "ipad: 关闭后焦点回到触发按钮",
+      "ok": true,
+      "detail": "{\"closed\":true,\"focusReturned\":true}"
+    },
+    {
+      "name": "ipad: 没有触发元素时从中间淡入，起始缩放 0.97、不透明度 0、位移不超过 4px",
+      "ok": false,
+      "detail": "{\"animation\":\"trade-os-modal-in\",\"opacity\":\"0\",\"scale\":0.992,\"shift\":7,\"centered\":true,\"vars\":\"|||\"}"
+    },
+    {
+      "name": "ipad: 触发元素很远时退回中间淡入",
+      "ok": true,
+      "detail": "{\"kind\":\"far\",\"focused\":true,\"gap\":449,\"limit\":328,\"centered\":true,\"vars\":\"|||\"}"
+    },
+    {
+      "name": "ipad: 客户工作区整屏打开保持现状",
+      "ok": true,
+      "detail": "{\"transform\":\"none\",\"hasModalChild\":false}"
+    },
+    {
+      "name": "ipad: 工作区时间线新增一条沟通，原有行保留、新行出现",
+      "ok": true,
+      "detail": "{\"before\":3,\"afterAdd\":3,\"keptAfterAdd\":2,\"newRow\":true,\"stuckAfterAdd\":0,\"afterDelete\":3,\"keptAfterDelete\":2,\"gone\":true,\"stuckAfterDelete\":0}"
+    },
+    {
+      "name": "ipad: 工作区时间线删除一条沟通，原有行保留、删掉的行消失",
+      "ok": true,
+      "detail": "{\"before\":3,\"afterAdd\":3,\"keptAfterAdd\":2,\"newRow\":true,\"stuckAfterAdd\":0,\"afterDelete\":3,\"keptAfterDelete\":2,\"gone\":true,\"stuckAfterDelete\":0}"
+    },
+    {
+      "name": "ipad: 工作区待办新增一条，原有行保留、新行出现",
+      "ok": true,
+      "detail": "{\"before\":2,\"after\":3,\"kept\":2,\"enters\":1,\"modalClosed\":true,\"widths\":true}"
+    },
+    {
+      "name": "ipad: Inbox 加载中显示「笔在写」等待，没有骨架屏",
+      "ok": false,
+      "detail": "{\"wait\":false,\"skeleton\":5,\"html\":\"<div class=\\\"inbox-skeleton\\\" role=\\\"status\\\"><p class=\\\"inbox-skeleton-label\\\">正在加载 Inbox</p><span class=\",\"page\":\"inbox\"}"
+    },
+    {
+      "name": "ipad: 对话列表加载中显示「笔在写」等待",
+      "ok": false,
+      "detail": "{\"wait\":true,\"text\":\"正在加载对话…\",\"same\":true,\"visible\":true,\"lines\":[\"waitL1\",\"waitL2\",\"waitL3\"],\"skeleton\":4,\"page\":\"dialogue\"}"
+    },
+    {
+      "name": "ipad: 今天待办刷新后行保留、选中态不变",
+      "ok": true,
+      "detail": "{\"before\":1,\"after\":1,\"kept\":1,\"selectedKept\":true,\"selectedCount\":1}"
+    },
+    {
+      "name": "ipad: 客户列表刷新后行数、顺序、宽度不变",
+      "ok": true,
+      "detail": "{\"before\":5,\"after\":5,\"sameOrder\":true,\"widths\":true}"
+    },
+    {
+      "name": "ipad: 切换分区、刷新列表、开关弹层时没有慢帧",
+      "ok": true,
+      "detail": "motion=[] other=[] pageTotal={\"frames\":2592,\"slowFrames\":2,\"longestFrame\":33,\"longTasks\":0,\"longestTask\":0,\"elapsed\":43231}"
+    },
+    {
+      "name": "ipad: 无横向滚动",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "iphone: 打开工作区指示器直接到位",
+      "ok": false,
+      "detail": "{\"exists\":false,\"lines\":0,\"active\":\"editTabOutreach\",\"armed\":false,\"lineColor\":\"\",\"gold\":\"rgb(143, 143, 143)\",\"activeBorder\":\"rgb(143, 143, 143)\",\"transition\":\"\",\"dLeft\":null,\"dRight\":null,\"dBottom\":null,\"height\":null}"
+    },
+    {
+      "name": "iphone: 指示线用现有的 --dl-gold，标签自身不再带底边",
+      "ok": false,
+      "detail": " / rgb(143, 143, 143) / rgb(143, 143, 143)"
+    },
+    {
+      "name": "iphone: 点 editTabBasic 线滑到新标签下、内容直接换好",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabBasic\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "iphone: 点 editTabContacts 线滑到新标签下、内容直接换好",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabContacts\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "iphone: 点 editTabFiles 线滑到新标签下、内容直接换好",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabFiles\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "iphone: 点 editTabTasks 线滑到新标签下、内容直接换好",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabTasks\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "iphone: 快速连点后线直接停在最后点的标签下",
+      "ok": false,
+      "detail": "{\"running\":-1,\"aligned\":false,\"active\":\"editTabTasks\"}"
+    },
+    {
+      "name": "iphone: 键盘 3 / 4 / 0 与左右方向键切换分区，线跟随",
+      "ok": false,
+      "detail": "{\"keyResults\":[{\"key\":\"3\",\"active\":\"editTabContacts\",\"expected\":\"editTabContacts\",\"aligned\":false},{\"key\":\"4\",\"active\":\"editTabFiles\",\"expected\":\"editTabFiles\",\"aligned\":false},{\"key\":\"0\",\"active\":\"editTabOutreach\",\"expected\":\"editTabOutreach\",\"aligned\":false}],\"arrows\":[{\"key\":\"ArrowRight\",\"from\":\"editTabOutreach\",\"to\":\"editTabBasic\",\"aligned\":false},{\"key\":\"ArrowLeft\",\"from\":\"editTabBasic\",\"to\":\"editTabOutreach\",\"aligned\":false}]}"
+    },
+    {
+      "name": "iphone: 标签栏在此宽度不滚动，指示器仍对齐",
+      "ok": false,
+      "detail": "{\"scrollable\":false,\"maxScroll\":0,\"results\":[{\"tabId\":\"editTabFiles\",\"scrollLeft\":0,\"aligned\":false},{\"tabId\":\"editTabTasks\",\"scrollLeft\":0,\"aligned\":false},{\"tabId\":\"editTabOutreach\",\"scrollLeft\":0,\"aligned\":false}]}"
+    },
+    {
+      "name": "iphone: 关闭后重开另一个客户，指示器直接到位",
+      "ok": false,
+      "detail": "{\"armedAtOnce\":false,\"aligned\":false,\"active\":\"editTabOutreach\"}"
+    },
+    {
+      "name": "iphone: 直接打开客户地址，指示器直接到位",
+      "ok": false,
+      "detail": "{\"exists\":false,\"lines\":0,\"active\":\"editTabOutreach\",\"armed\":false,\"lineColor\":\"\",\"gold\":\"rgb(143, 143, 143)\",\"activeBorder\":\"rgb(143, 143, 143)\",\"transition\":\"\",\"dLeft\":null,\"dRight\":null,\"dBottom\":null,\"height\":null}"
+    },
+    {
+      "name": "iphone: 窄屏下今天右栏按设计不显示，最近沟通不在此验收",
+      "ok": true,
+      "detail": "room-panel 不可见"
+    },
+    {
+      "name": "iphone: Inbox 列表 没变的行节点原样保留、没有整块重绘",
+      "ok": true,
+      "detail": "same=4/4 replaced=false emptied=0"
+    },
+    {
+      "name": "iphone: Inbox 列表 其余行到了新位置、宽度不变、到位后没有残留位移",
+      "ok": false,
+      "detail": "moved=,,, widthChanged=4 leftovers=0"
+    },
+    {
+      "name": "iphone: Inbox 列表 新行进入时带出现动画",
+      "ok": false,
+      "detail": "new= enters=0"
+    },
+    {
+      "name": "iphone: Inbox 列表 被删的行移出列表、在原位淡出后移除",
+      "ok": false,
+      "detail": "left= inList=0 afterFade=0"
+    },
+    {
+      "name": "iphone: Inbox 列表 其余行是滑过去的",
+      "ok": true,
+      "detail": "sliding=4"
+    },
+    {
+      "name": "iphone: Inbox 列表 行的先后与数据一致",
+      "ok": false,
+      "detail": ",,, / motion-new,4,1,2,3"
+    },
+    {
+      "name": "iphone: Inbox 刷新后条目成行成列（条子有宽度）",
+      "ok": true,
+      "detail": "150"
+    },
+    {
+      "name": "iphone: Inbox 刷新后条目可点、选中态正确、焦点可落",
+      "ok": false,
+      "detail": "{\"missing\":true}"
+    },
+    {
+      "name": "iphone: Sela 对话列表 没变的行节点原样保留、没有整块重绘",
+      "ok": false,
+      "detail": "same=0/3 replaced=true emptied=0"
+    },
+    {
+      "name": "iphone: Sela 对话列表 其余行到了新位置、宽度不变、到位后没有残留位移",
+      "ok": false,
+      "detail": "moved= widthChanged=0 leftovers=0"
+    },
+    {
+      "name": "iphone: Sela 对话列表 新行进入时带出现动画",
+      "ok": false,
+      "detail": "new=,,, enters=0"
+    },
+    {
+      "name": "iphone: Sela 对话列表 被删的行移出列表、在原位淡出后移除",
+      "ok": false,
+      "detail": "left= inList=0 afterFade=0"
+    },
+    {
+      "name": "iphone: Sela 对话列表 其余行是滑过去的",
+      "ok": false,
+      "detail": "sliding=0"
+    },
+    {
+      "name": "iphone: Sela 对话列表 行的先后与数据一致",
+      "ok": false,
+      "detail": ",,, / motion-new-thread,8a7515b9-f842-4967-97d5-dad6b7ea3f4d,e9e279cc-d839-466b-87f2-2e85598a8040,ddfb0bdf-9856-40b6-976f-a04de59b6811"
+    },
+    {
+      "name": "iphone: 对话列表刷新后分组不乱、每行都在自己的分组里",
+      "ok": true,
+      "detail": "{\"groups\":\"awaiting,sela\",\"rowsInGroups\":true}"
+    },
+    {
+      "name": "iphone: 对话列表刷新后条目可点、选中态正确、焦点保留",
+      "ok": false,
+      "detail": "{\"missing\":true}"
+    },
+    {
+      "name": "iphone: 触发元素在视口之外时退回中间淡入",
+      "ok": false,
+      "detail": "{\"missing\":true}"
+    },
+    {
+      "name": "iphone: 点按钮弹出弹层，起点在按钮一侧",
+      "ok": false,
+      "detail": "{\"animation\":\"trade-os-modal-in\",\"duration\":\"0.28s\",\"transform\":\"matrix(1, 0, 0, 1, 0, 0)\",\"opacity\":\"1\",\"origin\":\"195px 405.12px\",\"dOrigin\":331,\"dCenter\":347,\"toward\":5490,\"triggerOnScreen\":true,\"focusInside\":true}"
+    },
+    {
+      "name": "iphone: 退场比进场快",
+      "ok": false,
+      "detail": "0.28s → 0.14s"
+    },
+    {
+      "name": "iphone: 关闭后焦点回到触发按钮",
+      "ok": true,
+      "detail": "{\"closed\":true,\"focusReturned\":true}"
+    },
+    {
+      "name": "iphone: 没有触发元素时从中间淡入，起始缩放 0.97、不透明度 0、位移不超过 4px",
+      "ok": false,
+      "detail": "{\"animation\":\"trade-os-modal-in\",\"opacity\":\"0\",\"scale\":0.992,\"shift\":7,\"centered\":true,\"vars\":\"|||\"}"
+    },
+    {
+      "name": "iphone: 客户工作区整屏打开保持现状",
+      "ok": true,
+      "detail": "{\"transform\":\"none\",\"hasModalChild\":false}"
+    },
+    {
+      "name": "iphone: 工作区时间线新增一条沟通，原有行保留、新行出现",
+      "ok": true,
+      "detail": "{\"before\":3,\"afterAdd\":3,\"keptAfterAdd\":2,\"newRow\":true,\"stuckAfterAdd\":0,\"afterDelete\":3,\"keptAfterDelete\":2,\"gone\":true,\"stuckAfterDelete\":0}"
+    },
+    {
+      "name": "iphone: 工作区时间线删除一条沟通，原有行保留、删掉的行消失",
+      "ok": true,
+      "detail": "{\"before\":3,\"afterAdd\":3,\"keptAfterAdd\":2,\"newRow\":true,\"stuckAfterAdd\":0,\"afterDelete\":3,\"keptAfterDelete\":2,\"gone\":true,\"stuckAfterDelete\":0}"
+    },
+    {
+      "name": "iphone: 工作区待办新增一条，原有行保留、新行出现",
+      "ok": true,
+      "detail": "{\"before\":3,\"after\":4,\"kept\":3,\"enters\":1,\"modalClosed\":true,\"widths\":true}"
+    },
+    {
+      "name": "iphone: Inbox 加载中显示「笔在写」等待，没有骨架屏",
+      "ok": false,
+      "detail": "{\"wait\":false,\"skeleton\":5,\"html\":\"<div class=\\\"inbox-skeleton\\\" role=\\\"status\\\"><p class=\\\"inbox-skeleton-label\\\">正在加载 Inbox</p><span class=\",\"page\":\"inbox\"}"
+    },
+    {
+      "name": "iphone: 对话列表加载中显示「笔在写」等待",
+      "ok": false,
+      "detail": "{\"wait\":true,\"text\":\"正在加载对话…\",\"same\":true,\"visible\":true,\"lines\":[\"waitL1\",\"waitL2\",\"waitL3\"],\"skeleton\":4,\"page\":\"dialogue\"}"
+    },
+    {
+      "name": "iphone: 今天待办刷新后行保留、选中态不变",
+      "ok": true,
+      "detail": "{\"before\":1,\"after\":1,\"kept\":1,\"selectedKept\":true,\"selectedCount\":1}"
+    },
+    {
+      "name": "iphone: 客户列表刷新后行数、顺序、宽度不变",
+      "ok": true,
+      "detail": "{\"before\":5,\"after\":5,\"sameOrder\":true,\"widths\":true}"
+    },
+    {
+      "name": "iphone: 切换分区、刷新列表、开关弹层时没有慢帧",
+      "ok": true,
+      "detail": "motion=[] other=[] pageTotal={\"frames\":2615,\"slowFrames\":2,\"longestFrame\":33,\"longTasks\":0,\"longestTask\":0,\"elapsed\":43629}"
+    },
+    {
+      "name": "iphone: 无横向滚动",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "reduced: 打开工作区指示器直接到位",
+      "ok": false,
+      "detail": "{\"exists\":false,\"lines\":0,\"active\":\"editTabOutreach\",\"armed\":false,\"lineColor\":\"\",\"gold\":\"rgb(143, 143, 143)\",\"activeBorder\":\"rgb(143, 143, 143)\",\"transition\":\"\",\"dLeft\":null,\"dRight\":null,\"dBottom\":null,\"height\":null}"
+    },
+    {
+      "name": "reduced: 指示线用现有的 --dl-gold，标签自身不再带底边",
+      "ok": false,
+      "detail": " / rgb(143, 143, 143) / rgb(143, 143, 143)"
+    },
+    {
+      "name": "reduced: 减少动态下切到 editTabBasic 直接到终态",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabBasic\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "reduced: 减少动态下切到 editTabContacts 直接到终态",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabContacts\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "reduced: 减少动态下切到 editTabFiles 直接到终态",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabFiles\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "reduced: 减少动态下切到 editTabTasks 直接到终态",
+      "ok": false,
+      "detail": "{\"transition\":\"\",\"moved\":false,\"armed\":false,\"aligned\":false,\"active\":\"editTabTasks\",\"panelVisible\":true,\"panelAnimation\":\"none\",\"panelTransform\":\"none\"}"
+    },
+    {
+      "name": "reduced: 快速连点后线直接停在最后点的标签下",
+      "ok": false,
+      "detail": "{\"running\":-1,\"aligned\":false,\"active\":\"editTabTasks\"}"
+    },
+    {
+      "name": "reduced: 键盘 3 / 4 / 0 与左右方向键切换分区，线跟随",
+      "ok": false,
+      "detail": "{\"keyResults\":[{\"key\":\"3\",\"active\":\"editTabContacts\",\"expected\":\"editTabContacts\",\"aligned\":false},{\"key\":\"4\",\"active\":\"editTabFiles\",\"expected\":\"editTabFiles\",\"aligned\":false},{\"key\":\"0\",\"active\":\"editTabOutreach\",\"expected\":\"editTabOutreach\",\"aligned\":false}],\"arrows\":[{\"key\":\"ArrowRight\",\"from\":\"editTabOutreach\",\"to\":\"editTabBasic\",\"aligned\":false},{\"key\":\"ArrowLeft\",\"from\":\"editTabBasic\",\"to\":\"editTabOutreach\",\"aligned\":false}]}"
+    },
+    {
+      "name": "reduced: 标签栏在此宽度不滚动，指示器仍对齐",
+      "ok": false,
+      "detail": "{\"scrollable\":false,\"maxScroll\":0,\"results\":[{\"tabId\":\"editTabFiles\",\"scrollLeft\":0,\"aligned\":false},{\"tabId\":\"editTabTasks\",\"scrollLeft\":0,\"aligned\":false},{\"tabId\":\"editTabOutreach\",\"scrollLeft\":0,\"aligned\":false}]}"
+    },
+    {
+      "name": "reduced: 关闭后重开另一个客户，指示器直接到位",
+      "ok": false,
+      "detail": "{\"armedAtOnce\":false,\"aligned\":false,\"active\":\"editTabOutreach\"}"
+    },
+    {
+      "name": "reduced: 直接打开客户地址，指示器直接到位",
+      "ok": false,
+      "detail": "{\"exists\":false,\"lines\":0,\"active\":\"editTabOutreach\",\"armed\":false,\"lineColor\":\"\",\"gold\":\"rgb(143, 143, 143)\",\"activeBorder\":\"rgb(143, 143, 143)\",\"transition\":\"\",\"dLeft\":null,\"dRight\":null,\"dBottom\":null,\"height\":null}"
+    },
+    {
+      "name": "reduced: 今天 · 最近沟通 没变的行节点原样保留、没有整块重绘",
+      "ok": true,
+      "detail": "same=4/4 replaced=false emptied=0"
+    },
+    {
+      "name": "reduced: 今天 · 最近沟通 其余行到了新位置、宽度不变、到位后没有残留位移",
+      "ok": false,
+      "detail": "moved= widthChanged=0 leftovers=0"
+    },
+    {
+      "name": "reduced: 今天 · 最近沟通 减少动态下新行直接出现、被删的行直接移除",
+      "ok": false,
+      "detail": "new= enters=0 left= inList=0"
+    },
+    {
+      "name": "reduced: 今天 · 最近沟通 行的先后与数据一致",
+      "ok": false,
+      "detail": ",,, / "
+    },
+    {
+      "name": "reduced: Inbox 列表 没变的行节点原样保留、没有整块重绘",
+      "ok": true,
+      "detail": "same=4/4 replaced=false emptied=0"
+    },
+    {
+      "name": "reduced: Inbox 列表 其余行到了新位置、宽度不变、到位后没有残留位移",
+      "ok": false,
+      "detail": "moved=,,, widthChanged=4 leftovers=0"
+    },
+    {
+      "name": "reduced: Inbox 列表 减少动态下新行直接出现、被删的行直接移除",
+      "ok": false,
+      "detail": "new= enters=0 left= inList=0"
+    },
+    {
+      "name": "reduced: Inbox 列表 行的先后与数据一致",
+      "ok": false,
+      "detail": ",,, / motion-new,4,1,2,3"
+    },
+    {
+      "name": "reduced: Inbox 刷新后条目成行成列（条子有宽度）",
+      "ok": true,
+      "detail": "176"
+    },
+    {
+      "name": "reduced: Inbox 刷新后条目可点、选中态正确、焦点可落",
+      "ok": false,
+      "detail": "{\"missing\":true}"
+    },
+    {
+      "name": "reduced: Sela 对话列表 没变的行节点原样保留、没有整块重绘",
+      "ok": false,
+      "detail": "same=0/3 replaced=true emptied=0"
+    },
+    {
+      "name": "reduced: Sela 对话列表 其余行到了新位置、宽度不变、到位后没有残留位移",
+      "ok": false,
+      "detail": "moved= widthChanged=0 leftovers=0"
+    },
+    {
+      "name": "reduced: Sela 对话列表 减少动态下新行直接出现、被删的行直接移除",
+      "ok": false,
+      "detail": "new=,,, enters=0 left= inList=0"
+    },
+    {
+      "name": "reduced: Sela 对话列表 行的先后与数据一致",
+      "ok": false,
+      "detail": ",,, / motion-new-thread,8a7515b9-f842-4967-97d5-dad6b7ea3f4d,e9e279cc-d839-466b-87f2-2e85598a8040,ddfb0bdf-9856-40b6-976f-a04de59b6811"
+    },
+    {
+      "name": "reduced: 对话列表刷新后分组不乱、每行都在自己的分组里",
+      "ok": true,
+      "detail": "{\"groups\":\"awaiting,sela\",\"rowsInGroups\":true}"
+    },
+    {
+      "name": "reduced: 对话列表刷新后条目可点、选中态正确、焦点保留",
+      "ok": false,
+      "detail": "{\"missing\":true}"
+    },
+    {
+      "name": "reduced: 减少动态下弹层直接到终态、关闭后焦点回到按钮",
+      "ok": true,
+      "detail": "{\"m1\":{\"animation\":\"none\",\"duration\":\"0s\",\"transform\":\"none\",\"opacity\":\"1\",\"origin\":\"380px 251.738px\",\"dOrigin\":670,\"dCenter\":676,\"toward\":3703,\"triggerOnScreen\":true,\"focusInside\":true},\"closing\":{\"animation\":\"none\",\"duration\":\"0s\"},\"closed\":{\"closed\":true,\"focusReturned\":true}}"
+    },
+    {
+      "name": "reduced: 没有触发元素时从中间淡入，起始缩放 0.97、不透明度 0、位移不超过 4px",
+      "ok": true,
+      "detail": "{\"animation\":\"none\",\"opacity\":\"1\",\"scale\":null,\"shift\":null,\"centered\":true,\"vars\":\"|||\"}"
+    },
+    {
+      "name": "reduced: 触发元素很远时退回中间淡入",
+      "ok": true,
+      "detail": "{\"kind\":\"far\",\"focused\":true,\"gap\":509,\"limit\":360,\"centered\":true,\"vars\":\"|||\"}"
+    },
+    {
+      "name": "reduced: 客户工作区整屏打开保持现状",
+      "ok": true,
+      "detail": "{\"transform\":\"none\",\"hasModalChild\":false}"
+    },
+    {
+      "name": "reduced: 工作区时间线新增一条沟通，原有行保留、新行出现",
+      "ok": true,
+      "detail": "{\"before\":3,\"afterAdd\":3,\"keptAfterAdd\":2,\"newRow\":true,\"stuckAfterAdd\":0,\"afterDelete\":3,\"keptAfterDelete\":2,\"gone\":true,\"stuckAfterDelete\":0}"
+    },
+    {
+      "name": "reduced: 工作区时间线删除一条沟通，原有行保留、删掉的行消失",
+      "ok": true,
+      "detail": "{\"before\":3,\"afterAdd\":3,\"keptAfterAdd\":2,\"newRow\":true,\"stuckAfterAdd\":0,\"afterDelete\":3,\"keptAfterDelete\":2,\"gone\":true,\"stuckAfterDelete\":0}"
+    },
+    {
+      "name": "reduced: 工作区待办新增一条，原有行保留、新行出现",
+      "ok": true,
+      "detail": "{\"before\":4,\"after\":5,\"kept\":4,\"enters\":0,\"modalClosed\":true,\"widths\":true}"
+    },
+    {
+      "name": "reduced: Inbox 加载中显示「笔在写」等待，没有骨架屏",
+      "ok": false,
+      "detail": "{\"wait\":false,\"skeleton\":5,\"html\":\"<div class=\\\"inbox-skeleton\\\" role=\\\"status\\\"><p class=\\\"inbox-skeleton-label\\\">正在加载 Inbox</p><span class=\",\"page\":\"inbox\"}"
+    },
+    {
+      "name": "reduced: 对话列表加载中显示「笔在写」等待",
+      "ok": false,
+      "detail": "{\"wait\":true,\"text\":\"正在加载对话…\",\"same\":true,\"visible\":true,\"lines\":[\"none\",\"none\",\"none\"],\"skeleton\":4,\"page\":\"dialogue\"}"
+    },
+    {
+      "name": "reduced: 今天待办刷新后行保留、选中态不变",
+      "ok": true,
+      "detail": "{\"before\":1,\"after\":1,\"kept\":1,\"selectedKept\":true,\"selectedCount\":1}"
+    },
+    {
+      "name": "reduced: 客户列表刷新后行数、顺序、宽度不变",
+      "ok": true,
+      "detail": "{\"before\":5,\"after\":5,\"sameOrder\":true,\"widths\":true}"
+    },
+    {
+      "name": "reduced: 切换分区、刷新列表、开关弹层时没有慢帧",
+      "ok": true,
+      "detail": "motion=[] other=[] pageTotal={\"frames\":2690,\"slowFrames\":0,\"longestFrame\":17,\"longTasks\":0,\"longestTask\":0,\"elapsed\":44824}"
+    },
+    {
+      "name": "reduced: 无横向滚动",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "narrow280: 标签栏横向滚动后指示器仍对齐",
+      "ok": false,
+      "detail": "{\"scrollable\":true,\"maxScroll\":25,\"results\":[{\"tabId\":\"editTabFiles\",\"scrollLeft\":0,\"aligned\":false},{\"tabId\":\"editTabTasks\",\"scrollLeft\":0,\"aligned\":false},{\"tabId\":\"editTabOutreach\",\"scrollLeft\":0,\"aligned\":false}],\"overflow\":0}"
+    },
+    {
+      "name": "zoom200: 页面整体缩放 200% 下分区可切换、指示器对齐",
+      "ok": false,
+      "detail": "[{\"tabId\":\"editTabBasic\",\"active\":true,\"aligned\":false},{\"tabId\":\"editTabContacts\",\"active\":true,\"aligned\":false},{\"tabId\":\"editTabFiles\",\"active\":true,\"aligned\":false},{\"tabId\":\"editTabTasks\",\"active\":true,\"aligned\":false},{\"tabId\":\"editTabOutreach\",\"active\":true,\"aligned\":false}]"
+    },
+    {
+      "name": "zoom200: 浏览器 200% 缩放（视口折半）下分区可切换、指示器对齐",
+      "ok": false,
+      "detail": "[{\"tabId\":\"editTabBasic\",\"active\":true,\"aligned\":false},{\"tabId\":\"editTabContacts\",\"active\":true,\"aligned\":false},{\"tabId\":\"editTabFiles\",\"active\":true,\"aligned\":false},{\"tabId\":\"editTabTasks\",\"active\":true,\"aligned\":false},{\"tabId\":\"editTabOutreach\",\"active\":true,\"aligned\":false}]"
+    },
+    {
+      "name": "全程无页面错误",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "errors": [],
+  "failed": 118
+}
