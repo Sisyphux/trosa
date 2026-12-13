@@ -715,3 +715,23 @@ html[data-type="swiss"][data-type][data-type] #trosa .today-tide .today-schedule
   color:var(--dl-ink-2) !important;font-weight:600 !important}
 html[data-type="swiss"][data-type][data-type] #trosa .today-tide .room-act{
   font-size:var(--dl-fs-label) !important;letter-spacing:0 !important}
+
+/* ---- 2026-12-14 客户工作区分区：当前分区下面的一条细线 ---------------------
+   标签自己不再带底边；线是 .cw-nav 里独立的元素，位置和宽度跟随当前标签。
+   只有用户切换分区（.is-armed）时才滑过去，打开、重开、恢复上次分区时直接到位。
+   .has-indicator 加上之前（脚本还没量到尺寸）仍由标签自己的底边兜底。 */
+#trosa #customerEditModal .cw-nav{position:relative}
+#trosa #customerEditModal .cw-nav.has-indicator .cw-tab.active{border-bottom-color:transparent}
+#trosa #customerEditModal .cw-nav .cw-nav-indicator{
+  position:absolute;left:0;bottom:var(--cw-ind-b,0);width:var(--cw-ind-w,0);height:1px;
+  background:var(--dl-gold);transform:translateX(var(--cw-ind-x,0));
+  opacity:0;pointer-events:none}
+#trosa #customerEditModal .cw-nav.has-indicator .cw-nav-indicator{opacity:1}
+#trosa #customerEditModal .cw-nav.is-armed .cw-nav-indicator{
+  transition:transform calc((var(--dl-dur-fast) + var(--dl-dur)) / 2) var(--dl-ease),
+             width calc((var(--dl-dur-fast) + var(--dl-dur)) / 2) var(--dl-ease)}
+@media (prefers-reduced-motion:reduce){
+  #trosa #customerEditModal .cw-nav .cw-nav-indicator{transition:none !important}
+}
+html.motion-reduced #trosa #customerEditModal .cw-nav .cw-nav-indicator,
+html.motion-lite #trosa #customerEditModal .cw-nav .cw-nav-indicator{transition:none !important}

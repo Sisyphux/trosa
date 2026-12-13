@@ -589,6 +589,7 @@ const USER_LABELS = { 'hamid': 'Hamid', 'amy': 'Amy', 'kelley': 'Kelley' };
 document.addEventListener('DOMContentLoaded', function() {
   initMotionSystem();
   initMotionDiagnostics();
+  initCustomerSectionIndicator();
   initDaylightRoom();
   checkLogin();
   initLiquidGlassPrototype();
@@ -9080,6 +9081,73 @@ function customerTabStorageKey(customerId) {
   return 'tradeos.cw-tab:' + uid + ':' + Number(customerId);
 }
 
+// ---- 客户工作区分区：当前分区的细线 ----
+// 标签自己不再带底边；一条独立的线跟在当前标签下面。切换分区时滑过去（约 0.2 秒）；
+// 初次打开、关闭后重开、直接打开客户地址时直接到位，不播滑入。
+var _cwIndicatorTarget = null;
+
+function customerSectionIndicatorGeometry() {
+  var modal = document.getElementById('customerEditModal');
+  var nav = modal && modal.querySelector('.cw-nav');
+  var active = nav && nav.querySelector('.cw-tab.active');
+  if (!nav || !active) return null;
+  var navRect = nav.getBoundingClientRect();
+  var rect = active.getBoundingClientRect();
+  // 工作区还没显示出来时量不到尺寸：等它显示后再定位。
+  if (!navRect.width || !rect.width) return null;
+  var left = Math.round(rect.left - navRect.left + nav.scrollLeft);
+  var right = Math.round(rect.right - navRect.left + nav.scrollLeft);
+  return {
+    nav: nav, key: active.dataset.customerTab,
+    x: left, w: Math.max(0, right - left), bottom: Math.round(navRect.bottom - rect.bottom)
+  };
+}
+
+function positionCustomerSectionIndicator() {
+  var geometry = customerSectionIndicatorGeometry();
+  if (!geometry) return;
+  var nav = geometry.nav;
+  var line = nav.querySelector('.cw-nav-indicator');
+  if (!line) {
+    line = document.createElement('span');
+    line.className = 'cw-nav-indicator';
+    line.setAttribute('aria-hidden', 'true');
+    nav.appendChild(line);
+  }
+  _cwIndicatorTarget = { key: geometry.key, x: geometry.x, w: geometry.w };
+  nav.classList.add('has-indicator');
+  nav.style.setProperty('--cw-ind-x', geometry.x + 'px');
+  nav.style.setProperty('--cw-ind-w', geometry.w + 'px');
+  nav.style.setProperty('--cw-ind-b', geometry.bottom + 'px');
+}
+
+// 只有用户切换分区时才允许滑动；打开、重开、恢复上次分区时直接到位。
+function armCustomerSectionIndicator(on) {
+  var nav = document.querySelector('#customerEditModal .cw-nav');
+  if (nav) nav.classList.toggle('is-armed', !!on);
+}
+
+// 标签宽度会随数量数字变化，窗口尺寸变化也会改标签位置：变了就重新对齐，不滑。
+function initCustomerSectionIndicator() {
+  var nav = document.querySelector('#customerEditModal .cw-nav');
+  if (!nav) return;
+  var reposition = function() {
+    var geometry = customerSectionIndicatorGeometry();
+    if (!geometry) return;
+    var target = _cwIndicatorTarget;
+    if (target && target.key === geometry.key && target.x === geometry.x && target.w === geometry.w) return;
+    // 重新对齐一律直接到位，不滑。
+    geometry.nav.classList.remove('is-armed');
+    positionCustomerSectionIndicator();
+  };
+  if (window.ResizeObserver) {
+    var observer = new ResizeObserver(reposition);
+    observer.observe(nav);
+    Array.prototype.forEach.call(nav.querySelectorAll('.cw-tab'), function(tab) { observer.observe(tab); });
+  }
+  window.addEventListener('resize', reposition, { passive: true });
+}
+
 function rememberCustomerSection(tabId) {
   var id = (document.getElementById('editCustomerId') || {}).value;
   var key = customerTabStorageKey(id);
@@ -9092,7 +9160,7 @@ function restoreCustomerSection(customerId) {
   if (!key) return;
   var saved = '';
   try { saved = sessionStorage.getItem(key) || ''; } catch (e) {}
-  if (saved && saved !== 'editTabOutreach' && CUSTOMER_TAB_IDS.indexOf(saved) >= 0) switchCustomerSection(saved);
+  if (saved && saved !== 'editTabOutreach' && CUSTOMER_TAB_IDS.indexOf(saved) >= 0) switchCustomerSection(saved, { instant: true });
 }
 
 function customerDraftStorageKey(customerId) {
@@ -9207,6 +9275,7 @@ function resetCustomerWorkspaceRoom() {
     if (el) el.textContent = '—';
   });
   closeCwForms();
+  armCustomerSectionIndicator(false);
   showCustomerSection('editTabOutreach');
 }
 
@@ -9246,6 +9315,7 @@ async function openEditModal(id, options) {
   if (cachedShell) updateCustomerWorkspaceIdentity(cachedShell);
   setCustomerWorkspaceState('loading', '正在读取…', '', 24);
   openModal('customerEditModal');
+  positionCustomerSectionIndicator();
   // Focus enters the room itself (not the brand button), so Tab starts from the
   // top bar without drawing a ring on arrival.
   requestAnimationFrame(function() {
@@ -14212,12 +14282,14 @@ function showCustomerSection(tabId) {
   var action = document.getElementById('cwPanelAction');
   if (action) action.innerHTML = '<button type="button" class="cw-link" onclick="' + section.run + '">' + section.action + '</button>';
   renderCustomerRoomCounts();
+  positionCustomerSectionIndicator();
 }
 
-function switchCustomerSection(tabId) {
+function switchCustomerSection(tabId, options) {
   var modal = document.getElementById('customerEditModal');
   if (!modal || !CUSTOMER_SECTIONS[tabId]) return;
   if (modal.dataset.section === tabId) return;
+  armCustomerSectionIndicator(!(options && options.instant));
   loadCustomerSection(tabId);
   showCustomerSection(tabId);
   rememberCustomerSection(tabId);
