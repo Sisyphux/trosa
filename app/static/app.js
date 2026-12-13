@@ -1006,14 +1006,25 @@ function animateKeyedReflow(nodes, previousRects) {
     var deltaX = previous.left - current.left;
     var deltaY = previous.top - current.top;
     if (Math.abs(deltaX) < 1 && Math.abs(deltaY) < 1) return;
+    // A row that rests on a transform of its own (a lifted "current" row) ends
+    // there: animate to that instead of to none, so clearing the inline style
+    // afterwards does not make it jump.
+    var resting = window.getComputedStyle(node).transform;
+    if (resting === 'none') resting = '';
+    // A second reflow that starts before this one has settled owns the row.
+    var token = {};
+    node._motionReflow = token;
     node.style.transition = 'none';
-    node.style.transform = 'translate3d(' + Math.round(deltaX) + 'px,' + Math.round(deltaY) + 'px,0)';
+    node.style.transform = 'translate3d(' + Math.round(deltaX) + 'px,' + Math.round(deltaY) + 'px,0)' + (resting ? ' ' + resting : '');
     node.style.willChange = 'transform';
     requestAnimationFrame(function() {
+      if (node._motionReflow !== token) return;
       node.style.transition = 'transform ' + duration + 'ms var(--motion-ease-out)';
-      node.style.transform = '';
+      node.style.transform = resting;
       setTimeout(function() {
+        if (node._motionReflow !== token) return;
         node.style.transition = '';
+        node.style.transform = '';
         node.style.willChange = '';
       }, duration + 30);
     });
@@ -1044,21 +1055,31 @@ function collapseListElement(node) {
   window.setTimeout(remove, 300);
 }
 
-// The same exit, taken out of the flow: the row stays in its own container and
-// fades at the spot it stood (both measured before anything moved), so the
-// rows after it slide straight to their final positions instead of waiting for
-// it to disappear.  It is hidden from assistive tech and cannot be clicked.
-function parkLeavingElement(node, rect, hostRect) {
-  var host = node.parentElement;
-  if (!host || !node.isConnected) { node.remove(); return; }
-  if (window.getComputedStyle(host).position === 'static') {
-    host.style.position = 'relative';
-    host._motionHostPinned = true;
-  }
+// The same exit, taken out of the list: the row moves to a holder right next
+// to the list (out of the flow, at the screen position it stood) and fades
+// there, so the rows after it slide straight to their final positions instead
+// of waiting for it to disappear, and the list itself holds only live rows.
+// It is hidden from assistive tech and cannot be clicked.
+function ensureLeaveHost(list) {
+  var host = list._motionLeaveHost;
+  if (host && host.isConnected) return host;
+  host = document.createElement('div');
+  host.className = 'motion-leave-host';
+  host.setAttribute('aria-hidden', 'true');
+  host.setAttribute('data-motion-host', '');
+  list.parentNode.insertBefore(host, list.nextSibling);
+  list._motionLeaveHost = host;
+  return host;
+}
+
+function parkLeavingElement(node, rect, list) {
+  if (!list || !list.parentNode || !node.parentElement) { node.remove(); return; }
+  var host = ensureLeaveHost(list);
+  var box = host.getBoundingClientRect();
   node.style.position = 'absolute';
   node.style.margin = '0';
-  node.style.left = (rect.left - hostRect.left - host.clientLeft + host.scrollLeft) + 'px';
-  node.style.top = (rect.top - hostRect.top - host.clientTop + host.scrollTop) + 'px';
+  node.style.left = (rect.left - box.left) + 'px';
+  node.style.top = (rect.top - box.top) + 'px';
   node.style.width = rect.width + 'px';
   node.style.height = rect.height + 'px';
   node.setAttribute('aria-hidden', 'true');
@@ -1067,13 +1088,24 @@ function parkLeavingElement(node, rect, hostRect) {
   node.classList.add('motion-list-leave');
   var remove = function() {
     node.remove();
-    if (host._motionHostPinned && !host.querySelector(':scope > [data-motion-leaving]')) {
-      host.style.position = '';
-      host._motionHostPinned = false;
-    }
+    if (host.isConnected && !host.firstChild) host.remove();
   };
   node.addEventListener('animationend', remove, { once: true });
   window.setTimeout(remove, 300);
+}
+
+// The whole block is being replaced (empty state, error block): the rows that
+// are going fade out where they stood, and the new content takes the block at
+// once.  With nothing to fade the block simply changes.
+function replaceAfterRowsFade(scope, rowsSelector, html) {
+  var fading = shouldAnimateLists()
+    ? Array.prototype.map.call(scope.querySelectorAll(rowsSelector + ':not([data-motion-leaving])'), function(node) {
+      node.setAttribute('data-motion-leaving', '');
+      return { node: node, rect: node.getBoundingClientRect() };
+    })
+    : [];
+  scope.innerHTML = html;
+  fading.forEach(function(entry) { parkLeavingElement(entry.node, entry.rect, scope); });
 }
 
 // The pointer light marks the row under the pointer with .is-lit. A redraw that
@@ -1172,53 +1204,18 @@ function stampKeyedRows(container, selector, records, htmls, key) {
 
 // Puts rows in their final order while moving as few as possible: a row that
 // already stands where it belongs is left alone, any other is inserted before
-// the next row that still has to come.  Rows on their way out are ignored and
-// stay after the live rows.
-function keyedRowPlacer(container) {
+// the next row that still has to come.
+function keyedRowPlacer(container, selector) {
   var pending = Array.prototype.filter.call(container.children, function(child) {
-    return !child.hasAttribute('data-motion-leaving');
+    return child.matches(selector);
   });
   var placed = new Set();
   return function place(node) {
     placed.add(node);
-    while (pending.length && (placed.has(pending[0]) || pending[0].parentNode !== container || pending[0].hasAttribute('data-motion-leaving'))) pending.shift();
+    while (pending.length && (placed.has(pending[0]) || pending[0].parentNode !== container)) pending.shift();
     if (pending[0] === node) { pending.shift(); return; }
-    container.insertBefore(node, pending[0] || container.querySelector(':scope > [data-motion-leaving]') || null);
+    container.insertBefore(node, pending[0] || null);
   };
-}
-
-// The whole block is being replaced (empty state, error block, another list):
-// the rows that are going stay where they stood and fade out there, then the
-// new content takes the block.  With nothing to fade the block changes at once.
-function replaceAfterRowsFade(scope, rowsSelector, html) {
-  var scopeRect = shouldAnimateLists() ? scope.getBoundingClientRect() : null;
-  var fading = shouldAnimateLists()
-    ? Array.prototype.map.call(scope.querySelectorAll(rowsSelector + ':not([data-motion-leaving])'), function(node) {
-      node.setAttribute('data-motion-leaving', '');
-      return { node: node, rect: node.getBoundingClientRect() };
-    })
-    : [];
-  Array.from(scope.children).forEach(function(child) {
-    if (!child.hasAttribute('data-motion-leaving')) child.remove();
-  });
-  if (html) scope.insertAdjacentHTML('afterbegin', html);
-  fading.forEach(function(entry) {
-    if (!entry.node.isConnected) scope.appendChild(entry.node);
-    parkLeavingElement(entry.node, entry.rect, scopeRect);
-  });
-}
-
-// An emptied wrapper (a group) goes away once its rows have finished fading
-// out; with nothing left to fade it goes at once.
-function dropContainerAfterLeave(container, rowsSelector) {
-  if (!container) return;
-  if (!container.querySelector(rowsSelector + '[data-motion-leaving]')) { container.remove(); return; }
-  var token = String(Date.now()) + '-' + Math.random();
-  container._motionDropToken = token;
-  window.setTimeout(function() {
-    if (container._motionDropToken !== token || container.querySelector(rowsSelector + ':not([data-motion-leaving])')) return;
-    container.remove();
-  }, 340);
 }
 
 function reconcileKeyedElements(container, records, options) {
@@ -1226,18 +1223,11 @@ function reconcileKeyedElements(container, records, options) {
   var selector = options.selector;
   var shouldAnimate = shouldAnimateLists();
   var previousRects = new Map();
-  var existingRects = new Map();
   var existing = new Map();
-  var hostRects = new Map();
   Array.from(container.querySelectorAll(selector)).forEach(function(node) {
     var key = node.dataset.motionKey;
     if (!key || node.hasAttribute('data-motion-leaving')) return;
-    if (shouldAnimate) {
-      var rect = node.getBoundingClientRect();
-      previousRects.set(key, rect);
-      existingRects.set(key, rect);
-      if (!hostRects.has(node.parentElement)) hostRects.set(node.parentElement, node.parentElement.getBoundingClientRect());
-    }
+    if (shouldAnimate) previousRects.set(key, node.getBoundingClientRect());
     existing.set(key, node);
   });
   if (!existing.size) {
@@ -1262,41 +1252,12 @@ function reconcileKeyedElements(container, records, options) {
     // The first paint of a list stays still: motion explains a change, and at
     // this point nothing has changed yet.
     var htmls = records.map(function(record, index) { return options.render(record, index); });
-    var initialNodes;
-    if (options.place) {
-      // A grouped list keeps its own structure: rows go where the list puts them.
-      if (options.prepare) options.prepare();
-      initialNodes = records.map(function(record, index) {
-        var node = createElementFromHtml(htmls[index]);
-        node.dataset.motionKey = String(options.key(record));
-        node._motionHtml = htmls[index];
-        options.place(node, record, index);
-        return node;
-      });
-    } else if (container.querySelector(selector + '[data-motion-leaving]')) {
-      // Every row was replaced while the previous ones are still fading out:
-      // they stay where they stood, after the new rows.
-      Array.from(container.children).forEach(function(child) {
-        if (!child.hasAttribute('data-motion-leaving')) child.remove();
-      });
-      var anchor = container.firstElementChild;
-      var fragment = document.createDocumentFragment();
-      initialNodes = records.map(function(record, index) {
-        var node = createElementFromHtml(htmls[index]);
-        node.dataset.motionKey = String(options.key(record));
-        node._motionHtml = htmls[index];
-        fragment.appendChild(node);
-        return node;
-      });
-      container.insertBefore(fragment, anchor);
-    } else {
-      container.innerHTML = htmls.join('');
-      initialNodes = Array.from(container.querySelectorAll(selector));
-      initialNodes.forEach(function(node, index) {
-        node.dataset.motionKey = String(options.key(records[index]));
-        node._motionHtml = htmls[index];
-      });
-    }
+    container.innerHTML = htmls.join('');
+    var initialNodes = Array.from(container.querySelectorAll(selector));
+    initialNodes.forEach(function(node, index) {
+      node.dataset.motionKey = String(options.key(records[index]));
+      node._motionHtml = htmls[index];
+    });
     return Promise.resolve(initialNodes);
   }
   var nextNodes = records.map(function(record, index) {
@@ -1327,15 +1288,14 @@ function reconcileKeyedElements(container, records, options) {
     return node;
   });
   var parked = [];
+  var leaveList = options.leaveDetached ? (options.leaveList ? options.leaveList() : container) : null;
   existing.forEach(function(node) {
     if (!options.leave || !shouldAnimate || !node.isConnected) { node.remove(); return; }
     node.setAttribute('data-motion-leaving', '');
-    // With nothing left in the list the row keeps its place while it fades, so
-    // the list does not collapse under it.
-    if (options.leaveDetached && nextNodes.length) {
-      parked.push({ node: node, rect: existingRects.get(node.dataset.motionKey), hostRect: hostRects.get(node.parentElement) });
-    } else collapseListElement(node);
+    if (leaveList) parked.push({ node: node, rect: previousRects.get(node.dataset.motionKey) });
+    else collapseListElement(node);
   });
+  parked.forEach(function(entry) { parkLeavingElement(entry.node, entry.rect, leaveList); });
   if (options.prepare) options.prepare();
   if (options.place) {
     // Grouped lists put each row into its own container instead of one flat list.
@@ -1345,7 +1305,6 @@ function reconcileKeyedElements(container, records, options) {
     nextNodes.forEach(function(node) { fragment.appendChild(node); });
     container.appendChild(fragment);
   }
-  parked.forEach(function(entry) { parkLeavingElement(entry.node, entry.rect, entry.hostRect); });
   animateKeyedReflow(nextNodes, previousRects);
   return Promise.resolve(nextNodes);
 }
@@ -3597,9 +3556,10 @@ function renderInboxQuestionWorkspace(counts) {
       keepUnchanged: true,
       leave: true,
       leaveDetached: true,
+      leaveList: function() { return list; },
       key: function(q) { return q.id; },
       render: function(q) { return inboxQuestionFrameHtml(q, !!openQuestion && q.id === openQuestion.id); },
-      place: keyedRowPlacer(track)
+      place: keyedRowPlacer(track, '.inbox-question-row')
     });
   }
   var shownBanner = workspace.querySelector(':scope > .inbox-load-banner');
@@ -3620,14 +3580,14 @@ function renderInboxQuestionWorkspace(counts) {
       keepUnchanged: true,
       leave: true,
       leaveDetached: true,
+      leaveList: function() { return list; },
       key: function(q) { return q.id; },
       render: function(q) { return renderInboxQuestionCard(q); },
-      place: keyedRowPlacer(retiredList)
+      place: keyedRowPlacer(retiredList, '.inbox-question-row')
     });
-  } else if (retiredSection && retiredSection.parentNode) {
-    // 这一区收起来了：整块移出列表，里面的行在原处淡出后再移除。
-    list.appendChild(retiredSection);
-    dropContainerAfterLeave(retiredSection, '.inbox-question-row');
+  } else if (retiredSection) {
+    // 这一区收起来了：里面的行已在停靠处淡出，整块直接移除。
+    retiredSection.remove();
   }
   if (restoreFocus) restoreFocus(list);
   if (inboxPage) inboxPage.classList.toggle('inbox-promises-off', inboxState.promiseHighlight === false);
@@ -6528,7 +6488,7 @@ function renderTodayFacts(items, customerId) {
     leaveDetached: true,
     key: todayFactMotionKey,
     render: function(item) { return todayFactRowHtml(item, customerId); },
-    place: keyedRowPlacer(body)
+    place: keyedRowPlacer(body, '.room-row')
   });
   if (restoreLit) restoreLit();
   if (restoreFocus) restoreFocus(body);
@@ -16670,7 +16630,9 @@ function renderDialogueList() {
     var count = ordered.filter(function(thread) { return dialogueGroup(thread) === group; }).length;
     if (!count) return;
     sections[group] = dialogueGroupSection(listEl, group, count, open);
-    placers[group] = keyedRowPlacer(dialogueGroupRows(sections[group]));
+    if (visible.some(function(thread) { return dialogueGroup(thread) === group; })) {
+      placers[group] = keyedRowPlacer(dialogueGroupRows(sections[group]), '.dialogue-row');
+    }
   });
   reconcileKeyedElements(listEl, visible, {
     selector: '.dialogue-row',
@@ -16682,11 +16644,11 @@ function renderDialogueList() {
     place: function(node, thread) { placers[dialogueGroup(thread)](node); },
     prepare: function() {
       listEl.querySelectorAll(':scope > .dialogue-group').forEach(function(section) {
-        // A group without conversations, or the collapsed archive, goes once its
-        // rows have faded out; rows that are back in it keep it.
-        if (!sections[section.dataset.group]) { dropContainerAfterLeave(section, '.dialogue-row'); return; }
+        // Rows that left are already fading beside the list; a group without
+        // conversations, or the collapsed archive, goes at once.
+        if (!sections[section.dataset.group]) { section.remove(); return; }
         var rows = section.querySelector(':scope > .dialogue-rows');
-        if (section.dataset.group === 'done' && !open && rows) dropContainerAfterLeave(rows, '.dialogue-row');
+        if (section.dataset.group === 'done' && !open && rows) rows.remove();
       });
     }
   });

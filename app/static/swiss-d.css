@@ -753,3 +753,8 @@ html.motion-lite #trosa #customerEditModal .cw-nav .cw-nav-indicator{transition:
   from{opacity:0;transform:translate(var(--dl-modal-from-x,0px),var(--dl-modal-from-y,0px)) scale(.97)}
   to{opacity:1;transform:none}}
 @keyframes dl-modal-out{from{opacity:1}to{opacity:0}}
+
+/* ---- 2026-12-14 列表离场行的停靠处 ------------------------------------------
+   紧挨列表的一个不占布局的容器：被删掉的行按屏上位置在里面原地淡出，列表本身
+   只剩活行。行淡完即移除，容器空了也移除。 */
+#trosa .motion-leave-host{position:fixed;left:0;top:0;width:0;height:0;overflow:visible;pointer-events:none}
