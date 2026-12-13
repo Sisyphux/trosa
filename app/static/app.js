@@ -590,6 +590,7 @@ document.addEventListener('DOMContentLoaded', function() {
   initMotionSystem();
   initMotionDiagnostics();
   initCustomerSectionIndicator();
+  initModalOriginTracking();
   initDaylightRoom();
   checkLogin();
   initLiquidGlassPrototype();
@@ -14388,6 +14389,64 @@ function raiseModalAboveOpenDialogs(modal) {
   if (topOverlay && topOverlay !== modal) document.body.appendChild(modal);
 }
 
+// ---- 弹层从触发它的地方展开 ----
+// openModal 按触发按钮的方位给弹层定起点（transform-origin）：缩放 0.97 → 1 加淡入，
+// 位移不超过 4px。触发元素离弹层很远、已滚出视口或不存在时，起点退回 50% 48%。
+// 客户工作区是整屏（没有 .modal），不参与。
+var _lastPointerTrigger = null;
+var _lastPointerAt = 0;
+
+function initModalOriginTracking() {
+  // 触屏和 Safari 点按钮不转移焦点：记下刚被按下的控件，作为触发元素的备选。
+  document.addEventListener('pointerdown', function(event) {
+    var target = event.target && event.target.closest
+      ? event.target.closest('button, a[href], [role="button"], input, select, textarea, [tabindex]')
+      : null;
+    _lastPointerTrigger = target || null;
+    _lastPointerAt = Date.now();
+  }, { capture: true, passive: true });
+}
+
+function modalOriginTrigger(modal) {
+  var active = document.activeElement;
+  if (active && active !== document.body && !modal.contains(active)) return active;
+  var recent = _lastPointerTrigger;
+  if (recent && recent.isConnected && !modal.contains(recent) && Date.now() - _lastPointerAt < 500) return recent;
+  return null;
+}
+
+function setModalOrigin(modal) {
+  var card = modal.querySelector(':scope > .modal');
+  if (!card) return;
+  ['--dl-modal-origin-x', '--dl-modal-origin-y', '--dl-modal-from-x', '--dl-modal-from-y'].forEach(function(name) {
+    card.style.removeProperty(name);
+  });
+  var trigger = modalOriginTrigger(modal);
+  if (!trigger) return;
+  var box = trigger.getBoundingClientRect();
+  var rect = card.getBoundingClientRect();
+  if (!rect.width || !rect.height || !box.width || !box.height) return;
+  var viewportWidth = window.innerWidth;
+  var viewportHeight = window.innerHeight;
+  if (box.bottom <= 0 || box.top >= viewportHeight || box.right <= 0 || box.left >= viewportWidth) return;
+  var centerX = box.left + box.width / 2;
+  var centerY = box.top + box.height / 2;
+  // 触发元素到弹层的距离（与弹层重叠时为 0）；超过视口短边的 40% 视为很远。
+  var gapX = Math.max(rect.left - box.right, box.left - rect.right, 0);
+  var gapY = Math.max(rect.top - box.bottom, box.top - rect.bottom, 0);
+  if (Math.sqrt(gapX * gapX + gapY * gapY) > Math.min(viewportWidth, viewportHeight) * 0.4) return;
+  var originX = Math.max(0, Math.min(1, (centerX - rect.left) / rect.width));
+  var originY = Math.max(0, Math.min(1, (centerY - rect.top) / rect.height));
+  var towardX = centerX - (rect.left + rect.width / 2);
+  var towardY = centerY - (rect.top + rect.height / 2);
+  var distance = Math.sqrt(towardX * towardX + towardY * towardY);
+  var reach = distance > 1 ? Math.min(4, distance) / distance : 0;
+  card.style.setProperty('--dl-modal-origin-x', (originX * 100).toFixed(1) + '%');
+  card.style.setProperty('--dl-modal-origin-y', (originY * 100).toFixed(1) + '%');
+  card.style.setProperty('--dl-modal-from-x', (-towardX * reach).toFixed(2) + 'px');
+  card.style.setProperty('--dl-modal-from-y', (-towardY * reach).toFixed(2) + 'px');
+}
+
 function openModal(id) {
   var modal = document.getElementById(id);
   if (!modal) return;
@@ -14400,6 +14459,7 @@ function openModal(id) {
   raiseModalAboveOpenDialogs(modal);
   modal.classList.remove('is-closing');
   modal.classList.add('show');
+  setModalOrigin(modal);
   if (modalNeedsUnsavedGuard(id)) markModalClean(id);
   syncModalBodyLock();
   requestAnimationFrame(function() { focusFirstModalControl(modal); syncAllZhDateFields(); });

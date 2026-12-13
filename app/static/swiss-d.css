@@ -735,3 +735,21 @@ html[data-type="swiss"][data-type][data-type] #trosa .today-tide .room-act{
 }
 html.motion-reduced #trosa #customerEditModal .cw-nav .cw-nav-indicator,
 html.motion-lite #trosa #customerEditModal .cw-nav .cw-nav-indicator{transition:none !important}
+
+/* ---- 2026-12-14 弹层从触发它的地方展开 --------------------------------------
+   起点由 openModal 按触发按钮的方位写进 --dl-modal-*；没有触发元素、触发元素很远
+   或已滚出视口时用默认的 50% 48%。进场 --dl-dur，退场 --dl-dur-fast（更快）。
+   客户工作区没有 .modal，不受影响。 */
+#trosa .modal-overlay.show{animation:dl-overlay-in var(--dl-dur,.28s) ease-out both}
+#trosa .modal-overlay.show > .modal{
+  transform-origin:var(--dl-modal-origin-x,50%) var(--dl-modal-origin-y,48%);
+  animation:dl-modal-in var(--dl-dur,.28s) var(--dl-ease,cubic-bezier(.16,1,.3,1)) both}
+#trosa .modal-overlay.is-closing{animation:dl-overlay-out var(--dl-dur-fast,.16s) ease-in both}
+#trosa .modal-overlay.is-closing > .modal{
+  animation:dl-modal-out var(--dl-dur-fast,.16s) var(--dl-ease,cubic-bezier(.16,1,.3,1)) both}
+@keyframes dl-overlay-in{from{opacity:0}to{opacity:1}}
+@keyframes dl-overlay-out{from{opacity:1}to{opacity:0}}
+@keyframes dl-modal-in{
+  from{opacity:0;transform:translate(var(--dl-modal-from-x,0px),var(--dl-modal-from-y,0px)) scale(.97)}
+  to{opacity:1;transform:none}}
+@keyframes dl-modal-out{from{opacity:1}to{opacity:0}}
