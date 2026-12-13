@@ -187,7 +187,7 @@ gateway 11、reminders 9、inbox 8、agent 8）+ 4 非API（`/`、favicon、invi
 - D 归档（停止作为现行文档引用）：`POSTGRESQL_FINAL_CUTOVER_CHECKLIST.md`（历史切换证据）、
   `report-source.md`（2026-09-07深度审计原文，结论已并入§8）、
   `Trade OS 重构审查报告.md`（自声明历史文档）、`Trade OS AI 设计原则与功能边界.docx`、
-  `产品宣传册-Publimpresos-20260817.md`、`design-qa.md`（单次验收笔记）、`archive/*.tar.gz`。
+  `design-qa.md`（单次验收笔记）、`archive/*.tar.gz`。
 - 2026-11-13 已执行：上面 B、D 两类文件（含 `POSTGRESQL_PRODUCTION_CUTOVER.md`、`POSTGRESQL_REHEARSAL.md`）已移到 `archive/docs/`，根目录只留现行文档，AI 不会再把它们当现行规则读。
 - 已于 2026-09-28 本地清理（均为 git 忽略的非仓库文件；删除前留有可恢复快照）：
   `pi-agent/`（仅 node_modules 环境产物）、`.workbuddy/`（旧 WorkBuddy Agent 记忆）、

@@ -22,7 +22,7 @@ CUSTOMERS = [
     dict(name='West Coast Signage', company='West Coast Signage', country='US',
          field='signage', website='https://westcoastsignage.example/',
          business_stage='回复过', business_role='中间商'),
-    dict(name='PT Sinar Akrindo', company='PT Sinar Akrindo', country='ID',
+    dict(name='Example Plastindo', company='Example Plastindo', country='ID',
          field='plastic distribution', website='https://sinarakrindo.example/',
          business_stage='', business_role=''),
 ]

@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-DEFAULT_DSN = 'postgresql://luoxin@127.0.0.1:55471/trosa_rehearsal'
+DEFAULT_DSN = 'postgresql://trosa_rehearsal@127.0.0.1:55471/trosa_rehearsal'
 TREE = Path(os.environ.get('SELA524_TREE') or Path(__file__).resolve().parents[3])
 
 

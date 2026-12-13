@@ -2255,8 +2255,8 @@ _PAREN_PART = re.compile(r'[(（]([^()（）]{2,40})[)）]')
 def _sela_name_variants(value):
     """Return the name keys one company can legitimately appear under.
 
-    "Mar Industrial Distribuidora S.A. de C.V." and "Mar Industrial
-    Distribuidora (MIDSA)" are the same company, but their plain name keys
+    "Northwind Industrial Distribuidora S.A. de C.V." and "Northwind
+    Industrial Distribuidora (NIDSA)" are the same company, but their plain name keys
     differ, so a second Customer used to be opened and developed again.  The
     variants are: the full key, the key without a trailing legal form, the key
     without a bracketed part, and the bracketed abbreviation itself.
@@ -3820,7 +3820,7 @@ def _sela_domain_variant_key(value):
     """Domain identity that ignores the hyphen spelling of one host.
 
     A hyphen is a spelling choice, not an identity boundary, so
-    ``regal-plastics.example`` and ``regalplastics.example`` share one key.
+    ``silverline-plastics.example`` and ``silverlineplastics.example`` share one key.
     """
     host = _canonical_website_domain(value)
     if not host:
@@ -3844,7 +3844,7 @@ def _sela_name_tokens(value):
 def _sela_name_identity_overlap(left, right):
     """Whether one company name is the other plus qualifying words.
 
-    ``Regal Plastic Supply`` and ``Regal Plastics`` overlap on every word of the
+    ``Silverline Plastic Supply`` and ``Silverline Plastics`` overlap on every word of the
     shorter name.  The overlap is only a corroborating signal: on its own it
     does not identify a company (``Plastic World`` ZA and AU are different
     businesses), so callers also require a near-identical domain.
@@ -3874,7 +3874,7 @@ def _sela_domain_keys_near(left, right):
 def _sela_domain_variant_matches(conn, rows, wanted_domain, wanted_company, registry=None):
     """Customers whose domain is a near-identical spelling of the prospect's.
 
-    ``regal-plastics.com`` vs ``regalplastic.com`` differ by a hyphen and a
+    ``silverline-plastics.com`` vs ``silverlineplastic.com`` differ by a hyphen and a
     plural ``s``; one company publishes both.  A hyphen-free match stands on its
     own, while a one-character difference also needs the company names to
     overlap so ``acme-parts.com`` and ``acme-part.com`` of unrelated companies
@@ -5063,7 +5063,7 @@ def _sela_company_registry(conn):
     person confirmed for a company; the Customer's ``website`` field holds only
     one of them.  Reading the registry here is what lets identity matching and
     the exclusion snapshot see *all* of a company's domains, so a company that
-    publishes ``regal-plastics.com`` and ``regalplastic.com`` cannot be
+    publishes ``silverline-plastics.com`` and ``silverlineplastic.com`` cannot be
     developed twice.  SQLite development/import databases have no registry.
     """
     if not postgres_mode():

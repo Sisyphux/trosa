@@ -20,8 +20,8 @@ PROTON_SAMPLE = """Fri, 11 Sep 2026 14:34:06 +0000 · acryplex &lt;acryplex@prot
 Name below Thanks MOE AFTAB SALES, Acrylic / Plexiglas 647 774 7623 | ACRYLICPLEX@PROTON.ME [622 MAGNETIC DR,TORONTO,ONTARIO,M3J 3J2](https://maps.google.com/?q=622%20MAGNETIC%20DR,TORONTO,ONTARIO,M3J%203J2)
 Sent from [Proton Mail](https://proton.me/mail/home) for Android.
 -------- Original Message --------
-On Friday, 09/11/26 at 10:28 Hamid Luo &lt;hamid.luo.pronamax@gmail.com&gt; wrote:
-&gt; Good morning Boss Moe,
+On Friday, 09/11/26 at 10:28 Alex Doe &lt;privacy@example.invalid&gt; wrote:
+&gt; Good morning Boss Buyer,
 &gt; Great, we will arrange the samples.
 &gt; &gt; Acrylic / Plexiglas &gt; 622 Magnetic Dr, Toronto, Ontario M3J 3J2
 acryplex &lt;acryplex@proton.me&gt;于2026年9月9日 周三23:02写道：
@@ -35,8 +35,8 @@ INLINE_PROTON_SAMPLE = (
     'ACRYLICPLEX@PROTON.ME [622 MAGNETIC DR,TORONTO,ONTARIO,M3J 3J2]'
     '(https://maps.google.com/?q=622%20MAGNETIC%20DR,TORONTO,ONTARIO,M3J%203J2) '
     'Sent from [Proton Mail](https://proton.me/mail/home) for Android. '
-    '-------- Original Message -------- On Friday, 09/11/26 at 10:28 Hamid Luo '
-    '&lt;hamid.luo.pronamax@gmail.com&gt; wrote: &gt; Good morning Boss Moe, '
+    '-------- Original Message -------- On Friday, 09/11/26 at 10:28 Alex Doe '
+    '&lt;privacy@example.invalid&gt; wrote: &gt; Good morning Boss Buyer, '
     '&gt; &gt; Great, we will arrange the samples. '
     'acryplex &lt;acryplex@proton.me&gt;于2026年9月9日 周三23:02写道： '
     '&gt;&gt; good morming we need samples'
@@ -99,7 +99,7 @@ class StripQuotedEmailTest(unittest.TestCase):
         self.assertEqual(strip_quoted_email_text(body), 'Please confirm.')
 
     def test_consecutive_duplicate_messages_are_deduped(self):
-        message = 'Good morning Boss Moe, we will arrange the samples.'
+        message = 'Good morning Boss Buyer, we will arrange the samples.'
         body = message + '\n\n' + message + '\n\nOn Monday Buyer wrote:\n> old'
         self.assertEqual(strip_quoted_email_text(body), message)
 
@@ -110,7 +110,7 @@ class StripQuotedEmailTest(unittest.TestCase):
         self.assertIn('ACRYLICPLEX@PROTON.ME', cleaned)
         for marker in ('Sent from [Proton Mail]', 'Original Message', 'wrote:',
                        '写道', ' &gt; ', '&gt;&gt;',
-                       '&lt;hamid.luo.pronamax@gmail.com&gt;'):
+                       '&lt;privacy@example.invalid&gt;'):
             self.assertNotIn(marker, cleaned)
         self.assertEqual(strip_quoted_email_text(cleaned), cleaned)
 
@@ -142,8 +142,8 @@ SELA_ENVELOPE_RULES = (
     '历史客户回复\n'
     '事件：REPLIED\n'
     '时间：2026-09-01 10:00:00 +0800\n'
-    'Gmail 同步（RULES_V1）： 主题：Re: Acrylic sheet supply for Hideout Signs '
-    '发件人：Hideout Signs &lt;hideoutsignsltd@gmail.com&gt; '
+    'Gmail 同步（RULES_V1）： 主题：Re: Acrylic sheet supply for Sample Signage Ltd '
+    '发件人：Sample Signage Ltd &lt;signage.contact@example.invalid&gt; '
     'Gmail message_id：1a064e9c9410c8d8 规则意图：QUOTE_REQUEST 路由：HUMAN_REVIEW '
     '正文： We get a better price from China. Please send colour chart.'
 )
@@ -161,7 +161,7 @@ class LegacySelaEnvelopeTest(unittest.TestCase):
     def test_reformats_structured_gmail_block(self):
         cleaned = clean_legacy_sela_content(SELA_ENVELOPE_RULES)
         self.assertIn('客户通过 Gmail 回复', cleaned)
-        self.assertIn('主题：Re: Acrylic sheet supply for Hideout Signs', cleaned)
+        self.assertIn('主题：Re: Acrylic sheet supply for Sample Signage Ltd', cleaned)
         self.assertIn('正文：\nWe get a better price from China.', cleaned)
         for internal in ('Sela Feedback ID', 'Gmail 同步', 'Gmail message_id', '规则意图', '路由：', '发件人'):
             self.assertNotIn(internal, cleaned)

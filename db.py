@@ -2529,17 +2529,20 @@ def seed_demo_data_for_user(user):
         tomorrow = (datetime.now() + timedelta(days=1)).strftime('%Y-%m-%d')
         next_week = (datetime.now() + timedelta(days=7)).strftime('%Y-%m-%d')
         
+        # Demo rows are invented placeholders. This repository is public, so
+        # they must never name a real prospect or carry a real domain: use the
+        # reserved .example TLD and describe a generic business only.
         demo_customers = [
-            ('ProSEP S.R.L.', 'ProSEP S.R.L.', '罗马尼亚', 'C+', '中间商', 'https://prosep.ro/',
-             '罗马尼亚主要的塑料半成品进口与分销商', '亚克力分销', '跟进中', '5/31领英添加好友→客户回复询问介绍资料', tomorrow),
-            ('Mar Industrial', 'Mar Industrial Distribuidora', '墨西哥', 'C', '中间商', '',
-             '墨西哥工程塑料分销，主营PC、亚克力、尼龙等', '工程塑料分销', '未建联', '寻求亚洲非中国产地的聚碳酸酯板材供应商', today),
-            ('Regal Plastics', 'Regal Plastics', '美国', 'C+', '中间商', 'https://www.regal-plastics.com/',
-             '美国大型塑料板材分销，主要供应商为泰国titan', '亚克力分销', '跟进中', '询价40尺整柜透明浇铸板，等待6月正式报价', next_week),
-            ('Enseignes Valois', 'Enseignes Valois', '加拿大', 'C+', '终端', 'https://www.enseignesvalois.com/',
-             '魁北克拉瓦勒的标识制造商，成立于2016年', '标牌制造', '跟进中', '已发送报价未回复', today),
-            ('Bentleigh Group', 'Bentleigh Group', '澳大利亚', 'C+', '终端', '',
-             '澳洲老牌标识企业，自营墨尔本、布里斯班两大工厂', '标牌制造', '跟进中', '样品已寄出，等待客户反馈', tomorrow),
+            ('Demo Distributor Co.', 'Demo Distributor Co.', '罗马尼亚', 'C+', '中间商', 'https://demo-distributor.example/',
+             '示例：塑料半成品进口与分销商', '亚克力分销', '跟进中', '示例：客户回复询问介绍资料', tomorrow),
+            ('Sample Plastics SA', 'Sample Plastics SA', '墨西哥', 'C', '中间商', '',
+             '示例：工程塑料分销，主营 PC、亚克力、尼龙', '工程塑料分销', '未建联', '示例：寻求亚洲产地的聚碳酸酯板材供应商', today),
+            ('Example Sheet Supply', 'Example Sheet Supply', '美国', 'C+', '中间商', 'https://example-sheet.example/',
+             '示例：塑料板材分销商', '亚克力分销', '跟进中', '示例：询价整柜透明浇铸板，等待正式报价', next_week),
+            ('Demo Signage Works', 'Demo Signage Works', '加拿大', 'C+', '终端', 'https://demo-signage.example/',
+             '示例：标识制造商', '标牌制造', '跟进中', '示例：已发送报价未回复', today),
+            ('Sample Display Group', 'Sample Display Group', '澳大利亚', 'C+', '终端', '',
+             '示例：标识企业，自营两处工厂', '标牌制造', '跟进中', '示例：样品已寄出，等待客户反馈', tomorrow),
         ]
         for cust in demo_customers:
             c.execute('''INSERT INTO customers (name, company, country, level, type, website, profile, field, status, notes, next_follow_up, created_at, updated_at)

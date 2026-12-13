@@ -1274,32 +1274,32 @@ class SelaProspectApiTest(unittest.TestCase):
 
     def test_name_variants_join_legal_form_and_bracket_abbreviation(self):
         variants = self.module._sela_name_variants
-        self.assertIn('mar industrial distribuidora', variants('Mar Industrial Distribuidora S.A. de C.V.'))
-        self.assertIn('mar industrial distribuidora', variants('Mar Industrial Distribuidora (MIDSA)'))
-        self.assertIn('midsa', variants('Mar Industrial Distribuidora (MIDSA)'))
+        self.assertIn('northwind industrial distribuidora', variants('Northwind Industrial Distribuidora S.A. de C.V.'))
+        self.assertIn('northwind industrial distribuidora', variants('Northwind Industrial Distribuidora (NIDSA)'))
+        self.assertIn('nidsa', variants('Northwind Industrial Distribuidora (NIDSA)'))
         # A short bracket such as a country code is not a company identity.
         self.assertNotIn('usa', variants('Acme Plastics (USA)'))
 
     def test_prospect_with_bracket_abbreviation_reuses_existing_customer(self):
-        existing = {'id': 7, 'name': 'Mar Industrial Distribuidora S.A. de C.V.',
-                    'company': 'Mar Industrial Distribuidora S.A. de C.V.',
-                    'website': 'MIDSA, Mar Industrial Distribuidora. Distribuidor Master'}
+        existing = {'id': 7, 'name': 'Northwind Industrial Distribuidora S.A. de C.V.',
+                    'company': 'Northwind Industrial Distribuidora S.A. de C.V.',
+                    'website': 'NIDSA, Northwind Industrial Distribuidora. Distribuidor Master'}
         hits, _ = self.module._sela_company_identity_matches(
-            [existing], {'company': 'Mar Industrial Distribuidora (MIDSA)',
-                         'website': 'https://www.midsa.com.mx/'})
+            [existing], {'company': 'Northwind Industrial Distribuidora (NIDSA)',
+                         'website': 'https://www.nidsa.example/'})
         self.assertEqual([row['id'] for row in hits], [7])
         # A different recorded domain still means a different company.
         other = dict(existing, website='https://other-company.example/')
         hits, _ = self.module._sela_company_identity_matches(
-            [other], {'company': 'Mar Industrial Distribuidora (MIDSA)',
-                      'website': 'https://www.midsa.com.mx/'})
+            [other], {'company': 'Northwind Industrial Distribuidora (NIDSA)',
+                      'website': 'https://www.nidsa.example/'})
         self.assertEqual(hits, [])
 
     def test_exclusion_carries_aliases_and_contact_email_domain(self):
-        customer_id = self.add_customer('Mar Industrial Distribuidora S.A. de C.V.', website='')
+        customer_id = self.add_customer('Northwind Industrial Distribuidora S.A. de C.V.', website='')
         conn = self.hamid_db()
         try:
-            conn.execute("INSERT INTO contacts (customer_id, name, email) VALUES (?, 'Ventas', 'ventas@midsa.com.mx')",
+            conn.execute("INSERT INTO contacts (customer_id, name, email) VALUES (?, 'Ventas', 'ventas@nidsa.example')",
                          (customer_id,))
             conn.execute("INSERT INTO contacts (customer_id, name, email) VALUES (?, 'Personal', 'someone@gmail.com')",
                          (customer_id,))
@@ -1312,8 +1312,8 @@ class SelaProspectApiTest(unittest.TestCase):
         finally:
             conn.close()
         record = next(r for r in self.exclusion_records() if r.get('record_id') == f'trosa-customer:{customer_id}')
-        self.assertEqual(record['domains'], ['midsa.com.mx'])
-        self.assertIn('mar industrial distribuidora', record['aliases'])
+        self.assertEqual(record['domains'], ['nidsa.example'])
+        self.assertIn('northwind industrial distribuidora', record['aliases'])
 
     def test_member_contact_exclusion_carries_aliases_for_bracket_name(self):
         member_id = self._add_member_customer('amy', 'Acme Distribuidora (ACMEX)', website='')
@@ -1499,28 +1499,28 @@ class SelaProspectApiTest(unittest.TestCase):
 
     def test_domain_variant_key_ignores_only_hyphens(self):
         key = self.module._sela_domain_variant_key
-        self.assertEqual(key('https://www.regal-plastics.com/'), 'regalplastics.com')
-        self.assertEqual(key('https://regalplastics.com'), 'regalplastics.com')
-        self.assertEqual(key('regalplastic.com/contacto'), 'regalplastic.com')
+        self.assertEqual(key('https://www.silverline-plastics.com/'), 'silverlineplastics.com')
+        self.assertEqual(key('https://silverlineplastics.com'), 'silverlineplastics.com')
+        self.assertEqual(key('silverlineplastic.com/contacto'), 'silverlineplastic.com')
         self.assertTrue(self.module._sela_domain_keys_near(
-            key('https://www.regal-plastics.com/'), key('https://regalplastic.com/')))
+            key('https://www.silverline-plastics.com/'), key('https://silverlineplastic.com/')))
         self.assertFalse(self.module._sela_domain_keys_near(
             key('https://plastic-world.example/'), key('https://plastic-world-other.example/')))
         self.assertFalse(self.module._sela_domain_keys_near(
             key('https://plastic-world.example/'), key('https://plastic-world.example.net/')))
         self.assertTrue(self.module._sela_name_identity_overlap(
-            'Regal Plastic Supply', 'Regal Plastics'))
+            'Silverline Plastic Supply', 'Silverline Plastics'))
         self.assertFalse(self.module._sela_name_identity_overlap(
-            'Regal Plastic Supply', 'Northline Packaging'))
+            'Silverline Plastic Supply', 'Northline Packaging'))
 
     def test_hyphen_domain_variant_goes_to_review_instead_of_a_new_customer(self):
-        # 同一家公司会把官网写成 regal-plastics.com 和 regalplastic.com 两种拼法。
+        # 同一家公司会把官网写成 silverline-plastics.com 和 silverlineplastic.com 两种拼法。
         # 只差连字符时必须回给 sela 等人工确认，不能自动新建客户并发信。
-        customer_id = self.add_customer('Regal Plastics', website='https://regal-plastics.example/')
+        customer_id = self.add_customer('Silverline Plastics', website='https://silverline-plastics.example/')
         body = prospect('domain-variant-prospect')
-        body['company'] = 'Regal Plastic Supply'
-        body['website'] = 'https://regalplastic.example/'
-        body['contact'] = {'name': 'Sales', 'email': 'sales@regalplastic.example', 'is_primary': 1}
+        body['company'] = 'Silverline Plastic Supply'
+        body['website'] = 'https://silverlineplastic.example/'
+        body['contact'] = {'name': 'Sales', 'email': 'sales@silverlineplastic.example', 'is_primary': 1}
         response = self.post_prospect(body, 'sela-v2:domain-variant:one')
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         result = response.get_json()
@@ -1542,22 +1542,22 @@ class SelaProspectApiTest(unittest.TestCase):
     def test_registered_domain_and_alias_identify_the_existing_customer(self):
         # 人工确认过的第二个官网域名/别名，和客户自己的 website 一样是强身份。
         rows = [
-            {'id': 3, 'name': 'Regal Plastics', 'company': 'Regal Plastics',
-             'website': 'https://www.regal-plastics.example/'},
+            {'id': 3, 'name': 'Silverline Plastics', 'company': 'Silverline Plastics',
+             'website': 'https://www.silverline-plastics.example/'},
             {'id': 9, 'name': 'Northline Packaging', 'company': 'Northline Packaging',
              'website': 'https://northline.example/'},
         ]
-        registry = {3: {'domains': ['regalplastic.example'],
-                        'aliases': ['Regal Plastic Supply']}}
+        registry = {3: {'domains': ['silverlineplastic.example'],
+                        'aliases': ['Silverline Plastic Supply']}}
         matched, error = self.module._sela_company_identity_matches(
-            rows, {'company': 'Regal Plastic Supply', 'website': 'https://regalplastic.example/'},
+            rows, {'company': 'Silverline Plastic Supply', 'website': 'https://silverlineplastic.example/'},
             registry)
         self.assertEqual(error, '')
         self.assertEqual([row['id'] for row in matched], [3])
         self.assertEqual(matched[0]['matched_by'], ['domain', 'company'])
         # 没注册过的域名仍然按“一家公司一个域名”处理，不误判为同一家。
         matched, error = self.module._sela_company_identity_matches(
-            rows, {'company': 'Regal Plastic Supply', 'website': 'https://regalplastic-other.example/'},
+            rows, {'company': 'Silverline Plastic Supply', 'website': 'https://silverlineplastic-other.example/'},
             registry)
         self.assertEqual((matched, error), ([], ''))
 
@@ -1572,14 +1572,14 @@ class SelaProspectApiTest(unittest.TestCase):
 
     def test_record_identity_includes_registered_hosts_and_names(self):
         aliases, domains = self.module._sela_record_identity(
-            {'company': 'Regal Plastics', 'name': 'Regal Plastics',
-             'website': 'https://www.regal-plastics.example/'},
-            ['sales@regalplastic.example'],
-            {'domains': ['regalplastic.example'], 'aliases': ['Regal Plastic Supply']},
+            {'company': 'Silverline Plastics', 'name': 'Silverline Plastics',
+             'website': 'https://www.silverline-plastics.example/'},
+            ['sales@silverlineplastic.example'],
+            {'domains': ['silverlineplastic.example'], 'aliases': ['Silverline Plastic Supply']},
         )
-        self.assertIn('regalplastic.example', domains)
-        self.assertIn('regal-plastics.example', domains)
-        self.assertIn('regal plastic supply', aliases)
+        self.assertIn('silverlineplastic.example', domains)
+        self.assertIn('silverline-plastics.example', domains)
+        self.assertIn('silverline plastic supply', aliases)
         self.assertEqual(len(domains), len(set(domains)))
         self.assertEqual(len(aliases), len(set(aliases)))
 

@@ -22,7 +22,7 @@ import tempfile
 import time
 from urllib.parse import urlparse
 
-DEFAULT_DSN = 'postgresql://luoxin@127.0.0.1:55471/trosa_rehearsal'
+DEFAULT_DSN = 'postgresql://trosa_rehearsal@127.0.0.1:55471/trosa_rehearsal'
 
 
 def main():

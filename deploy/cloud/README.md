@@ -12,7 +12,7 @@
 >
 > 原理（一句话）：本机只做“发射 + 轮询”，真正的发布在服务器上由
 > `release-remote.sh` 以后台任务幂等执行。传输只走 SSH：`deploy/cloud/run-ssh-command.sh`
-> 连接 `~/.ssh/config` 中的别名（默认 `trosa-new`，即腾讯云 Lighthouse 43.155.211.57，
+> 连接 `~/.ssh/config` 中的别名（默认 `trosa-new`，即腾讯云 Lighthouse <production-host-ip>，
 > 用户 ubuntu，sudo 免密），不使用阿里云 API、Cloud Assistant、Workbench 或 root 密码。
 > 发射时 `release-launch-remote.sh` 随同一条 SSH 命令送到服务器，以 root 执行：校验参数 →
 > 从 GitHub 拉取该 commit 的 `release-remote.sh` → `setsid nohup` 后台启动后立即返回。
@@ -66,7 +66,7 @@ ssh -o BatchMode=yes trosa-new true   # 连通性检查，无输出即正常
   `check --release-id` 恢复查询。
 
 同一个 `workbench.env` 的 `TRADE_OS_SSH_HOST` 决定所有发布、状态、备份、回滚打到哪台
-服务器。**迁移注意**：旧阿里云 ECS（别名 `trosa-ecs`，47.239.60.195）只作为回退保留，
+服务器。**迁移注意**：旧阿里云 ECS（别名 `trosa-ecs`，<retired-host-ip>）只作为回退保留，
 已停止并禁用；如果本机配置仍写着 `trosa-ecs`，所有脚本都会去那台旧机器，必须改成 `trosa-new`。
 
 首次配置服务器（一次性，由维护者在服务器上完成，不经过发布脚本）：写入

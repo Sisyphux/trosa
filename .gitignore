@@ -54,6 +54,10 @@ tmp/
 # Business-data import material; keep outside Git history
 2026展会客户/
 
+# Local AI-agent session artifacts: chat attachments are screenshots of the real
+# workspace and must never enter this repository, which is public.
+.opencode/
+
 # Built local Mac application
 tools/trosa-manager/build/
 

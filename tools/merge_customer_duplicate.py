@@ -2,8 +2,8 @@
 """Merge one duplicate Customer into the record a person actually works with.
 
 Sela could create a second Customer for a company that already existed when the
-prospect payload carried a different domain spelling (``regalplastic.com`` vs
-``regal-plastics.com``) and the names were not equal variants.  The duplicate
+prospect payload carried a different domain spelling (``silverlineplastic.com`` vs
+``silverline-plastics.com``) and the names were not equal variants.  The duplicate
 then kept its own outreach history while the real relationship — contacts,
 communications, tasks — lived under the first Customer.
 

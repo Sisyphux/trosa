@@ -6,7 +6,7 @@ upserts: a brand-new prospect (no match, worst case) and a prospect that matches
 existing contact by exact email (REVIEW/link path).  Statements are counted at
 CompatCursor.execute, as in the earlier sela-prospects-524 harness.
 
-    TROSA_REHEARSAL_DATABASE_URL=postgresql://luoxin@127.0.0.1:55461/trosa_rehearsal \
+    TROSA_REHEARSAL_DATABASE_URL=postgresql://trosa_rehearsal@127.0.0.1:55461/trosa_rehearsal \
     .venv/bin/python docs/repro/sela-upsert-batch/measure_upsert.py --tree . --label after \
         --out docs/repro/sela-upsert-batch --sizes 100,1000,6000
 
@@ -15,7 +15,7 @@ Never point this at ECS: only a loopback DSN is accepted.
 import argparse, collections, importlib.util, json, os, re, statistics, sys, tempfile, time
 from urllib.parse import urlparse
 
-DEFAULT_DSN = 'postgresql://luoxin@127.0.0.1:55461/trosa_rehearsal'
+DEFAULT_DSN = 'postgresql://trosa_rehearsal@127.0.0.1:55461/trosa_rehearsal'
 
 
 def prospect(i, tag='ub'):

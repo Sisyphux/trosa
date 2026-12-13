@@ -2976,8 +2976,8 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
     def test_registered_second_domain_is_the_same_company_and_blocks_outreach(self):
         """A host a person registered for a company identifies that company.
 
-        The Regal incident: the same company was recorded as ``regal-plastics``
-        (real relationship) and ``regalplastic`` (sela prospect).  Once the
+        The hyphen-variant incident: the same company was recorded as ``silverline-plastics``
+        (real relationship) and ``silverlineplastic`` (sela prospect).  Once the
         second host is registered on the company, a prospect carrying it must
         reuse the existing Customer and the exclusion must list both hosts with
         the strong ``trosa_customer_contacted`` status.
@@ -2996,7 +2996,7 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
                 '/api/integrations/sela/prospects',
                 headers={'X-Idempotency-Key': f'pg-domain-registry:{source_id}'},
                 json={'prospect': {
-                    'source_id': source_id, 'company': 'Regal Fixture Supply',
+                    'source_id': source_id, 'company': 'Example Fixture Supply',
                     'website': f'https://{host}/', 'country': 'US',
                     'business_type': 'acrylic distributor', 'status': 'READY TO CONTACT',
                     'contact': {'name': 'Buyer', 'email': email},
@@ -3040,7 +3040,7 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
 
         with module.app.test_request_context():
             matches, error = module._sela_match_customers(self.connection, {
-                'company': 'Regal Fixture Supply',
+                'company': 'Example Fixture Supply',
                 'website': f'https://{second_host}/',
                 'contact': {'name': 'Second Buyer', 'email': f'other@{second_host}'},
             })
@@ -3880,7 +3880,7 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
             self.connection.commit()
 
     def test_today_shows_callers_own_customer_name_on_shared_account(self):
-        """Aura/KPS regression: the canonical name is another member's customer."""
+        """Shared-account regression: the canonical name belongs to another member's customer."""
         import trosa_domain
         from tools.postgres_rehearsal import load_fixture
 
@@ -3902,11 +3902,11 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         ).fetchone()
         try:
             self.connection.execute(
-                '''UPDATE trosa.accounts SET display_name='KPS Global Solutions' WHERE id=?''',
+                '''UPDATE trosa.accounts SET display_name='Demo Global Solutions' WHERE id=?''',
                 (ref['account_id'],),
             )
             self.connection.execute(
-                '''UPDATE core.companies SET canonical_name='KPS Global Solutions' WHERE id=?''',
+                '''UPDATE core.companies SET canonical_name='Demo Global Solutions' WHERE id=?''',
                 (account['company_id'],),
             )
             self.connection.execute(
@@ -3914,7 +3914,7 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
                       SET legacy_payload = legacy_payload || ?::jsonb
                     WHERE organization_id=trosa.compat_org_id()
                       AND legacy_user_id='hamid' AND legacy_customer_id=?''',
-                ('{"name":"Aura Trading Company","company":"Aura Trading Company"}',
+                ('{"name":"My Own Customer Co.","company":"My Own Customer Co."}',
                  customer_id),
             )
             self.connection.commit()
@@ -3923,8 +3923,8 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
                 '''SELECT customer_name, customer_company FROM trosa.today_tasks WHERE id=?''',
                 (task_id,),
             ).fetchone()
-            self.assertEqual(row['customer_name'], 'Aura Trading Company')
-            self.assertEqual(row['customer_company'], 'Aura Trading Company')
+            self.assertEqual(row['customer_name'], 'My Own Customer Co.')
+            self.assertEqual(row['customer_company'], 'My Own Customer Co.')
             customer = self.connection.execute(
                 '''SELECT name, company FROM trosa.customers WHERE id=?''', (customer_id,),
             ).fetchone()

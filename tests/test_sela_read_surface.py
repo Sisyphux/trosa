@@ -114,11 +114,11 @@ class SelaReadSurfaceTest(unittest.TestCase):
         )
 
     def test_inbound_filter_returns_only_real_customer_replies(self):
-        stilform = self._create_customer('Stilform')
+        sample_furniture = self._create_customer('Sample Furniture Co.')
         other = self._create_customer('Middle Ocean Sign')
-        self._record(stilform, direction='inbound', content='Yes please send the quote',
+        self._record(sample_furniture, direction='inbound', content='Yes please send the quote',
                      follow_date='2026-09-10', activity_type='customer_reply')
-        self._record(stilform, direction='outbound', content='Following up on the quote',
+        self._record(sample_furniture, direction='outbound', content='Following up on the quote',
                      follow_date='2026-09-05')
         self._record(other, direction='inbound', content='We received the samples',
                      follow_date='2026-09-12', activity_type='customer_reply')
@@ -130,14 +130,14 @@ class SelaReadSurfaceTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.get_json())
         rows = response.get_json()
         self.assertEqual({row['direction'] for row in rows}, {'inbound'})
-        self.assertEqual({row['customer_id'] for row in rows}, {stilform, other})
+        self.assertEqual({row['customer_id'] for row in rows}, {sample_furniture, other})
         # customer_name is attached so an external reader does not need a
         # second lookup per reply.
         self.assertTrue(all(row.get('customer_name') for row in rows))
 
         outbound = self.service.get('/api/follow-history?direction=outbound', headers=self.service_headers)
         self.assertEqual(outbound.status_code, 200)
-        self.assertEqual([row['customer_id'] for row in outbound.get_json()], [stilform])
+        self.assertEqual([row['customer_id'] for row in outbound.get_json()], [sample_furniture])
 
     def test_flow_customer_matches_the_ui_customer_side_definition(self):
         # A real customer participation can be a two-way row or a reply-typed
@@ -205,7 +205,7 @@ class SelaReadSurfaceTest(unittest.TestCase):
         )
 
     def test_bounded_limit_caps_oversized_requests(self):
-        customer_id = self._create_customer('Bentleigh Group')
+        customer_id = self._create_customer('Sample Signage Group')
         for index in range(3):
             self._record(customer_id, direction='outbound', content=f'Message {index}',
                          follow_date=f'2026-09-0{index + 1}')

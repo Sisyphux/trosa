@@ -438,7 +438,7 @@ document.getElementById('pageLoader').innerHTML=`<svg class="sA" viewBox="100 30
   <path class="line l2" pathLength="100" d="M192 128c8-5 16 5 24 0s16 5 24 0 16 5 24 0"/>
   <path class="line l3" pathLength="100" d="M192 158c8-5 16 5 24 0s16 5 24 0"/></g>
   <g class="quill"><path class="leaf" d="M0 0c7-1 15-7 24-14 7-5 15-4 15 2 0 9-11 17-24 17-6 0-10-2-15-5z"/><path class="shaft" d="M1 -1L34 -13"/></g>
-  <text x="240" y="268" text-anchor="middle" font-size="16" fill="#444" font-family="inherit">正在打开 Bentleigh Group</text></svg>`;
+  <text x="240" y="268" text-anchor="middle" font-size="16" fill="#444" font-family="inherit">正在打开 Sample Signage Group</text></svg>`;
 
 /* 空状态插画 */
 const QUILL=(x,y,s)=>`<g transform="translate(${x} ${y}) scale(${s}) rotate(-8)"><path class="leaf" d="M0 0c7-1 15-7 24-14 7-5 15-4 15 2 0 9-11 17-24 17-6 0-10-2-15-5z"/><path d="M1 -1L34 -13"/></g>`;
@@ -468,13 +468,13 @@ function runSave(){const s=document.getElementById('st1s');s.hidden=false;s.clas
 function runWrite(){const tl=document.getElementById('tl');tl.querySelectorAll('li.new').forEach(x=>x.remove());
   const li=document.createElement('li');li.className='new';li.innerHTML=`<b>10月13日 · 邮件</b><span><span class="ink">客户确认样品，下周下单 2 个柜${UL}</span></span>`;tl.prepend(li)}
 function runDone(){const st=document.getElementById('st3');
-  st.innerHTML=`<div class="todo" id="td"><span class="t">联系 Bentleigh Group · 明天<svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M1 4.6c18-1.6 36-.6 52-1.2S84 3 99 2.6"/></svg></span><span class="btn btn-q" style="cursor:default">标记完成</span></div><div class="todo"><span class="t">寄 PDF 报价单 · 10月16日</span></div>`;
+  st.innerHTML=`<div class="todo" id="td"><span class="t">联系 Sample Signage Group · 明天<svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M1 4.6c18-1.6 36-.6 52-1.2S84 3 99 2.6"/></svg></span><span class="btn btn-q" style="cursor:default">标记完成</span></div><div class="todo"><span class="t">寄 PDF 报价单 · 10月16日</span></div>`;
   const td=document.getElementById('td');setTimeout(()=>td.classList.add('is-done'),500);setTimeout(()=>td.classList.add('is-gone'),1500);
   setTimeout(()=>{td.outerHTML='<div class="undo">已完成 1 项 · <button type="button">撤销</button></div>'},2100)}
 runDone();
 function runToast(){const st=document.getElementById('st4');st.querySelectorAll('.toast').forEach(x=>x.remove());
   const t=document.createElement('div');t.className='toast';t.innerHTML=icon('done',{noPatch:1}).replace('class="hi"','class="hi" style="width:18px;height:18px"')+'已加入本周工作';st.appendChild(t);setTimeout(()=>t.remove(),3200)}
-function runFocus(){document.getElementById('focusdemo').innerHTML=`<small>下一步</small><div class="h"><span class="under">联系 Bentleigh Group${UL.replace('viewBox="0 0 100 8"','viewBox="0 0 100 10"')}</span></div><p class="m">10月14日 · 周三 · 明天　寄样已寄出，等待客户反馈</p>`}
+function runFocus(){document.getElementById('focusdemo').innerHTML=`<small>下一步</small><div class="h"><span class="under">联系 Sample Signage Group${UL.replace('viewBox="0 0 100 8"','viewBox="0 0 100 10"')}</span></div><p class="m">10月14日 · 周三 · 明天　寄样已寄出，等待客户反馈</p>`}
 runFocus();
 </script>
 </body>

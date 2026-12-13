@@ -548,7 +548,7 @@ class CalendarAndAccessTest(unittest.TestCase):
             for event_id, day in ((201, '2026-09-08'), (202, '2026-09-08')):
                 fan_out_rows.append({
                     'kind': 'communication', 'id': event_id, 'customer_id': legacy_customer_id,
-                    'customer_name': 'KPS', 'customer_company': 'KPS Global Solutions',
+                    'customer_name': 'Sample A', 'customer_company': 'Demo Global Solutions',
                     'customer_country': '印度', 'occurred_on': day,
                     # Only the second legacy row carries the recorded source.
                     'customer_source': '展会' if legacy_customer_id == 102 else '',
@@ -560,7 +560,7 @@ class CalendarAndAccessTest(unittest.TestCase):
             payload = module._build_weekly_summary('amy', '2026-09-08', '2026-09-14')
         self.assertEqual(len(payload['reported_customers']), 1)
         card = payload['reported_customers'][0]
-        self.assertEqual(card['customer_company'], 'KPS Global Solutions')
+        self.assertEqual(card['customer_company'], 'Demo Global Solutions')
         self.assertEqual(card['activity_count'], 2)
         self.assertEqual(card['actual_work'].count('根据展宇价格按15%报价'), 1)
         self.assertEqual(card['customer_source'], '展会')
@@ -1229,7 +1229,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         spec.loader.exec_module(module)
         conn = db.get_db()
         try:
-            conn.execute("INSERT INTO customers (name, company) VALUES ('Unico', 'Unico Co.')")
+            conn.execute("INSERT INTO customers (name, company) VALUES ('SampleCo', 'Sample Trading Co.')")
             customer_id = pg_isolation.last_id(conn, 'customers')
             conn.commit()
         finally:
@@ -1246,7 +1246,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         conn = db.get_db()
         try:
             conn.execute("""INSERT INTO reminders (customer_id, title, remind_date, is_done, reminder_type)
-                            VALUES (?, '跟进 Unico 报价', '2026-01-01', 0, 'follow_up')""", (customer_id,))
+                            VALUES (?, '跟进归档客户报价', '2026-01-01', 0, 'follow_up')""", (customer_id,))
             reminder_id = pg_isolation.last_id(conn, 'reminders')
             conn.commit()
         finally:
@@ -1498,11 +1498,11 @@ class CalendarAndAccessTest(unittest.TestCase):
         try:
             conn.execute("""INSERT INTO customers
                          (name, company, created_at, updated_at, is_deleted)
-                         VALUES ('Regal Buyer', 'Regal Plastics', '2026-08-01', '2026-08-01', 0)""")
+                         VALUES ('Silverline Buyer', 'Silverline Plastics', '2026-08-01', '2026-08-01', 0)""")
             identity_customer_id = pg_isolation.last_id(conn, 'customers')
             conn.execute("""INSERT INTO reminders
                          (customer_id, title, remind_date, is_done, reminder_type, created_at)
-                         VALUES (?, '联系 Regal Plastics', '2026-09-09', 0, 'manual', '2026-08-01')""",
+                         VALUES (?, '联系 Silverline Plastics', '2026-09-09', 0, 'manual', '2026-08-01')""",
                          (identity_customer_id,))
 
             conn.execute("""INSERT INTO customers
@@ -1537,7 +1537,7 @@ class CalendarAndAccessTest(unittest.TestCase):
 
             conn.execute("""INSERT INTO customers
                          (name, company, created_at, updated_at, is_deleted)
-                         VALUES ('Archived Regal', 'Regal Archived Co.', '2026-08-06', '2026-08-06', 1)""")
+                         VALUES ('Archived Example', 'Example Archived Co.', '2026-08-06', '2026-08-06', 1)""")
             conn.commit()
         finally:
             conn.close()
@@ -1545,7 +1545,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         client = module.app.test_client()
         client.post('/api/auth/login', json={'user': 'hamid'})
 
-        identity_search = client.get('/api/customers?search=Regal&page=1&per_page=5')
+        identity_search = client.get('/api/customers?search=Silverline&page=1&per_page=5')
         self.assertEqual(identity_search.status_code, 200, identity_search.get_json())
         identity_data = identity_search.get_json()
         self.assertEqual(identity_data['total'], 1)
@@ -2422,7 +2422,7 @@ class InputBoundaryRegressionTest(unittest.TestCase):
             conn = pg_isolation.user_conn(user)
             try:
                 conn.execute(
-                    "INSERT INTO customers (name, company, country, is_deleted) VALUES ('Unico Co.', 'Unico Co.', '科威特', ?)",
+                    "INSERT INTO customers (name, company, country, is_deleted) VALUES ('Sample Trading Co.', 'Sample Trading Co.', '科威特', ?)",
                     (deleted,),
                 )
                 conn.commit()
@@ -2434,7 +2434,7 @@ class InputBoundaryRegressionTest(unittest.TestCase):
         self.assertEqual(hamid_active.status_code, 200, hamid_active.get_json())
         self.assertEqual(
             [row['company'] for row in hamid_active.get_json()['customers']],
-            ['Unico Co.'],
+            ['Sample Trading Co.'],
         )
         amy_client = module.app.test_client()
         self.assertEqual(amy_client.post('/api/auth/login', json={'user': 'amy'}).status_code, 200)
@@ -2449,7 +2449,7 @@ class InputBoundaryRegressionTest(unittest.TestCase):
         self.assertEqual(amy_archived.status_code, 200, amy_archived.get_json())
         self.assertEqual(
             [row['company'] for row in amy_archived.get_json()['customers']],
-            ['Unico Co.'],
+            ['Sample Trading Co.'],
         )
 
     def test_postgres_legacy_date_projection_keeps_sqlite_date_shape(self):
@@ -3820,7 +3820,7 @@ class SmartWebsiteImportTest(unittest.TestCase):
         client.post('/api/auth/login', json={'user': 'hamid'})
 
         website_facts = {
-            'name': 'Central Signs Group',
+            'name': 'Demo Signs Group',
             'description': 'Central Group provides acrylic signage and fabrication in Colombia.',
             'emails': ['hello@centralsigns.example'],
             'phones': ['+57 300 123 4567'],
@@ -3841,7 +3841,7 @@ class SmartWebsiteImportTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200, response.get_json())
         result = response.get_json()
-        self.assertEqual(result['name'], 'Central Signs Group')
+        self.assertEqual(result['name'], 'Demo Signs Group')
         self.assertEqual(result['country'], '哥伦比亚')
         self.assertEqual(result['field'], '亚克力分销')
         self.assertEqual(result['contacts'][0]['email'], 'alex@centralsigns.example')

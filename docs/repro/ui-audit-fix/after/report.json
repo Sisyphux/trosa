@@ -56,7 +56,7 @@
     {
       "name": "Inbox 其他事项: 标题是客户名 + 待判断事项，不重复队列标签",
       "pass": true,
-      "detail": "[{\"title\":\"Greenline Fabrication · 待回复消息\",\"tags\":\"客户回复 邮件\"},{\"title\":\"West Coast Signage · 待回复消息\",\"tags\":\"客户回复 邮件\"},{\"title\":\"PT Sinar Akrindo · 待回复消息\",\"tags\":\"客户回复 邮件\"}]"
+      "detail": "[{\"title\":\"Greenline Fabrication · 待回复消息\",\"tags\":\"客户回复 邮件\"},{\"title\":\"West Coast Signage · 待回复消息\",\"tags\":\"客户回复 邮件\"},{\"title\":\"PT Example Plastindo · 待回复消息\",\"tags\":\"客户回复 邮件\"}]"
     },
     {
       "name": "Inbox 其他事项: 键位说明收进提示，不再占页面",
