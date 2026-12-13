@@ -110,6 +110,8 @@ win.eval(script);
 
 const doc = win.document;
 const setInboxPayload = (payload) => { inboxPayload = payload; };
+// 被换下的问题按设计先原地淡出（约 150ms）再移除；读列表前等它走完。
+const settle = () => new Promise((resolve) => setTimeout(resolve, 420));
 
 (async () => {
   await win.loadInbox();
@@ -176,10 +178,12 @@ const setInboxPayload = (payload) => { inboxPayload = payload; };
 
   // 按问题类别过滤
   win.setInboxQuestionFilter('identity_review');
+  await settle();
   const filtered = doc.getElementById('inboxList').textContent;
   assert.ok(filtered.includes('确认这是否是同一个业务主体'), filtered);
   assert.ok(!filtered.includes('TEXFIRE'), filtered);
   win.setInboxQuestionFilter('all');
+  await settle();
 
   const selaQuestion = {
     id: '13', kind: 'sela_request', headline: '补充产品方向', summary: '补充产品方向',
@@ -221,6 +225,7 @@ const setInboxPayload = (payload) => { inboxPayload = payload; };
   });
   setInboxPayload({ items: [], questions: [selaQuestion, retiredRequest], counts: { all: 2, sela_request: 2 } });
   await win.loadInbox();
+  await settle();
   assert.equal(doc.querySelectorAll('#inboxList > .inbox-workspace .inbox-question-row').length, 1);
   assert.equal(doc.querySelectorAll('#inboxList .inbox-retired-requests .inbox-question-row').length, 1);
   assert.ok(doc.querySelector('#inboxList .inbox-retired-requests').textContent.includes('关闭后不会发送邮件，也不会自动处理'));

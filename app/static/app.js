@@ -995,15 +995,20 @@ function syncElementFromTemplate(target, fresh) {
   target.innerHTML = fresh.innerHTML;
 }
 
-function animateKeyedReflow(nodes, previousRects) {
+function animateKeyedReflow(nodes, previousRects, shift) {
   if (!shouldAnimateLists()) return;
   var duration = 200;
+  // `shift` is how far the list's own frame is about to move (a strip that
+  // re-centres): rows are aimed at where they will finally rest, not at where
+  // the frame happens to be at this instant.
+  var shiftX = shift ? shift.x : 0;
+  var shiftY = shift ? shift.y : 0;
   nodes.forEach(function(node) {
     var previous = previousRects.get(node.dataset.motionKey);
     if (!previous || !node.isConnected) return;
     var current = node.getBoundingClientRect();
-    var deltaX = previous.left - current.left;
-    var deltaY = previous.top - current.top;
+    var deltaX = previous.left - (current.left + shiftX);
+    var deltaY = previous.top - (current.top + shiftY);
     if (Math.abs(deltaX) < 1 && Math.abs(deltaY) < 1) return;
     node.style.transition = 'none';
     node.style.transform = 'translate3d(' + Math.round(deltaX) + 'px,' + Math.round(deltaY) + 'px,0)';
@@ -1043,16 +1048,190 @@ function collapseListElement(node) {
   window.setTimeout(remove, 300);
 }
 
+// The same exit, taken out of the flow: the row stays in its own container and
+// fades at the spot it stood (measured before anything moved), so the rows
+// after it slide straight to their final positions instead of waiting for it
+// to disappear.  It is hidden from assistive tech and cannot be clicked.
+function parkLeavingElement(node, rect) {
+  var host = node.parentElement;
+  if (!host || !node.isConnected) { node.remove(); return; }
+  var box = host.getBoundingClientRect();
+  if (window.getComputedStyle(host).position === 'static') {
+    host.style.position = 'relative';
+    host._motionHostPinned = true;
+  }
+  node.style.position = 'absolute';
+  node.style.margin = '0';
+  node.style.left = (rect.left - box.left - host.clientLeft + host.scrollLeft) + 'px';
+  node.style.top = (rect.top - box.top - host.clientTop + host.scrollTop) + 'px';
+  node.style.width = rect.width + 'px';
+  node.style.height = rect.height + 'px';
+  node.setAttribute('aria-hidden', 'true');
+  if ('inert' in node) node.inert = true;
+  host.appendChild(node);
+  node.classList.add('motion-list-leave');
+  var remove = function() {
+    node.remove();
+    if (host._motionHostPinned && !host.querySelector(':scope > [data-motion-leaving]')) {
+      host.style.position = '';
+      host._motionHostPinned = false;
+    }
+  };
+  node.addEventListener('animationend', remove, { once: true });
+  window.setTimeout(remove, 300);
+}
+
+// The pointer light marks the row under the pointer with .is-lit. A redraw that
+// replaces a row's attributes would drop it; put it back on the same row.
+function keepLitRow(container, selector) {
+  var lit = container.querySelector(selector + '.is-lit');
+  if (!lit) return null;
+  var key = lit.dataset.motionKey;
+  return function restore() {
+    var row = lit.isConnected && !lit.hasAttribute('data-motion-leaving') ? lit : Array.prototype.find.call(container.querySelectorAll(selector), function(candidate) {
+      return candidate.dataset.motionKey === key && !candidate.hasAttribute('data-motion-leaving');
+    });
+    if (row && !row.classList.contains('is-lit')) row.classList.add('is-lit');
+  };
+}
+
+// Focus inside a row or a block is lost when its markup is replaced or the node
+// is moved. Remember which control had it (by id, by field name, or by where it
+// sits) so it can be put back.
+function rememberFocusedControl(root) {
+  var active = document.activeElement;
+  if (!active || active === root || !root.contains(active)) return null;
+  var id = active.id || '';
+  var field = active.getAttribute('data-inbox-field') || '';
+  var choice = active.getAttribute('data-inbox-choice') || '';
+  var tag = active.tagName;
+  var path = [];
+  for (var node = active; node !== root; node = node.parentElement) {
+    path.unshift(Array.prototype.indexOf.call(node.parentElement.children, node));
+  }
+  return function restore(scope) {
+    if (!scope) return;
+    var target = null;
+    if (id) target = Array.prototype.find.call(scope.querySelectorAll('[id]'), function(el) { return el.id === id; });
+    if (!target && field) target = Array.prototype.find.call(scope.querySelectorAll('[data-inbox-field]'), function(el) { return el.getAttribute('data-inbox-field') === field; });
+    if (!target && choice) target = Array.prototype.find.call(scope.querySelectorAll('[data-inbox-choice]'), function(el) { return el.getAttribute('data-inbox-choice') === choice; });
+    if (!target) {
+      target = scope;
+      for (var step = 0; step < path.length && target; step++) target = target.children[path[step]] || null;
+      if (!target || target.tagName !== tag) target = null;
+    }
+    if (target && target !== document.activeElement && typeof target.focus === 'function') target.focus({ preventScroll: true });
+  };
+}
+
+// Row-level focus across a keyed redraw: the row is reused when it still
+// exists, otherwise the same identity is looked up in the new list.
+function captureFocusWithin(container, selector) {
+  var active = document.activeElement;
+  if (!active || active === document.body || !container.contains(active)) return null;
+  var row = active.closest(selector);
+  if (!row) return null;
+  var motionKey = row.dataset.motionKey;
+  var restoreControl = rememberFocusedControl(row);
+  return function restore(nextContainer) {
+    var host = row.isConnected && !row.hasAttribute('data-motion-leaving') ? row : Array.prototype.find.call(nextContainer.querySelectorAll(selector), function(candidate) {
+      return candidate.dataset.motionKey === motionKey && !candidate.hasAttribute('data-motion-leaving');
+    });
+    if (!host) return;
+    if (restoreControl) restoreControl(host);
+    else if (host !== document.activeElement && typeof host.focus === 'function') host.focus({ preventScroll: true });
+  };
+}
+
+// A single block (the open card) is replaced only when the markup this page last
+// rendered for it differs; an equal block is left alone with whatever the user
+// has done to it since (typed text, an open picker, focus).
+function syncBlockElement(host, html) {
+  if (!host || host._motionHtml === html) return;
+  var restore = rememberFocusedControl(host);
+  host.innerHTML = html;
+  host._motionHtml = html;
+  if (restore) restore(host.firstElementChild || host);
+}
+
+// After a direct repaint, give each row its identity and the markup it was
+// rendered from, so the next refresh can reuse it.
+function stampKeyedRows(container, selector, records, htmls, key) {
+  if (!container) return;
+  var nodes = container.querySelectorAll(selector);
+  records.forEach(function(record, index) {
+    var node = nodes[index];
+    if (!node) return;
+    node.dataset.motionKey = String(key(record));
+    node._motionHtml = htmls[index];
+  });
+}
+
+// Puts rows in their final order while moving as few as possible: a row that
+// already stands where it belongs is left alone, any other is inserted before
+// the next row that still has to come.  Rows on their way out are ignored and
+// stay after the live rows.
+function keyedRowPlacer(container) {
+  var pending = Array.prototype.filter.call(container.children, function(child) {
+    return !child.hasAttribute('data-motion-leaving');
+  });
+  var placed = new Set();
+  return function place(node) {
+    placed.add(node);
+    while (pending.length && (placed.has(pending[0]) || pending[0].parentNode !== container || pending[0].hasAttribute('data-motion-leaving'))) pending.shift();
+    if (pending[0] === node) { pending.shift(); return; }
+    container.insertBefore(node, pending[0] || container.querySelector(':scope > [data-motion-leaving]') || null);
+  };
+}
+
+// The whole block is being replaced (empty state, error block, another list):
+// the rows that are going stay where they stood and fade out there, then the
+// new content takes the block.  With nothing to fade the block changes at once.
+function replaceAfterRowsFade(scope, rowsSelector, html) {
+  var fading = shouldAnimateLists()
+    ? Array.prototype.map.call(scope.querySelectorAll(rowsSelector + ':not([data-motion-leaving])'), function(node) {
+      node.setAttribute('data-motion-leaving', '');
+      return { node: node, rect: node.getBoundingClientRect() };
+    })
+    : [];
+  Array.from(scope.children).forEach(function(child) {
+    if (!child.hasAttribute('data-motion-leaving')) child.remove();
+  });
+  if (html) scope.insertAdjacentHTML('afterbegin', html);
+  fading.forEach(function(entry) {
+    if (!entry.node.isConnected) scope.appendChild(entry.node);
+    parkLeavingElement(entry.node, entry.rect);
+  });
+}
+
+// An emptied wrapper (a group) goes away once its rows have finished fading
+// out; with nothing left to fade it goes at once.
+function dropContainerAfterLeave(container, rowsSelector) {
+  if (!container) return;
+  if (!container.querySelector(rowsSelector + '[data-motion-leaving]')) { container.remove(); return; }
+  var token = String(Date.now()) + '-' + Math.random();
+  container._motionDropToken = token;
+  window.setTimeout(function() {
+    if (container._motionDropToken !== token || container.querySelector(rowsSelector + ':not([data-motion-leaving])')) return;
+    container.remove();
+  }, 340);
+}
+
 function reconcileKeyedElements(container, records, options) {
   if (!container) return;
   var selector = options.selector;
   var shouldAnimate = shouldAnimateLists();
   var previousRects = new Map();
+  var existingRects = new Map();
   var existing = new Map();
   Array.from(container.querySelectorAll(selector)).forEach(function(node) {
     var key = node.dataset.motionKey;
     if (!key || node.hasAttribute('data-motion-leaving')) return;
-    if (shouldAnimate) previousRects.set(key, node.getBoundingClientRect());
+    if (shouldAnimate) {
+      var rect = node.getBoundingClientRect();
+      previousRects.set(key, rect);
+      existingRects.set(key, rect);
+    }
     existing.set(key, node);
   });
   if (!existing.size) {
@@ -1076,38 +1255,92 @@ function reconcileKeyedElements(container, records, options) {
     }
     // The first paint of a list stays still: motion explains a change, and at
     // this point nothing has changed yet.
-    container.innerHTML = records.map(function(record, index) { return options.render(record, index); }).join('');
-    var initialNodes = Array.from(container.querySelectorAll(selector));
-    initialNodes.forEach(function(node, index) {
-      node.dataset.motionKey = String(options.key(records[index]));
-    });
+    var htmls = records.map(function(record, index) { return options.render(record, index); });
+    var initialNodes;
+    if (options.place) {
+      // A grouped list keeps its own structure: rows go where the list puts them.
+      if (options.prepare) options.prepare();
+      initialNodes = records.map(function(record, index) {
+        var node = createElementFromHtml(htmls[index]);
+        node.dataset.motionKey = String(options.key(record));
+        node._motionHtml = htmls[index];
+        options.place(node, record, index);
+        return node;
+      });
+    } else if (container.querySelector(selector + '[data-motion-leaving]')) {
+      // Every row was replaced while the previous ones are still fading out:
+      // they stay where they stood, after the new rows.
+      Array.from(container.children).forEach(function(child) {
+        if (!child.hasAttribute('data-motion-leaving')) child.remove();
+      });
+      var anchor = container.firstElementChild;
+      var fragment = document.createDocumentFragment();
+      initialNodes = records.map(function(record, index) {
+        var node = createElementFromHtml(htmls[index]);
+        node.dataset.motionKey = String(options.key(record));
+        node._motionHtml = htmls[index];
+        fragment.appendChild(node);
+        return node;
+      });
+      container.insertBefore(fragment, anchor);
+    } else {
+      container.innerHTML = htmls.join('');
+      initialNodes = Array.from(container.querySelectorAll(selector));
+      initialNodes.forEach(function(node, index) {
+        node.dataset.motionKey = String(options.key(records[index]));
+        node._motionHtml = htmls[index];
+      });
+    }
     return Promise.resolve(initialNodes);
   }
   var nextNodes = records.map(function(record, index) {
     var key = String(options.key(record));
-    var fresh = createElementFromHtml(options.render(record, index));
-    fresh.dataset.motionKey = key;
+    var html = options.render(record, index);
     var node = existing.get(key);
     if (node) {
+      // Opt-in: a row whose markup is identical is not touched at all, so
+      // hover, focus and anything the user did to it stay as they are.
+      if (options.keepUnchanged && node._motionHtml === html) {
+        existing.delete(key);
+        return node;
+      }
+      var fresh = createElementFromHtml(html);
+      fresh.dataset.motionKey = key;
       var previousHtml = node.innerHTML;
       syncElementFromTemplate(node, fresh);
+      node._motionHtml = html;
       if (options.changed && node.innerHTML !== previousHtml) options.changed(record, node, false);
     } else {
-      node = fresh;
+      node = createElementFromHtml(html);
+      node.dataset.motionKey = key;
+      node._motionHtml = html;
       playListEnter(node);
       if (options.changed) options.changed(record, node, true);
     }
     existing.delete(key);
     return node;
   });
+  var parked = [];
   existing.forEach(function(node) {
-    if (options.leave) collapseListElement(node);
-    else node.remove();
+    if (!options.leave || !shouldAnimate || !node.isConnected) { node.remove(); return; }
+    node.setAttribute('data-motion-leaving', '');
+    // With nothing left in the list the row keeps its place while it fades, so
+    // the list does not collapse under it.
+    if (options.leaveDetached && nextNodes.length) parked.push({ node: node, rect: existingRects.get(node.dataset.motionKey) });
+    else collapseListElement(node);
   });
-  var fragment = document.createDocumentFragment();
-  nextNodes.forEach(function(node) { fragment.appendChild(node); });
-  container.appendChild(fragment);
-  animateKeyedReflow(nextNodes, previousRects);
+  if (options.prepare) options.prepare();
+  if (options.place) {
+    // Grouped lists put each row into its own container instead of one flat list.
+    nextNodes.forEach(function(node, index) { options.place(node, records[index], index); });
+  } else {
+    var fragment = document.createDocumentFragment();
+    nextNodes.forEach(function(node) { fragment.appendChild(node); });
+    container.appendChild(fragment);
+  }
+  parked.forEach(function(entry) { parkLeavingElement(entry.node, entry.rect); });
+  var shift = options.beforeReflow ? options.beforeReflow() : null;
+  animateKeyedReflow(nextNodes, previousRects, shift);
   return Promise.resolve(nextNodes);
 }
 
@@ -3212,11 +3445,22 @@ function centerInboxStrip() {
   var track = document.getElementById('inboxTrack');
   if (!track) return;
   var current = track.querySelector('.inbox-question-row.is-current');
-  if (!current) { track.style.transform = ''; return; }
+  if (!current) { track.style.transform = ''; track._centerShift = 0; return; }
   var wrap = track.parentElement;
   if (!wrap) return;
   var target = Math.min(0, wrap.clientWidth / 2 - current.offsetLeft - current.offsetWidth / 2);
   track.style.transform = 'translateX(' + target + 'px)';
+  track._centerShift = target;
+}
+
+// The strip is still gliding when a refresh re-orders its rows: read where it
+// is right now, so the rows can be aimed at where it will stop.
+function elementTranslateX(el) {
+  var value = window.getComputedStyle(el).transform;
+  var match = value && value.match(/^matrix(3d)?\((.+)\)$/);
+  if (!match) return 0;
+  var parts = match[2].split(',');
+  return parseFloat(match[1] ? parts[12] : parts[4]) || 0;
 }
 
 function inboxActionableList() {
@@ -3317,7 +3561,11 @@ function renderInboxQuestionWorkspace(counts) {
   var list = document.getElementById('inboxList'); if (!list) return;
   var actionable = actionableQuestions.filter(function(q) { return inboxState.activeFilter === 'all' || q.kind === inboxState.activeFilter; });
   var retired = inboxState.activeFilter === 'all' ? inboxState.questions.filter(isRetiredInboxSendApproval) : [];
-  if (!actionable.length && !retired.length) { list.innerHTML = '<div class="inbox-empty"><strong>当前没有需要你判断的问题</strong></div>'; renderInboxLower(); return; }
+  if (!actionable.length && !retired.length) {
+    replaceAfterRowsFade(list, '.inbox-question-row', '<div class="inbox-empty"><strong>当前没有需要你判断的问题</strong></div>');
+    renderInboxLower();
+    return;
+  }
   var openQuestion = actionable.filter(function(q) { return q.id === inboxState.expandedQuestionId; })[0] || null;
   var banner = inboxState.loadError
     ? '<div class="inbox-load-banner" role="status"><span>' + escapeHtml(inboxState.loadError) + '</span><button type="button" class="text-action" onclick="refreshInboxManually()">重试</button></div>'
@@ -3325,17 +3573,73 @@ function renderInboxQuestionWorkspace(counts) {
   // 灯箱形态：上方一块亮面板（或未选中时的邀请），下方一条底片带（按到达顺序，
   // 当前那条居中并点亮）。收片盒与键位提示渲染在 #inboxList 之外的 #inboxLower，
   // 这样 #inboxList 的文本只反映队列本身，不会因为“已处理”的回显而干扰判定。
-  var activeHtml = actionable.length
-    ? '<div class="inbox-workspace">' + banner +
-        '<section class="inbox-lightbox' + (openQuestion ? ' is-open' : ' is-idle') + '" aria-label="当前信息">' + (openQuestion ? renderInboxQuestionCard(openQuestion) : inboxLightboxIdleHtml()) + '</section>' +
+  // 刷新时整块不重画：外壳只在结构变了才建，条子按问题 id 复用，没变的原地不动。
+  var workspace = list.querySelector(':scope > .inbox-workspace');
+  if (!workspace) {
+    list.innerHTML = '<div class="inbox-workspace"></div>';
+    workspace = list.firstElementChild;
+  }
+  var restoreFocus = captureFocusWithin(list, '.inbox-question-row');
+  if (!actionable.length) {
+    // 条子都处理完了：最后几条在原处淡出，再换成空状态。
+    replaceAfterRowsFade(workspace, '.inbox-question-row',
+      '<div class="inbox-empty"><strong>当前没有需要你判断的问题</strong><span>以下旧请求只需关闭，不会发送邮件，也不会自动处理。</span></div>');
+  } else {
+    var track = workspace.querySelector('#inboxTrack');
+    if (!track) {
+      workspace.innerHTML =
+        '<section class="inbox-lightbox' + (openQuestion ? ' is-open' : ' is-idle') + '" aria-label="当前信息"></section>' +
         '<div class="inbox-cone" aria-hidden="true"></div>' +
-        '<section class="inbox-strip" aria-label="待处理列表" title="' + escapeHtml(INBOX_KEY_HINTS) + '"><div class="inbox-track" id="inboxTrack">' + actionable.map(function(q) { return inboxQuestionFrameHtml(q, !!openQuestion && q.id === openQuestion.id); }).join('') + '</div></section>' +
-      '</div>'
-    : '<div class="inbox-workspace"><div class="inbox-empty"><strong>当前没有需要你判断的问题</strong><span>以下旧请求只需关闭，不会发送邮件，也不会自动处理。</span></div></div>';
-  var retiredHtml = retired.length
-    ? '<section class="inbox-retired-requests"><div class="inbox-retired-heading"><strong>已停用的旧发送请求</strong><span>' + retired.length + ' 条 · 关闭后不会发送邮件，也不会自动处理</span></div><div class="inbox-workspace">' + retired.map(renderInboxQuestionCard).join('') + '</div></section>'
-    : '';
-  list.innerHTML = activeHtml + retiredHtml;
+        '<section class="inbox-strip" aria-label="待处理列表" title="' + escapeHtml(INBOX_KEY_HINTS) + '"><div class="inbox-track" id="inboxTrack"></div></section>';
+      track = workspace.querySelector('#inboxTrack');
+    }
+    // 打开的那张卡片只在内容变了才换：没变就原样留着，输入到一半的内容和已加载的选择器不丢。
+    var lightbox = workspace.querySelector(':scope > .inbox-lightbox');
+    lightbox.className = 'inbox-lightbox ' + (openQuestion ? ' is-open' : ' is-idle');
+    syncBlockElement(lightbox, openQuestion ? renderInboxQuestionCard(openQuestion) : inboxLightboxIdleHtml());
+    reconcileKeyedElements(track, actionable, {
+      selector: '.inbox-question-row',
+      keepUnchanged: true,
+      leave: true,
+      leaveDetached: true,
+      key: function(q) { return q.id; },
+      render: function(q) { return inboxQuestionFrameHtml(q, !!openQuestion && q.id === openQuestion.id); },
+      place: keyedRowPlacer(track),
+      beforeReflow: function() {
+        var from = elementTranslateX(track);
+        centerInboxStrip();
+        return { x: (track._centerShift || 0) - from, y: 0 };
+      }
+    });
+  }
+  var shownBanner = workspace.querySelector(':scope > .inbox-load-banner');
+  if (!banner) { if (shownBanner) shownBanner.remove(); }
+  else if (shownBanner) syncBlockElement(shownBanner, banner);
+  else workspace.insertAdjacentHTML('afterbegin', banner);
+  var retiredSection = list.querySelector(':scope > .inbox-retired-requests');
+  if (retired.length) {
+    if (!retiredSection) {
+      list.insertAdjacentHTML('beforeend', '<section class="inbox-retired-requests"><div class="inbox-retired-heading"><strong>已停用的旧发送请求</strong><span></span></div><div class="inbox-workspace"></div></section>');
+      retiredSection = list.lastElementChild;
+    }
+    var retiredCount = retiredSection.querySelector('.inbox-retired-heading span');
+    if (retiredCount) retiredCount.textContent = retired.length + ' 条 · 关闭后不会发送邮件，也不会自动处理';
+    var retiredList = retiredSection.querySelector('.inbox-workspace');
+    reconcileKeyedElements(retiredList, retired, {
+      selector: '.inbox-question-row',
+      keepUnchanged: true,
+      leave: true,
+      leaveDetached: true,
+      key: function(q) { return q.id; },
+      render: function(q) { return renderInboxQuestionCard(q); },
+      place: keyedRowPlacer(retiredList)
+    });
+  } else if (retiredSection && retiredSection.parentNode) {
+    // 这一区收起来了：整块移出列表，里面的行在原处淡出后再移除。
+    list.appendChild(retiredSection);
+    dropContainerAfterLeave(retiredSection, '.inbox-question-row');
+  }
+  if (restoreFocus) restoreFocus(list);
   if (inboxPage) inboxPage.classList.toggle('inbox-promises-off', inboxState.promiseHighlight === false);
   hydrateInboxPickers();
   renderInboxLower();
@@ -6194,27 +6498,50 @@ function todayFactDate(value) {
   return date ? date.substring(5).replace('-', '/') : '';
 }
 
+// 稳定身份与客户工作区时间线一致：开发邮件用 outreach-<id>，沟通记录用 follow-<id>
+//（两张表各自的 id 会撞，前缀把它们分开）。
+function todayFactMotionKey(item) {
+  return customerTimelineKey(item);
+}
+
+function todayFactRowHtml(item, customerId) {
+  var text = richPlainText(communicationDisplayText(item.content || item.subject || '', item.activity_type, item.direction), 150);
+  var result = richPlainText(item.result || item.reply_content || '', 60);
+  if (looksLikeRawMessageText(item.result || item.reply_content || '')) result = '';
+  var kind = item.activity_type ? communicationTypeLabel(item.activity_type) : (item.type === 'outreach' ? '开发邮件' : '沟通');
+  return '<button type="button" class="room-row lit-row" onclick="openEditModal(' + Number(customerId) + ')">' +
+    '<span class="room-dt tnum">' + escapeHtml(todayFactDate(item.date || item.follow_date || item.sent_date)) + '</span>' +
+    '<span class="room-row-copy"><span class="room-tx">' + escapeHtml(text || '（无正文）') + '</span>' +
+    '<span class="room-rs">' + escapeHtml(kind) + (result ? ' · 结果 — ' + escapeHtml(result) : '') + '</span></span></button>';
+}
+
 function renderTodayFacts(items, customerId) {
   var body = document.getElementById('todayFacts');
   var meta = document.getElementById('todayFactsMeta');
   if (!body) return;
   if (!items.length) {
+    // 最后一条先在原处淡出，再换成空状态。
     body.classList.remove('lit-group--dim', 'has-lit');
-    body.innerHTML = '<div class="room-note">' + emptyStateHtml('timeline', '还没有沟通记录', '第一次沟通发生后，会先出现在这里。', '', { compact: true }) + '</div>';
+    replaceAfterRowsFade(body, '.room-row',
+      '<div class="room-note">' + emptyStateHtml('timeline', '还没有沟通记录', '第一次沟通发生后，会先出现在这里。', '', { compact: true }) + '</div>');
     if (meta) meta.textContent = '';
     return;
   }
   body.classList.add('lit-group--dim');
-  body.innerHTML = items.slice(0, _TODAY_FACTS_LIMIT).map(function(item) {
-    var text = richPlainText(communicationDisplayText(item.content || item.subject || '', item.activity_type, item.direction), 150);
-    var result = richPlainText(item.result || item.reply_content || '', 60);
-    if (looksLikeRawMessageText(item.result || item.reply_content || '')) result = '';
-    var kind = item.activity_type ? communicationTypeLabel(item.activity_type) : (item.type === 'outreach' ? '开发邮件' : '沟通');
-    return '<button type="button" class="room-row lit-row" onclick="openEditModal(' + Number(customerId) + ')">' +
-      '<span class="room-dt tnum">' + escapeHtml(todayFactDate(item.date || item.follow_date || item.sent_date)) + '</span>' +
-      '<span class="room-row-copy"><span class="room-tx">' + escapeHtml(text || '（无正文）') + '</span>' +
-      '<span class="room-rs">' + escapeHtml(kind) + (result ? ' · 结果 — ' + escapeHtml(result) : '') + '</span></span></button>';
-  }).join('');
+  body.dataset.customerId = String(customerId);
+  var restoreFocus = captureFocusWithin(body, '.room-row');
+  var restoreLit = keepLitRow(body, '.room-row');
+  reconcileKeyedElements(body, items.slice(0, _TODAY_FACTS_LIMIT), {
+    selector: '.room-row',
+    keepUnchanged: true,
+    leave: true,
+    leaveDetached: true,
+    key: todayFactMotionKey,
+    render: function(item) { return todayFactRowHtml(item, customerId); },
+    place: keyedRowPlacer(body)
+  });
+  if (restoreLit) restoreLit();
+  if (restoreFocus) restoreFocus(body);
   if (meta) meta.textContent = items.length > _TODAY_FACTS_LIMIT ? '最近 ' + _TODAY_FACTS_LIMIT + ' 条' : items.length + ' 条记录';
 }
 
@@ -6230,8 +6557,12 @@ async function loadTodayFacts(customerId) {
     renderTodayFacts(cached.items, id);
     return;
   }
-  body.classList.remove('lit-group--dim', 'has-lit');
-  body.innerHTML = '<div class="room-note">' + waitHtml('正在读取最近沟通…', 'inline') + '</div>';
+  // 刷新时已有的行留在原位等数据；只有没有可读内容时才显示等待。
+  var hasRows = !!body.querySelector('.room-row') && body.dataset.customerId === String(id);
+  if (!hasRows) {
+    body.classList.remove('lit-group--dim', 'has-lit');
+    body.innerHTML = '<div class="room-note">' + waitHtml('正在读取最近沟通…', 'inline') + '</div>';
+  }
   try {
     var data = await api('/api/customers/' + id + '/timeline?page=1&per_page=' + _TODAY_FACTS_LIMIT, { silentError: true });
     if (token !== _todayFactsToken) return;
@@ -6252,6 +6583,10 @@ function renderTodayWideDetail(r, name, meta, website) {
   el.dataset.reminderId = r.id;
   el.dataset.customerId = r.customer_id;
   el.dataset.customerName = name;
+  // 同一个客户、同一份抬头：右栏保持原样，最近沟通的列表容器不重建，刷新时行才能留在原位。
+  var signature = JSON.stringify([r.customer_id, name, meta, website]);
+  if (el.dataset.shellSignature === signature && el.querySelector('#todayFacts')) { loadTodayFacts(r.customer_id); return; }
+  el.dataset.shellSignature = signature;
   el.innerHTML =
     '<div class="room-ident"><h3 class="room-company">' + handUnderlined(escapeHtml(name)) + '</h3>' +
       (meta ? '<p class="room-lines">' + escapeHtml(meta) + '</p>' : '') +
@@ -16184,43 +16519,129 @@ async function loadDialogue(options) {
   else { dialogueThread = null; dialogueThreadError = null; renderDialogueThread(); }
 }
 
+function dialogueGroupSectionHtml(group) {
+  if (group === 'done') {
+    return '<section class="dialogue-group dialogue-group--archived" data-group="done" data-open="false">' +
+        '<button type="button" class="dialogue-group-label dialogue-group-toggle" aria-expanded="false"' +
+          ' onclick="toggleDialogueArchived()"><span>' + DIALOGUE_GROUP_LABELS[group] + '</span>' +
+          '<span class="tnum"></span></button>' +
+      '</section>';
+  }
+  return '<section class="dialogue-group" data-group="' + group + '">' +
+      (group === 'awaiting' ? '' : '<div class="dialogue-group-label"><span>' + DIALOGUE_GROUP_LABELS[group] + '</span>' +
+        '<span class="tnum"></span></div>') +
+    '</section>';
+}
+
+// A group exists while it has conversations, stays in 等你 / 处理中 / 已归档 order,
+// and carries its count and (for the archive) its open state.
+function dialogueGroupSection(listEl, group, count, open) {
+  var order = ['awaiting', 'sela', 'done'];
+  var section = listEl.querySelector(':scope > .dialogue-group[data-group="' + group + '"]');
+  if (!section) {
+    section = createElementFromHtml(dialogueGroupSectionHtml(group));
+    var following = null;
+    for (var index = order.indexOf(group) + 1; index < order.length && !following; index++) {
+      following = listEl.querySelector(':scope > .dialogue-group[data-group="' + order[index] + '"]');
+    }
+    listEl.insertBefore(section, following);
+  }
+  var countEl = section.querySelector('.dialogue-group-label .tnum');
+  if (countEl) countEl.textContent = String(count);
+  if (group === 'done') {
+    section.dataset.open = open ? 'true' : 'false';
+    var toggle = section.querySelector('.dialogue-group-toggle');
+    if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  return section;
+}
+
+function dialogueGroupRows(section) {
+  var rows = section.querySelector(':scope > .dialogue-rows');
+  if (!rows) {
+    rows = document.createElement('div');
+    rows.className = 'dialogue-rows';
+    rows.setAttribute('role', 'list');
+    section.appendChild(rows);
+  }
+  return rows;
+}
+
 function renderDialogueList() {
   var listEl = document.getElementById('dialogueList');
   if (!listEl) return;
-  if (dialogueListError) { listEl.innerHTML = loadFailureHtml(dialogueListError, '对话列表', 'loadDialogue()'); return; }
+  if (dialogueListError) { replaceAfterRowsFade(listEl, '.dialogue-row', loadFailureHtml(dialogueListError, '对话列表', 'loadDialogue()')); return; }
   if (!dialogueThreads.length) {
     // On a phone the list is the whole page, so the desktop sidebar's text-only
     // compact state would leave the screen blank. Keep the paper illustration,
     // one explanation and one next step there.
     var narrow = !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches);
-    listEl.innerHTML = narrow
+    replaceAfterRowsFade(listEl, '.dialogue-row', narrow
       ? emptyStateHtml('inbox', '现在没有对话', '', '<button type="button" class="cw-link" onclick="switchPage(\'dashboard\')">去看今天要跟进的客户</button>')
-      : emptyStateHtml('inbox', '现在没有对话', '', '', { compact: true, noArt: true });
+      : emptyStateHtml('inbox', '现在没有对话', '', '', { compact: true, noArt: true }));
     return;
   }
   var ordered = orderedDialogueThreads();
-  var html = '';
-  ['awaiting', 'sela', 'done'].forEach(function(group) {
-    var rows = ordered.filter(function(thread) { return dialogueGroup(thread) === group; });
-    if (!rows.length) return;
-    if (group === 'done') {
-      // A selected archived conversation keeps the group open until the reader collapses it.
-      var open = dialogueArchivedIsOpen();
-      html += '<section class="dialogue-group dialogue-group--archived" data-group="done" data-open="' + (open ? 'true' : 'false') + '">' +
-          '<button type="button" class="dialogue-group-label dialogue-group-toggle" aria-expanded="' + (open ? 'true' : 'false') + '"' +
-            ' onclick="toggleDialogueArchived()"><span>' + DIALOGUE_GROUP_LABELS[group] + '' + '</span>' +
-            '<span class="tnum">' + rows.length + '</span></button>' +
-          (open ? '<div class="dialogue-rows" role="list">' + rows.map(dialogueRowHtml).join('') + '</div>' : '') +
+  // A selected archived conversation keeps the group open until the reader collapses it.
+  var open = dialogueArchivedIsOpen();
+  var visible = ordered.filter(function(thread) { return open || dialogueGroup(thread) !== 'done'; });
+  var motionKey = function(thread) { return thread.id; };
+  if (!listEl.querySelector(':scope > .dialogue-group')) {
+    // First paint stays still: nothing has changed yet, so nothing moves.
+    var htmls = visible.map(dialogueRowHtml);
+    var html = '';
+    ['awaiting', 'sela', 'done'].forEach(function(group) {
+      var rows = ordered.filter(function(thread) { return dialogueGroup(thread) === group; });
+      if (!rows.length) return;
+      if (group === 'done') {
+        html += '<section class="dialogue-group dialogue-group--archived" data-group="done" data-open="' + (open ? 'true' : 'false') + '">' +
+            '<button type="button" class="dialogue-group-label dialogue-group-toggle" aria-expanded="' + (open ? 'true' : 'false') + '"' +
+              ' onclick="toggleDialogueArchived()"><span>' + DIALOGUE_GROUP_LABELS[group] + '' + '</span>' +
+              '<span class="tnum">' + rows.length + '</span></button>' +
+            (open ? '<div class="dialogue-rows" role="list">' + rows.map(dialogueRowHtml).join('') + '</div>' : '') +
+          '</section>';
+        return;
+      }
+      html += '<section class="dialogue-group" data-group="' + group + '">' +
+          (group === 'awaiting' ? '' : '<div class="dialogue-group-label"><span>' + DIALOGUE_GROUP_LABELS[group] + '</span>' +
+            '<span class="tnum">' + rows.length + '</span></div>') +
+          '<div class="dialogue-rows" role="list">' + rows.map(dialogueRowHtml).join('') + '</div>' +
         '</section>';
-      return;
-    }
-    html += '<section class="dialogue-group" data-group="' + group + '">' +
-        (group === 'awaiting' ? '' : '<div class="dialogue-group-label"><span>' + DIALOGUE_GROUP_LABELS[group] + '</span>' +
-          '<span class="tnum">' + rows.length + '</span></div>') +
-        '<div class="dialogue-rows" role="list">' + rows.map(dialogueRowHtml).join('') + '</div>' +
-      '</section>';
+    });
+    listEl.innerHTML = html;
+    stampKeyedRows(listEl, '.dialogue-row', visible, htmls, motionKey);
+    return;
+  }
+  // A refresh redraws by identity: a row that has not changed stays where it is,
+  // a new one appears, a removed one fades where it stood, the rest slide.
+  var restoreFocus = captureFocusWithin(listEl, '.dialogue-row');
+  var sections = {};
+  var placers = {};
+  ['awaiting', 'sela', 'done'].forEach(function(group) {
+    var count = ordered.filter(function(thread) { return dialogueGroup(thread) === group; }).length;
+    if (!count) return;
+    sections[group] = dialogueGroupSection(listEl, group, count, open);
+    placers[group] = keyedRowPlacer(dialogueGroupRows(sections[group]));
   });
-  listEl.innerHTML = html;
+  reconcileKeyedElements(listEl, visible, {
+    selector: '.dialogue-row',
+    keepUnchanged: true,
+    leave: true,
+    leaveDetached: true,
+    key: motionKey,
+    render: dialogueRowHtml,
+    place: function(node, thread) { placers[dialogueGroup(thread)](node); },
+    prepare: function() {
+      listEl.querySelectorAll(':scope > .dialogue-group').forEach(function(section) {
+        // A group without conversations, or the collapsed archive, goes once its
+        // rows have faded out; rows that are back in it keep it.
+        if (!sections[section.dataset.group]) { dropContainerAfterLeave(section, '.dialogue-row'); return; }
+        var rows = section.querySelector(':scope > .dialogue-rows');
+        if (section.dataset.group === 'done' && !open && rows) dropContainerAfterLeave(rows, '.dialogue-row');
+      });
+    }
+  });
+  if (restoreFocus) restoreFocus(listEl);
 }
 
 function dialogueRowHtml(thread) {
