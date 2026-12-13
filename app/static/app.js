@@ -9370,6 +9370,7 @@ function customerTabStorageKey(customerId) {
 // 标签自己不再带底边；一条独立的线跟在当前标签下面。切换分区时滑过去（约 0.2 秒）；
 // 初次打开、关闭后重开、直接打开客户地址时直接到位，不播滑入。
 var _cwIndicatorTarget = null;
+var _cwIndicatorSwitchedAt = 0;
 
 function customerSectionIndicatorGeometry() {
   var modal = document.getElementById('customerEditModal');
@@ -9422,6 +9423,7 @@ function positionCustomerSectionIndicator() {
 function armCustomerSectionIndicator(on) {
   var nav = document.querySelector('#customerEditModal .cw-nav');
   if (nav) nav.classList.toggle('is-armed', !!on);
+  _cwIndicatorSwitchedAt = on ? performance.now() : 0;
 }
 
 // 标签宽度会随数量数字变化，窗口尺寸变化也会改标签位置：变了就重新对齐，不滑。
@@ -9433,8 +9435,12 @@ function initCustomerSectionIndicator() {
     if (!geometry) return;
     var target = _cwIndicatorTarget;
     if (target && target.key === geometry.key && target.x === geometry.x && target.w === geometry.w) return;
+    // 用户刚切到这一分区、滑动还没结束或刚结束：数量数字这时才加载出来，标签会变宽变窄，
+    // 线继续滑到新位置，不跳。其它情况（窗口变化、打开时对齐）一律直接到位。
+    var sliding = geometry.nav.classList.contains('is-armed') && target && target.key === geometry.key &&
+      performance.now() - _cwIndicatorSwitchedAt < 1500;
     // 重新对齐一律直接到位，不滑。
-    geometry.nav.classList.remove('is-armed');
+    if (!sliding) geometry.nav.classList.remove('is-armed');
     positionCustomerSectionIndicator();
   };
   if (window.ResizeObserver) {
