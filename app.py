@@ -228,6 +228,10 @@ else:
 # 本地三人共用一台电脑时保留无感的账号选择；只有线上生产服务才要求
 # 个人访问码。外层仍由 Cloudflare Access 限制可到达此应用的成员邮箱。
 _PIN_FAILURE_LIMIT = 5
+# Account-wide budget: larger than the per-source one so a stranger cannot lock
+# a colleague out with a handful of guesses, while a distributed attack is still
+# bounded.  5 per source x 10 sources, then the account pauses for 15 minutes.
+_PIN_ACCOUNT_FAILURE_LIMIT = 50
 _PIN_LOCK_SECONDS = 15 * 60
 _PIN_ATTEMPTS = {}
 _PIN_ATTEMPTS_LOCK = threading.Lock()
@@ -2877,20 +2881,26 @@ def _enrich_reminders(conn, reminders):
 def _login_source_key():
     """Stable per-source key for login throttling.
 
-    Requests arrive through the Cloudflare Tunnel, so Flask's peer address is
-    always loopback and the real client is only in ``CF-Connecting-IP``.  That
-    header is trusted *only* for this throttle: every tunnel request carries
-    it, and a spoofed value merely splits an attacker's own budget into more
-    buckets, which is no worse than the shared bucket it replaces.  It never
-    grants a permission anywhere in this application.
+    Through the Cloudflare Tunnel every request arrives from loopback, so the
+    real client is only in ``CF-Connecting-IP``; that header is trusted *only*
+    when the peer really is loopback.  On a direct (non-tunnel) connection the
+    header is whatever the client chose to send, so it is ignored and the
+    socket peer is used instead — otherwise a direct caller could mint a fresh
+    bucket per request and guess without limit.
     """
-    forwarded = str(request.headers.get('CF-Connecting-IP') or '').strip()
+    peer = str(request.remote_addr or '').strip()
     try:
-        if forwarded:
-            return str(ipaddress.ip_address(forwarded))
+        from_loopback = ipaddress.ip_address(peer).is_loopback
     except ValueError:
-        pass
-    return str(request.remote_addr or 'unknown')
+        from_loopback = False
+    if from_loopback:
+        forwarded = str(request.headers.get('CF-Connecting-IP') or '').strip()
+        try:
+            if forwarded:
+                return str(ipaddress.ip_address(forwarded))
+        except ValueError:
+            pass
+    return peer or 'unknown'
 
 
 @app.route('/api/auth/login', methods=['POST'])
@@ -2912,6 +2922,7 @@ def auth_login():
     # and the lock can only delay, never deny, a real sign-in.
     source_key = _login_source_key()
     attempt_key = f'{user_id}|{source_key}'
+    account_key = f'user|{user_id}'
 
     def _lock_state(key):
         """Return the seconds left on a lock key, or 0 when it is not locked."""
@@ -2923,22 +2934,38 @@ def auth_login():
     def _record_login_failure():
         """Count one failure and report the seconds now left if it locked.
 
-        Returns 0 when the attempt was merely wrong and a positive number when
-        this attempt reached the limit.
+        Two budgets are spent at once.  The per-source one stops a single
+        address from guessing; the account-wide one is larger, so it only trips
+        after a distributed attempt that no ordinary person would produce, and
+        a stranger cannot lock a colleague out with a handful of requests.
+        Returns 0 when the attempt was merely wrong, otherwise the lock length.
         """
         now = time.monotonic()
         with _PIN_ATTEMPTS_LOCK:
-            entry = _PIN_ATTEMPTS.setdefault(attempt_key, {'failures': 0, 'locked_until': 0})
-            entry['failures'] += 1
-            if entry['failures'] < _PIN_FAILURE_LIMIT:
-                return 0
-            entry['failures'] = 0
-            entry['locked_until'] = now + _PIN_LOCK_SECONDS
-            return _PIN_LOCK_SECONDS
+            # Drop entries whose lock has expired so this map cannot grow without
+            # bound; a live entry only exists for a few minutes.
+            for key in [k for k, v in _PIN_ATTEMPTS.items()
+                        if v.get('locked_until', 0) <= now and v.get('failures', 0) <= 0]:
+                _PIN_ATTEMPTS.pop(key, None)
+            source = _PIN_ATTEMPTS.setdefault(attempt_key, {'failures': 0, 'locked_until': 0})
+            account = _PIN_ATTEMPTS.setdefault(account_key, {'failures': 0, 'locked_until': 0})
+            source['failures'] += 1
+            account['failures'] += 1
+            locked = 0
+            if source['failures'] >= _PIN_FAILURE_LIMIT:
+                source['failures'] = 0
+                source['locked_until'] = now + _PIN_LOCK_SECONDS
+                locked = _PIN_LOCK_SECONDS
+            if account['failures'] >= _PIN_ACCOUNT_FAILURE_LIMIT:
+                account['failures'] = 0
+                account['locked_until'] = now + _PIN_LOCK_SECONDS
+                locked = _PIN_LOCK_SECONDS
+            return locked
 
     def _clear_login_failures():
         with _PIN_ATTEMPTS_LOCK:
             _PIN_ATTEMPTS.pop(attempt_key, None)
+            _PIN_ATTEMPTS.pop(account_key, None)
 
     def _locked_role():
         """Name the credential being guessed, so the message stays accurate."""
@@ -2950,9 +2977,7 @@ def auth_login():
     if _production_mode:
         # Check before validating anything: a locked source learns nothing new
         # about the credential it is guessing.
-        remaining = _lock_state(attempt_key)
-        if not remaining:
-            remaining = _lock_state(f'user|{user_id}')
+        remaining = _lock_state(attempt_key) or _lock_state(account_key)
         if remaining:
             return _locked_response(remaining)
 

@@ -4461,6 +4461,33 @@ class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
         finally:
             self._reset(module, 'emma')
 
+    def test_spoofed_forwarded_header_cannot_mint_new_buckets(self):
+        """On a direct connection the forwarded header is client-controlled.
+
+        It must not create a fresh bucket per request, or guessing becomes
+        unlimited again.  Loopback peers (the Tunnel) do honour it.
+        """
+        module = self._app_module('crm_app_forwarded_header_test')
+        module.USERS['emma'] = {'name': 'Emma', 'label': 'Emma', 'color': '#000000'}
+        try:
+            client = module.app.test_client()
+            with mock.patch.object(module, '_production_mode', True), \
+                    mock.patch.object(module, 'get_registered_users',
+                                      return_value=[{'username': 'emma', 'password_hash': 'hashed'}]), \
+                    mock.patch.object(module, 'check_password_hash', return_value=False):
+                codes = []
+                for i in range(module._PIN_FAILURE_LIMIT):
+                    codes.append(client.post(
+                        '/api/auth/login',
+                        json={'user': 'emma', 'password': 'guess'},
+                        headers={'CF-Connecting-IP': f'198.51.100.{i}'},
+                        environ_base={'REMOTE_ADDR': '203.0.113.9'},
+                    ).status_code)
+            self.assertEqual(codes[-1], 429, codes)
+            self.assertNotIn('emma|198.51.100.0', module._PIN_ATTEMPTS)
+        finally:
+            self._reset(module, 'emma')
+
     def test_guessing_from_one_address_does_not_lock_the_owner_out(self):
         """The member half of the budget is per source, not global.
 
@@ -4521,9 +4548,12 @@ class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
                         'http://metadata.google.internal/', 'file:///etc/passwd',
                         'https://user:pass@example.com/', 'http://2130706433/',
                         'http://0x7f000001/', 'http://127.1/', 'http://0.0.0.0/',
-                        'http://[::ffff:127.0.0.1]/', 'http://127.0.0.1.nip.io/',
-                        'http://does-not-resolve.invalid/'):
+                        'http://[::ffff:127.0.0.1]/', 'http://127.0.0.1.nip.io/'):
             self.assertTrue(engine._public_url_error(blocked), blocked)
+        # An unresolvable name is not a policy refusal: there is nothing to
+        # connect to, so it takes the ordinary unreachable path (which also
+        # keeps the www./Exa fallbacks alive).
+        self.assertEqual(engine._public_url_error('http://does-not-resolve.invalid/'), '')
         self.assertEqual(engine._public_url_error('https://example.com/about'), '')
         self.assertEqual(engine._public_url_error('http://93.184.216.34/'), '')
 
@@ -4541,29 +4571,141 @@ class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
         for call in (urlopen, open_pinned, web_reader, browser_tools, exa_fetch):
             call.assert_not_called()
 
-    def test_request_goes_to_the_checked_address_not_a_fresh_lookup(self):
-        """A name that resolves public at check time and loopback later must fail.
+    def _stub_server(self, handler_cls):
+        import http.server
+        import threading
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler_cls)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return server, server.server_address[1]
 
-        The connection is made to the address chosen during the check, so the
-        second answer from the resolver can never be connected to.
+    def test_real_request_goes_to_the_checked_address_and_keeps_the_name(self):
+        """The connection lands on the checked IP while Host keeps the name.
+
+        This is the end-to-end version of the pinning claim: a stub plays the
+        site, the resolver claims a public address for it, and the request must
+        still arrive with the real hostname in Host.
         """
-        import socket
+        import http.server
+        import ipaddress
         from app import engine
-        real = socket.getaddrinfo
-        answers = {'n': 0}
+        seen = {}
 
-        def rebinding(host, *args, **kwargs):
-            if host == 'rebind.example':
-                answers['n'] += 1
-                address = '93.184.216.34' if answers['n'] <= 2 else '127.0.0.1'
-                return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (address, 0))]
-            return real(host, *args, **kwargs)
+        class Stub(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen['host'] = self.headers.get('Host')
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html')
+                self.end_headers()
+                self.wfile.write(b'<html><body>stub body</body></html>')
 
-        with mock.patch.object(socket, 'getaddrinfo', side_effect=rebinding):
-            target, host_header = engine._resolve_target('http://rebind.example/x', 5)
-        self.assertIn('93.184.216.34', target)
-        self.assertNotIn('127.0.0.1', target)
-        self.assertEqual(host_header, 'rebind.example')
+            def log_message(self, *args):
+                pass
+
+        server, port = self._stub_server(Stub)
+
+        def fake_checked(parsed):
+            if parsed.hostname == 'stub.example':
+                return 'stub.example', parsed.port, [ipaddress.ip_address('127.0.0.1')]
+            return None
+
+        with mock.patch.object(engine, '_resolve_checked', side_effect=fake_checked):
+            with engine._open_pinned(f'http://stub.example:{port}/first', 10,
+                                     {'User-Agent': 't'}) as response:
+                self.assertIn(b'stub body', response.read())
+        self.assertEqual(seen.get('host'), f'stub.example:{port}')
+
+    def test_relative_redirect_keeps_the_real_hostname(self):
+        import http.server
+        import ipaddress
+        from app import engine
+        seen = {}
+
+        class Stub(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen[self.path] = self.headers.get('Host')
+                if self.path == '/rel':
+                    self.send_response(302)
+                    self.send_header('Location', '/final')
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html')
+                self.end_headers()
+                self.wfile.write(b'ok')
+
+            def log_message(self, *args):
+                pass
+
+        server, port = self._stub_server(Stub)
+
+        def fake_checked(parsed):
+            if parsed.hostname == 'stub.example':
+                return 'stub.example', parsed.port, [ipaddress.ip_address('127.0.0.1')]
+            return None
+
+        with mock.patch.object(engine, '_resolve_checked', side_effect=fake_checked):
+            with engine._open_pinned(f'http://stub.example:{port}/rel', 10,
+                                     {'User-Agent': 't'}) as response:
+                response.read()
+        self.assertEqual(seen.get('/final'), f'stub.example:{port}')
+
+    def test_tls_uses_the_hostname_not_the_address(self):
+        """SNI and the certificate check need the name, not the pinned IP."""
+        import ssl
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from app import engine
+        openssl = shutil.which('openssl')
+        if not openssl:
+            self.skipTest('openssl is not available')
+        workdir = tempfile.mkdtemp()
+        key, crt = Path(workdir) / 'k.pem', Path(workdir) / 'c.pem'
+        subprocess.run(
+            [openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+             '-keyout', str(key), '-out', str(crt), '-days', '1',
+             '-subj', '/CN=sni.example', '-addext', 'subjectAltName=DNS:sni.example'],
+            check=True, capture_output=True,
+        )
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(str(crt), str(key))
+        seen = {}
+
+        def on_sni(sock, name, context):
+            seen['sni'] = name
+
+        server_ctx.sni_callback = on_sni
+        import socket as socket_module
+        listener = socket_module.socket()
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(5)
+        port = listener.getsockname()[1]
+        self.addCleanup(listener.close)
+
+        def serve_one():
+            try:
+                raw, _ = listener.accept()
+            except OSError:
+                return
+            try:
+                wrapped = server_ctx.wrap_socket(raw, server_side=True)
+                wrapped.recv(2048)
+                wrapped.close()
+            except Exception:
+                pass
+
+        import threading
+        threading.Thread(target=serve_one, daemon=True).start()
+        client_ctx = ssl.create_default_context(cafile=str(crt))
+        import ipaddress
+        connection = engine._PinnedHTTPSConnection(
+            'sni.example', port, address=ipaddress.ip_address('127.0.0.1'),
+            host_header=f'sni.example:{port}', context=client_ctx, timeout=5,
+        )
+        connection.connect()
+        connection.close()
+        self.assertEqual(seen.get('sni'), 'sni.example')
 
     def test_redirect_to_a_private_address_is_refused(self):
         from app import engine
