@@ -233,6 +233,9 @@ _PIN_FAILURE_LIMIT = 5
 # bounded.  5 per source x 10 sources, then the account pauses for 15 minutes.
 _PIN_ACCOUNT_FAILURE_LIMIT = 50
 _PIN_LOCK_SECONDS = 15 * 60
+# How long an untouched partial-failure counter is remembered.  Bounds the map
+# without ever discarding an active lock (locks live for _PIN_LOCK_SECONDS).
+_PIN_ATTEMPT_TTL_SECONDS = 60 * 60
 _PIN_ATTEMPTS = {}
 _PIN_ATTEMPTS_LOCK = threading.Lock()
 _PIN_STORE_VERSION_KEY = 'auth_pin_store_version'
@@ -2935,20 +2938,24 @@ def auth_login():
         """Count one failure and report the seconds now left if it locked.
 
         Two budgets are spent at once.  The per-source one stops a single
-        address from guessing; the account-wide one is larger, so it only trips
-        after a distributed attempt that no ordinary person would produce, and
-        a stranger cannot lock a colleague out with a handful of requests.
-        Returns 0 when the attempt was merely wrong, otherwise the lock length.
+        address from guessing.  The account-wide one is far larger, so a
+        stranger cannot lock a colleague out with a handful of requests; it only
+        trips on a sustained distributed attempt, which is a deliberate attack
+        worth a temporary pause.  Returns 0 when the attempt was merely wrong,
+        otherwise the lock length.
         """
         now = time.monotonic()
         with _PIN_ATTEMPTS_LOCK:
-            # Drop entries whose lock has expired so this map cannot grow without
-            # bound; a live entry only exists for a few minutes.
+            # Drop counters untouched for an hour whose lock (if any) has already
+            # expired, so the map cannot grow without bound.  An active lock is
+            # never dropped.
             for key in [k for k, v in _PIN_ATTEMPTS.items()
-                        if v.get('locked_until', 0) <= now and v.get('failures', 0) <= 0]:
+                        if v.get('locked_until', 0) <= now
+                        and v.get('_touched', now) + _PIN_ATTEMPT_TTL_SECONDS <= now]:
                 _PIN_ATTEMPTS.pop(key, None)
             source = _PIN_ATTEMPTS.setdefault(attempt_key, {'failures': 0, 'locked_until': 0})
             account = _PIN_ATTEMPTS.setdefault(account_key, {'failures': 0, 'locked_until': 0})
+            source['_touched'] = account['_touched'] = now
             source['failures'] += 1
             account['failures'] += 1
             locked = 0

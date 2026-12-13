@@ -4604,16 +4604,81 @@ class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
 
         server, port = self._stub_server(Stub)
 
-        def fake_checked(parsed):
-            if parsed.hostname == 'stub.example':
-                return 'stub.example', parsed.port, [ipaddress.ip_address('127.0.0.1')]
+        def fake_checked(host):
+            if host == 'stub.example':
+                return [ipaddress.ip_address('127.0.0.1')]
             return None
 
-        with mock.patch.object(engine, '_resolve_checked', side_effect=fake_checked):
+        with mock.patch.object(engine, '_resolve_public_addresses', side_effect=fake_checked):
             with engine._open_pinned(f'http://stub.example:{port}/first', 10,
                                      {'User-Agent': 't'}) as response:
                 self.assertIn(b'stub body', response.read())
         self.assertEqual(seen.get('host'), f'stub.example:{port}')
+
+    def test_cross_host_redirect_connects_to_the_second_hops_own_address(self):
+        """A hop to another host must land on that host's checked address."""
+        import http.server
+        import ipaddress
+        from app import engine
+        seen = {}
+
+        class First(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header('Location', f'http://other.example:{other_port}/dest')
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        class Second(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen[self.path] = self.headers.get('Host')
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html')
+                self.end_headers()
+                self.wfile.write(b'other body')
+
+            def log_message(self, *args):
+                pass
+
+        first, first_port = self._stub_server(First)
+        second, other_port = self._stub_server(Second)
+
+        def fake_checked(host):
+            if host in {'first.example', 'other.example'}:
+                return [ipaddress.ip_address('127.0.0.1')]
+            return None
+
+        with mock.patch.object(engine, '_resolve_public_addresses', side_effect=fake_checked):
+            with engine._open_pinned(f'http://first.example:{first_port}/x', 10,
+                                     {'User-Agent': 't'}) as response:
+                self.assertIn(b'other body', response.read())
+        self.assertEqual(seen.get('/dest'), f'other.example:{other_port}')
+
+    def test_http_error_comes_back_as_an_error_not_none(self):
+        """4xx must reach the caller as HTTPError so the fallbacks can run."""
+        import http.server
+        import ipaddress
+        from app import engine
+
+        class Stub(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(403)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server, port = self._stub_server(Stub)
+
+        def fake_checked(host):
+            return [ipaddress.ip_address('127.0.0.1')] if host == 'stub.example' else None
+
+        with mock.patch.object(engine, '_resolve_public_addresses', side_effect=fake_checked):
+            with self.assertRaises(engine.urllib.error.HTTPError) as caught:
+                engine._open_pinned(f'http://stub.example:{port}/denied', 10, {'User-Agent': 't'})
+        self.assertEqual(caught.exception.code, 403)
 
     def test_relative_redirect_keeps_the_real_hostname(self):
         import http.server
@@ -4639,16 +4704,68 @@ class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
 
         server, port = self._stub_server(Stub)
 
-        def fake_checked(parsed):
-            if parsed.hostname == 'stub.example':
-                return 'stub.example', parsed.port, [ipaddress.ip_address('127.0.0.1')]
+        def fake_checked(host):
+            if host == 'stub.example':
+                return [ipaddress.ip_address('127.0.0.1')]
             return None
 
-        with mock.patch.object(engine, '_resolve_checked', side_effect=fake_checked):
+        with mock.patch.object(engine, '_resolve_public_addresses', side_effect=fake_checked):
             with engine._open_pinned(f'http://stub.example:{port}/rel', 10,
                                      {'User-Agent': 't'}) as response:
                 response.read()
         self.assertEqual(seen.get('/final'), f'stub.example:{port}')
+
+    def test_explicit_port_url_keeps_a_bare_hostname_for_tls(self):
+        """A pasted ``host:port`` URL must not break SNI or the certificate check."""
+        import ssl
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from app import engine
+        openssl = shutil.which('openssl')
+        if not openssl:
+            self.skipTest('openssl is not available')
+        workdir = tempfile.mkdtemp()
+        key, crt = Path(workdir) / 'k.pem', Path(workdir) / 'c.pem'
+        subprocess.run(
+            [openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+             '-keyout', str(key), '-out', str(crt), '-days', '1',
+             '-subj', '/CN=port.example', '-addext', 'subjectAltName=DNS:port.example'],
+            check=True, capture_output=True,
+        )
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(str(crt), str(key))
+        seen = {}
+        server_ctx.sni_callback = lambda sock, name, context: seen.__setitem__('sni', name)
+        import socket as socket_module
+        import threading
+        listener = socket_module.socket()
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(5)
+        port = listener.getsockname()[1]
+        self.addCleanup(listener.close)
+
+        def serve_one():
+            try:
+                raw, _ = listener.accept()
+            except OSError:
+                return
+            try:
+                wrapped = server_ctx.wrap_socket(raw, server_side=True)
+                wrapped.recv(2048)
+                wrapped.close()
+            except Exception:
+                pass
+
+        threading.Thread(target=serve_one, daemon=True).start()
+        import ipaddress
+        connection = engine._PinnedHTTPSConnection(
+            f'port.example:{port}', port, address=[ipaddress.ip_address('127.0.0.1')],
+            context=ssl.create_default_context(cafile=str(crt)), timeout=5,
+        )
+        connection.connect()
+        connection.close()
+        self.assertEqual(seen.get('sni'), 'port.example')
 
     def test_tls_uses_the_hostname_not_the_address(self):
         """SNI and the certificate check need the name, not the pinned IP."""
@@ -4700,8 +4817,8 @@ class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
         client_ctx = ssl.create_default_context(cafile=str(crt))
         import ipaddress
         connection = engine._PinnedHTTPSConnection(
-            'sni.example', port, address=ipaddress.ip_address('127.0.0.1'),
-            host_header=f'sni.example:{port}', context=client_ctx, timeout=5,
+            f'sni.example:{port}', port, address=[ipaddress.ip_address('127.0.0.1')],
+            context=client_ctx, timeout=5,
         )
         connection.connect()
         connection.close()
@@ -4709,7 +4826,7 @@ class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
 
     def test_redirect_to_a_private_address_is_refused(self):
         from app import engine
-        handler = engine._CheckedRedirectHandler(5)
+        handler = engine._CheckedRedirectHandler()
         request = engine.urllib.request.Request('http://93.184.216.34/')
         for private in ('http://169.254.169.254/latest/meta-data/',
                         'http://127.0.0.1:8080/api/network/ping',
@@ -4719,11 +4836,15 @@ class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
 
     def test_redirect_to_another_public_address_is_followed(self):
         from app import engine
-        handler = engine._CheckedRedirectHandler(5)
+        handler = engine._CheckedRedirectHandler()
         request = engine.urllib.request.Request('http://93.184.216.34/')
         followed = handler.redirect_request(
             request, None, 302, 'Found', {}, 'http://example.com/next')
         self.assertIsNotNone(followed)
+        # The next hop carries its own pin, so it connects to *its* address.
+        pin = followed._pinned
+        self.assertEqual(pin.hostname, 'example.com')
+        self.assertNotEqual(str(pin.addresses[0]), '93.184.216.34')
 
 
 if __name__ == '__main__':

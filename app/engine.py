@@ -117,27 +117,12 @@ def _resolve_public_addresses(host: str):
     return public
 
 
-def _resolve_checked(parsed):
-    """Return ``(host, port, [addresses])`` for a URL whose host is public.
+class _BlockedURLError(urllib.error.URLError):
+    """A URL that is not a public http(s) target — a deliberate refusal."""
 
-    ``None`` means the URL cannot be connected to at all (bad scheme, no host,
-    credentials in the URL, or a name that does not resolve).  The returned
-    addresses are the only ones the caller may connect to: resolving here and
-    connecting to a freshly resolved name would leave a DNS-rebinding window
-    between the check and the request.
-    """
-    try:
-        host = parsed.hostname or ''
-        scheme = (parsed.scheme or '').lower()
-        port = parsed.port or (443 if scheme == 'https' else 80)
-    except (TypeError, ValueError):
-        return None
-    if scheme not in ('http', 'https') or not host or parsed.username or parsed.password:
-        return None
-    addresses = _resolve_public_addresses(host)
-    if not addresses:
-        return None
-    return host, port, addresses
+
+class _UnresolvedURLError(urllib.error.URLError):
+    """A public-looking URL whose host does not resolve at all."""
 
 
 def _connect_any(addresses, port, timeout):
@@ -148,7 +133,7 @@ def _connect_any(addresses, port, timeout):
     (dual-stack hosts whose first address has no working route), without ever
     resolving the name again.
     """
-    candidates = addresses if isinstance(addresses, (list, tuple)) else [addresses]
+    candidates = list(addresses or [])
     last_error = None
     for candidate in candidates:
         try:
@@ -161,82 +146,88 @@ def _connect_any(addresses, port, timeout):
 class _PinnedHTTPConnection(http.client.HTTPConnection):
     """Plain HTTP to one validated address, keeping the real name in Host."""
 
-    def __init__(self, host, port, *, address, host_header, timeout=None):
+    def __init__(self, host, port, *, address, timeout=None):
         super().__init__(host, port, timeout=timeout)
         self._address = address
-        self._host_header = host_header
 
     def connect(self):
         self.sock = _connect_any(self._address, self.port, self.timeout)
-
-    def putrequest(self, method, url, *args, **kwargs):
-        # http.client would otherwise write the address literal as Host.
-        self.host = self._host_header
-        return super().putrequest(method, url, *args, **kwargs)
 
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     """TLS to one validated address.
 
-    The socket connects to the checked IP, while SNI and certificate
-    verification keep using the real hostname — an address literal there would
-    break every certificate that names a domain, which is all of them.
+    The socket connects to the checked IP while SNI and certificate
+    verification use the bare hostname — an address literal (or a ``host:port``
+    string) there would reject every certificate that names a domain.
     """
 
-    def __init__(self, host, port, *, address, host_header, context=None, timeout=None):
+    def __init__(self, host, port, *, address, context=None, timeout=None):
         super().__init__(host, port, context=context, timeout=timeout)
         self._address = address
-        self._host_header = host_header
 
     def connect(self):
         sock = _connect_any(self._address, self.port, self.timeout)
-        self._tunnel_host = getattr(self, '_tunnel_host', None) or None
-        if self._tunnel_host:
-            self.sock = sock
-            self._tunnel()
-            sock = self.sock
-        # SNI and the certificate check use the real name, not the address.
-        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self._sni_host)
+
+    @property
+    def _sni_host(self):
+        """Bare hostname for SNI: no port, no IPv6 brackets."""
+        host = str(self.host or '')
+        if host.startswith('['):
+            return host.split(']', 1)[0] + ']'
+        return host.rsplit(':', 1)[0] if host.count(':') == 1 else host
 
 
-def req_port(host: str, default: int = 80) -> int:
-    """Port from a ``host:port`` request host, or the scheme default."""
-    _, _, tail = str(host or '').partition(':')
-    if tail.isdigit():
-        return int(tail)
-    return default
+class _PinnedConnectionMixin:
+    """Build a connection from the pin the current request carries.
+
+    Reading the pin from the request (rather than capturing it when the opener
+    is built) is what lets a redirect hop connect to *its own* checked address
+    instead of the first hop's.
+    """
+
+    _connection_class = None
+    _default_port = 80
+
+    def _current_pin(self, req):
+        pin = getattr(req, '_pinned', None)
+        if not pin:
+            raise _BlockedURLError('blocked_url: 只允许访问公开网站')
+        return pin
+
+    def _connection_factory(self, host, timeout=None, **kwargs):
+        pin = self._current_pin(self._request)
+        return self._connection_class(
+            pin.hostname, pin.port, address=pin.addresses,
+            timeout=timeout, **self._extra_args())
+
+    def _extra_args(self):
+        return {}
 
 
-class _PinnedHTTPHandler(urllib.request.HTTPHandler):
-    def __init__(self, host_header, address):
-        super().__init__()
-        self._host_header = host_header
-        self._address = address
+class _PinnedHTTPHandler(_PinnedConnectionMixin, urllib.request.HTTPHandler):
+    _connection_class = _PinnedHTTPConnection
+    _default_port = 80
 
     def http_open(self, req):
+        self._request = req
         return self.do_open(self._connection_factory, req)
 
-    def _connection_factory(self, host, timeout=None, **kwargs):
-        return _PinnedHTTPConnection(
-            host, req_port(host), address=self._address,
-            host_header=self._host_header, timeout=timeout)
 
+class _PinnedHTTPSHandler(_PinnedConnectionMixin, urllib.request.HTTPSHandler):
+    _connection_class = _PinnedHTTPSConnection
+    _default_port = 443
 
-class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
-    def __init__(self, host_header, address, context=None):
+    def __init__(self, context=None):
         super().__init__(context=context)
-        self._host_header = host_header
-        self._address = address
 
     def https_open(self, req):
+        self._request = req
         return self.do_open(self._connection_factory, req)
 
-    def _connection_factory(self, host, timeout=None, **kwargs):
-        return _PinnedHTTPSConnection(
-            host, req_port(host, 443), address=self._address,
-            host_header=self._host_header,
-            context=self._context or _website_ssl_context(),
-            timeout=timeout)
+    def _extra_args(self):
+        return {'context': self._context or _website_ssl_context()}
 
 
 def _redirect_base(req, default_host: str) -> str:
@@ -252,12 +243,9 @@ class _CheckedRedirectHandler(urllib.request.HTTPRedirectHandler):
 
     urllib follows 3xx by itself, so validating just the URL the member typed
     would let any public site send the CRM on to the cloud metadata endpoint.
-    Every hop is re-resolved, and the next request is opened through the same
-    pinned handler, so a hop can never land on an unchecked address.
+    Every hop is re-resolved here, and the next request carries its own pin,
+    so each connection lands on the address checked for that hop.
     """
-
-    def __init__(self, timeout=None):
-        self._timeout = timeout
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # urllib has already resolved ``newurl`` against the pinned URL, which
@@ -269,64 +257,78 @@ class _CheckedRedirectHandler(urllib.request.HTTPRedirectHandler):
             raw_location = str(headers.get('Location') or headers.get('location') or '')
         if raw_location and not urlparse(raw_location).scheme:
             newurl = urljoin(_redirect_base(req, ''), raw_location)
-        pinned = _pin_request(newurl)
-        if pinned is None:
-            # Raised as URLError so callers treat it as "could not read the
-            # site" rather than a redirect status they might retry.
-            raise urllib.error.URLError('blocked_url: 重定向到非公开地址，已拒绝')
-        target, host_header, address = pinned
-        new_request = super().redirect_request(req, fp, code, msg, headers, target)
+        try:
+            pin = _pin_request(newurl)
+        except urllib.error.URLError as exc:
+            raise _BlockedURLError(f'blocked_url: 重定向被拒绝（{exc.reason}）')
+        new_request = super().redirect_request(req, fp, code, msg, headers, pin.url)
         if new_request is not None:
-            setattr(new_request, '_pinned_original_url', newurl)
-            setattr(new_request, '_pinned_address', address)
-            setattr(new_request, '_pinned_host_header', host_header)
+            new_request._pinned = pin
         return new_request
 
 
-def _pin_request(url: str):
-    """Return ``(absolute_url, host_header, address)`` for a public URL.
+class _Pin:
+    """One checked hop: the real URL plus the addresses it may connect to."""
 
-    ``absolute_url`` keeps the real hostname so TLS sees the right name; the
-    caller's connection handler connects to ``address`` instead of resolving.
+    __slots__ = ('url', 'hostname', 'port', 'addresses', 'host_header')
+
+    def __init__(self, url, hostname, port, addresses, host_header):
+        self.url = url
+        self.hostname = hostname
+        self.port = port
+        self.addresses = tuple(addresses)
+        self.host_header = host_header
+
+
+def _pin_request(url: str) -> _Pin:
+    """Check ``url`` and return the hop it may be opened as.
+
+    Raises ``_BlockedURLError`` for a private/non-public target and
+    ``_UnresolvedURLError`` when the name does not resolve at all — the two are
+    reported differently because only the first is a policy refusal.
     """
     parsed = urlparse(str(url or '').strip())
-    checked = _resolve_checked(parsed)
-    if checked is None:
-        return None
-    host, port, addresses = checked
-    default_port = 443 if (parsed.scheme or '').lower() == 'https' else 80
-    host_header = host if port == default_port else f'{host}:{port}'
-    return parsed.geturl(), host_header, tuple(addresses)
+    scheme = (parsed.scheme or '').lower()
+    if scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+        raise _BlockedURLError('只允许访问公开网站')
+    try:
+        port = parsed.port or (443 if scheme == 'https' else 80)
+    except ValueError:
+        raise _BlockedURLError('网址格式无效')
+    hostname = parsed.hostname
+    addresses = _resolve_public_addresses(hostname)
+    if addresses is None:
+        raise _BlockedURLError('只允许访问公开网站')
+    if not addresses:
+        raise _UnresolvedURLError('域名无法解析')
+    host_header = hostname if port == (443 if scheme == 'https' else 80) else f'{hostname}:{port}'
+    return _Pin(parsed.geturl(), hostname, port, addresses, host_header)
 
 
 class _PinnedOpener(urllib.request.OpenerDirector):
-    """An opener that keeps one op's checked address for the whole exchange."""
+    """An opener that pins every hop to an address checked for that hop."""
 
     def open(self, fullurl, data=None, timeout=socket._GLOBAL_DEFAULT_TIMEOUT):
         request = fullurl if isinstance(fullurl, urllib.request.Request) else urllib.request.Request(fullurl)
-        pinned = _pin_request(request.full_url)
-        if pinned is None:
-            raise urllib.error.URLError('blocked_url: 只允许访问公开网站')
-        target, host_header, address = pinned
-        # The redirect handler feeds the next hop back through a plain
-        # ``Request``; its URL is already checked, so keep the pin it carries.
-        carried = getattr(request, '_pinned_address', None)
-        setattr(request, '_pinned_original_url', target)
-        setattr(request, '_pinned_address', carried or address)
-        setattr(request, '_pinned_host_header',
-                getattr(request, '_pinned_host_header', '') or host_header)
+        carried = getattr(request, '_pinned', None)
+        pin = carried if carried is not None else _pin_request(request.full_url)
+        setattr(request, '_pinned', pin)
+        setattr(request, '_pinned_original_url', pin.url)
         return super().open(request, data=data, timeout=timeout)
 
 
-def _build_pinned_opener(address, host_header) -> urllib.request.OpenerDirector:
-    handlers = []
-    if address is not None:
-        # The default error processor is part of the stock opener; without it
-        # a 4xx/5xx comes back as a bare response and the handler chain breaks.
-        handlers.append(urllib.request.HTTPErrorProcessor())
-        handlers.append(_PinnedHTTPHandler(host_header, address))
-        handlers.append(_PinnedHTTPSHandler(host_header, address, context=_website_ssl_context()))
-    handlers.append(_CheckedRedirectHandler())
+def _build_pinned_opener() -> urllib.request.OpenerDirector:
+    """Opener whose connections go to the address pinned on each request."""
+    handlers = [
+        # Both are part of the stock opener.  Without the error handler a 4xx
+        # comes back as None instead of an HTTPError, and the callers' 403/404
+        # branches never run.
+        urllib.request.HTTPErrorProcessor(),
+        urllib.request.HTTPDefaultErrorHandler(),
+        _PinnedHTTPHandler(),
+        _PinnedHTTPSHandler(context=_website_ssl_context()),
+        _CheckedRedirectHandler(),
+    ]
     opener = _PinnedOpener()
     for handler in handlers:
         opener.add_handler(handler)
@@ -335,36 +337,26 @@ def _build_pinned_opener(address, host_header) -> urllib.request.OpenerDirector:
 
 def _open_pinned(url: str, timeout: float, headers: dict):
     """Open ``url`` on an address checked here, following only checked hops."""
-    pinned = _pin_request(url)
-    if pinned is None:
-        raise urllib.error.URLError('blocked_url: 只允许访问公开网站')
-    target, host_header, address = pinned
-    request = urllib.request.Request(target, headers=dict(headers))
-    setattr(request, '_pinned_address', address)
-    setattr(request, '_pinned_host_header', host_header)
-    return _build_pinned_opener(address, host_header).open(request, timeout=timeout)
+    request = urllib.request.Request(url, headers=dict(headers))
+    request._pinned = _pin_request(url)
+    return _build_pinned_opener().open(request, timeout=timeout)
 
 
 def _public_url_error(url: str) -> str:
-    """Return an error message when ``url`` is not a public http(s) target."""
-    import ipaddress
+    """Return an error message when ``url`` may not be opened.
 
+    An unresolvable name is not a refusal: nothing can be connected to, so it
+    takes the ordinary "site cannot be read" path (which keeps the www./Exa
+    fallbacks alive).  Only a private or malformed target is a policy refusal.
+    """
     try:
-        parsed = urlparse(str(url or '').strip())
-        _ = parsed.port
-    except (TypeError, ValueError):
-        return '网址格式无效'
-    if (parsed.scheme or '').lower() not in ('http', 'https'):
-        return '只支持 http / https 网址'
-    if not (parsed.hostname or '') or parsed.username or parsed.password:
-        return '只允许访问公开网站'
-    host = parsed.hostname or ''
-    addresses = _resolve_public_addresses(host)
-    if addresses is None:
-        return '只允许访问公开网站'
-    if not addresses:
-        # Nothing to connect to: the ordinary unreachable path reports it.
+        _pin_request(url)
+    except _BlockedURLError as exc:
+        return str(exc.reason) or '只允许访问公开网站'
+    except _UnresolvedURLError:
         return ''
+    except urllib.error.URLError as exc:
+        return str(exc.reason) or '只允许访问公开网站'
     return ''
 
 
@@ -406,12 +398,14 @@ def _website_ssl_context():
     return context
 
 
-def _read_with_windows_curl(url: str, timeout: int, host_header: str = '') -> str:
+def _read_with_windows_curl(url: str, timeout: int, resolve: str = '') -> str:
     """Read an HTTPS page through Windows Schannel while retaining TLS checks.
 
-    ``url`` is already pinned to a checked public address by the caller.  The
-    Host header keeps the TLS SNI/name check working, and redirects are not
-    followed because curl would not repeat the per-hop public-address check.
+    ``resolve`` has curl's ``--resolve`` form ``host:port:address`` and keeps
+    curl on the address the caller already checked, so it never performs its
+    own lookup.  Redirects are not followed because curl would not repeat the
+    per-hop check.  The URL itself keeps the real hostname, so SNI and the
+    certificate check still use it.
     """
     if os.name != 'nt':
         raise OSError('Windows Schannel is unavailable')
@@ -425,8 +419,8 @@ def _read_with_windows_curl(url: str, timeout: int, host_header: str = '') -> st
             '--header', 'Accept-Language: zh-CN,zh;q=0.9,en;q=0.8',
             '--header', 'Upgrade-Insecure-Requests: 1',
         ]
-    if host_header:
-        commands.extend(['--header', f'Host: {host_header}'])
+    if resolve:
+        commands.extend(['--resolve', resolve])
     commands.append(url)
     completed = subprocess.run(
         commands,
@@ -1804,14 +1798,19 @@ def fetch_website_content(url: str, timeout: int = 15, return_meta: bool = False
                 raise exc
         except urllib.error.URLError as exc:
             reason = str(getattr(exc, 'reason', '') or exc).lower()
-            if 'certificate_verify_failed' not in reason:
+            if 'certificate_verify_failed' not in reason or os.name != 'nt':
+                # Only Windows has a second trust store to consult; elsewhere
+                # the certificate error is the real answer.
                 raise
             # Windows curl uses Schannel, the same system trust mechanism used
             # by Edge and Chrome. It remains certificate-verified and can build
             # chains that Python's OpenSSL cannot complete. It receives the
             # already-pinned address and does not follow redirects, so a hop
             # can never reach an address this guard did not check.
-            html = _read_with_windows_curl(target_url, timeout)
+            pinned = _pin_request(target_url)
+            address = next(iter(pinned.addresses))
+            html = _read_with_windows_curl(
+                target_url, timeout, resolve=f'{pinned.hostname}:{pinned.port}:{address}')
             status = None
         if meta['read_method'] == 'web_reader_fallback':
             return html.strip(), '', status
