@@ -996,20 +996,15 @@ function syncElementFromTemplate(target, fresh) {
   target.innerHTML = fresh.innerHTML;
 }
 
-function animateKeyedReflow(nodes, previousRects, shift) {
+function animateKeyedReflow(nodes, previousRects) {
   if (!shouldAnimateLists()) return;
   var duration = 200;
-  // `shift` is how far the list's own frame is about to move (a strip that
-  // re-centres): rows are aimed at where they will finally rest, not at where
-  // the frame happens to be at this instant.
-  var shiftX = shift ? shift.x : 0;
-  var shiftY = shift ? shift.y : 0;
   nodes.forEach(function(node) {
     var previous = previousRects.get(node.dataset.motionKey);
     if (!previous || !node.isConnected) return;
     var current = node.getBoundingClientRect();
-    var deltaX = previous.left - (current.left + shiftX);
-    var deltaY = previous.top - (current.top + shiftY);
+    var deltaX = previous.left - current.left;
+    var deltaY = previous.top - current.top;
     if (Math.abs(deltaX) < 1 && Math.abs(deltaY) < 1) return;
     node.style.transition = 'none';
     node.style.transform = 'translate3d(' + Math.round(deltaX) + 'px,' + Math.round(deltaY) + 'px,0)';
@@ -1050,21 +1045,20 @@ function collapseListElement(node) {
 }
 
 // The same exit, taken out of the flow: the row stays in its own container and
-// fades at the spot it stood (measured before anything moved), so the rows
-// after it slide straight to their final positions instead of waiting for it
-// to disappear.  It is hidden from assistive tech and cannot be clicked.
-function parkLeavingElement(node, rect) {
+// fades at the spot it stood (both measured before anything moved), so the
+// rows after it slide straight to their final positions instead of waiting for
+// it to disappear.  It is hidden from assistive tech and cannot be clicked.
+function parkLeavingElement(node, rect, hostRect) {
   var host = node.parentElement;
   if (!host || !node.isConnected) { node.remove(); return; }
-  var box = host.getBoundingClientRect();
   if (window.getComputedStyle(host).position === 'static') {
     host.style.position = 'relative';
     host._motionHostPinned = true;
   }
   node.style.position = 'absolute';
   node.style.margin = '0';
-  node.style.left = (rect.left - box.left - host.clientLeft + host.scrollLeft) + 'px';
-  node.style.top = (rect.top - box.top - host.clientTop + host.scrollTop) + 'px';
+  node.style.left = (rect.left - hostRect.left - host.clientLeft + host.scrollLeft) + 'px';
+  node.style.top = (rect.top - hostRect.top - host.clientTop + host.scrollTop) + 'px';
   node.style.width = rect.width + 'px';
   node.style.height = rect.height + 'px';
   node.setAttribute('aria-hidden', 'true');
@@ -1148,7 +1142,15 @@ function captureFocusWithin(container, selector) {
 // rendered for it differs; an equal block is left alone with whatever the user
 // has done to it since (typed text, an open picker, focus).
 function syncBlockElement(host, html) {
-  if (!host || host._motionHtml === html) return;
+  if (!host) return;
+  if (host._motionHtml === html) {
+    // Nothing new to draw, so typed text, focus and loaded pickers stay. What a
+    // redraw would have cleared is cleared here: the "submission failed" line.
+    host.querySelectorAll('.inbox-inline-error').forEach(function(line) {
+      if (line.textContent) line.textContent = '';
+    });
+    return;
+  }
   var restore = rememberFocusedControl(host);
   host.innerHTML = html;
   host._motionHtml = html;
@@ -1189,6 +1191,7 @@ function keyedRowPlacer(container) {
 // the rows that are going stay where they stood and fade out there, then the
 // new content takes the block.  With nothing to fade the block changes at once.
 function replaceAfterRowsFade(scope, rowsSelector, html) {
+  var scopeRect = shouldAnimateLists() ? scope.getBoundingClientRect() : null;
   var fading = shouldAnimateLists()
     ? Array.prototype.map.call(scope.querySelectorAll(rowsSelector + ':not([data-motion-leaving])'), function(node) {
       node.setAttribute('data-motion-leaving', '');
@@ -1201,7 +1204,7 @@ function replaceAfterRowsFade(scope, rowsSelector, html) {
   if (html) scope.insertAdjacentHTML('afterbegin', html);
   fading.forEach(function(entry) {
     if (!entry.node.isConnected) scope.appendChild(entry.node);
-    parkLeavingElement(entry.node, entry.rect);
+    parkLeavingElement(entry.node, entry.rect, scopeRect);
   });
 }
 
@@ -1225,6 +1228,7 @@ function reconcileKeyedElements(container, records, options) {
   var previousRects = new Map();
   var existingRects = new Map();
   var existing = new Map();
+  var hostRects = new Map();
   Array.from(container.querySelectorAll(selector)).forEach(function(node) {
     var key = node.dataset.motionKey;
     if (!key || node.hasAttribute('data-motion-leaving')) return;
@@ -1232,6 +1236,7 @@ function reconcileKeyedElements(container, records, options) {
       var rect = node.getBoundingClientRect();
       previousRects.set(key, rect);
       existingRects.set(key, rect);
+      if (!hostRects.has(node.parentElement)) hostRects.set(node.parentElement, node.parentElement.getBoundingClientRect());
     }
     existing.set(key, node);
   });
@@ -1327,8 +1332,9 @@ function reconcileKeyedElements(container, records, options) {
     node.setAttribute('data-motion-leaving', '');
     // With nothing left in the list the row keeps its place while it fades, so
     // the list does not collapse under it.
-    if (options.leaveDetached && nextNodes.length) parked.push({ node: node, rect: existingRects.get(node.dataset.motionKey) });
-    else collapseListElement(node);
+    if (options.leaveDetached && nextNodes.length) {
+      parked.push({ node: node, rect: existingRects.get(node.dataset.motionKey), hostRect: hostRects.get(node.parentElement) });
+    } else collapseListElement(node);
   });
   if (options.prepare) options.prepare();
   if (options.place) {
@@ -1339,9 +1345,8 @@ function reconcileKeyedElements(container, records, options) {
     nextNodes.forEach(function(node) { fragment.appendChild(node); });
     container.appendChild(fragment);
   }
-  parked.forEach(function(entry) { parkLeavingElement(entry.node, entry.rect); });
-  var shift = options.beforeReflow ? options.beforeReflow() : null;
-  animateKeyedReflow(nextNodes, previousRects, shift);
+  parked.forEach(function(entry) { parkLeavingElement(entry.node, entry.rect, entry.hostRect); });
+  animateKeyedReflow(nextNodes, previousRects);
   return Promise.resolve(nextNodes);
 }
 
@@ -3446,22 +3451,11 @@ function centerInboxStrip() {
   var track = document.getElementById('inboxTrack');
   if (!track) return;
   var current = track.querySelector('.inbox-question-row.is-current');
-  if (!current) { track.style.transform = ''; track._centerShift = 0; return; }
+  if (!current) { track.style.transform = ''; return; }
   var wrap = track.parentElement;
   if (!wrap) return;
   var target = Math.min(0, wrap.clientWidth / 2 - current.offsetLeft - current.offsetWidth / 2);
   track.style.transform = 'translateX(' + target + 'px)';
-  track._centerShift = target;
-}
-
-// The strip is still gliding when a refresh re-orders its rows: read where it
-// is right now, so the rows can be aimed at where it will stop.
-function elementTranslateX(el) {
-  var value = window.getComputedStyle(el).transform;
-  var match = value && value.match(/^matrix(3d)?\((.+)\)$/);
-  if (!match) return 0;
-  var parts = match[2].split(',');
-  return parseFloat(match[1] ? parts[12] : parts[4]) || 0;
 }
 
 function inboxActionableList() {
@@ -3605,12 +3599,7 @@ function renderInboxQuestionWorkspace(counts) {
       leaveDetached: true,
       key: function(q) { return q.id; },
       render: function(q) { return inboxQuestionFrameHtml(q, !!openQuestion && q.id === openQuestion.id); },
-      place: keyedRowPlacer(track),
-      beforeReflow: function() {
-        var from = elementTranslateX(track);
-        centerInboxStrip();
-        return { x: (track._centerShift || 0) - from, y: 0 };
-      }
+      place: keyedRowPlacer(track)
     });
   }
   var shownBanner = workspace.querySelector(':scope > .inbox-load-banner');
