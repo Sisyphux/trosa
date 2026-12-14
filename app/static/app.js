@@ -7396,11 +7396,6 @@ function setCustomerView(view) {
   loadCustomers();
 }
 
-function openUncontactedCustomers() {
-  switchPage('customers');
-  setCustomerView('uncontacted');
-}
-
 function getSavedCustomerViews() {
   return (userPreferences && userPreferences.saved_customer_views) || [];
 }
