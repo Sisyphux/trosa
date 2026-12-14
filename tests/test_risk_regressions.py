@@ -4286,6 +4286,54 @@ class FrontendArchitectureInvariantTest(unittest.TestCase):
         self.assertIn('frontend architecture invariants: OK', result.stdout)
 
 
+class ShellNestingRegressionTest(unittest.TestCase):
+    """页面骨架必须包在 #roomMain 里：一个多余的结束标签就会让多页掉到首屏以下。
+
+    2026-12-14：Inbox 与对话列表的加载占位从内层 <div> 换成 <span>，却保留了
+    原来的 </div>。浏览器提前闭合 #roomMain，对话、客户、日历等页节被甩到
+    .app-layout 之外（顶栏下面一片空白，往下滚才见内容）。这里按标签层级检查
+    HTML 结构，不允许出现提前闭合的容器。
+    """
+
+    TAGS = {
+        'div': re.compile(r'<(/?)div\b[^>]*>', re.I),
+        'form': re.compile(r'<(/?)form\b[^>]*>', re.I),
+        'section': re.compile(r'<(/?)section\b[^>]*>', re.I),
+        'aside': re.compile(r'<(/?)aside\b[^>]*>', re.I),
+    }
+
+    def setUp(self):
+        self.html = (ROOT / 'app' / 'static' / 'index.html').read_text(encoding='utf-8')
+        self.html_no_comments = re.sub(r'<!--.*?-->', '', self.html, flags=re.S)
+
+    def test_every_page_section_stays_inside_room_main(self):
+        start = self.html_no_comments.index('<main')
+        depth = 0
+        for match in re.finditer(r'<(/?)main\b[^>]*>', self.html_no_comments[start:], re.I):
+            depth += -1 if match.group(1) else 1
+            if depth == 0:
+                main_markup = self.html_no_comments[start:start + match.end()]
+                break
+        else:
+            self.fail('#roomMain 没有闭合')
+        self.assertIn('id="roomMain"', main_markup)
+        for page in ('page-dashboard', 'page-inbox', 'page-dialogue', 'page-customers',
+                     'page-calendar', 'page-history', 'page-logs', 'page-settings', 'page-overview'):
+            self.assertIn(f'id="{page}"', main_markup, f'{page} 被甩到 #roomMain 之外了')
+        self.assertNotIn('id="roomBot"', main_markup, '页脚不能在 main 里面')
+
+    def test_containers_never_close_early(self):
+        for tag, pattern in self.TAGS.items():
+            depth = 0
+            for match in pattern.finditer(self.html_no_comments):
+                depth += -1 if match.group(1) else 1
+                self.assertGreaterEqual(
+                    depth, 0,
+                    f'第 {self.html_no_comments[:match.start()].count(chr(10)) + 1} 行多了一个 </{tag}>',
+                )
+            self.assertEqual(depth, 0, f'<{tag}> 没有配平')
+
+
 class InboxRenderRegressionTest(unittest.TestCase):
     """Inbox 页面渲染回归：chips 计数、中文分类标签与客户上下文必须可见。"""
 

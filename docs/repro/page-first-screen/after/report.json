@@ -1,0 +1,105 @@
+{
+  "url": "http://127.0.0.1:18194",
+  "checks": [
+    {
+      "name": "所有页节都在 #roomMain 里",
+      "ok": true,
+      "detail": "共 9 个，在 main 内 9 个；跑到 body 下的：无"
+    },
+    {
+      "name": "今天 进来就在首屏",
+      "ok": true,
+      "detail": "scrollY=0 页头 top=95 顶栏 bottom=52 视口高=900 active=page-dashboard"
+    },
+    {
+      "name": "今天 页节在 #roomMain 内",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Inbox 对话 进来就在首屏",
+      "ok": true,
+      "detail": "scrollY=0 页头 top=63 顶栏 bottom=52 视口高=900 active=page-dialogue"
+    },
+    {
+      "name": "Inbox 对话 页节在 #roomMain 内",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Inbox 其他事项 进来就在首屏",
+      "ok": true,
+      "detail": "scrollY=0 页头 top=64 顶栏 bottom=52 视口高=900 active=page-inbox"
+    },
+    {
+      "name": "Inbox 其他事项 页节在 #roomMain 内",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "客户 进来就在首屏",
+      "ok": true,
+      "detail": "scrollY=0 页头 top=60 顶栏 bottom=52 视口高=900 active=page-customers"
+    },
+    {
+      "name": "客户 页节在 #roomMain 内",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "跟进日历 进来就在首屏",
+      "ok": true,
+      "detail": "scrollY=0 页头 top=64 顶栏 bottom=52 视口高=900 active=page-calendar"
+    },
+    {
+      "name": "跟进日历 页节在 #roomMain 内",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "沟通记录 进来就在首屏",
+      "ok": true,
+      "detail": "scrollY=0 页头 top=124 顶栏 bottom=52 视口高=900 active=page-history"
+    },
+    {
+      "name": "沟通记录 页节在 #roomMain 内",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "操作日志 进来就在首屏",
+      "ok": true,
+      "detail": "scrollY=0 页头 top=124 顶栏 bottom=52 视口高=900 active=page-logs"
+    },
+    {
+      "name": "操作日志 页节在 #roomMain 内",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "设置 进来就在首屏",
+      "ok": true,
+      "detail": "scrollY=0 页头 top=124 顶栏 bottom=52 视口高=900 active=page-settings"
+    },
+    {
+      "name": "设置 页节在 #roomMain 内",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "本周工作 进来就在首屏",
+      "ok": true,
+      "detail": "scrollY=0 页头 top=52 顶栏 bottom=52 视口高=900 active=page-overview"
+    },
+    {
+      "name": "本周工作 页节在 #roomMain 内",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "全程没有页面错误",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}
