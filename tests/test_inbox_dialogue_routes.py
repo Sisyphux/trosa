@@ -631,6 +631,88 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
         tasks = self.human.get(f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
         self.assertTrue(any(item['title'] == '确认样品规格' for item in tasks))
 
+    def test_outbound_targets_and_reply_recording_are_scoped_idempotent_and_undoable(self):
+        thread_id = self.open_thread()['thread']['id']
+        contact = self.human.post(f'/api/customers/{self.customer_id}/contacts', json={
+            'name': 'Mónica', 'email': 'buyer@contoso.example', 'is_primary': True})
+        self.assertEqual(contact.status_code, 201, contact.get_data(as_text=True))
+        targets = self.service.get(
+            f'/api/integrations/sela/customer-threads/{thread_id}/outbound-targets',
+            headers=self.service_headers)
+        self.assertEqual(targets.status_code, 200, targets.get_data(as_text=True))
+        rows = targets.get_json()['targets']
+        self.assertEqual([row['email'] for row in rows], ['buyer@contoso.example'])
+        self.assertEqual(rows[0]['bounced'], False)
+        self.assertEqual(self.service.get(
+            f'/api/integrations/sela/customer-threads/{thread_id}/outbound-targets',
+            headers=self.service_headers).status_code, 200)
+        self.assertEqual(self.module.app.test_client().get(
+            f'/api/integrations/sela/customer-threads/{thread_id}/outbound-targets').status_code, 401)
+
+        payload = {
+            'idempotency_key': 'reply-record-1',
+            'message_id': 'gmail-out-1',
+            'to_email': 'buyer@contoso.example',
+            'subject': 'Re: Acrylic sheets',
+            'body': 'Hola Mónica, attach the catalogue.',
+            'sent_at': '2026-12-15T10:00:00+08:00',
+            'gmail_thread_id': 'gmail-thread-1',
+            'in_reply_to': 'gmail-in-1',
+        }
+        first = self.service.post(
+            f'/api/integrations/sela/customer-threads/{thread_id}/outbound-replies',
+            json=payload, headers={**self.service_headers, 'X-Idempotency-Key': 'reply-record-1'})
+        self.assertEqual(first.status_code, 200, first.get_data(as_text=True))
+        body = first.get_json()
+        self.assertFalse(body['duplicate'])
+        replay = self.service.post(
+            f'/api/integrations/sela/customer-threads/{thread_id}/outbound-replies',
+            json=payload, headers={**self.service_headers, 'X-Idempotency-Key': 'reply-record-1'})
+        self.assertEqual(replay.get_json(), body)
+        duplicate = self.service.post(
+            f'/api/integrations/sela/customer-threads/{thread_id}/outbound-replies',
+            json={**payload, 'idempotency_key': 'reply-record-2'},
+            headers={**self.service_headers, 'X-Idempotency-Key': 'reply-record-2'})
+        self.assertEqual(duplicate.status_code, 200, duplicate.get_data(as_text=True))
+        self.assertTrue(duplicate.get_json()['duplicate'])
+        self.assertEqual(duplicate.get_json()['activity_id'], body['activity_id'])
+        timeline = self.human.get(f'/api/customers/{self.customer_id}/timeline').get_json()['items']
+        rows = [item for item in timeline
+                if '[Sela Customer Reply ID: gmail-out-1]' in str(item.get('content') or '')]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['direction'], 'outbound')
+        self.assertEqual(rows[0]['activity_type'], 'email')
+        self.assertEqual(rows[0]['source'], 'sela_customer_ai')
+        self.assertIn('Hola Mónica, attach the catalogue.', rows[0]['content'])
+        other_customer = self.create_customer('Other Customer')
+        other_thread = self.open_thread(other_customer)['thread']['id']
+        other = self.service.post(
+            f'/api/integrations/sela/customer-threads/{other_thread}/outbound-replies',
+            json={**payload, 'message_id': 'gmail-out-2', 'idempotency_key': 'reply-record-3'},
+            headers={**self.service_headers, 'X-Idempotency-Key': 'reply-record-3'})
+        self.assertEqual(other.status_code, 200, other.get_data(as_text=True))
+        other_timeline = self.human.get(f'/api/customers/{other_customer}/timeline').get_json()['items']
+        self.assertTrue(any('[Sela Customer Reply ID: gmail-out-2]' in str(item.get('content') or '')
+                            for item in other_timeline))
+        first_timeline = self.human.get(f'/api/customers/{self.customer_id}/timeline').get_json()['items']
+        self.assertFalse(any('[Sela Customer Reply ID: gmail-out-2]' in str(item.get('content') or '')
+                             for item in first_timeline))
+        missing = self.service.post(
+            '/api/integrations/sela/customer-threads/00000000-0000-4000-8000-000000000000/outbound-replies',
+            json={**payload, 'message_id': 'gmail-out-3', 'idempotency_key': 'reply-record-5'},
+            headers={**self.service_headers, 'X-Idempotency-Key': 'reply-record-5'})
+        self.assertEqual(missing.status_code, 404)
+        undo = self.human.post('/api/undo/' + body['undo_token'])
+        self.assertEqual(undo.status_code, 200, undo.get_data(as_text=True))
+        timeline = self.human.get(f'/api/customers/{self.customer_id}/timeline').get_json()['items']
+        self.assertFalse(any('[Sela Customer Reply ID: gmail-out-1]' in str(item.get('content') or '')
+                             for item in timeline))
+        bad = self.service.post(
+            f'/api/integrations/sela/customer-threads/{thread_id}/outbound-replies',
+            json={'idempotency_key': 'reply-record-4', 'message_id': 'x', 'to_email': 'buyer@contoso.example'},
+            headers={**self.service_headers, 'X-Idempotency-Key': 'reply-record-4'})
+        self.assertEqual(bad.status_code, 400)
+
     def test_summary_monotonic_and_exa_failure_degrades(self):
         from unittest.mock import patch
         thread_id = self.open_thread()['thread']['id']

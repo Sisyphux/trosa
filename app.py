@@ -425,12 +425,12 @@ def _sela_integration_path_allowed():
         ))
         or (request.method == 'GET' and re.fullmatch(
             r'/api/integrations/sela/customer-threads/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-            r'/(?:context|attachments/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/spreadsheet)?)',
+            r'/(?:context|outbound-targets|attachments/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/spreadsheet)?)',
             request.path,
         ))
         or (request.method == 'POST' and re.fullmatch(
             r'/api/integrations/sela/customer-threads/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-            r'/(?:suggestions|summary|public-search)',
+            r'/(?:suggestions|summary|public-search|outbound-replies)',
             request.path,
         ))
         or (request.method == 'GET' and re.fullmatch(
@@ -10286,6 +10286,195 @@ def inbox_customer_memory_write(thread_id, memory_id=None):
         return _dialogue_error_response(error)
     except Exception:
         return _dialogue_write_failure('customer_memory_write')
+
+
+def _customer_ai_reply_targets(conn, customer_id):
+    """Every known mailbox of this customer, with its Trosa delivery state.
+
+    Sela may reply only to an address that already belongs to this customer;
+    Trosa knows which ones do and whether one already hard-bounced.
+    """
+    rows = []
+    seen = set()
+    for contact in _customer_contacts(conn, customer_id) or []:
+        address = _canonical_email(contact.get('email'))
+        if not address or address in seen:
+            continue
+        seen.add(address)
+        rows.append({'email': address, 'name': str(contact.get('name') or '').strip(),
+                     'contact_id': contact.get('id'), 'source': 'contact',
+                     'replied': False, 'bounced': False})
+    outreach = []
+    if postgres_mode():
+        outreach = _modern_outreach_rows(conn, customer_id=customer_id)
+    elif conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='outreach_emails'").fetchone():
+        columns = {row['name'] for row in conn.execute('PRAGMA table_info(outreach_emails)').fetchall()}
+        delivery_address = 'external_id' if 'external_id' in columns else "''"
+        outreach = [dict(item) for item in conn.execute(
+            f"""SELECT {delivery_address} AS recipient_email, external_id AS message_id, reply_status
+                 FROM outreach_emails WHERE customer_id=? ORDER BY id DESC""", (customer_id,)).fetchall()]
+    by_email = {row['email']: row for row in rows}
+    for item in outreach:
+        address = _canonical_email(item.get('recipient_email'))
+        if not address:
+            continue
+        row = by_email.get(address)
+        if row is None:
+            row = {'email': address, 'name': '', 'contact_id': item.get('contact_id'),
+                   'source': 'outreach', 'replied': False, 'bounced': False}
+            rows.append(row)
+            by_email[address] = row
+        status = str(item.get('reply_status') or '').strip().lower()
+        if status == 'replied':
+            row['replied'] = True
+        if status == 'bounced':
+            row['bounced'] = True
+    return rows
+
+
+@app.route('/api/integrations/sela/customer-threads/<thread_id>/outbound-targets', methods=['GET'])
+@login_required
+def sela_customer_thread_outbound_targets(thread_id):
+    """Mailboxes Sela may send a customer reply to from this fixed dialogue."""
+    denied = _customer_ai_hamid_only()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        _, customer_id, _ = _customer_ai_thread(conn, thread_id)
+        return jsonify({'success': True, 'targets': _customer_ai_reply_targets(conn, customer_id)})
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_outbound_targets')
+    finally:
+        conn.close()
+
+
+@app.route('/api/integrations/sela/customer-threads/<thread_id>/outbound-replies', methods=['POST'])
+@login_required
+def sela_customer_thread_outbound_reply(thread_id):
+    """Record one email reply Sela actually sent from this customer dialogue.
+
+    Sela is the sender and its Gmail receipt (message id / thread id) is the
+    evidence. This route only stores that sent fact on the customer timeline
+    once, keyed by the Gmail message id, with an undo snapshot. It never sends.
+    """
+    denied = _customer_ai_hamid_only()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        payload = _dialogue_json_body()
+        message_id = str(payload.get('message_id') or '').strip()[:1000]
+        if not message_id:
+            raise _dialogue.DialogueError('invalid_request', '缺少已发送邮件的 message_id')
+        subject = str(payload.get('subject') or '').strip()[:1000]
+        body = str(payload.get('body') or '').strip()[:20000]
+        to_email = _canonical_email(payload.get('to_email'))
+        if not subject or not body or not to_email:
+            raise _dialogue.DialogueError('invalid_request', '已发邮件记录缺少主题、正文或收件人')
+        sent_at = str(payload.get('sent_at') or '').strip()[:200]
+        gmail_thread_id = str(payload.get('gmail_thread_id') or '').strip()[:1000]
+        in_reply_to = str(payload.get('in_reply_to') or '').strip()[:1000]
+        key = str(request.headers.get('X-Idempotency-Key') or payload.get('idempotency_key') or '').strip()
+        if not key or len(key) > 200:
+            raise _dialogue.DialogueError('invalid_request', '缺少有效的幂等键')
+        row, customer_id, _ = _customer_ai_thread(conn, thread_id)
+        request_hash = _dialogue._hash({
+            'op': 'outbound_reply', 'thread_id': thread_id, 'message_id': message_id,
+            'to_email': to_email, 'subject': subject, 'body': body, 'sent_at': sent_at,
+            'gmail_thread_id': gmail_thread_id, 'in_reply_to': in_reply_to,
+        })
+        replay = _customer_audit_replay_active(
+            conn, thread_id=thread_id, customer_id=customer_id, operation='outbound_reply',
+            idempotency_key=key, request_hash=request_hash)
+        if replay is not None:
+            return jsonify(replay)
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_outbound_reply_read')
+    finally:
+        conn.close()
+
+    marker = f'[Sela Customer Reply ID: {message_id}]'
+
+    def operation(db_conn, cursor):
+        # Same Gmail message id recorded twice (a retry with a fresh audit key)
+        # must never create a second timeline row.
+        existing = None
+        if postgres_mode():
+            existing = next((item for item in _customer_interactions(db_conn, customer_id, limit=100)
+                             if marker in str(item.get('content') or '')), None)
+        else:
+            existing = cursor.execute(
+                'SELECT id FROM follow_up_logs WHERE customer_id=? AND content LIKE ? LIMIT 1',
+                (customer_id, marker + '%')).fetchone()
+        if existing:
+            result = {'success': True, 'duplicate': True, 'activity_id': int(existing['id']),
+                      'undo_token': None}
+            _dialogue.write_customer_audit(
+                db_conn, thread_id=thread_id, customer_id=customer_id,
+                operation='outbound_reply', actor='sela', source_message_id=None,
+                idempotency_key=key, request_hash=request_hash, before=None,
+                after=result, undo_token=None)
+            _dialogue.set_customer_audit_after(
+                db_conn, thread_id=thread_id, operation='outbound_reply',
+                idempotency_key=key, after=result)
+            return result
+        lines = [marker, 'AI 对话发送的邮件回复', f'收件人：{to_email}', f'主题：{subject}']
+        lines.append(f'消息 ID：{message_id}')
+        if gmail_thread_id:
+            lines.append(f'线程 ID：{gmail_thread_id}')
+        if in_reply_to:
+            lines.append(f'回复消息 ID：{in_reply_to}')
+        if sent_at:
+            lines.append(f'发送时间：{sent_at}')
+        lines.extend(('正文：', body))
+        content = '\n'.join(lines)[:30000]
+        follow_date = _sela_reply_follow_date(sent_at)
+        if postgres_mode():
+            activity_id = _record_interaction(
+                db_conn, customer_id=customer_id, content=sanitize_mark_html(content),
+                occurred_on=follow_date, direction='outbound', source='sela_customer_ai',
+                activity_type='email', result='已回复客户', is_reported=True,
+                source_reference=message_id,
+            )
+        else:
+            cursor = db_conn.execute(
+                '''INSERT INTO follow_up_logs
+                   (customer_id, content, follow_date, result, next_plan, activity_type,
+                    direction, source, is_reported, created_at)
+                   VALUES (?, ?, ?, ?, '', 'email', 'outbound', 'sela_customer_ai', 1, ?)''',
+                (customer_id, sanitize_mark_html(content), follow_date, '已回复客户', _sela_now()),
+            )
+            activity_id = int(cursor.lastrowid)
+        undo_token = _create_undo_action(
+            db_conn, 'CUSTOMER_AI_OUTBOUND_REPLY', 'follow_up_log', activity_id,
+            [_undo_entity('follow_up_logs', activity_id, None,
+                          _snapshot_entity(db_conn, 'follow_up_logs', activity_id))],
+            '撤销记录 AI 对话发送的回复')
+        result = {'success': True, 'duplicate': False, 'activity_id': int(activity_id),
+                  'undo_token': undo_token}
+        _dialogue.write_customer_audit(
+            db_conn, thread_id=thread_id, customer_id=customer_id,
+            operation='outbound_reply', actor='sela', source_message_id=None,
+            idempotency_key=key, request_hash=request_hash, before=None,
+            after=result, undo_token=undo_token)
+        _dialogue.set_customer_audit_after(
+            db_conn, thread_id=thread_id, operation='outbound_reply',
+            idempotency_key=key, after=result)
+        return result
+
+    try:
+        result = _run_crm_write(operation)
+        schedule_safety_backup('sela_customer_outbound_reply')
+        return jsonify(result)
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_outbound_reply_update')
 
 
 @app.route('/api/integrations/sela/customer-threads/<thread_id>/summary', methods=['POST'])
