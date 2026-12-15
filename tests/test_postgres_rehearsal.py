@@ -3510,9 +3510,10 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         module = self._app_module()
         session_client = module.app.test_client()
         self.assertEqual(session_client.post('/api/auth/login', json={'user': 'hamid'}).status_code, 200)
-        proposal_token = session_client.post(
+        # The crm:propose scope and its proposal routes are retired.
+        self.assertEqual(session_client.post(
             '/api/agent-gateway/tokens', json={'scopes': ['crm:propose']}
-        ).get_json()['data']['token']
+        ).status_code, 400)
         write_token = session_client.post(
             '/api/agent-gateway/tokens', json={'scopes': ['crm:write']}
         ).get_json()['data']['token']
@@ -3520,30 +3521,6 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
             '/api/agent-gateway/tokens', json={'scopes': ['crm:read']}
         ).get_json()['data']['token']
         gateway = module.app.test_client()
-
-        proposal_body = {
-            'action': 'record_communication', 'customer_id': customer_id,
-            'payload': {
-                'content': 'Agent audit rehearsal fact', 'direction': 'inbound',
-                'activity_type': 'email', 'follow_date': '2026-09-23',
-                'source': 'agent-audit-rehearsal',
-            },
-        }
-        proposal_headers = {
-            'Authorization': 'Bearer ' + proposal_token,
-            'Idempotency-Key': 'agent-audit-proposal-1',
-        }
-        created = gateway.post('/api/gateway/proposals', headers=proposal_headers, json=proposal_body)
-        self.assertEqual(created.status_code, 201, created.get_json())
-        proposal_id = created.get_json()['data']['proposal']['id']
-        self.assertEqual(
-            gateway.post('/api/gateway/proposals', headers=proposal_headers, json=proposal_body).status_code,
-            200,
-        )
-        fetched = session_client.get(f'/api/agent/proposals/{proposal_id}')
-        self.assertEqual(fetched.status_code, 200, fetched.get_json())
-        confirmed = session_client.post(f'/api/agent/proposals/{proposal_id}/confirm')
-        self.assertEqual(confirmed.status_code, 200, confirmed.get_json())
 
         task_body = {
             'action': 'create_task', 'customer_id': 1,
@@ -3616,29 +3593,19 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
             ).fetchone()
         )
 
-        rows = self.connection.execute(
-            '''SELECT p.status, a.status AS action_status, u.status AS undo_status
-                 FROM audit.agent_proposals p
-                 JOIN audit.agent_actions a
-                   ON a.organization_id=p.organization_id
-                  AND a.legacy_user_id=?
-                 JOIN audit.undo_snapshots u
-                   ON u.organization_id=p.organization_id
-                  AND u.legacy_user_id=?
-                WHERE p.organization_id=trosa.compat_org_id()
-                  AND p.id=trosa.compat_uuid(?)
-                ORDER BY a.created_at DESC, u.created_at DESC LIMIT 1''',
-            ('hamid', 'hamid', f'agent-proposal:hamid:{proposal_id}'),
+        action_row = self.connection.execute(
+            '''SELECT a.status AS action_status,
+                      a.request_payload->'payload'->>'title' AS title,
+                      a.request_payload->'payload'->>'source' AS source
+                 FROM audit.agent_actions a
+                WHERE a.organization_id=trosa.compat_org_id()
+                  AND a.legacy_user_id=? AND a.action_id=?''',
+            ('hamid', action_id),
         ).fetchone()
-        self.assertIsNotNone(rows)
-        self.assertEqual(rows['status'], 'confirmed')
-        self.assertEqual(
-            self.connection.execute(
-                "SELECT status FROM audit.agent_actions WHERE organization_id=trosa.compat_org_id() AND legacy_user_id=? AND action_id=?",
-                ('hamid', action_id),
-            ).fetchone()['status'],
-            'undone',
-        )
+        self.assertIsNotNone(action_row)
+        self.assertEqual(action_row['action_status'], 'undone')
+        self.assertEqual(action_row['title'], 'Agent audit rehearsal task')
+        self.assertEqual(action_row['source'], 'agent_gateway')
         self.assertEqual(
             self.connection.execute(
                 "SELECT status FROM audit.undo_snapshots WHERE organization_id=trosa.compat_org_id() AND legacy_user_id=? AND token=?",
@@ -3646,6 +3613,11 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
             ).fetchone()['status'],
             'undone',
         )
+        # Audit storage keeps the old proposal table and its historical rows:
+        # retiring the proposal layer must not delete data.
+        self.assertIsNotNone(self.connection.execute(
+            "SELECT to_regclass('audit.agent_proposals')"
+        ).fetchone()[0])
         operation_logs = session_client.get('/api/logs?action=COMPAT_AUDIT_REHEARSAL')
         self.assertEqual(operation_logs.status_code, 200, operation_logs.get_json())
         self.assertTrue(operation_logs.get_json())

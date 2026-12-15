@@ -4365,30 +4365,6 @@ async function openInboxCustomer(customerId) {
 }
 
 var _communicationConfirmContext = null;
-var _agentTaskProposalId = null;
-
-async function openAgentProposalConfirmation(proposalId) {
-  var response = await api('/api/agent/proposals/' + proposalId);
-  var proposal = response.proposal || {};
-  var payload = proposal.payload || {};
-  var action = proposal.proposal_action || (proposal.proposal_type === 'task' ? 'create_task' : 'record_communication');
-  if (action === 'create_task') {
-    await openEditModal(proposal.customer_id);
-    openCustomerTaskModal('create');
-    _agentTaskProposalId = proposal.id;
-    document.getElementById('customerTaskTitle').value = payload.title || '';
-    document.getElementById('customerTaskDate').value = payload.due_date || '';
-    return;
-  }
-  openCommunicationConfirm({
-    agentProposalId: proposal.id, agentProposalAction: action, agentProposalPayload: payload,
-    customerId: proposal.customer_id, content: payload.content || payload.activity_content || '',
-    followDate: payload.follow_date || localDateString(), direction: payload.direction || 'unknown',
-    activityType: payload.activity_type || 'follow_up', source: payload.source || 'agent_gateway',
-    inboxItemId: payload.inbox_item_id || '', reminderId: action === 'complete_task' ? payload.task_id : '',
-    sourceLabel: proposal.source_reference || 'AI 建议', subtitle: '确认后记到客户记录。'
-  });
-}
 
 async function openCommunicationConfirm(options) {
   var context = Object.assign({ source: 'manual', direction: 'unknown', activityType: 'follow_up' }, options || {});
@@ -4423,7 +4399,7 @@ async function openCommunicationConfirm(options) {
   document.getElementById('inboxReplyDate').value = context.followDate || localDateString();
   document.getElementById('inboxReplyReport').checked = false;
   updateInboxReplyReportHint();
-  resetInboxReplyNextStep(!context.agentProposalId);
+  resetInboxReplyNextStep(true);
   if (rawDetails && rawText) {
     var hasRaw = !!(context.rawContent && context.rawContent !== context.content);
     rawDetails.hidden = !hasRaw;
@@ -5001,7 +4977,7 @@ async function saveInboxReply() {
     return;
   }
   setFieldInlineError('inboxReplyCustomerSearch', 'inboxReplyCustomerError', '');
-  var next = context.agentProposalId ? { task: '', date: '' } : inboxReplyNextStep();
+  var next = inboxReplyNextStep();
   if (!!next.task !== !!next.date) {
     setFieldInlineError('inboxReplyNextTask', 'inboxReplyNextError', next.task ? '请选择下一步日期' : '请写下一步要做什么');
     document.getElementById(next.task ? 'inboxReplyNextDate' : 'inboxReplyNextTask').focus();
@@ -5011,17 +4987,7 @@ async function saveInboxReply() {
   setInboxReplyBusy(button, true);
   try {
     var saved = null;
-    if (context.agentProposalId) {
-      var proposalPayload = Object.assign({}, context.agentProposalPayload || {}, {
-        content: content, activity_content: content, follow_date: followDate,
-        activity_result: (_inboxReplyAnalysis && _inboxReplyAnalysis.summary) || '',
-        activity_type: context.activityType || 'follow_up', direction: savedDirection,
-        next_task: '', next_follow_up: '',
-        inbox_item_id: context.inboxItemId || '', contact_id: context.contactId || null
-      });
-      await api('/api/agent/proposals/' + context.agentProposalId, { method: 'PUT', body: JSON.stringify(proposalPayload) });
-      saved = await api('/api/agent/proposals/' + context.agentProposalId + '/confirm', { method: 'POST' });
-    } else if (context.reminderId) {
+    if (context.reminderId) {
       saved = await api('/api/reminders/' + context.reminderId, {
         method: 'PUT', body: JSON.stringify({
           activity_content: content, activity_result: (_inboxReplyAnalysis && _inboxReplyAnalysis.summary) || '',
@@ -5041,7 +5007,7 @@ async function saveInboxReply() {
     }
     if (liveCustomerCache(beginCustomerScope(customerId))) {
       var activity = saved && saved.activity ? Object.assign({ type: 'follow' }, saved.activity) : Object.assign({
-        type: 'follow', id: saved && (saved.activity_id || (!context.agentProposalId && saved.id)),
+        type: 'follow', id: saved && (saved.activity_id || saved.id),
         follow_date: followDate, content: content,
         result: (_inboxReplyAnalysis && _inboxReplyAnalysis.summary) || '',
         next_plan: next.task, activity_type: context.activityType || 'customer_reply',
@@ -9858,7 +9824,6 @@ function openCustomerTaskModal(mode, taskId) {
     submit.textContent = isEditing ? '保存下一步' : '创建下一步';
     submit.dataset.editTaskId = isEditing ? String(currentTask.id) : '';
   }
-  _agentTaskProposalId = null;
   document.querySelectorAll('#customerTaskModal .task-date-choices button').forEach(function(choice) {
     choice.classList.remove('is-selected');
     choice.setAttribute('aria-pressed', 'false');
@@ -10852,17 +10817,12 @@ async function createCustomerTask(button) {
   // The unsaved-changes 保存并退出 path calls this without a button, so the
   // visual disable alone cannot stop a second write.
   if (!beginWrite('customerTask')) return;
-  var proposalId = _agentTaskProposalId;
   var scope = beginCustomerScope(customerId);
-  var editTaskId = proposalId ? 0 : Number((button && button.dataset.editTaskId) || (modal && modal.dataset.editTaskId) || 0);
+  var editTaskId = Number((button && button.dataset.editTaskId) || (modal && modal.dataset.editTaskId) || 0);
   var reset = setActionFeedback(button, 'pending', editTaskId ? '正在保存…' : '正在创建…');
   try {
     var created;
-    if (proposalId) {
-      await api('/api/agent/proposals/' + proposalId, { method: 'PUT', body: JSON.stringify({ title: title, due_date: dueDate }) });
-      created = await api('/api/agent/proposals/' + proposalId + '/confirm', { method: 'POST' });
-      _agentTaskProposalId = null;
-    } else if (editTaskId) {
+    if (editTaskId) {
       created = await api('/api/reminders/' + editTaskId, {
         method: 'PATCH',
         body: JSON.stringify({ title: title, content: title, remind_date: dueDate })
@@ -13780,8 +13740,7 @@ var _LOG_ACTION_LABELS = {
   UPDATE_WAITING: '更新等待', REORDER_TODAY_TASKS: '调整今日顺序', UPLOAD_EXCEL: '导入表格',
   RECOVER_EXCEL_HISTORY: '恢复历史表格', EMPTY_RECYCLE_BIN: '清空回收站',
   INBOX_DECISION: '处理收件', CREATE_INBOX_REPLY: '记录回复', AUTO_LINK_INBOX: '自动关联收件',
-  CREATE_AGENT_PROPOSAL: '助手提议', CONFIRM_AGENT_PROPOSAL: '确认提议', CANCEL_AGENT_PROPOSAL: '取消提议',
-  CREATE_AGENT_GATEWAY_PROPOSAL: '助手提议', AGENT_GATEWAY_WRITE: '助手写入', UNDO_AGENT_GATEWAY_WRITE: '撤销助手写入',
+  AGENT_GATEWAY_WRITE: '助手写入', UNDO_AGENT_GATEWAY_WRITE: '撤销助手写入',
   CREATE_AGENT_GATEWAY_TOKEN: '创建助手令牌', REVOKE_AGENT_GATEWAY_TOKEN: '撤销助手令牌',
   REVOKE: '撤销', ROTATE: '更换', ACCEPT: '接受', CONNECT: '连接', DISCONNECT: '断开', DISABLE: '停用'
 };

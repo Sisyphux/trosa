@@ -537,10 +537,18 @@ class AgentDataFreedomTest(unittest.TestCase):
         # A write-only token is not a reader.
         self.assertEqual(gateway.get('/api/agent/brief/today',
                                      headers={'Authorization': 'Bearer ' + write_only}).status_code, 403)
-        # The token must never reach the non-GET Agent routes or other logins.
-        self.assertEqual(gateway.post('/api/agent/proposals', headers=read_headers, json={
+        # The token must never reach any non-GET Agent route (the retired
+        # proposal routes are gone entirely) or other logins.
+        rules = {rule.rule for rule in module.app.url_map.iter_rules()}
+        self.assertFalse([rule for rule in rules if rule.startswith('/api/agent/proposals')])
+        self.assertNotIn('/api/gateway/proposals', rules)
+        self.assertIn(gateway.post('/api/agent/proposals', headers=read_headers, json={
             'type': 'task', 'customer_id': customer_id, 'payload': {'title': 'x', 'due_date': '2026-10-09'},
-        }).status_code, 403)
+        }).status_code, (404, 405))
+        self.assertIn(gateway.post('/api/gateway/proposals', headers=read_headers, json={
+            'action': 'create_task', 'customer_id': customer_id,
+            'payload': {'title': 'x', 'due_date': '2026-10-09'},
+        }).status_code, (404, 405))
         self.assertEqual(gateway.get('/api/customers', headers=read_headers).status_code, 401)
 
     def test_agent_reads_stay_isolated_to_the_token_member(self):

@@ -43,7 +43,7 @@ TOKEN_FILE = os.path.join('~', '.config', 'trosa', 'agent.token')
 TOKEN_PATTERN = re.compile(r'trosa_pat_[A-Za-z0-9]{8,32}_[A-Za-z0-9_-]{32,256}')
 PAGE_SIZE = 50  # server hard cap
 DIRECTIONS = ('outbound', 'inbound', 'two_way', 'unknown')
-SCOPES = ('crm:read', 'crm:propose', 'crm:write')
+SCOPES = ('crm:read', 'crm:write')
 
 
 class CliError(Exception):
@@ -213,12 +213,6 @@ class Gateway:
             offset += PAGE_SIZE
         return items
 
-    def propose(self, action, customer_id, payload, key=None):
-        body = {'action': action, 'customer_id': customer_id, 'payload': payload}
-        return request_json('POST', '/api/gateway/proposals', body=body,
-                            headers={'Idempotency-Key': key or _deterministic_key(body)},
-                            token=self.token, root=self.root)
-
     def act(self, action, customer_id, payload, key=None):
         """Execute one reversible write; the key makes retries idempotent."""
         body = {'action': action, 'customer_id': customer_id, 'payload': payload}
@@ -368,19 +362,6 @@ def build_parser():
     p.add_argument('--limit', type=int, default=50)
     p.add_argument('--offset', type=int, default=0)
     p.add_argument('--all', action='store_true', help='自动翻页取全部结果')
-    p = sub.add_parser('propose-task', help='提议新待办（需 crm:propose；你在 Trosa 里确认）')
-    p.add_argument('customer', type=int)
-    p.add_argument('--title', required=True, help='明确动作')
-    p.add_argument('--due', required=True, help='日期 YYYY-MM-DD')
-    p.add_argument('--reason', default='')
-    p.add_argument('--source-reference', default='')
-    p = sub.add_parser('propose-communication', help='提议记录一条已发生的沟通事实')
-    p.add_argument('customer', type=int)
-    p.add_argument('--content', required=True, help='实际发生的事实，不要写推测')
-    p.add_argument('--direction', choices=DIRECTIONS, default='unknown')
-    p.add_argument('--date', default='', help='沟通发生日期 YYYY-MM-DD')
-    p.add_argument('--type', dest='activity_type', default='')
-    p.add_argument('--source-reference', default='')
     # Direct, reversible writes: no delete command exists on purpose.
     p = sub.add_parser('create-customer', help='新建客户（可逆：撤销=归档；需 crm:write）')
     p.add_argument('--name', default='')
@@ -545,26 +526,6 @@ def run(args, gateway=None, root=None):
         return gateway.agent_get('/messages/search', query=args.query, country=args.country,
                                  direction=args.direction, from_date=args.from_date,
                                  to_date=args.to_date, limit=args.limit, offset=args.offset)
-    if args.command == 'propose-task':
-        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', args.due):
-            raise CliError('--due 必须是 YYYY-MM-DD', 2)
-        payload = {'title': args.title, 'due_date': args.due}
-        if args.reason:
-            payload['reason'] = args.reason
-        if args.source_reference:
-            payload['source_reference'] = args.source_reference
-        return gateway.propose('create_task', args.customer, payload)
-    if args.command == 'propose-communication':
-        payload = {'content': args.content, 'direction': args.direction, 'source': 'agent_cli'}
-        if args.date:
-            if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', args.date):
-                raise CliError('--date 必须是 YYYY-MM-DD', 2)
-            payload['follow_date'] = args.date
-        if args.activity_type:
-            payload['activity_type'] = args.activity_type
-        if args.source_reference:
-            payload['source_reference'] = args.source_reference
-        return gateway.propose('record_communication', args.customer, payload)
     if args.command == 'create-customer':
         base = {key: getattr(args, key) for key in ('name', 'company', 'country', 'website', 'source', 'notes')
                 if getattr(args, key)}

@@ -1574,7 +1574,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         all_search = client.get('/api/customers?search=塑料分销&page=1&per_page=100').get_json()
         self.assertEqual(len({(item.get('company') or item.get('name')).casefold() for item in all_search['customers']}), 6)
 
-    def test_agent_brief_workspace_and_confirmed_task_proposal(self):
+    def test_agent_brief_and_workspace_and_retired_proposal_routes(self):
         spec = importlib.util.spec_from_file_location('crm_app_agent_tools_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -1601,22 +1601,28 @@ class CalendarAndAccessTest(unittest.TestCase):
         self.assertIn('工作简报', client.get('/api/agent/brief/today?format=markdown').get_data(as_text=True))
         workspace = client.get(f'/api/agent/customers/{customer_id}/workspace').get_json()
         self.assertEqual(workspace['customer']['id'], customer_id)
-        proposal = client.post('/api/agent/proposals', json={
+        # The proposal layer is retired: no proposal routes remain, and no
+        # proposal row is created by trying the old paths.
+        rules = {rule.rule for rule in module.app.url_map.iter_rules()}
+        self.assertFalse([rule for rule in rules if rule.startswith('/api/agent/proposals')])
+        self.assertNotIn('/api/gateway/proposals', rules)
+        retired = client.post('/api/agent/proposals', json={
             'type': 'task', 'customer_id': customer_id,
             'payload': {'title': '确认报价需求', 'due_date': '2026-08-01', 'reason': '客户沟通后续'}
         })
-        self.assertEqual(proposal.status_code, 201, proposal.get_json())
-        confirmed = client.post(f"/api/agent/proposals/{proposal.get_json()['id']}/confirm")
-        self.assertEqual(confirmed.status_code, 200, confirmed.get_json())
+        # The SPA catch-all answers GET only, so an unmapped POST is 405; an
+        # unmapped GET (or the old GET route, now gone) is 404.
+        self.assertIn(retired.status_code, (404, 405), retired.get_json())
+        self.assertEqual(client.get('/api/agent/proposals/1').status_code, 404)
         conn = db.get_db()
         try:
-            self.assertEqual(conn.execute("SELECT status FROM agent_proposals WHERE id=?", (proposal.get_json()['id'],)).fetchone()[0], 'confirmed')
-            self.assertEqual(conn.execute("SELECT COUNT(*) FROM reminders WHERE customer_id=? AND title='确认报价需求'", (customer_id,)).fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM agent_proposals").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM reminders WHERE customer_id=? AND title='确认报价需求'", (customer_id,)).fetchone()[0], 0)
         finally:
             conn.close()
 
-    def test_agent_activity_confirmation_matches_shared_communication_write(self):
-        """A confirmed Agent activity must have the same CRM consequences as the shared UI endpoint."""
+    def test_agent_gateway_communication_matches_shared_communication_write(self):
+        """A member-instructed Agent write must have the same CRM consequences as the shared UI endpoint."""
         spec = importlib.util.spec_from_file_location('crm_app_agent_shared_write_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -1663,8 +1669,10 @@ class CalendarAndAccessTest(unittest.TestCase):
                                    json={**fields, 'inbox_item_id': hamid_inbox})
         self.assertEqual(ui_result.status_code, 200, ui_result.get_json())
 
+        agent_session = module.app.test_client()
+        agent_session.post('/api/auth/login', json={'user': 'amy'})
+        token = agent_session.post('/api/agent-gateway/tokens', json={'scopes': ['crm:read', 'crm:write']}).get_json()['data']['token']
         agent_client = module.app.test_client()
-        agent_client.post('/api/auth/login', json={'user': 'amy'})
         agent_payload = {
             'content': fields['activity_content'], 'result': fields['activity_result'],
             'activity_type': fields['activity_type'], 'direction': fields['direction'],
@@ -1672,12 +1680,10 @@ class CalendarAndAccessTest(unittest.TestCase):
             'next_follow_up': fields['next_follow_up'], 'source': fields['source'],
             'inbox_item_id': amy_inbox,
         }
-        proposal = agent_client.post('/api/agent/proposals', json={
-            'type': 'activity', 'customer_id': amy_customer, 'payload': agent_payload,
-        })
-        self.assertEqual(proposal.status_code, 201, proposal.get_json())
-        confirmed = agent_client.post(f"/api/agent/proposals/{proposal.get_json()['id']}/confirm")
-        self.assertEqual(confirmed.status_code, 200, confirmed.get_json())
+        written = agent_client.post('/api/gateway/actions', headers={
+            'Authorization': 'Bearer ' + token, 'Idempotency-Key': 'agent-shared-write-1',
+        }, json={'action': 'record_communication', 'customer_id': amy_customer, 'payload': agent_payload})
+        self.assertEqual(written.status_code, 201, written.get_json())
 
         def snapshot(user, customer_id, inbox_id):
             conn = pg_isolation.user_conn(user)
@@ -1698,7 +1704,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         self.assertEqual(snapshot('hamid', hamid_customer, hamid_inbox),
                          snapshot('amy', amy_customer, amy_inbox))
 
-    def test_invalid_agent_activity_confirmation_rolls_back_every_business_change(self):
+    def test_invalid_agent_gateway_activity_rolls_back_every_business_change(self):
         spec = importlib.util.spec_from_file_location('crm_app_agent_activity_rollback_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -1718,27 +1724,27 @@ class CalendarAndAccessTest(unittest.TestCase):
         finally:
             conn.close()
 
-        client = module.app.test_client()
-        client.post('/api/auth/login', json={'user': 'hamid'})
-        proposal = client.post('/api/agent/proposals', json={
-            'type': 'activity', 'customer_id': customer_id,
-            'payload': {'content': '客户确认交期', 'follow_date': '2026-08-29',
-                        'direction': 'invalid', 'inbox_item_id': inbox_id, 'source': 'inbox'},
-        })
-        self.assertEqual(proposal.status_code, 201, proposal.get_json())
-        confirmed = client.post(f"/api/agent/proposals/{proposal.get_json()['id']}/confirm")
-        self.assertEqual(confirmed.status_code, 400, confirmed.get_json())
+        session_client = module.app.test_client()
+        session_client.post('/api/auth/login', json={'user': 'hamid'})
+        token = session_client.post('/api/agent-gateway/tokens', json={'scopes': ['crm:write']}).get_json()['data']['token']
+        gateway = module.app.test_client()
+        written = gateway.post('/api/gateway/actions', headers={
+            'Authorization': 'Bearer ' + token, 'Idempotency-Key': 'agent-rollback-write-1',
+        }, json={'action': 'record_communication', 'customer_id': customer_id, 'payload': {
+            'content': '客户确认交期', 'follow_date': '2026-08-29',
+            'direction': 'invalid', 'inbox_item_id': inbox_id, 'source': 'inbox',
+        }})
+        self.assertEqual(written.status_code, 400, written.get_json())
         conn = db.get_db()
         try:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM follow_up_logs WHERE customer_id=?', (customer_id,)).fetchone()[0], 0)
             self.assertEqual(conn.execute('SELECT is_done FROM reminders WHERE customer_id=?', (customer_id,)).fetchone()[0], 0)
             self.assertEqual(conn.execute('SELECT status FROM inbox_items WHERE id=?', (inbox_id,)).fetchone()[0], 'open')
-            self.assertEqual(conn.execute('SELECT status FROM agent_proposals WHERE id=?',
-                                          (proposal.get_json()['id'],)).fetchone()[0], 'pending')
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM agent_actions').fetchone()[0], 0)
         finally:
             conn.close()
 
-    def test_agent_gateway_tokens_scopes_isolation_and_idempotent_proposals(self):
+    def test_agent_gateway_tokens_scopes_isolation_and_idempotent_writes(self):
         spec = importlib.util.spec_from_file_location('crm_app_gateway_security_test', ROOT / 'app.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -1759,9 +1765,12 @@ class CalendarAndAccessTest(unittest.TestCase):
         read_token = session_client.post('/api/agent-gateway/tokens', json={'label': 'read', 'scopes': ['crm:read']})
         self.assertEqual(read_token.status_code, 201, read_token.get_json())
         read_token = read_token.get_json()['data']['token']
-        proposal_token = session_client.post('/api/agent-gateway/tokens', json={'label': 'propose', 'scopes': ['crm:propose']})
-        self.assertEqual(proposal_token.status_code, 201, proposal_token.get_json())
-        proposal_token = proposal_token.get_json()['data']['token']
+        # The retired crm:propose scope can no longer be issued.
+        retired_scope = session_client.post('/api/agent-gateway/tokens', json={'label': 'propose', 'scopes': ['crm:propose']})
+        self.assertEqual(retired_scope.status_code, 400, retired_scope.get_json())
+        write_token = session_client.post('/api/agent-gateway/tokens', json={'label': 'write', 'scopes': ['crm:write']})
+        self.assertEqual(write_token.status_code, 201, write_token.get_json())
+        write_token = write_token.get_json()['data']['token']
         conn = db.get_system_db()
         try:
             stored = conn.execute("SELECT value FROM app_settings WHERE key LIKE 'agent_gateway_token:%' LIMIT 1").fetchone()[0]
@@ -1777,29 +1786,51 @@ class CalendarAndAccessTest(unittest.TestCase):
         self.assertEqual(customers.status_code, 200, customers.get_json())
         self.assertEqual([row['company'] for row in customers.get_json()['data']['customers']], ['Gateway Hamid Co.'])
         self.assertEqual(gateway.get(f"/api/gateway/customers/{ids['amy']}", headers={'Authorization': 'Bearer ' + read_token}).status_code, 404)
-        self.assertEqual(gateway.post('/api/gateway/proposals', headers={'Authorization': 'Bearer ' + read_token, 'Idempotency-Key': 'no-write'}, json={
+        # The retired gateway proposal endpoint is gone for every token.
+        self.assertIn(gateway.post('/api/gateway/proposals', headers={'Authorization': 'Bearer ' + read_token, 'Idempotency-Key': 'no-write'}, json={
             'action': 'create_task', 'customer_id': ids['hamid'], 'payload': {'title': 'x', 'due_date': '2026-09-01'}
-        }).status_code, 403)
+        }).status_code, (404, 405))
         request_body = {'action': 'record_communication', 'customer_id': ids['hamid'], 'payload': {
             'content': '客户确认 9 月上海见。', 'direction': 'inbound', 'activity_type': 'whatsapp',
             'follow_date': '2026-08-30', 'source': 'agent_note', 'source_reference': 'chat:42',
             'next_task': '准备样品', 'next_follow_up': '2026-09-15',
         }}
-        headers = {'Authorization': 'Bearer ' + proposal_token, 'Idempotency-Key': 'gateway-communication-1'}
-        created = gateway.post('/api/gateway/proposals', headers=headers, json=request_body)
+        headers = {'Authorization': 'Bearer ' + write_token, 'Idempotency-Key': 'gateway-communication-1'}
+        self.assertEqual(gateway.post('/api/gateway/actions', headers={'Authorization': 'Bearer ' + read_token, 'Idempotency-Key': 'no-write'}, json=request_body).status_code, 403)
+        created = gateway.post('/api/gateway/actions', headers=headers, json=request_body)
         self.assertEqual(created.status_code, 201, created.get_json())
-        proposal_id = created.get_json()['data']['proposal']['id']
-        replay = gateway.post('/api/gateway/proposals', headers=headers, json=request_body)
+        action_id = created.get_json()['data']['action']['id']
+        replay = gateway.post('/api/gateway/actions', headers=headers, json=request_body)
         self.assertEqual(replay.status_code, 200, replay.get_json())
-        self.assertEqual(replay.get_json()['data']['proposal']['id'], proposal_id)
-        conflict = gateway.post('/api/gateway/proposals', headers=headers, json={**request_body, 'payload': {**request_body['payload'], 'content': '不同事实'}})
+        self.assertEqual(replay.get_json()['data']['action']['id'], action_id)
+        conflict = gateway.post('/api/gateway/actions', headers=headers, json={**request_body, 'payload': {**request_body['payload'], 'content': '不同事实'}})
         self.assertEqual(conflict.status_code, 409, conflict.get_json())
-        denied_override = gateway.post('/api/gateway/proposals', headers={'Authorization': 'Bearer ' + proposal_token, 'Idempotency-Key': 'no-user-override'}, json={**request_body, 'user_id': 'amy'})
+        denied_override = gateway.post('/api/gateway/actions', headers={'Authorization': 'Bearer ' + write_token, 'Idempotency-Key': 'no-user-override'}, json={**request_body, 'user_id': 'amy'})
         self.assertEqual(denied_override.status_code, 400, denied_override.get_json())
-        recovered = session_client.get(f'/api/agent/proposals/{proposal_id}')
-        self.assertEqual(recovered.status_code, 200, recovered.get_json())
-        confirmed = session_client.post(f'/api/agent/proposals/{proposal_id}/confirm')
-        self.assertEqual(confirmed.status_code, 200, confirmed.get_json())
+
+    def test_legacy_crm_propose_token_is_rejected_not_downgraded(self):
+        """A token issued with the retired crm:propose scope stops working entirely."""
+        spec = importlib.util.spec_from_file_location('crm_app_gateway_legacy_scope_test', ROOT / 'app.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        session_client = module.app.test_client()
+        session_client.post('/api/auth/login', json={'user': 'hamid'})
+        created = session_client.post('/api/agent-gateway/tokens', json={'scopes': ['crm:read']}).get_json()['data']
+        token, token_id = created['token'], created['id']
+        conn = db.get_system_db()
+        try:
+            key = 'agent_gateway_token:' + token_id
+            record = json.loads(conn.execute('SELECT value FROM app_settings WHERE key=?', (key,)).fetchone()[0])
+            record['scopes'] = ['crm:read', 'crm:propose']
+            conn.execute('UPDATE app_settings SET value=? WHERE key=?', (json.dumps(record), key))
+            conn.commit()
+        finally:
+            conn.close()
+        gateway = module.app.test_client()
+        headers = {'Authorization': 'Bearer ' + token}
+        self.assertEqual(gateway.get('/api/gateway/customers', headers=headers).status_code, 401)
+        self.assertEqual(gateway.get('/api/gateway/whoami', headers=headers).status_code, 401)
+        self.assertEqual(gateway.get('/api/agent/brief/today', headers=headers).status_code, 401)
 
     def test_agent_gateway_lists_page_with_offset(self):
         spec = importlib.util.spec_from_file_location('crm_app_gateway_offset_test', ROOT / 'app.py')
@@ -1848,7 +1879,6 @@ class CalendarAndAccessTest(unittest.TestCase):
         session_client = module.app.test_client()
         session_client.post('/api/auth/login', json={'user': 'hamid'})
         write_token = session_client.post('/api/agent-gateway/tokens', json={'scopes': ['crm:write']}).get_json()['data']['token']
-        propose_token = session_client.post('/api/agent-gateway/tokens', json={'scopes': ['crm:propose']}).get_json()['data']['token']
         read_token = session_client.post('/api/agent-gateway/tokens', json={'scopes': ['crm:read']}).get_json()['data']['token']
         gateway = module.app.test_client()
         body = {'action': 'record_communication', 'customer_id': customer_id, 'payload': {
@@ -1856,7 +1886,6 @@ class CalendarAndAccessTest(unittest.TestCase):
             'follow_date': '2026-08-30', 'inbox_item_id': inbox_id, 'next_task': '提前确认会面资料',
             'next_follow_up': '2026-09-12', 'source': 'agent_gateway',
         }}
-        self.assertEqual(gateway.post('/api/gateway/actions', headers={'Authorization': 'Bearer ' + propose_token, 'Idempotency-Key': 'propose-no-write'}, json=body).status_code, 403)
         self.assertEqual(gateway.post('/api/gateway/actions', headers={'Authorization': 'Bearer ' + read_token, 'Idempotency-Key': 'read-no-write'}, json=body).status_code, 403)
         headers = {'Authorization': 'Bearer ' + write_token, 'Idempotency-Key': 'write-communication-1'}
         written = gateway.post('/api/gateway/actions', headers=headers, json=body)

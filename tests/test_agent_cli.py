@@ -20,7 +20,7 @@ class FakeGateway:
     root = 'https://example.test'
 
     def __init__(self, customers=0, tasks=()):
-        self.customers, self.tasks, self.calls, self.proposals = customers, list(tasks), [], []
+        self.customers, self.tasks, self.calls = customers, list(tasks), []
         self.actions, self.batches, self.undos = [], [], []
         self.whoami_payload = {'success': True, 'data': {
             'user': 'hamid', 'scopes': ['crm:read', 'crm:write'], 'expires_at': '',
@@ -44,10 +44,6 @@ class FakeGateway:
     def agent_get(self, path, **params):
         self.calls.append((path, params))
         return {'success': True, 'data': {'path': path, 'params': params}}
-
-    def propose(self, action, customer_id, payload, key=None):
-        self.proposals.append((action, customer_id, payload))
-        return {'success': True}
 
     def act(self, action, customer_id, payload, key=None):
         self.actions.append((action, customer_id, payload, key))
@@ -98,10 +94,10 @@ class LoadTokenTest(unittest.TestCase):
 
 class ErrorMappingTest(unittest.TestCase):
     def test_auth_errors_have_distinct_exit_code(self):
-        body = json.dumps({'error': {'code': 'permission', 'message': '当前 token 没有 crm:propose 权限'}}).encode()
+        body = json.dumps({'error': {'code': 'permission', 'message': '当前 token 没有 crm:write 权限'}}).encode()
         message, code = trosa_cli._error_message(403, body)
         self.assertEqual(code, 4)
-        self.assertIn('crm:propose', message)
+        self.assertIn('crm:write', message)
         self.assertEqual(trosa_cli._error_message(401, b'{}')[1], 4)
         self.assertEqual(trosa_cli._error_message(500, b'oops')[1], 1)
 
@@ -122,14 +118,16 @@ class PagingTest(unittest.TestCase):
         self.assertEqual(data['customers_without_open_task'], [1, 3])
         self.assertEqual(data['open_task_count'], 1)
 
-    def test_proposals_validate_dates_and_never_write_directly(self):
+    def test_proposal_commands_and_scope_are_retired(self):
         gateway = FakeGateway()
-        trosa_cli.run(self.parse('propose-task', '7', '--title', '发样品', '--due', '2026-10-08'), gateway)
-        self.assertEqual(gateway.proposals[0][0], 'create_task')
+        for command in ('propose-task', 'propose-communication'):
+            with self.assertRaises(SystemExit):
+                self.parse(command, '7')
         with self.assertRaises(trosa_cli.CliError):
-            trosa_cli.run(self.parse('propose-task', '7', '--title', 'x', '--due', '10月8日'), gateway)
-        trosa_cli.run(self.parse('propose-communication', '7', '--content', '客户回复', '--direction', 'inbound'), gateway)
-        self.assertEqual(gateway.proposals[1][2]['direction'], 'inbound')
+            trosa_cli.run(trosa_cli.build_parser().parse_args(
+                ['issue-token', '--user', 'hamid', '--scopes', 'crm:propose']), root='https://example.test')
+        self.assertNotIn('crm:propose', trosa_cli.SCOPES)
+        self.assertFalse(hasattr(trosa_cli.Gateway, 'propose'))
 
     def test_cli_exposes_reversible_writes_and_no_delete_command(self):
         names = set(trosa_cli.build_parser()._subparsers._group_actions[0].choices)
@@ -138,20 +136,6 @@ class PagingTest(unittest.TestCase):
                          'record-communication', 'update-communication', 'create-task', 'update-task',
                          'complete-task', 'reschedule', 'archive-customer', 'restore-customer', 'batch', 'undo'):
             self.assertIn(expected, names)
-
-    def test_proposal_idempotency_key_is_deterministic(self):
-        sent = []
-        original = trosa_cli.request_json
-        trosa_cli.request_json = lambda *a, **k: sent.append(k['headers']['Idempotency-Key']) or {}
-        try:
-            gateway = trosa_cli.Gateway(TOKEN, 'https://example.test')
-            gateway.propose('create_task', 1, {'title': 'a', 'due_date': '2026-10-01'})
-            gateway.propose('create_task', 1, {'due_date': '2026-10-01', 'title': 'a'})
-            gateway.propose('create_task', 1, {'title': 'b', 'due_date': '2026-10-01'})
-        finally:
-            trosa_cli.request_json = original
-        self.assertEqual(sent[0], sent[1])
-        self.assertNotEqual(sent[0], sent[2])
 
 
 class DirectWriteCliTest(unittest.TestCase):

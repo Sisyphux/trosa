@@ -1,3 +1,9 @@
+## 2026-12-15 — 收掉 Agent 建议层
+
+- 现象：Agent 不能再只“提议待办或沟通记录等人在 Trosa 里确认”了，成员在对话里明确让 Agent 做的写入已经直接落库并可撤销；旧的提议接口、`crm:propose` 权限、CLI 的 `propose-task` / `propose-communication` 和前端确认弹窗入口都没有调用方，留着只会让人以为还有第二套写入流程。
+- 修改：删除 `/api/gateway/proposals` 和 `/api/agent/proposals`（创建、读改、confirm、cancel）整套路由及其辅助函数；`crm:propose` 不再能签发，已带该权限的旧令牌整张失效（返回 401，不会悄悄降级成只读）；令牌只保留 `crm:read` 与 `crm:write`。CLI 删除 `propose-task` / `propose-communication` 和 `Gateway.propose`，前端删除 `openAgentProposalConfirmation` 及保存回复/建待办里的提议分支。
+- 影响范围：只改 `app.py`、`tools/trosa_cli.py`、`app/static/app.js` 及相关测试。`audit.agent_proposals` 表与历史行保留不动（迁移不删表不删数据），客户详情 AI 对话的 `inbox_customer_suggestions` 和 Sela 的 `/api/integrations/sela/*` 不动。证据由发布门禁（全量测试 + PG 演练 + 浏览器验收）覆盖。
+
 ## 2026-12-15 — 客户固定对话也可以归档
 
 - 现象：客户详情打开的固定 AI 对话右上角只有「记忆」，没有「归档」；这条对话只能一直停在「等你回复」里，无法收起来。

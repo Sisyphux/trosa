@@ -286,7 +286,7 @@ def customer_source_display(value):
     return CUSTOMER_SOURCE_DISPLAY_LABELS.get(raw, raw)
 
 _AGENT_GATEWAY_TOKEN_PREFIX = 'agent_gateway_token:'
-_AGENT_GATEWAY_SCOPES = frozenset(('crm:read', 'crm:propose', 'crm:write'))
+_AGENT_GATEWAY_SCOPES = frozenset(('crm:read', 'crm:write'))
 
 # An unauthenticated internal viewer is deliberately narrower than a normal
 # member session.  It is identified from the direct LAN peer address, never
@@ -546,8 +546,10 @@ def _agent_gateway_principal():
 
     The credential is recognised only on ``/api/gateway/*`` and ``/api/agent/*``.
     A non-GET ``/api/agent/*`` request is still rejected by ``login_required``,
-    so a token can never reach the proposal write paths or any other
-    ``login_required`` surface.
+    so a token can never reach any other ``login_required`` write surface.
+    A token stored with the retired ``crm:propose`` scope is not accepted at
+    all (401): the scope no longer means anything, and an old token must not
+    silently become a valid read-only credential the member never chose.
     """
     if not (request.path.startswith('/api/gateway/') or request.path.startswith('/api/agent/')):
         return None
@@ -1291,150 +1293,13 @@ def _canonical_account_id(conn, customer_id, user=None):
     return row['account_id'] if row else None
 
 
-def _agent_proposal_uuid(proposal_id, user=None):
-    return _canonical_uuid(f'agent-proposal:{user or _db_scope_user()}:{int(proposal_id)}')
-
-
-def _agent_proposal_read(conn, proposal_id, *, pending_only=False):
-    """Read an Agent proposal from canonical audit storage.
-
-    The integer id is an API projection retained for old clients; proposal
-    payload and lifecycle state come from ``audit.agent_proposals``.
-    """
-    user = _db_scope_user()
-    if not postgres_mode():
-        sql = 'SELECT * FROM agent_proposals WHERE id=?'
-        if pending_only:
-            sql += " AND status='pending'"
-        row = conn.execute(sql, (proposal_id,)).fetchone()
-        return dict(row) if row else None
-    sql = '''SELECT p.proposal_type, p.payload, p.proposal_action, p.source,
-                    p.source_reference, p.idempotency_key, p.request_sha256,
-                    p.status, p.created_at::text AS created_at,
-                    COALESCE(p.confirmed_at::text, '') AS confirmed_at,
-                    ref.legacy_customer_id AS customer_id
-               FROM audit.agent_proposals p
-               JOIN trosa.account_legacy_refs ref
-                 ON ref.account_id=p.account_id
-                AND ref.organization_id=p.organization_id
-                AND ref.legacy_user_id=?
-              WHERE p.organization_id=trosa.compat_org_id()
-                AND p.id=?'''
-    params = [user, _agent_proposal_uuid(proposal_id, user)]
-    if pending_only:
-        sql += " AND p.status='pending'"
-    row = conn.execute(sql, params).fetchone()
-    if not row:
-        return None
-    item = dict(row)
-    item['id'] = int(proposal_id)
-    item['payload'] = _json_text(item.get('payload'))
-    return item
-
-
-def _agent_proposal_project_adapter(conn, proposal, *, proposal_id=None, customer_id=None):
-    """Project a canonical Agent proposal into the old integer-id adapter."""
-    if not postgres_mode():
-        return
-    proposal_id = int(proposal_id if proposal_id is not None else proposal['id'])
-    customer_id = customer_id if customer_id is not None else proposal.get('customer_id')
-    if customer_id is None:
-        raise CrmWriteError('Agent 提议缺少客户映射', 409)
-    user = _db_scope_user()
-    conn.execute(
-        '''INSERT INTO trade_os_compat.agent_proposal_rows
-           (legacy_user_id, id, proposal_type, customer_id, payload,
-            proposal_action, source, source_reference, idempotency_key,
-            request_sha256, status, created_at, confirmed_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT (legacy_user_id, id) DO UPDATE SET
-             proposal_type=excluded.proposal_type, customer_id=excluded.customer_id,
-             payload=excluded.payload, proposal_action=excluded.proposal_action,
-             source=excluded.source, source_reference=excluded.source_reference,
-             idempotency_key=excluded.idempotency_key,
-             request_sha256=excluded.request_sha256, status=excluded.status,
-             created_at=excluded.created_at, confirmed_at=excluded.confirmed_at''',
-        (user, proposal_id, proposal.get('proposal_type') or '', customer_id,
-         _json_text(proposal.get('payload')), proposal.get('proposal_action') or '',
-         proposal.get('source') or '', proposal.get('source_reference') or '',
-         proposal.get('idempotency_key') or '', proposal.get('request_sha256') or '',
-         proposal.get('status') or 'pending', proposal.get('created_at') or '',
-         proposal.get('confirmed_at') or ''),
-    )
-
-
-def _agent_proposal_update(conn, proposal_id, *, customer_id=_UNSET,
-                           payload=_UNSET, source_reference=_UNSET,
-                           status=_UNSET, confirmed_at=_UNSET,
-                           expected_payload=_UNSET):
-    """Update canonical proposal state and refresh its integer projection."""
-    user = _db_scope_user()
-    if not postgres_mode():
-        sets, values = [], []
-        if customer_id is not _UNSET:
-            sets.append('customer_id=?'); values.append(customer_id)
-        if payload is not _UNSET:
-            sets.append('payload=?'); values.append(_json_text(payload))
-        if source_reference is not _UNSET:
-            sets.append('source_reference=?'); values.append(str(source_reference or '')[:300])
-        if status is not _UNSET:
-            sets.append('status=?'); values.append(status)
-        if confirmed_at is not _UNSET:
-            sets.append('confirmed_at=?'); values.append(confirmed_at or '')
-        if not sets:
-            return 0
-        where = ['id=?']
-        values.append(proposal_id)
-        if expected_payload is not _UNSET:
-            where.append('payload=?'); values.append(_json_text(expected_payload))
-        updated = conn.execute(
-            'UPDATE agent_proposals SET ' + ', '.join(sets) + ' WHERE ' + ' AND '.join(where),
-            values,
-        ).rowcount
-        return updated
-
-    current = _agent_proposal_read(conn, proposal_id)
-    if not current:
-        return 0
-    sets, values = [], []
-    if customer_id is not _UNSET:
-        account_id = _canonical_account_id(conn, customer_id, user)
-        if account_id is None:
-            raise CrmWriteError('客户不存在', 404)
-        sets.append('account_id=?'); values.append(account_id)
-    if payload is not _UNSET:
-        sets.append('payload=?::jsonb'); values.append(_json_text(payload))
-    if source_reference is not _UNSET:
-        sets.append('source_reference=?'); values.append(str(source_reference or '')[:300])
-    if status is not _UNSET:
-        sets.append('status=?'); values.append(status)
-    if confirmed_at is not _UNSET:
-        if confirmed_at:
-            sets.append('confirmed_at=trosa.compat_time(?)'); values.append(str(confirmed_at))
-        else:
-            sets.append('confirmed_at=NULL')
-    if not sets:
-        return 0
-    where = ['organization_id=trosa.compat_org_id()', 'id=?']
-    values.append(_agent_proposal_uuid(proposal_id, user))
-    if expected_payload is not _UNSET:
-        where.append('payload=?::jsonb'); values.append(_json_text(expected_payload))
-    updated = conn.execute(
-        'UPDATE audit.agent_proposals SET ' + ', '.join(sets)
-        + ' WHERE ' + ' AND '.join(where), values,
-    ).rowcount
-    if updated:
-        refreshed = _agent_proposal_read(conn, proposal_id)
-        if refreshed:
-            _agent_proposal_project_adapter(conn, refreshed, proposal_id=proposal_id)
-    return updated
 
 
 def _agent_gateway_receipt_read(conn, action, idempotency_key):
     """Read one Agent Gateway idempotency receipt from canonical audit."""
     if not postgres_mode():
         row = conn.execute(
-            '''SELECT request_sha256, response_json, proposal_id
+            '''SELECT request_sha256, response_json
                  FROM agent_gateway_idempotency
                 WHERE action=? AND idempotency_key=? LIMIT 1''',
             (action, idempotency_key),
@@ -1443,7 +1308,7 @@ def _agent_gateway_receipt_read(conn, action, idempotency_key):
         # name; a replayed Inbox answer must not crash on ``sqlite3.Row``.
         return dict(row) if row else None
     row = conn.execute(
-        '''SELECT request_sha256, response_json, proposal_id
+        '''SELECT request_sha256, response_json
              FROM audit.agent_gateway_idempotency
             WHERE organization_id=trosa.compat_org_id()
               AND legacy_user_id=? AND action=? AND idempotency_key=?
@@ -1458,7 +1323,7 @@ def _agent_gateway_receipt_read(conn, action, idempotency_key):
 
 
 def _agent_gateway_receipt_write(conn, action, idempotency_key, request_sha256,
-                                 response, proposal_id=None, created_at=None):
+                                 response, created_at=None):
     """Persist an Agent Gateway receipt and its old integer projection."""
     created_at = created_at or _calendar_now_text()
     response_json = _json_text(response)
@@ -1469,30 +1334,27 @@ def _agent_gateway_receipt_write(conn, action, idempotency_key, request_sha256,
         # stale cached response instead of tripping the UNIQUE(action, key).
         conn.execute(
             '''INSERT INTO agent_gateway_idempotency
-               (action, idempotency_key, request_sha256, proposal_id, response_json, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)
+               (action, idempotency_key, request_sha256, response_json, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?)
                ON CONFLICT(action, idempotency_key) DO UPDATE SET
                  request_sha256=excluded.request_sha256,
-                 proposal_id=excluded.proposal_id,
                  response_json=excluded.response_json,
                  updated_at=excluded.updated_at''',
-            (action, idempotency_key, request_sha256, proposal_id, response_json, created_at, created_at),
+            (action, idempotency_key, request_sha256, response_json, created_at, created_at),
         )
         return
-    canonical_proposal = _agent_proposal_uuid(proposal_id, user) if proposal_id is not None else None
     conn.execute(
         '''INSERT INTO audit.agent_gateway_idempotency
            (id, organization_id, legacy_user_id, action, idempotency_key,
-            request_sha256, proposal_id, response_json, created_at, updated_at)
-           VALUES (trosa.compat_uuid(?), trosa.compat_org_id(), ?, ?, ?, ?, ?, ?::jsonb,
+            request_sha256, response_json, created_at, updated_at)
+           VALUES (trosa.compat_uuid(?), trosa.compat_org_id(), ?, ?, ?, ?, ?::jsonb,
                    coalesce(trosa.compat_time(?), now()), coalesce(trosa.compat_time(?), now()))
            ON CONFLICT (organization_id, legacy_user_id, action, idempotency_key)
            DO UPDATE SET request_sha256=excluded.request_sha256,
-                         proposal_id=excluded.proposal_id,
                          response_json=excluded.response_json,
                          updated_at=excluded.updated_at''',
         (f'agent-gateway:{user}:{action}:{idempotency_key}', user, action,
-         idempotency_key, request_sha256, canonical_proposal, response_json,
+         idempotency_key, request_sha256, response_json,
          created_at, created_at),
     )
     adapter = conn.execute(
@@ -1506,12 +1368,12 @@ def _agent_gateway_receipt_write(conn, action, idempotency_key, request_sha256,
     conn.execute(
         '''INSERT INTO trade_os_compat.agent_gateway_rows
            (legacy_user_id, id, action, idempotency_key, request_sha256,
-            proposal_id, response_json, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            response_json, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (legacy_user_id, action, idempotency_key) DO UPDATE SET
-             request_sha256=excluded.request_sha256, proposal_id=excluded.proposal_id,
+             request_sha256=excluded.request_sha256,
              response_json=excluded.response_json, updated_at=excluded.updated_at''',
-        (user, legacy_id, action, idempotency_key, request_sha256, proposal_id,
+        (user, legacy_id, action, idempotency_key, request_sha256,
          response_json, created_at, created_at),
     )
 
@@ -19276,7 +19138,7 @@ def respond_to_inbox_question(item_id):
         response['counts'] = _inbox_question_counts(_build_inbox_questions(remaining_items, {}, conn), remaining_items)
         _dialogue_legacy_answer_dual(conn, row, item_id, answer)
         _agent_gateway_receipt_write(conn, 'inbox_response', idempotency_key, request_hash,
-                                    json.dumps(response, ensure_ascii=False), None, now)
+                                    json.dumps(response, ensure_ascii=False), now)
         conn.commit()
     except CrmWriteError as error:
         conn.rollback()
@@ -19397,7 +19259,7 @@ def save_sela_inbox_contact_email(item_id):
             }
         _agent_gateway_receipt_write(
             conn, 'inbox_contact_email', idempotency_key, request_hash,
-            json.dumps(response, ensure_ascii=False), None, now,
+            json.dumps(response, ensure_ascii=False), now,
         )
         return {'response': response}
 
@@ -20211,126 +20073,6 @@ def gateway_recent_actions():
     return _gateway_response({'actions': [dict(row) for row in rows]}, pagination={'limit': limit, 'has_more': len(rows) == limit})
 
 
-def _validate_agent_proposal(action, customer_id, payload, conn, strict=False):
-    if action not in ('record_communication', 'create_task', 'complete_task', 'update_customer') or not isinstance(payload, dict):
-        raise CrmWriteError('提议动作或内容无效')
-    if action == 'complete_task':
-        task_id = payload.get('task_id')
-        if not isinstance(task_id, int):
-            raise CrmWriteError('完成待办提议需要 task_id')
-        if postgres_mode():
-            task = _reminder_with_customer(conn, task_id)
-        else:
-            task = conn.execute('SELECT id, customer_id, is_done FROM reminders WHERE id=?', (task_id,)).fetchone()
-        if not task or task['is_done']:
-            raise CrmWriteError('待办不存在或已完成', 404)
-        if customer_id is not None and customer_id != task['customer_id']:
-            raise CrmWriteError('待办与客户不匹配')
-        return task['customer_id'], 'activity'
-    customer_exists = _customer_record(conn, customer_id) if postgres_mode() and isinstance(customer_id, int) else None
-    if not isinstance(customer_id, int) or (customer_exists is None if postgres_mode() else not conn.execute('SELECT id FROM customers WHERE id=? AND (is_deleted=0 OR is_deleted IS NULL)', (customer_id,)).fetchone()):
-        raise CrmWriteError('客户不存在', 404)
-    if action == 'update_customer':
-        fields = {k: v for k, v in payload.items() if not k.startswith('_sela') and k != 'source'}
-        if not fields or set(fields)-set(_SELA_PROFILE_FIELDS) or any(not isinstance(v, str) for v in fields.values()):
-            raise CrmWriteError('客户资料字段无效')
-        return customer_id, 'activity'
-    if action == 'create_task':
-        if not str(payload.get('title') or '').strip() or not str(payload.get('due_date') or '').strip():
-            raise CrmWriteError('待办提议需要动作和日期')
-    else:
-        if not str(payload.get('content') or payload.get('activity_content') or '').strip():
-            raise CrmWriteError('沟通提议需要事实内容')
-        if strict:
-            _validate_direction(payload.get('direction', 'unknown'))
-    return customer_id, 'task' if action == 'create_task' else 'activity'
-
-
-def _insert_agent_proposal(conn, action, customer_id, payload, source='', source_reference='', idempotency_key='', request_sha256='', strict=False):
-    customer_id, proposal_type = _validate_agent_proposal(action, customer_id, payload, conn, strict=strict)
-    now = _calendar_now_text()
-    payload_json = json.dumps(payload, ensure_ascii=False, sort_keys=True)
-    if postgres_mode():
-        user = _db_scope_user()
-        account_id = _canonical_account_id(conn, customer_id, user)
-        if account_id is None:
-            raise CrmWriteError('客户不存在', 404)
-        proposal_id = conn.execute(
-            "SELECT trosa.compat_next_id('agent_proposals', trosa.compat_current_user())",
-        ).fetchone()[0]
-        conn.execute(
-            '''INSERT INTO audit.agent_proposals
-               (id, organization_id, account_id, proposal_type, payload,
-                proposal_action, source, source_reference, idempotency_key,
-                request_sha256, status, created_at)
-               VALUES (trosa.compat_uuid(?), trosa.compat_org_id(), ?, ?, ?::jsonb,
-                       ?, ?, ?, ?, ?, 'pending', coalesce(trosa.compat_time(?), now()))''',
-            (f'agent-proposal:{user}:{proposal_id}', account_id, proposal_type,
-             payload_json, action, source, source_reference, idempotency_key,
-             request_sha256, now),
-        )
-        _agent_proposal_project_adapter(
-            conn,
-            {'id': proposal_id, 'proposal_type': proposal_type, 'customer_id': customer_id,
-             'payload': payload_json, 'proposal_action': action, 'source': source,
-             'source_reference': source_reference, 'idempotency_key': idempotency_key,
-             'request_sha256': request_sha256, 'status': 'pending',
-             'created_at': now, 'confirmed_at': ''},
-            proposal_id=proposal_id, customer_id=customer_id,
-        )
-        return proposal_id, customer_id, proposal_type
-    cursor = conn.execute('''INSERT INTO agent_proposals
-                           (proposal_type, customer_id, payload, proposal_action, source, source_reference, idempotency_key, request_sha256, status, created_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)''',
-                          (proposal_type, customer_id, payload_json, action, source,
-                           source_reference, idempotency_key, request_sha256, now))
-    return cursor.lastrowid, customer_id, proposal_type
-
-
-@app.route('/api/gateway/proposals', methods=['POST'])
-@gateway_scope_required('crm:propose')
-def gateway_create_proposal():
-    data = request.get_json(silent=True) or {}
-    if _gateway_reject_user_override(data):
-        return _gateway_response(error=('validation', 'Agent 不可指定 user_id 或切换用户'), status=400)
-    action, payload = str(data.get('action') or '').strip(), data.get('payload')
-    customer_id = data.get('customer_id')
-    key = str(request.headers.get('Idempotency-Key') or '').strip()
-    if not key or len(key) > 200:
-        return _gateway_response(error=('validation', '需要 1-200 字符的 Idempotency-Key'), status=400)
-    request_hash = hashlib.sha256(json.dumps({'action': action, 'customer_id': customer_id, 'payload': payload}, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
-    conn = get_db()
-    try:
-        conn.execute('BEGIN')
-        existing = _agent_gateway_receipt_read(conn, action, key)
-        if existing:
-            conn.rollback()
-            if not secrets.compare_digest(existing['request_sha256'], request_hash):
-                return _gateway_response(error=('conflict', '该 Idempotency-Key 已用于不同请求'), status=409)
-            return _gateway_response(json.loads(existing['response_json']), status=200)
-        proposal_id, resolved_customer_id, proposal_type = _insert_agent_proposal(conn, action, customer_id, payload,
-            source='agent_gateway', source_reference=str(payload.get('source_reference') or '')[:300], idempotency_key=key, request_sha256=request_hash, strict=True)
-        response_data = {'proposal': {'id': proposal_id, 'action': action, 'type': proposal_type, 'customer_id': resolved_customer_id,
-                                      'status': 'pending', 'requires_confirmation': True,
-                                      'confirmation_path': f'/api/agent/proposals/{proposal_id}'}}
-        _agent_gateway_receipt_write(
-            conn, action, key, request_hash, response_data,
-            proposal_id=proposal_id, created_at=_calendar_now_text(),
-        )
-        conn.commit()
-    except CrmWriteError as error:
-        conn.rollback()
-        return _gateway_response(error=('not_found' if error.status == 404 else 'validation', error.message), status=error.status)
-    except Exception as error:
-        conn.rollback()
-        logger.error('gateway_create_proposal error: %s', error, exc_info=True)
-        return _gateway_response(error=('internal_error', '无法创建提议'), status=500)
-    finally:
-        conn.close()
-    log_operation('CREATE_AGENT_GATEWAY_PROPOSAL', 'agent_proposal', proposal_id, action)
-    return _gateway_response(response_data, status=201)
-
-
 class _GatewayIdempotentReplay(Exception):
     def __init__(self, response_data):
         self.response_data = response_data
@@ -20505,7 +20247,7 @@ def _gateway_handle_batch(ctx):
 
 
 _GATEWAY_BATCH_LIMIT = 50
-_GATEWAY_FORBIDDEN_MESSAGE = '高风险操作不允许 crm:write 直接执行；请使用 proposal 或人工流程'
+_GATEWAY_FORBIDDEN_MESSAGE = '高风险操作不允许 crm:write 直接执行；请人工处理'
 _GATEWAY_FORBIDDEN_ACTIONS = (
     'delete_customer', 'delete_contact', 'delete_task', 'delete_timeline',
     'delete_inbox', 'delete_attachment', 'bulk_update', 'restore_database',
@@ -20724,33 +20466,6 @@ def gateway_undo_action(action_id):
     return _gateway_response({'action': {'id': action_id, 'status': 'undone', 'undo_token': action['undo_token']}})
 
 
-@app.route('/api/agent/proposals', methods=['POST'])
-@login_required
-def create_agent_proposal():
-    data = request.get_json(silent=True) or {}
-    proposal_type = (data.get('type') or '').strip()
-    customer_id = data.get('customer_id')
-    payload = data.get('payload') if isinstance(data.get('payload'), dict) else {}
-    if proposal_type not in ('task', 'activity') or not isinstance(customer_id, int):
-        return jsonify({'error': '提议类型或客户无效'}), 400
-    if proposal_type == 'task' and (not str(payload.get('title') or '').strip() or not str(payload.get('due_date') or '').strip()):
-        return jsonify({'error': '待办提议需要动作和日期'}), 400
-    if proposal_type == 'activity' and not str(payload.get('content') or '').strip():
-        return jsonify({'error': '沟通提议需要事实内容'}), 400
-    action = 'create_task' if proposal_type == 'task' else 'record_communication'
-    conn = get_db()
-    try:
-        proposal_id, _, _ = _insert_agent_proposal(conn, action, customer_id, payload, source='agent_api')
-        conn.commit()
-    except CrmWriteError as error:
-        conn.rollback()
-        return jsonify({'error': error.message}), error.status
-    finally:
-        conn.close()
-    log_operation('CREATE_AGENT_PROPOSAL', 'agent_proposal', proposal_id, f'{proposal_type} 提议待确认')
-    return jsonify({'success': True, 'id': proposal_id, 'status': 'pending', 'requires_confirmation': True}), 201
-
-
 # ---------------------------------------------------------------------------
 # Follow-up suggestions: the daily scan leaves at most one quiet line per
 # customer.  It is shown on the customer page and mentioned once in the Inbox
@@ -20763,145 +20478,6 @@ def _customer_follow_hint(conn, account_id):
     except Exception:
         logger.exception('followup hint read failed')
         return None
-
-
-@app.route('/api/agent/proposals/<int:proposal_id>', methods=['GET', 'PUT'])
-@login_required
-def get_or_update_agent_proposal(proposal_id):
-    conn = get_db()
-    try:
-        proposal = _agent_proposal_read(conn, proposal_id)
-        if not proposal:
-            return jsonify({'error': '提议不存在'}), 404
-        if request.method == 'GET':
-            proposal['payload'] = json.loads(proposal['payload'])
-            return jsonify({'success': True, 'proposal': proposal})
-        if proposal['status'] != 'pending':
-            return jsonify({'error': '只能编辑待确认提议'}), 409
-        payload = request.get_json(silent=True) or {}
-        action = proposal.get('proposal_action') or ('create_task' if proposal['proposal_type'] == 'task' else 'record_communication')
-        customer_id, _ = _validate_agent_proposal(action, proposal['customer_id'], payload, conn)
-        updated = _agent_proposal_update(
-            conn, proposal_id, customer_id=customer_id,
-            payload=json.dumps(payload, ensure_ascii=False, sort_keys=True),
-            source_reference=str(payload.get('source_reference') or '')[:300],
-            expected_payload=proposal['payload'],
-        ) if proposal['status'] == 'pending' else 0
-        if updated != 1:
-            raise CrmWriteError('提议已被其他操作处理，请刷新后重试', 409)
-        conn.commit()
-        return jsonify({'success': True, 'proposal_id': proposal_id, 'status': 'pending'})
-    except (TypeError, ValueError, json.JSONDecodeError):
-        conn.rollback()
-        return jsonify({'error': '提议内容无效'}), 400
-    except CrmWriteError as error:
-        conn.rollback()
-        return jsonify({'error': error.message}), error.status
-    finally:
-        conn.close()
-
-
-@app.route('/api/agent/proposals/<int:proposal_id>/confirm', methods=['POST'])
-@login_required
-def confirm_agent_proposal(proposal_id):
-    conn = get_db()
-    proposal = _agent_proposal_read(conn, proposal_id, pending_only=True)
-    if not proposal:
-        conn.close()
-        return jsonify({'error': '提议不存在或已处理'}), 404
-    proposal = dict(proposal)
-    conn.close()
-    try:
-        payload = json.loads(proposal['payload'])
-    except (TypeError, ValueError, json.JSONDecodeError):
-        return jsonify({'error': '提议内容无效'}), 409
-
-    def mark_confirmed(write_conn, cursor, _result):
-        updated = _agent_proposal_update(
-            write_conn, proposal_id, status='confirmed',
-            confirmed_at=_calendar_now_text(), expected_payload=proposal['payload'],
-        )
-        if updated != 1:
-            raise CrmWriteError('提议已被其他操作处理，请刷新后重试', 409)
-        inbox = write_conn.execute(
-            "SELECT id FROM inbox_items WHERE dedupe_key=? AND status='open' LIMIT 1",
-            ('sela_proposal:' + str(proposal_id),),
-        ).fetchone() if not postgres_mode() else next(iter(_modern_inbox_rows(
-            write_conn, status='open', dedupe_key='sela_proposal:' + str(proposal_id)
-        )), None)
-        if inbox:
-            _resolve_inbox_item(write_conn, inbox_item_id=inbox['id'], resolved_at=_calendar_now_text())
-
-    try:
-        action = proposal.get('proposal_action') or ('create_task' if proposal['proposal_type'] == 'task' else 'record_communication')
-        if action == 'update_customer':
-            result = update_customer_profile(proposal['customer_id'], payload, before_commit=mark_confirmed)
-            target_id = result['id']
-        elif action == 'create_task':
-            result = create_customer_follow_up_task(proposal['customer_id'], {
-                'title': payload.get('title'), 'due_date': payload.get('due_date'),
-                'reason': payload.get('reason', ''),
-            }, before_commit=mark_confirmed)
-            target_id = result['id']
-        elif action == 'record_communication':
-            result = record_customer_communication(proposal['customer_id'], {
-                'activity_content': payload.get('content'), 'activity_result': payload.get('result', ''),
-                'activity_type': payload.get('activity_type', 'follow_up'),
-                'direction': payload.get('direction', 'unknown'),
-                'follow_date': payload.get('follow_date'),
-                'next_task': payload.get('next_task', ''), 'next_plan': payload.get('next_plan', ''),
-                'next_follow_up': payload.get('next_follow_up', ''),
-                'contact_id': payload.get('contact_id'), 'inbox_item_id': payload.get('inbox_item_id'),
-                'source': payload.get('source') or 'agent_confirmed', 'is_reported': payload.get('is_reported'),
-            }, before_commit=mark_confirmed)
-            target_id = result['id']
-        elif action == 'complete_task':
-            result = complete_customer_task(payload.get('task_id'), {
-                'activity_content': payload.get('content') or payload.get('activity_content'),
-                'activity_result': payload.get('result', ''), 'activity_type': payload.get('activity_type', 'follow_up'),
-                'direction': payload.get('direction', 'unknown'), 'next_task': payload.get('next_task', ''),
-                'next_plan': payload.get('next_plan', ''),
-                'next_follow_up': payload.get('next_follow_up', ''), 'source': payload.get('source') or 'agent_confirmed',
-                'is_reported': payload.get('is_reported'),
-            }, before_commit=mark_confirmed)
-            target_id = result['activity_id']
-        else:
-            return jsonify({'error': '提议动作无效'}), 409
-    except CrmWriteError as error:
-        return jsonify({'error': error.message}), error.status
-    except Exception as error:
-        logger.error('confirm_agent_proposal error: %s', error, exc_info=True)
-        return jsonify({'error': '确认 Agent 提议失败，未保存任何更改'}), 500
-
-    log_operation('CONFIRM_AGENT_PROPOSAL', proposal['proposal_type'], target_id, f'确认 Agent 提议 #{proposal_id}')
-    return jsonify({'success': True, 'proposal_id': proposal_id, 'target_id': target_id, 'status': 'confirmed',
-                    'undo_token': result['undo_token'], 'undo_description': result['undo_description']})
-
-
-@app.route('/api/agent/proposals/<int:proposal_id>/cancel', methods=['POST'])
-@login_required
-def cancel_agent_proposal(proposal_id):
-    """Cancel a pending Agent proposal without touching CRM business data."""
-    conn = get_db()
-    proposal = _agent_proposal_read(conn, proposal_id, pending_only=True)
-    if not proposal:
-        conn.close()
-        return jsonify({'error': '提议不存在或已处理'}), 404
-    if _agent_proposal_update(conn, proposal_id, status='cancelled') != 1:
-        conn.rollback()
-        conn.close()
-        return jsonify({'error': '提议已被其他操作处理，请刷新后重试'}), 409
-    inbox = (next(iter(_modern_inbox_rows(conn, status='open', dedupe_key='sela_proposal:' + str(proposal_id))), None)
-             if postgres_mode() else conn.execute(
-                 "SELECT id FROM inbox_items WHERE dedupe_key=? AND status='open' LIMIT 1",
-                 ('sela_proposal:' + str(proposal_id),),
-             ).fetchone())
-    if inbox:
-        _resolve_inbox_item(conn, inbox_item_id=inbox['id'], resolved_at=_calendar_now_text())
-    conn.commit()
-    conn.close()
-    log_operation('CANCEL_AGENT_PROPOSAL', 'agent_proposal', proposal_id, '用户取消 Agent 提议')
-    return jsonify({'success': True, 'proposal_id': proposal_id, 'status': 'cancelled'})
 
 
 @app.route('/api/reminders/today', methods=['GET'])
