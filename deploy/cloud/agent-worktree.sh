@@ -1471,8 +1471,14 @@ cmd_publish() {
   branch="$(branch_of "$task")"
   require_clean "$wt" "任务 ${task}（改动先 commit 到 ${branch}）"
   # 发布只接受真正 ready 的任务：基线要最新，门禁证据要对应当前 HEAD。
-  git -C "$MAIN_ROOT" fetch --quiet origin "$TARGET_BRANCH" \
+  trosa_fetch_origin_base "$MAIN_ROOT" "$TARGET_BRANCH" \
     || fail "publish 需要最新 origin/$TARGET_BRANCH 才能判定任务是否 ready；fetch 失败"
+  local publish_base
+  publish_base="$(git -C "$MAIN_ROOT" rev-parse --verify --quiet "refs/remotes/origin/$TARGET_BRANCH" || true)"
+  [[ -n "$publish_base" ]] || fail "无法读取 origin/$TARGET_BRANCH"
+  # 一次发布只拉一次 origin/<main>：把刚拉到的基线 SHA 传给 release-commit.sh，
+  # 它在版本检查时确认一致后就不再重复联网（不一致仍会重新拉取，fail closed）。
+  export TRADE_OS_RELEASE_BASE_SHA="$publish_base"
   reconcile_task_migrations "$task" "$wt"
   require_clean "$wt" "任务 ${task}（迁移改名未提交）"
   check_task_ready "$task" "$wt" \
@@ -1521,6 +1527,7 @@ cmd_publish() {
     printf '\n[publish] 红区判定：%s\n[publish] 命中文件：%s\n[publish] 用户放行原话：%s\n[publish] 放行时间：%s\n' \
       "$tier" "${red_files//$'\n'/ }" "$consent" "$iso" >> "$log"
   fi
+  local publish_status=0
   if run_with_evidence "$log" "$task" publish "$head" \
       bash "$MAIN_ROOT/deploy/cloud/auto-publish.sh" "${publish_args[@]}"; then
     release="$(grep -o 'release=[^ ]*' "$log" | tail -n 1 | cut -d= -f2 || true)"
@@ -1539,14 +1546,29 @@ cmd_publish() {
     printf '\n任务 %s 已发布。\n' "$task"
     printf '完成证据：%s（发布 release=%s）\n' "$log" "${release:-未知}"
   else
+    publish_status=$?
+    if [[ "$publish_status" == "${TROSA_RELEASE_GATE_FAILED_EXIT:-10}" ]]; then
+      # 发布前门禁（release-test.sh）没过：原来的门禁结论不再成立，必须重跑。
+      merge_task_meta "$task" \
+        "status=active" \
+        "publish_tier=$tier" \
+        "verify_result=failed" \
+        "verified_commit=$head" \
+        "verified_at=$iso" \
+        "evidence=$log"
+      fail "任务 $task 发布未完成（证据：${log}）；未标记为完成"
+    fi
+    # 发布链路本身的失败（fetch/SSH/红区冲突/服务器状态等）：代码没变、门禁证据
+    # 仍对应当前 HEAD，保留 verify_result=ok，不逼着重跑已经通过的全量门禁。
     merge_task_meta "$task" \
       "status=active" \
       "publish_tier=$tier" \
-      "verify_result=failed" \
-      "verified_commit=$head" \
-      "verified_at=$iso" \
-      "evidence=$log"
-    fail "任务 $task 发布未完成（证据：${log}）；未标记为完成"
+      "last_publish_result=failed" \
+      "last_publish_exit=$publish_status" \
+      "last_publish_at=$iso" \
+      "evidence=$log" \
+      ${consent_meta[@]+"${consent_meta[@]}"}
+    fail "任务 $task 发布未完成（退出码 ${publish_status}，发布链路失败，门禁证据保留；证据：${log}）；可直接重试 publish"
   fi
 }
 

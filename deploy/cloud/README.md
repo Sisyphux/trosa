@@ -212,6 +212,21 @@ hash、门禁实现哈希（运行门禁那份 `deploy/cloud/` + 候选树 `tool
 批量发布时每个 `--commit` 输入与 `--branch` 使用同一完成证据判定（`verify_result=ok`、
 证据对应该 commit、且已包含最新 `origin/main`），找不到证据即拒绝。
 
+`publish` 的失败分两类，退出码不同：
+
+- 发布前门禁（`release-test.sh`，完整档或复用时的 `--quick`）没过：`release-commit.sh`
+  用 `TROSA_RELEASE_GATE_FAILED_EXIT`（默认 10）退出；`agent-worktree.sh publish` 把这
+  次失败记成 `verify_result=failed`，必须重跑门禁才能再发布。
+- 发布链路本身的失败（fetch 失败、SSH 断开、红区冲突、发布锁、发布前 ECS 状态等）：
+  按原退出码退出；`agent-worktree.sh publish` 只记 `last_publish_result=failed`，
+  保留已经通过的 `verify_result=ok`，可直接重试 `publish`，不必重跑全量门禁。
+
+`agent-worktree.sh publish` 在入口拉一次 `origin/<main>`（`trosa_fetch_origin_base`，
+网络错误最多重试 3 次、间隔 2 秒，失败仍 fail closed），并把刚拉到的基线 SHA 通过
+`TRADE_OS_RELEASE_BASE_SHA` 传给 `release-commit.sh`；后者在版本检查和基线同步两步
+确认 SHA 一致后复用这次结果，一次发布只做一次有效 fetch。单独调用 `release-commit.sh`
+或预取 SHA 不一致时仍会自己拉取并做同样的有界重试。
+
 服务器发布锁保证同一时间只有一个 release 在执行；同一 release 重复执行是
 幂等的（已是生产版本且健康时直接返回 success）。release id 与 commit 一一绑定，
 append-only `.release-ledger.jsonl` 记录每个终端结果；state / result / manifest /

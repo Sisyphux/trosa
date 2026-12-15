@@ -116,6 +116,12 @@ deploy/cloud/auto-publish.sh --dry-run --commit <sha>         # 只构建候选 
 - **发布只接受真正 ready 的任务**：`publish` 先校验任务区干净、门禁证据对应当前 HEAD、
   HEAD 已包含最新 `origin/main`，任一不满足即拒绝并要求 `sync` + `test`。
   `release-commit.sh --branch agent/<id>` 走同一判定（`--dry-run` 除外）。
+- **发布链路失败不等于门禁失败**：只有发布前门禁（`release-test.sh`）没过时，
+  `publish` 才把任务记成 `verify_result=failed`；网络（fetch/SSH 抖动）、红区冲突、
+  发布锁这类发布链路本身的失败只记 `last_publish_result=failed`，已通过的
+  `verify_result=ok` 保留，修好网络后直接重试 `publish` 即可，不用重跑全量门禁。
+  `publish` 一次只拉一次 `origin/<main>`（有界重试 3 次、间隔 2 秒，仍失败则 fail closed），
+  结果会传给 `release-commit.sh` 复用。
 - 两个任务改同一文件：各自在隔离区提交；先发布者先进 `origin/main`，后发布者 `sync`、
   解决冲突后再发布。冲突发生在发布候选里，不污染任何人的工作区。
 - 本地 `main` 是否移动不影响发布（基线始终是 `origin/main`）。发布后按需

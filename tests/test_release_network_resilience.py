@@ -422,3 +422,285 @@ class AgentRoleIsolationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PublishInfraFailureEvidenceTests(unittest.TestCase):
+    """网络/发布链路失败不得把已通过的门禁证据标成 failed。
+
+    Regression: publish 因 fetch/SSH 断开失败时，cmd_publish 会把任务清单的
+    verify_result 写成 failed，重试 publish 前被迫再跑一次 80 秒全量门禁。
+    只有 release-commit.sh 用 TROSA_RELEASE_GATE_FAILED_EXIT 退出（门禁真的
+    没过）才应标 failed；其它失败保留 verify_result=ok，可直接重试。
+    """
+
+    def test_gate_failure_exit_code_is_distinct_and_documented(self):
+        env = (ROOT / "deploy" / "cloud" / "release-env.sh").read_text(encoding="utf-8")
+        self.assertIn("TROSA_RELEASE_GATE_FAILED_EXIT=10", env)
+        commit_sh = (ROOT / "deploy" / "cloud" / "release-commit.sh").read_text(encoding="utf-8")
+        # 门禁步骤用专门函数 exit 10，不再用普通 exit 1。
+        self.assertIn("run_gate_step() {", commit_sh)
+        self.assertIn('TROSA_RELEASE_GATE_FAILED_EXIT:-10', commit_sh)
+        self.assertIn("run_gate_step '完整本地回归（干净 release worktree）'", commit_sh)
+        self.assertIn("run_gate_step '快速语法/迁移完整性检查（已复用已验收树的全量结论）'", commit_sh)
+
+    def test_cmd_publish_only_marks_failed_for_gate_failures(self):
+        text = (ROOT / "deploy" / "cloud" / "agent-worktree.sh").read_text(encoding="utf-8")
+        start = text.index("cmd_publish() {")
+        end = text.index("\n}\n", start)
+        body = text[start:end]
+        self.assertIn('publish_status=$?', body)
+        self.assertIn('TROSA_RELEASE_GATE_FAILED_EXIT:-10', body)
+        self.assertIn('"verify_result=failed"', body)
+        self.assertIn('last_publish_result=failed', body)
+        self.assertIn("可直接重试 publish", body)
+        # verify_result=ok 仍只出现在成功分支。
+        self.assertEqual(body.count('"verify_result=ok"'), 1)
+        # failed 写入必须在 gate 退出码分支里。
+        gate_branch = body[body.index("TROSA_RELEASE_GATE_FAILED_EXIT"):body.index("last_publish_result")]
+        self.assertIn('"verify_result=failed"', gate_branch)
+
+    def test_publish_prefetches_base_once_and_forwards_sha(self):
+        agent = (ROOT / "deploy" / "cloud" / "agent-worktree.sh").read_text(encoding="utf-8")
+        self.assertIn('trosa_fetch_origin_base "$MAIN_ROOT" "$TARGET_BRANCH"', agent)
+        self.assertIn('export TRADE_OS_RELEASE_BASE_SHA="$publish_base"', agent)
+        commit_sh = (ROOT / "deploy" / "cloud" / "release-commit.sh").read_text(encoding="utf-8")
+        # release-commit 的版本检查与基线同步都走预取判定，只 fetch 一次。
+        self.assertIn('trosa_fetch_origin_base "$SOURCE_DIR" "$TARGET_BRANCH"', commit_sh)
+        self.assertIn("trosa_release_base_is_prefetched", commit_sh)
+        env = (ROOT / "deploy" / "cloud" / "release-env.sh").read_text(encoding="utf-8")
+        self.assertIn("trosa_fetch_origin_base() {", env)
+        self.assertIn("trosa_release_base_is_prefetched() {", env)
+
+
+class FetchRetryHarnessTests(unittest.TestCase):
+    """Exercise trosa_fetch_origin_base / trosa_release_base_is_prefetched offline."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.remote = base / "remote.git"
+        self.repo = base / "repo"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.remote)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True)
+        for args in (("config", "user.email", "t@example.com"),
+                     ("config", "user.name", "Tester"),
+                     ("remote", "add", "origin", str(self.remote))):
+            subprocess.run(["git", "-C", str(self.repo), *args], check=True)
+        (self.repo / "f.txt").write_text("base\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-qm", "base"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "push", "-qu", "origin", "main"], check=True)
+        self.base = subprocess.run(
+            ["git", "-C", str(self.repo), "rev-parse", "HEAD"],
+            capture_output=True, text=True, check=True).stdout.strip()
+
+    def _run(self, body, **env):
+        snippet = f'source "{ROOT / "deploy" / "cloud" / "release-env.sh"}"\n{body}\n'
+        child = clean_env(**env)
+        return subprocess.run(["bash", "-c", snippet], capture_output=True,
+                              text=True, timeout=60, cwd=str(self.repo), env=child)
+
+    def test_fetch_retries_until_success(self):
+        # 第一次 fetch 失败（远端指向不存在路径），第二次恢复。
+        broken = Path(self.tmp.name) / "missing.git"
+        body = (
+            'git -C "$1" remote set-url origin "$2"\n'
+            'git -C "$1" remote set-url origin "$3"\n'
+            'trosa_fetch_origin_base "$1" main\n'
+            'echo FETCH_OK\n'
+        )
+        # 用一个包装 git 让第一次 fetch 失败：简单起见，先设置坏远端，再在
+        # 查询前恢复；直接验证「瞬时失败后可重试成功」用 wrapper 脚本更稳。
+        wrapper_dir = Path(self.tmp.name) / "bin"
+        wrapper_dir.mkdir()
+        state = Path(self.tmp.name) / "attempt"
+        wrapper = wrapper_dir / "git"
+        wrapper.write_text(
+            "#!/usr/bin/env bash\n"
+            'if [ "$1" = "-C" ] && [ "$3" = "fetch" ]; then\n'
+            f'  if [ ! -f "{state}" ]; then touch "{state}"; echo "simulated network failure" >&2; exit 1; fi\n'
+            "fi\n"
+            'exec /usr/bin/git "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        env = clean_env(TRADE_OS_RELEASE_FETCH_RETRIES="3",
+                        TRADE_OS_RELEASE_FETCH_RETRY_DELAY="0",
+                        PATH=f"{wrapper_dir}:{os.environ.get('PATH','')}")
+        snippet = (
+            f'source "{ROOT / "deploy" / "cloud" / "release-env.sh"}"\n'
+            f'trosa_fetch_origin_base "{self.repo}" main\n'
+            'echo FETCH_OK\n'
+        )
+        proc = subprocess.run(["bash", "-c", snippet], capture_output=True,
+                              text=True, timeout=60, cwd=str(self.repo), env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("FETCH_OK", proc.stdout)
+        self.assertTrue(state.exists(), "应至少失败一次后重试")
+
+    def test_fetch_fails_closed_after_retries(self):
+        wrapper_dir = Path(self.tmp.name) / "bin-fail"
+        wrapper_dir.mkdir()
+        wrapper = wrapper_dir / "git"
+        wrapper.write_text(
+            "#!/usr/bin/env bash\n"
+            'if [ "$1" = "-C" ] && [ "$3" = "fetch" ]; then echo "no network" >&2; exit 1; fi\n'
+            'exec /usr/bin/git "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        env = clean_env(TRADE_OS_RELEASE_FETCH_RETRIES="2",
+                        TRADE_OS_RELEASE_FETCH_RETRY_DELAY="0",
+                        PATH=f"{wrapper_dir}:{os.environ.get('PATH','')}")
+        snippet = (
+            f'source "{ROOT / "deploy" / "cloud" / "release-env.sh"}"\n'
+            f'if trosa_fetch_origin_base "{self.repo}" main; then echo UNEXPECTED; else echo FAILED; fi\n'
+        )
+        proc = subprocess.run(["bash", "-c", snippet], capture_output=True,
+                              text=True, timeout=60, cwd=str(self.repo), env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("FAILED", proc.stdout)
+        self.assertNotIn("UNEXPECTED", proc.stdout)
+        self.assertIn("第 1/2 次", proc.stderr)
+
+    def test_prefetched_base_skips_fetch_only_when_sha_matches(self):
+        match = 'source "$1"\nif trosa_release_base_is_prefetched "$2" main; then echo MATCH; else echo NO; fi\n'
+        env_match = clean_env(TRADE_OS_RELEASE_BASE_SHA=self.base)
+        proc = subprocess.run(
+            ["bash", "-c", match, "_", str(ROOT / "deploy" / "cloud" / "release-env.sh"), str(self.repo)],
+            capture_output=True, text=True, timeout=30, cwd=str(self.repo), env=env_match)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("MATCH", proc.stdout)
+
+        env_wrong = clean_env(TRADE_OS_RELEASE_BASE_SHA="0" * 40)
+        proc = subprocess.run(
+            ["bash", "-c", match, "_", str(ROOT / "deploy" / "cloud" / "release-env.sh"), str(self.repo)],
+            capture_output=True, text=True, timeout=30, cwd=str(self.repo), env=env_wrong)
+        self.assertIn("NO", proc.stdout)
+
+        env_empty = clean_env()
+        proc = subprocess.run(
+            ["bash", "-c", match, "_", str(ROOT / "deploy" / "cloud" / "release-env.sh"), str(self.repo)],
+            capture_output=True, text=True, timeout=30, cwd=str(self.repo), env=env_empty)
+        self.assertIn("NO", proc.stdout)
+
+
+class PublishFailureKeepsEvidenceIntegrationTests(unittest.TestCase):
+    """End-to-end offline harness for ``agent-worktree.sh publish``.
+
+    A temporary repo with a real worktree, task metadata and a stub
+    ``auto-publish.sh`` that exits with a chosen code.  Verifies that:
+    * exit 10 (gate failure) marks verify_result=failed;
+    * exit 1 (network / SSH / infra failure) keeps verify_result=ok, so the
+      next publish can proceed without rerunning the full gate;
+    * the prefetched base SHA is exported for release-commit.sh.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.repo = base / "repo"
+        self.worktrees = base / "worktrees"
+        self.worktrees.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True)
+        for args in (("config", "user.email", "t@example.com"),
+                     ("config", "user.name", "Tester")):
+            subprocess.run(["git", "-C", str(self.repo), *args], check=True)
+        cloud = self.repo / "deploy" / "cloud"
+        cloud.mkdir(parents=True)
+        for name in ("agent-worktree.sh", "release-env.sh", "lib-release-lock.sh",
+                     "lib-release-gate.sh", "auto-publish.sh", "release-test.sh"):
+            (cloud / name).write_text(
+                (ROOT / "deploy" / "cloud" / name).read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+        (cloud / "git-hooks").mkdir()
+        for name in ("pre-commit", "commit-msg"):
+            (cloud / "git-hooks" / name).write_text(
+                (ROOT / "deploy" / "cloud" / "git-hooks" / name).read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+        (self.repo / "README.md").write_text("repo\n", encoding="utf-8")
+        (self.repo / "app.py").write_text("VALUE = 1\n", encoding="utf-8")
+        (self.repo / "REVIEW.md").write_text("```redzone\nserve.py\n```\n", encoding="utf-8")
+        (self.repo / "tools").mkdir()
+        (self.repo / "tools" / "release_tier.py").write_text(
+            (ROOT / "tools" / "release_tier.py").read_text(encoding="utf-8"), encoding="utf-8")
+        (self.repo / "tools" / "reconcile_migrations.py").write_text(
+            "#!/usr/bin/env python3\nprint('RECONCILE_MIGRATIONS_OK no_collision')\n", encoding="utf-8")
+        # 这个 stub auto-publish 记录传入的基线 SHA 和场景，然后按 STUB_EXIT 退出。
+        stub = (
+            "#!/usr/bin/env bash\n"
+            'printf "%s" "${TRADE_OS_RELEASE_BASE_SHA:-}" > "$TRADE_OS_STUB_SHA"\n'
+            'printf "==> 同步远端 main 基线\n" >&2\n'
+            'exit "${STUB_EXIT:-1}"\n'
+        )
+        (cloud / "auto-publish.sh").write_text(stub, encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-qm", "init"], check=True)
+        # 本地裸远端充当 origin，fetch/预取判定都走真实 git 路径，不触网。
+        self.remote = base / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.remote)], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "remote", "add", "origin",
+                        str(self.remote)], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "push", "-qu", "origin", "main"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "fetch", "-q", "origin", "main"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", "-b",
+                        "agent/task", str(self.worktrees / "task"), "main"], check=True)
+        self.wt = self.worktrees / "task"
+        self.meta_dir = self.repo / ".git" / "trosa-tasks"
+        self.meta_dir.mkdir()
+        self.sha_file = base / "stub-sha"
+        self.head = subprocess.run(
+            ["git", "-C", str(self.wt), "rev-parse", "HEAD"],
+            capture_output=True, text=True, check=True).stdout.strip()
+        self.base_sha = self.head
+        self._write_meta(verify="ok", verified=self.head)
+
+    def _write_meta(self, verify, verified):
+        (self.meta_dir / "task.json").write_text(json.dumps({
+            "task": "task", "branch": "agent/task", "path": str(self.wt),
+            "status": "active", "verify_result": verify, "verified_commit": verified,
+            "evidence": str(self.meta_dir / "task.verify.log"),
+        }), encoding="utf-8")
+
+    def _publish(self, exit_code):
+        env = clean_env(
+            TRADE_OS_AGENT_ROLE="release",
+            TRADE_OS_WORKTREE_ROOT=str(self.worktrees),
+            TRADE_OS_STUB_SHA=str(self.sha_file),
+            TRADE_OS_RELEASE_FETCH_RETRIES="1",
+            TRADE_OS_RELEASE_FETCH_RETRY_DELAY="0",
+            PATH=os.environ.get("PATH", ""),
+            STUB_EXIT=str(exit_code),
+        )
+        return subprocess.run(
+            ["bash", str(self.repo / "deploy" / "cloud" / "agent-worktree.sh"),
+             "publish", "--task", "task"],
+            capture_output=True, text=True, cwd=str(self.wt), env=env, timeout=60,
+        )
+
+    def _meta(self):
+        return json.loads((self.meta_dir / "task.json").read_text(encoding="utf-8"))
+
+    def test_infra_failure_keeps_verified_evidence(self):
+        proc = self._publish(1)
+        self.assertNotEqual(proc.returncode, 0)
+        meta = self._meta()
+        self.assertEqual(meta.get("verify_result"), "ok", proc.stdout + proc.stderr)
+        self.assertEqual(meta.get("verified_commit"), self.head)
+        self.assertEqual(meta.get("last_publish_result"), "failed")
+        self.assertIn("可直接重试 publish", proc.stderr)
+
+    def test_gate_failure_marks_verify_result_failed(self):
+        proc = self._publish(10)
+        self.assertNotEqual(proc.returncode, 0)
+        meta = self._meta()
+        self.assertEqual(meta.get("verify_result"), "failed")
+        self.assertEqual(meta.get("verified_commit"), self.head)
+
+    def test_publish_forwards_prefetched_base_sha(self):
+        self._publish(1)
+        self.assertEqual(self.sha_file.read_text(encoding="utf-8"), self.base_sha)

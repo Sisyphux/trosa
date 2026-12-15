@@ -37,6 +37,9 @@ WORK_TMPDIR="${TMPDIR:-/tmp}"
 # 可移植实现会自动回收崩溃进程留下的锁。dry-run 不改 production，不取锁。
 # shellcheck source=lib-release-lock.sh
 source "$SCRIPT_DIR/lib-release-lock.sh"
+# 共享的发布配置、角色边界与 fetch 重试/预取判定。
+# shellcheck source=release-env.sh
+source "$SCRIPT_DIR/release-env.sh"
 LOCK_DIR=""
 DRY_RUN=0
 # 红区放行：用户当时同意的原话。命中 REVIEW.md 的 redzone 清单时必填，原话与
@@ -89,6 +92,21 @@ EOF
 fail() {
   printf '发布未完成：%s\n' "$*" >&2
   exit 1
+}
+
+# 发布前门禁步骤：失败时用专门退出码（TROSA_RELEASE_GATE_FAILED_EXIT），让调用方
+# 分清是“代码没过门禁”还是“发布链路本身失败（网络、SSH、冲突等）”。
+run_gate_step() {
+  local label=$1
+  shift
+  printf '\n==> %s\n' "$label"
+  if "$@"; then
+    printf '完成：%s\n' "$label"
+  else
+    local status=$?
+    printf '失败：%s（退出码 %s）\n' "$label" "$status" >&2
+    exit "${TROSA_RELEASE_GATE_FAILED_EXIT:-10}"
+  fi
 }
 
 while [[ $# -gt 0 ]]; do
@@ -176,8 +194,16 @@ release_driver_is_behind() {
 if [[ "${TRADE_OS_RELEASE_DRIVER_MAIN:-0}" != "1" ]]; then
   run_step_guard_label="发布基础设施版本检查"
   printf '\n==> %s（要求来自最新 origin/%s）\n' "$run_step_guard_label" "$TARGET_BRANCH"
-  git -C "$SOURCE_DIR" fetch --quiet origin "$TARGET_BRANCH" \
-    || fail "无法同步 origin/${TARGET_BRANCH}，不能确认发布脚本是否为最新；拒绝用旧脚本发布（fail closed）"
+  # 一次 publish 只拉一次 origin/<main>：agent-worktree.sh publish 已经拉过时会把
+  # 基线 SHA 放进 TRADE_OS_RELEASE_BASE_SHA；只有它和本地 origin/<main> 完全一致
+  # 才跳过重复 fetch，否则仍然重新拉取并做有界重试（最多 3 次、间隔 2 秒），
+  # 拉不到即 fail closed。
+  if trosa_release_base_is_prefetched "$SOURCE_DIR" "$TARGET_BRANCH"; then
+    printf '复用已预取的 origin/%s 基线 %s\n' "$TARGET_BRANCH" "${TRADE_OS_RELEASE_BASE_SHA:0:9}"
+  else
+    trosa_fetch_origin_base "$SOURCE_DIR" "$TARGET_BRANCH" \
+      || fail "无法同步 origin/${TARGET_BRANCH}，不能确认发布脚本是否为最新；拒绝用旧脚本发布（fail closed）"
+  fi
   DRIVER_BASE="$(git -C "$SOURCE_DIR" rev-parse --verify --quiet "$BASE_REF" || true)"
   [[ -n "$DRIVER_BASE" ]] || fail "无法读取 origin/$TARGET_BRANCH"
   if release_driver_is_behind "$DRIVER_BASE"; then
@@ -242,8 +268,6 @@ esac
 MAIN_ROOT="$(cd "$GIT_COMMON_DIR/.." 2>/dev/null && pwd || true)"
 [[ -n "$MAIN_ROOT" ]] || MAIN_ROOT="$SOURCE_DIR"
 
-# shellcheck source=release-env.sh
-source "$SCRIPT_DIR/release-env.sh"
 # shellcheck source=lib-release-gate.sh
 source "$SCRIPT_DIR/lib-release-gate.sh"
 
@@ -282,7 +306,15 @@ cd "$SOURCE_DIR"
 origin_url="$(git remote get-url origin 2>/dev/null || true)"
 [[ -n "$origin_url" ]] || fail '找不到 origin 远程仓库'
 
-run_step "同步远端 $TARGET_BRANCH 基线" git fetch --quiet origin "$TARGET_BRANCH"
+# 一次发布只拉一次 origin/<main>：顶部版本检查已经拉过（或预取过），这里不再重复
+# 联网。顶部检查被跳过（TRADE_OS_RELEASE_DRIVER_MAIN=1 的自举路径）且没有可用
+# 预取基线时，才用有界重试拉取，失败仍然 fail closed。
+if trosa_release_base_is_prefetched "$SOURCE_DIR" "$TARGET_BRANCH"; then
+  printf '\n==> 同步远端 %s 基线\n复用本次发布已拉取的 origin/%s 基线 %s\n完成：同步远端 %s 基线\n' \
+    "$TARGET_BRANCH" "$TARGET_BRANCH" "${TRADE_OS_RELEASE_BASE_SHA:0:9}" "$TARGET_BRANCH"
+else
+  run_step "同步远端 $TARGET_BRANCH 基线" trosa_fetch_origin_base "$SOURCE_DIR" "$TARGET_BRANCH"
+fi
 BASE_SHA="$(git rev-parse --verify --quiet "$BASE_REF" || true)"
 [[ -n "$BASE_SHA" ]] || fail "无法读取 origin/$TARGET_BRANCH"
 printf '\n发布基线 origin/%s = %s\n' "$TARGET_BRANCH" "${BASE_SHA:0:9}"
@@ -557,10 +589,10 @@ fi
 
 if [[ "$GATE_REUSE" == 1 ]]; then
   # 复用只跳过“重算同一棵树”，不跳过健康检查：仍做一次快速语法/迁移完整性检查。
-  run_step '快速语法/迁移完整性检查（已复用已验收树的全量结论）' \
+  run_gate_step '快速语法/迁移完整性检查（已复用已验收树的全量结论）' \
     bash "$SCRIPT_DIR/release-test.sh" --quick --dir "$REL_DIR"
 else
-  run_step '完整本地回归（干净 release worktree）' bash "$SCRIPT_DIR/release-test.sh" --dir "$REL_DIR"
+  run_gate_step '完整本地回归（干净 release worktree）' bash "$SCRIPT_DIR/release-test.sh" --dir "$REL_DIR"
 fi
 
 check_cloud_status() {

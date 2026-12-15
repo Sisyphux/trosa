@@ -62,6 +62,12 @@ trosa_warn_legacy_workbench_env() {
     "$resolved" "$(trosa_config_home)/workbench.env" >&2
 }
 
+# 发布前门禁（release-test.sh）失败的专用退出码，与发布链路其它失败（网络、SSH、
+# 冲突、红区缺同意等）区分开。release-commit.sh 在门禁步骤失败时用它退出；
+# agent-worktree.sh publish 只有拿到这个退出码才把任务的 verify_result 记成
+# failed，其它失败保留已通过的门禁证据，可直接重试 publish。
+TROSA_RELEASE_GATE_FAILED_EXIT=10
+
 # 发布角色守卫：非 release 角色拒绝执行会改 production 的命令。
 # 返回 0 = 允许；返回 1 = 拒绝（调用方负责退出）。
 trosa_require_release_role() {
@@ -90,3 +96,33 @@ trosa_agent_role() { printf '%s' "${TRADE_OS_AGENT_ROLE:-release}"; }
 # 正式服务器的 SSH 别名（~/.ssh/config 中配置，默认 trosa-new）。
 # 只是主机别名，不含地址、用户或密钥；workbench.env 可用 TRADE_OS_SSH_HOST 覆盖。
 trosa_ssh_host() { printf '%s' "${TRADE_OS_SSH_HOST:-trosa-new}"; }
+
+# 拉取 origin/<branch>，对网络错误做有界重试（默认 3 次、间隔 2 秒）。失败返回 1；
+# 调用方必须 fail closed，不能把拉不到最新基线当成已同步。次数/间隔可用
+# TRADE_OS_RELEASE_FETCH_RETRIES / TRADE_OS_RELEASE_FETCH_RETRY_DELAY 覆盖。
+trosa_fetch_origin_base() {
+  local repo=$1 branch=$2 attempts=${TRADE_OS_RELEASE_FETCH_RETRIES:-3} delay=${TRADE_OS_RELEASE_FETCH_RETRY_DELAY:-2} n=1
+  [[ "$attempts" =~ ^[1-9][0-9]*$ ]] || attempts=1
+  [[ "$delay" =~ ^[0-9]+$ ]] || delay=2
+  while true; do
+    if git -C "$repo" fetch --quiet origin "$branch"; then
+      return 0
+    fi
+    if (( n >= attempts )); then
+      return 1
+    fi
+    printf '拉取 origin/%s 失败（第 %s/%s 次），%s 秒后重试\n' "$branch" "$n" "$attempts" "$delay" >&2
+    sleep "$delay"
+    n=$((n + 1))
+  done
+}
+
+# 一次发布只拉一次 origin/<branch> 时，调用方用这个环境变量把刚拉到的基线 SHA
+# 传给 release-commit.sh；只有它和本地 origin/<branch> 的 SHA 完全一致才跳过重复
+# fetch，否则仍按原逻辑重新拉取（fail closed）。
+trosa_release_base_is_prefetched() {
+  local repo=$1 branch=$2 expected=${TRADE_OS_RELEASE_BASE_SHA:-} actual
+  [[ -n "$expected" ]] || return 1
+  actual="$(git -C "$repo" rev-parse --verify --quiet "refs/remotes/origin/$branch" 2>/dev/null || true)"
+  [[ -n "$actual" && "$actual" == "$expected" ]]
+}
