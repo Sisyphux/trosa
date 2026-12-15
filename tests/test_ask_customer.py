@@ -27,6 +27,9 @@ class ParseTest(unittest.TestCase):
     def test_notes_are_left_alone(self):
         self.assertIsNone(ask.parse_question('今天和 Carlos 通了电话，他要 3mm 透明板报价，下周二前给他'))
         self.assertIsNone(ask.parse_question('已发报价'))
+        # 指令里出现「如何」「跟进」「过」时不等于在问某位客户该不该跟进
+        self.assertIsNone(ask.parse_question('发一下我们的目录如何很简单问一下需求就行，不要超过五十次'))
+        self.assertIsNone(ask.parse_question('发一下我们的目录，怎么简单问一下需求就行，不要超过五十次'))
 
     def test_when(self):
         today = date(2026, 10, 30)
@@ -198,6 +201,46 @@ class ConversationTest(unittest.TestCase):
         self.assertEqual(len(thread['messages']), 1)              # 只留下人的问题
         self.assertEqual(thread['awaiting'], 'sela')              # 等客户助手回答
         self.assertFalse(self.last_body.get('answered'))          # 旧规则没有抢先答
+
+    def _sela_thread(self, subject):
+        conn = db.get_db()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            body = self.module._dialogue.create_thread(
+                conn, payload={'title': '晨光板材：客户回信了', 'text': '客户回信了：如果你们有现货，按规格确认价格。',
+                               'subject': subject, 'awaiting': 'human'},
+                idempotency_key='sela-' + subject, actor='sela')
+            conn.commit()
+            return body['thread']
+        finally:
+            conn.close()
+
+    def _reply(self, thread, text):
+        r = self.client.post(f'/api/inbox/threads/{thread["id"]}/reply',
+                             json={'text': text, 'seen_revision': thread['revision'],
+                                   'idempotency_key': 'reply-' + thread['id'] + '-' + str(thread['revision'])})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.last_body = r.get_json()
+        return r.get_json()['thread']
+
+    def test_reply_in_sela_prospect_thread_is_not_taken_as_customer_name(self):
+        for subject in ('prospect:gc-civil', 'prospect:1890'):
+            thread = self._sela_thread(subject)
+            thread = self._reply(thread, '发一下我们的目录如何很简单问一下需求就行，不要超过五十次')
+            self.assertEqual(len(thread['messages']), 2, thread)   # 只有人和 sela 的两条
+            self.assertEqual(thread['awaiting'], 'sela', thread)
+            self.assertFalse(self.last_body.get('answered'))
+            self.assertNotIn('没有找到', self.last(thread)['text'])
+            thread = self._reply(thread, '发一下我们的目录，怎么简单问一下需求就行，不要超过五十次')
+            self.assertEqual(len(thread['messages']), 3, thread)   # 仍只有人的两条新回复和 sela 原话
+            self.assertEqual(thread['awaiting'], 'sela', thread)
+
+    def test_note_thread_still_answers_followup_questions(self):
+        thread = self.ask('晨光板材是不是该跟进了？')
+        self.assertTrue(self.last(thread)['text'].startswith('结论：'))
+        thread = self.ask('发一下我们的目录如何很简单问一下需求就行，不要超过五十次', thread)
+        self.assertEqual(self.last(thread)['text'], '发一下我们的目录如何很简单问一下需求就行，不要超过五十次')
+        self.assertEqual(thread['awaiting'], 'sela')
 
 
 if __name__ == '__main__':

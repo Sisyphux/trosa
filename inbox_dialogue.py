@@ -1461,6 +1461,10 @@ def is_customer_subject(subject):
     return str(subject or '').startswith('customer:')
 
 
+def is_note_subject(subject):
+    return str(subject or '').startswith(NOTE_SUBJECT_PREFIX)
+
+
 def customer_id_from_subject(subject):
     match = CUSTOMER_SUBJECT_RE.fullmatch(str(subject or ''))
     return int(match.group(1)) if match else None

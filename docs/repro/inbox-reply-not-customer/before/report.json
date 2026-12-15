@@ -1,0 +1,51 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18320",
+  "generatedAt": "2026-12-15T05:49:06.362Z",
+  "checks": [
+    {
+      "id": "service-token-ready",
+      "title": "隔离开发服务可创建 Sela 测试令牌",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "prospect-thread-created",
+      "title": "建好一条「客户回信了」对话（prospect: 开头）",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "reply-stays-human-message",
+      "title": "回复留在对话里，没有多出一条旧规则的「没有找到」",
+      "pass": false,
+      "detail": "roles=[\"sela\",\"human\",\"sela\"] texts=[\"客户回信了：如果你们有现货，按规格确认价格，请发目录和规格。\",\"发一下我们的目录如何很简单问一下需求就行，不要超过五十次\",\"没有找到「发一下我们的目录」这位客户。换个名字、拼音或者邮箱再试试？\"]"
+    },
+    {
+      "id": "reply-waits-for-sela",
+      "title": "回复后对话在等 sela 回答，而不是被改回等人回答",
+      "pass": false,
+      "detail": "awaiting=human"
+    },
+    {
+      "id": "page-shows-no-not-found",
+      "title": "页面上没有出现「没有找到」",
+      "pass": false,
+      "detail": "助手\n13:49\n\n客户回信了：如果你们有现货，按规格确认价格，请发目录和规格。\n\n你\n13:49\n\n发一下我们的目录如何很简单问一下需求就行，不要超过五十次\n\n助手\n13:49\n等你回答\n\n没有找到「发一下我们的目录」这位客户。\n\n换个名字、拼音或者邮箱再试试？"
+    },
+    {
+      "id": "note-thread-followup-still-answers",
+      "title": "「和 sela 说」里问跟进仍然当场回答",
+      "pass": true,
+      "detail": "没有找到「不存在的某某公司」这位客户。\n\n换个名字、拼音或者邮箱再试试？"
+    }
+  ],
+  "screenshots": [
+    "01-reply-in-prospect-thread.png",
+    "02-note-thread-answer.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "threadId": "64a02a94-6461-43f1-b269-0b72a52f8edc",
+  "exitCode": 20
+}

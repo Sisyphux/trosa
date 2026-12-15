@@ -9740,10 +9740,11 @@ def _ask_customer_answer(thread_id, message_id):
     conn = get_db()
     try:
         thread = _dialogue.get_thread(conn, thread_id=thread_id)['thread']
-        # 客户固定对话由客户受限助手回答。旧的跟进规则只认客户名，
-        # 问“这个客户最近怎么样”会被当成在查找一个叫“这个客户”的客户，
+        # 旧的跟进规则助手只在人自己开的「和 sela 说」对话（note:）里回答。
+        # 客户回信、Sela 提问等对话里人的回复是给 sela 的；以前只看句子里有没有
+        # 「如何 / 最近 / 跟进」，会把“发一下我们的目录如何简单问…”当成客户名去查，
         # 抢先回一句“没有找到”，并把对话改回等人回答。
-        if _dialogue.is_customer_subject(thread.get('subject')):
+        if not _dialogue.is_note_subject(thread.get('subject')):
             return None
         last = thread['messages'][-1] if thread['messages'] else None
         if (not last or last['id'] != message_id or last['role'] != 'human'
