@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18193",
-  "generatedAt": "2026-12-15T06:51:23.289Z",
+  "generatedAt": "2026-12-15T06:54:00.196Z",
   "checks": [
     {
       "id": "fixture-customer-created",
@@ -13,7 +13,7 @@
       "id": "customer-thread-opened",
       "title": "从客户详情打开客户固定对话",
       "pass": true,
-      "detail": "thread=20f4faa9-43d1-4f59-8b06-fa773d3e3a4f"
+      "detail": "thread=c0e2f55c-08e9-4ee0-afa7-ba19d51efdd7"
     },
     {
       "id": "customer-thread-has-archive-button",
@@ -37,7 +37,7 @@
       "id": "customer-page-reopens-same-thread",
       "title": "归档后从客户页再打开仍是同一条对话",
       "pass": true,
-      "detail": "thread=20f4faa9-43d1-4f59-8b06-fa773d3e3a4f"
+      "detail": "thread=c0e2f55c-08e9-4ee0-afa7-ba19d51efdd7"
     },
     {
       "id": "reopen-persists-open",
@@ -56,6 +56,6 @@
   "pageErrors": [],
   "browser": "chromium 153.0.8010.12",
   "customerId": 1,
-  "threadId": "20f4faa9-43d1-4f59-8b06-fa773d3e3a4f",
+  "threadId": "c0e2f55c-08e9-4ee0-afa7-ba19d51efdd7",
   "exitCode": 0
 }
