@@ -114,12 +114,12 @@ gateway 11、reminders 9、inbox 8、agent 8）+ 4 非API（`/`、favicon、invi
 
 ## 6. Agent 职责（AI/Sela/上层Agent）
 
-- 只能做：预填来源/时间/渠道/证据/摘要/候选、去重、沟通摘要与事实提取、生成草稿与提案。
-- 客户详情 AI 对话是 Inbox 的固定 `customer:<id>` thread，不是独立聊天产品。Sela 运行器和 Trosa 服务端以 `customer_restricted` 双重限制：只读当前客户上下文、回复、公开搜索、提交待确认建议和滚动摘要；拒绝发信、关闭、直接 CRM 写和自动建待办。沟通、待办、长期记忆只在人确认后落账，支持撤销。
-- 不能做：自动创建客户/联系人/待办、自动商业承诺。
-- 无足够信息时进 Inbox/待审阅，不自动执行高风险动作。
-- 技术对应：AI产物落 `audit.agent_proposals`/`agent_actions`（提案与动作分离）；
-  外部同步靠 `integration_receipts` 幂等；Agent 经受限业务 API 访问，不直连 PG/SQLite/文件/Shell。
+- Trosa 是账本和决策台，外部 Agent 是工作台：查资料、写草稿、做分析在 Agent 里做，需要留下、以后还要算数的结果写回 Trosa。Trosa 不保存 Agent 自己的客户或待办。
+- 两种写入要分开：**成员本人指令下的外部 Agent 写入**直接落库，和成员自己在界面上点一样，走可撤销的网关动作（`crm:write`），带 `action_id`、来源标记；**没人发话、后台自己跑的 AI 或 Agent**（Sela、沟通整理、每日跟进建议、定时任务）只做预填、去重、摘要、草稿和候选，不直接改客户、联系人和待办。
+- 客户详情 AI 对话是 Inbox 的固定 `customer:<id>` thread，不是独立聊天产品。Sela 运行器和 Trosa 服务端以 `customer_restricted` 双重限制：只读当前客户上下文、回复、公开搜索、提交候选和滚动摘要；拒绝发信、关闭、直接 CRM 写和自动建待办。这条约束只针对后台自动跑的 AI，不约束成员指令下的外部 Agent。
+- 对外发信、向客户承诺价格和交期不由 Agent 做；删除类高风险动作一律拒绝。
+- 无足够信息时进 Inbox：Inbox 是不回答就无法继续的问题队列，每条要写清哪件事被卡住、要你回答什么、回答后怎么继续；不管来源是客户、Sela 还是外部 Agent，都进同一个 Inbox、走同一个回答入口。
+- 技术对应：成员指令下的写入落 `audit.agent_actions`（带 action_id、幂等、可撤销）；后台 AI 的候选落 `audit.agent_proposals`；外部同步靠 `integration_receipts` 幂等；Agent 经受限业务 API 访问，不直连 PG/SQLite/文件/Shell。
 - 未配置模型时，客户、联系人、沟通、待办、Today、Inbox、Search、日历、导入导出、备份恢复**完整可用**；
   核心页面不等待 AI/网站读取/邮箱验证/后台任务，且必须区分加载/空/未登录/权限/网络/服务/解析错误。
 

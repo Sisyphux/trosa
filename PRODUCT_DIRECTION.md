@@ -55,7 +55,7 @@
 ## 页面职责
 
 - **今天**：每天打开的第一页。展示全部到期和逾期承诺、系统算出的跟进建议、当前关注顺序与未来 14 天安排。可以就某个客户问“是不是该跟进了”，回答引用该客户的真实记录。
-- **Inbox**：对业务员来说，是还没回的客户消息和等待确认的整理结果，处理后安静离开。Sela 的开发与对话属于维护者视图，不占同事的 Inbox。
+- **Inbox**：对业务员来说，是不回答就无法继续的问题队列：每条都写清哪件事被卡住、需要你回答什么、回答之后原来那件事怎么继续，处理后安静离开。不管问题来自客户来信、Sela 还是外部 Agent，都进同一个 Inbox、走同一个回答入口。Sela 的开发与对话属于维护者视图，不占同事的 Inbox。
 - **客户**：搜索、理解和维护全部公司关系。打开客户时首屏回答：上次聊到哪、最近一次报了什么价、答应过什么、样品和在途订单走到哪一步。
 - **本周工作**：从真实记录中汇总团队共享的进展；日常录入应顺手喂给周报，而不是为周会单独补录。
 - **更多工具**：承载完整日历、全部记录和操作日志。
@@ -119,11 +119,12 @@ AI 是默认参与、可以关闭的助手。它的位置在录入和每日跟�
 - AI 嵌在今天、客户、记录这些已有动作里，不做独立聊天窗口。
 - 未配置模型时，固定核心功能保持可用。
 
-外部 Agent 的正式只读入口是受限的 Sela 服务身份（`/api/integrations/sela/*`）加上普通业务读 API（`/api/customers`、`/api/customers/<id>/timeline|tasks|follow_history|contacts`、`/api/inbox`、`/api/reminders/today`、`/api/reminders/upcoming`、`/api/follow-history`，其中 `flow=customer` 表示客户侧真实沟通）；登录会话可用 `/api/agent/*` 做原子读取与确认式提议。工具负责单一业务动作，固定流程才使用对应 Skill；Trosa 不包含独立 Agent/Web runtime。客户、联系人、沟通记录、待办、Inbox、日历和备份恢复等固定核心不依赖模型。
+外部 Agent 的正式只读入口是受限的 Sela 服务身份（`/api/integrations/sela/*`）加上普通业务读 API（`/api/customers`、`/api/customers/<id>/timeline|tasks|follow_history|contacts`、`/api/inbox`、`/api/reminders/today`、`/api/reminders/upcoming`、`/api/follow-history`，其中 `flow=customer` 表示客户侧真实沟通）；登录会话可用 `/api/agent/*` 做原子读取，外部 Agent 通过个人令牌在成员本人指令下直接做可撤销写入。Trosa 是账本和决策台，外部 Agent 是工作台：查资料、写草稿、做分析在 Agent 里做，需要留下、以后还要算数的结果写回 Trosa。工具负责单一业务动作，固定流程才使用对应 Skill；Trosa 不包含独立 Agent/Web runtime。客户、联系人、沟通记录、待办、Inbox、日历和备份恢复等固定核心不依赖模型。
 
 - 通用 Agent 可以直接搜索客户、查询沟通记录、读取客户时间线和整理下一步建议。
 - 原子工具返回已记录事实和信息缺口，不替用户推断客户价值、意向或商业承诺。
-- 新增、修改、完成待办和记录沟通仍需用户确认。
+- 写入分两种：成员在对话里明确让 Agent 做的，直接写入 Trosa，每次带 `action_id` 可撤销，并标明来源；没人发话、后台自己跑的（Sela、每日跟进建议、定时任务）只算候选，不直接进正式数据。
+- 待办只有一份，只由人生成：人在对话里让 Agent 建待办，本身就是确认，不再多一道确认；对外发信、向客户承诺价格和交期不由 Agent 做。
 - Agent 通过 Trosa 业务接口访问数据，不直接访问 PostgreSQL、SQLite、文件或 Shell。
 
 ## 私人定制

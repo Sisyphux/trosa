@@ -20,11 +20,12 @@
 | 能力 | 令牌权限 | 命令 | 可逆性 |
 |---|---|---|---|
 | 读客户、联系人、沟通、待办、Today、Inbox、客户工作区、完整时间线、跨客户消息搜索 | `crm:read` | `customers` `customer` `contacts` `activity` `tasks` `today` `inbox` `snapshot` `workspace` `timeline` `search` | 只读，仅限令牌所属成员的数据；跨成员只返回白名单字段，令牌不能指定 `user_id` |
-| 提交“待确认”的建议 | `crm:propose` | `propose-task` `propose-communication` | 低：提议不直接写入，成员在 Trosa 里确认 |
-| 直接写入（成员明确指令下） | `crm:write` | `create-customer` `update-customer` `create-contact` `update-contact` `record-communication` `update-communication` `create-task` `update-task` `complete-task` `reschedule` `archive-customer` `restore-customer` `batch` `undo` | 中：每条都带幂等键、审计与撤销；`batch` 一次最多 50 个子动作且整体可撤销 |
+| 直接写入（成员本人指令下） | `crm:write` | `create-customer` `update-customer` `create-contact` `update-contact` `record-communication` `update-communication` `create-task` `update-task` `complete-task` `reschedule` `archive-customer` `restore-customer` `batch` `undo` | 中：每条都带幂等键、审计与撤销；`batch` 一次最多 50 个子动作且整体可撤销 |
 | 永久删除 / 高风险 | 无 | 无 | 任何 scope 都不放行：`delete_customer` `delete_contact` `delete_task` `delete_timeline` `delete_inbox` `delete_attachment` `bulk_update` `restore_database` `manage_tokens` 一律 409 |
 
 默认推荐令牌：`crm:read` + `crm:write`（`issue-token` 的默认值）。写动作只做“可逆”的事，删除类动作在网关的动作策略表（`app.py` 的 `_GATEWAY_ACTION_POLICY`）里被登记为 `reversible=False`，任何 scope 都不会执行；表里没有的动作同样一律拒绝。
+
+**写入规则：** 没有单独的“建议层”。成员在对话里明确让 Agent 做的（新增、修改、完成待办、记录沟通等），直接写入 Trosa，和成员自己在界面上点的效果一样，返回 `action_id`，做错就 `undo`；写入带来源标记，能看出是 Agent 写的。没人发话、后台自己跑的（Sela、每日跟进建议、定时任务）仍然只算候选，不直接进正式数据。待办只有一份，只由人生成：成员让 Agent 建待办本身就是确认。对外发信、向客户承诺价格和交期不由 Agent 做。
 
 不能做的事：读别的成员的数据、永久删除、对外发送消息或承诺价格 / 交期、读取发布凭据（`~/.config/trosa/workbench.env` 与令牌无关，也不要碰）、用浏览器或 Computer Use 读业务数据。
 
@@ -35,7 +36,8 @@
 ```bash
 python3 tools/trosa_cli.py issue-token --user <你的账号> --label followup-review
 # 默认 scopes=crm:read,crm:write，默认有效期 90 天；也可显式指定：
-#   --scopes crm:read,crm:propose            （只读 + 提议）
+#   --scopes crm:read,crm:write              （默认值：只读 + 可撤销写入）
+#   --scopes crm:read                        （只读）
 #   --expires-days 30
 ```
 
@@ -151,7 +153,7 @@ echo '[{"action":"create_task","customer_id":12,"payload":{"title":"寄样","due
 - 所有输出为 JSON；列表接口单页最多 50 条，用 `--offset` 翻页或直接加 `--all`。
 - “没有结果”不等于现实中没发生沟通：记录来自 Trosa 已录入的数据（接口返回里带 `fact_policy` 的就是这个提醒）。
 - `customers` 的 `last_contact` / `next_follow_up` 只是派生日期摘要，不能替代 `activity`（看 `type`/`direction`）与 `tasks`（看未完成待办）；判断口径见上文。
-- 令牌对 `/api/gateway/*` 与 `/api/agent/*` 生效，且对 `/api/agent/*` **只在 GET 且持有 `crm:read` 时**通过；`/api/agent/*` 的写方法（如提交提议）与其它网页登录接口对令牌一律 403 / 401。附件只开放元数据列表，不开放文件内容下载。
+- 令牌对 `/api/gateway/*` 与 `/api/agent/*` 生效，且对 `/api/agent/*` **只在 GET 且持有 `crm:read` 时**通过；`/api/agent/*` 的写方法（如界面里的客户 AI 对话提交的建议）与其它网页登录接口对令牌一律 403 / 401。附件只开放元数据列表，不开放文件内容下载。
 
 ## 退出码
 
