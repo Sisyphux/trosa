@@ -636,13 +636,24 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
         contact = self.human.post(f'/api/customers/{self.customer_id}/contacts', json={
             'name': 'Mónica', 'email': 'buyer@contoso.example', 'is_primary': True})
         self.assertEqual(contact.status_code, 201, contact.get_data(as_text=True))
+        import sqlite3
+        conn = sqlite3.connect(db.get_user_db_path('hamid'))
+        conn.row_factory = sqlite3.Row
+        conn.execute(
+            '''INSERT INTO outreach_emails (customer_id, subject, content, sent_date, reply_status,
+                   recipient_email, external_source, external_id)
+               VALUES (?, 'Outreach', 'Hello', '2026-12-01', 'bounced', 'dead@contoso.example', 'sela', 'source-not-an-email')''',
+            (self.customer_id,))
+        conn.commit()
+        conn.close()
         targets = self.service.get(
             f'/api/integrations/sela/customer-threads/{thread_id}/outbound-targets',
             headers=self.service_headers)
         self.assertEqual(targets.status_code, 200, targets.get_data(as_text=True))
         rows = targets.get_json()['targets']
-        self.assertEqual([row['email'] for row in rows], ['buyer@contoso.example'])
+        self.assertEqual([row['email'] for row in rows], ['buyer@contoso.example', 'dead@contoso.example'])
         self.assertEqual(rows[0]['bounced'], False)
+        self.assertTrue(rows[1]['bounced'])
         self.assertEqual(self.service.get(
             f'/api/integrations/sela/customer-threads/{thread_id}/outbound-targets',
             headers=self.service_headers).status_code, 200)

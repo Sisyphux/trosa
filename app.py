@@ -10309,9 +10309,9 @@ def _customer_ai_reply_targets(conn, customer_id):
         outreach = _modern_outreach_rows(conn, customer_id=customer_id)
     elif conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='outreach_emails'").fetchone():
         columns = {row['name'] for row in conn.execute('PRAGMA table_info(outreach_emails)').fetchall()}
-        delivery_address = 'external_id' if 'external_id' in columns else "''"
+        delivery_address = 'recipient_email' if 'recipient_email' in columns else "''"
         outreach = [dict(item) for item in conn.execute(
-            f"""SELECT {delivery_address} AS recipient_email, external_id AS message_id, reply_status
+            f"""SELECT {delivery_address} AS recipient_email, contact_id, reply_status
                  FROM outreach_emails WHERE customer_id=? ORDER BY id DESC""", (customer_id,)).fetchall()]
     by_email = {row['email']: row for row in rows}
     for item in outreach:
