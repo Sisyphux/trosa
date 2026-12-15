@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "inbox-dialogue-schemas/customer-outbound-reply-response.schema.json",
+  "title": "Recorded customer reply",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "success",
+    "duplicate",
+    "activity_id",
+    "undo_token"
+  ],
+  "properties": {
+    "success": {
+      "const": true
+    },
+    "duplicate": {
+      "type": "boolean"
+    },
+    "activity_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "undo_token": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

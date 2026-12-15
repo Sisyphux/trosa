@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "inbox-dialogue-schemas/customer-outbound-targets-response.schema.json",
+  "title": "Mailboxes a customer dialogue may reply to",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "success",
+    "targets"
+  ],
+  "properties": {
+    "success": {
+      "const": true
+    },
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "bounced",
+          "replied"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 320
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "contact_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "replied": {
+            "type": "boolean"
+          },
+          "bounced": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  },
+  "description": "Only addresses already belonging to this customer. A hard-bounced address is listed with bounced=true and is never sent to."
+}

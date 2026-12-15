@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "inbox-dialogue-schemas/customer-outbound-reply-request.schema.json",
+  "title": "Record one sent customer reply on the timeline",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "message_id",
+    "to_email",
+    "subject",
+    "body",
+    "sent_at",
+    "idempotency_key"
+  ],
+  "properties": {
+    "message_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "to_email": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 320
+    },
+    "subject": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "body": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20000
+    },
+    "sent_at": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "gmail_thread_id": {
+      "type": "string",
+      "maxLength": 1000
+    },
+    "in_reply_to": {
+      "type": "string",
+      "maxLength": 1000
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    }
+  },
+  "description": "Sent by sela from Gmail after a person explicitly asked in the dialogue. Trosa records the sent fact once, keyed by Gmail message id, with undo. It never sends."
+}

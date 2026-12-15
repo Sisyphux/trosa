@@ -1,0 +1,9 @@
+{
+  "schema": "customer-outbound-reply-response",
+  "value": {
+    "success": true,
+    "duplicate": false,
+    "activity_id": 1001,
+    "undo_token": "undo-1"
+  }
+}

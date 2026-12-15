@@ -1,0 +1,13 @@
+{
+  "schema": "customer-outbound-reply-request",
+  "value": {
+    "message_id": "18f1a2b3c4d5e6f7",
+    "to_email": "buyer@acme.example",
+    "subject": "Re: Acrylic sheets inquiry",
+    "body": "Hola. Gracias por su mensaje.",
+    "sent_at": "2026-12-15T08:00:00+08:00",
+    "gmail_thread_id": "18f1a2b3c4d5e6f7",
+    "in_reply_to": "<in-1@acme.example>",
+    "idempotency_key": "sela:customer-reply-record:18f1a2b3c4d5e6f7"
+  }
+}

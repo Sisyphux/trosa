@@ -1,0 +1,24 @@
+{
+  "schema": "customer-outbound-targets-response",
+  "value": {
+    "success": true,
+    "targets": [
+      {
+        "email": "buyer@acme.example",
+        "name": "Buyer",
+        "contact_id": 1,
+        "source": "contact",
+        "replied": true,
+        "bounced": false
+      },
+      {
+        "email": "dead@acme.example",
+        "name": "",
+        "contact_id": null,
+        "source": "outreach",
+        "replied": false,
+        "bounced": true
+      }
+    ]
+  }
+}
