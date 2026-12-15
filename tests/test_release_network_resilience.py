@@ -420,10 +420,6 @@ class AgentRoleIsolationTests(unittest.TestCase):
         self.assertIn("TRADE_OS_AGENT_ROLE=dev", proc.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PublishInfraFailureEvidenceTests(unittest.TestCase):
     """网络/发布链路失败不得把已通过的门禁证据标成 failed。
 
@@ -437,9 +433,11 @@ class PublishInfraFailureEvidenceTests(unittest.TestCase):
         env = (ROOT / "deploy" / "cloud" / "release-env.sh").read_text(encoding="utf-8")
         self.assertIn("TROSA_RELEASE_GATE_FAILED_EXIT=10", env)
         commit_sh = (ROOT / "deploy" / "cloud" / "release-commit.sh").read_text(encoding="utf-8")
-        # 门禁步骤用专门函数 exit 10，不再用普通 exit 1。
+        # 门禁步骤失败要写标记文件，不能只靠退出码（backup-workbench.sh 的备份
+        # 失败也返回 10，run_step 会原样透传）。
         self.assertIn("run_gate_step() {", commit_sh)
         self.assertIn('TROSA_RELEASE_GATE_FAILED_EXIT:-10', commit_sh)
+        self.assertIn("TROSA_RELEASE_GATE_FAILED_MARKER", commit_sh)
         self.assertIn("run_gate_step '完整本地回归（干净 release worktree）'", commit_sh)
         self.assertIn("run_gate_step '快速语法/迁移完整性检查（已复用已验收树的全量结论）'", commit_sh)
 
@@ -449,20 +447,23 @@ class PublishInfraFailureEvidenceTests(unittest.TestCase):
         end = text.index("\n}\n", start)
         body = text[start:end]
         self.assertIn('publish_status=$?', body)
-        self.assertIn('TROSA_RELEASE_GATE_FAILED_EXIT:-10', body)
+        self.assertIn('TROSA_RELEASE_GATE_FAILED_MARKER', body)
+        # 只看标记文件，不再只凭退出码判断门禁失败。
+        self.assertIn('if [[ -s "$gate_marker" ]]; then', body)
         self.assertIn('"verify_result=failed"', body)
         self.assertIn('last_publish_result=failed', body)
         self.assertIn("可直接重试 publish", body)
         # verify_result=ok 仍只出现在成功分支。
         self.assertEqual(body.count('"verify_result=ok"'), 1)
-        # failed 写入必须在 gate 退出码分支里。
-        gate_branch = body[body.index("TROSA_RELEASE_GATE_FAILED_EXIT"):body.index("last_publish_result")]
+        # failed 写入必须在标记分支里。
+        gate_branch = body[body.index('if [[ -s "$gate_marker" ]]'):body.index("last_publish_result")]
         self.assertIn('"verify_result=failed"', gate_branch)
 
     def test_publish_prefetches_base_once_and_forwards_sha(self):
         agent = (ROOT / "deploy" / "cloud" / "agent-worktree.sh").read_text(encoding="utf-8")
         self.assertIn('trosa_fetch_origin_base "$MAIN_ROOT" "$TARGET_BRANCH"', agent)
         self.assertIn('export TRADE_OS_RELEASE_BASE_SHA="$publish_base"', agent)
+        self.assertIn('export TRADE_OS_RELEASE_PREFETCH_FILE="$prefetch_proof"', agent)
         commit_sh = (ROOT / "deploy" / "cloud" / "release-commit.sh").read_text(encoding="utf-8")
         # release-commit 的版本检查与基线同步都走预取判定，只 fetch 一次。
         self.assertIn('trosa_fetch_origin_base "$SOURCE_DIR" "$TARGET_BRANCH"', commit_sh)
@@ -566,14 +567,33 @@ class FetchRetryHarnessTests(unittest.TestCase):
 
     def test_prefetched_base_skips_fetch_only_when_sha_matches(self):
         match = 'source "$1"\nif trosa_release_base_is_prefetched "$2" main; then echo MATCH; else echo NO; fi\n'
-        env_match = clean_env(TRADE_OS_RELEASE_BASE_SHA=self.base)
+        proof = Path(self.tmp.name) / "proof"
+        proof.write_text(self.base + "\n", encoding="utf-8")
+        env_match = clean_env(TRADE_OS_RELEASE_BASE_SHA=self.base,
+                              TRADE_OS_RELEASE_PREFETCH_FILE=str(proof))
         proc = subprocess.run(
             ["bash", "-c", match, "_", str(ROOT / "deploy" / "cloud" / "release-env.sh"), str(self.repo)],
             capture_output=True, text=True, timeout=30, cwd=str(self.repo), env=env_match)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("MATCH", proc.stdout)
 
-        env_wrong = clean_env(TRADE_OS_RELEASE_BASE_SHA="0" * 40)
+        # 只有 SHA 变量、没有刚写下的凭据文件：不认（旧 shell 残留不能冒充预取）。
+        env_no_proof = clean_env(TRADE_OS_RELEASE_BASE_SHA=self.base)
+        proc = subprocess.run(
+            ["bash", "-c", match, "_", str(ROOT / "deploy" / "cloud" / "release-env.sh"), str(self.repo)],
+            capture_output=True, text=True, timeout=30, cwd=str(self.repo), env=env_no_proof)
+        self.assertIn("NO", proc.stdout)
+
+        # 凭据文件内容与 SHA 不一致：不认。
+        proof.write_text("0" * 40 + "\n", encoding="utf-8")
+        proc = subprocess.run(
+            ["bash", "-c", match, "_", str(ROOT / "deploy" / "cloud" / "release-env.sh"), str(self.repo)],
+            capture_output=True, text=True, timeout=30, cwd=str(self.repo), env=env_match)
+        self.assertIn("NO", proc.stdout)
+
+        proof.write_text(self.base + "\n", encoding="utf-8")
+        env_wrong = clean_env(TRADE_OS_RELEASE_BASE_SHA="0" * 40,
+                              TRADE_OS_RELEASE_PREFETCH_FILE=str(proof))
         proc = subprocess.run(
             ["bash", "-c", match, "_", str(ROOT / "deploy" / "cloud" / "release-env.sh"), str(self.repo)],
             capture_output=True, text=True, timeout=30, cwd=str(self.repo), env=env_wrong)
@@ -591,10 +611,12 @@ class PublishFailureKeepsEvidenceIntegrationTests(unittest.TestCase):
 
     A temporary repo with a real worktree, task metadata and a stub
     ``auto-publish.sh`` that exits with a chosen code.  Verifies that:
-    * exit 10 (gate failure) marks verify_result=failed;
+    * gate step failure (marker written, exit 10) marks verify_result=failed;
     * exit 1 (network / SSH / infra failure) keeps verify_result=ok, so the
       next publish can proceed without rerunning the full gate;
-    * the prefetched base SHA is exported for release-commit.sh.
+    * exit 10 without the gate marker (e.g. backup-workbench.sh failure)
+      keeps verify_result=ok — the number alone is not a gate signal;
+    * the prefetched base SHA and proof file are exported for release-commit.sh.
     """
 
     def setUp(self):
@@ -634,7 +656,12 @@ class PublishFailureKeepsEvidenceIntegrationTests(unittest.TestCase):
         stub = (
             "#!/usr/bin/env bash\n"
             'printf "%s" "${TRADE_OS_RELEASE_BASE_SHA:-}" > "$TRADE_OS_STUB_SHA"\n'
+            'cat "${TRADE_OS_RELEASE_PREFETCH_FILE:-/dev/null}" > "$TRADE_OS_STUB_PROOF"\n'
             'printf "==> 同步远端 main 基线\n" >&2\n'
+            # 模拟 release-commit.sh 的 run_gate_step：只有门禁失败才写标记。
+            'if [[ "${STUB_MARK_GATE:-1}" == "1" ]]; then\n'
+            '  printf "完整本地回归（干净 release worktree）\\n" >> "${TROSA_RELEASE_GATE_FAILED_MARKER:-/dev/null}"\n'
+            'fi\n'
             'exit "${STUB_EXIT:-1}"\n'
         )
         (cloud / "auto-publish.sh").write_text(stub, encoding="utf-8")
@@ -653,6 +680,7 @@ class PublishFailureKeepsEvidenceIntegrationTests(unittest.TestCase):
         self.meta_dir = self.repo / ".git" / "trosa-tasks"
         self.meta_dir.mkdir()
         self.sha_file = base / "stub-sha"
+        self.proof_file = base / "stub-proof"
         self.head = subprocess.run(
             ["git", "-C", str(self.wt), "rev-parse", "HEAD"],
             capture_output=True, text=True, check=True).stdout.strip()
@@ -666,15 +694,19 @@ class PublishFailureKeepsEvidenceIntegrationTests(unittest.TestCase):
             "evidence": str(self.meta_dir / "task.verify.log"),
         }), encoding="utf-8")
 
-    def _publish(self, exit_code):
+    def _publish(self, exit_code, mark_gate=None):
+        if mark_gate is None:
+            mark_gate = exit_code == 10
         env = clean_env(
             TRADE_OS_AGENT_ROLE="release",
             TRADE_OS_WORKTREE_ROOT=str(self.worktrees),
             TRADE_OS_STUB_SHA=str(self.sha_file),
+            TRADE_OS_STUB_PROOF=str(self.proof_file),
             TRADE_OS_RELEASE_FETCH_RETRIES="1",
             TRADE_OS_RELEASE_FETCH_RETRY_DELAY="0",
             PATH=os.environ.get("PATH", ""),
             STUB_EXIT=str(exit_code),
+            STUB_MARK_GATE="1" if mark_gate else "0",
         )
         return subprocess.run(
             ["bash", str(self.repo / "deploy" / "cloud" / "agent-worktree.sh"),
@@ -704,3 +736,20 @@ class PublishFailureKeepsEvidenceIntegrationTests(unittest.TestCase):
     def test_publish_forwards_prefetched_base_sha(self):
         self._publish(1)
         self.assertEqual(self.sha_file.read_text(encoding="utf-8"), self.base_sha)
+
+    def test_publish_exports_prefetch_proof_file(self):
+        self._publish(1)
+        self.assertEqual(self.proof_file.read_text(encoding="utf-8"), self.base_sha + "\n")
+
+    def test_exit_10_without_gate_marker_keeps_evidence(self):
+        # 备份步骤（backup-workbench.sh）失败也返回 10，但门禁没跑过，不能标 failed。
+        proc = self._publish(10, mark_gate=False)
+        self.assertNotEqual(proc.returncode, 0)
+        meta = self._meta()
+        self.assertEqual(meta.get("verify_result"), "ok", proc.stdout + proc.stderr)
+        self.assertEqual(meta.get("last_publish_result"), "failed")
+        self.assertIn("可直接重试 publish", proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

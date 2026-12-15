@@ -1479,6 +1479,10 @@ cmd_publish() {
   # 一次发布只拉一次 origin/<main>：把刚拉到的基线 SHA 传给 release-commit.sh，
   # 它在版本检查时确认一致后就不再重复联网（不一致仍会重新拉取，fail closed）。
   export TRADE_OS_RELEASE_BASE_SHA="$publish_base"
+  local prefetch_proof
+  prefetch_proof="$(mktemp "${TMPDIR:-/tmp}/trosa-prefetch.XXXXXX")" || fail '无法创建预取凭据文件'
+  printf '%s\n' "$publish_base" > "$prefetch_proof"
+  export TRADE_OS_RELEASE_PREFETCH_FILE="$prefetch_proof"
   reconcile_task_migrations "$task" "$wt"
   require_clean "$wt" "任务 ${task}（迁移改名未提交）"
   check_task_ready "$task" "$wt" \
@@ -1527,7 +1531,9 @@ cmd_publish() {
     printf '\n[publish] 红区判定：%s\n[publish] 命中文件：%s\n[publish] 用户放行原话：%s\n[publish] 放行时间：%s\n' \
       "$tier" "${red_files//$'\n'/ }" "$consent" "$iso" >> "$log"
   fi
-  local publish_status=0
+  local publish_status=0 gate_marker
+  gate_marker="$(mktemp "${TMPDIR:-/tmp}/trosa-gate-failed.XXXXXX")" || fail '无法创建门禁失败标记文件'
+  export TROSA_RELEASE_GATE_FAILED_MARKER="$gate_marker"
   if run_with_evidence "$log" "$task" publish "$head" \
       bash "$MAIN_ROOT/deploy/cloud/auto-publish.sh" "${publish_args[@]}"; then
     release="$(grep -o 'release=[^ ]*' "$log" | tail -n 1 | cut -d= -f2 || true)"
@@ -1543,11 +1549,14 @@ cmd_publish() {
       "verified_at=$iso" \
       "evidence=$log" \
       ${consent_meta[@]+"${consent_meta[@]}"}
+    rm -f -- "$prefetch_proof" "$gate_marker"
     printf '\n任务 %s 已发布。\n' "$task"
     printf '完成证据：%s（发布 release=%s）\n' "$log" "${release:-未知}"
   else
     publish_status=$?
-    if [[ "$publish_status" == "${TROSA_RELEASE_GATE_FAILED_EXIT:-10}" ]]; then
+    rm -f -- "$prefetch_proof"
+    if [[ -s "$gate_marker" ]]; then
+      rm -f -- "$gate_marker"
       # 发布前门禁（release-test.sh）没过：原来的门禁结论不再成立，必须重跑。
       merge_task_meta "$task" \
         "status=active" \
@@ -1558,8 +1567,13 @@ cmd_publish() {
         "evidence=$log"
       fail "任务 $task 发布未完成（证据：${log}）；未标记为完成"
     fi
+    rm -f -- "$gate_marker"
     # 发布链路本身的失败（fetch/SSH/红区冲突/服务器状态等）：代码没变、门禁证据
     # 仍对应当前 HEAD，保留 verify_result=ok，不逼着重跑已经通过的全量门禁。
+    local retry_hint="可直接重试 publish"
+    if grep -q '完成：推送 release commit 到 GitHub' "$log" 2>/dev/null; then
+      retry_hint="release commit 可能已推送到 GitHub：先看证据文件尾部确认服务器是否已上线；若 origin/main 已前进，按提示 sync + test 后再 publish"
+    fi
     merge_task_meta "$task" \
       "status=active" \
       "publish_tier=$tier" \
@@ -1568,7 +1582,7 @@ cmd_publish() {
       "last_publish_at=$iso" \
       "evidence=$log" \
       ${consent_meta[@]+"${consent_meta[@]}"}
-    fail "任务 $task 发布未完成（退出码 ${publish_status}，发布链路失败，门禁证据保留；证据：${log}）；可直接重试 publish"
+    fail "任务 $task 发布未完成（退出码 ${publish_status}，发布链路失败，门禁证据保留；证据：${log}）；${retry_hint}"
   fi
 }
 

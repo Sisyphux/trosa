@@ -117,12 +117,15 @@ trosa_fetch_origin_base() {
   done
 }
 
-# 一次发布只拉一次 origin/<branch> 时，调用方用这个环境变量把刚拉到的基线 SHA
-# 传给 release-commit.sh；只有它和本地 origin/<branch> 的 SHA 完全一致才跳过重复
-# fetch，否则仍按原逻辑重新拉取（fail closed）。
+# 一次发布只拉一次 origin/<branch> 时，调用方用这两个环境变量把刚拉到的基线 SHA
+# 传给 release-commit.sh：TRADE_OS_RELEASE_BASE_SHA 是 SHA，TRADE_OS_RELEASE_PREFETCH_FILE
+# 是 agent-worktree.sh 刚写下的凭据文件（第一行是同一个 SHA）。两者都与本地
+# origin/<branch> 完全一致才跳过重复 fetch，否则仍按原逻辑重新拉取（fail closed）。
+# 凭据文件可防“旧 shell 里残留的 SHA 变量”被当成刚预取的基线。
 trosa_release_base_is_prefetched() {
-  local repo=$1 branch=$2 expected=${TRADE_OS_RELEASE_BASE_SHA:-} actual
-  [[ -n "$expected" ]] || return 1
+  local repo=$1 branch=$2 expected=${TRADE_OS_RELEASE_BASE_SHA:-} actual proof=${TRADE_OS_RELEASE_PREFETCH_FILE:-}
+  [[ -n "$expected" && -n "$proof" && -r "$proof" ]] || return 1
+  [[ "$(head -n 1 "$proof" 2>/dev/null)" == "$expected" ]] || return 1
   actual="$(git -C "$repo" rev-parse --verify --quiet "refs/remotes/origin/$branch" 2>/dev/null || true)"
   [[ -n "$actual" && "$actual" == "$expected" ]]
 }

@@ -94,8 +94,11 @@ fail() {
   exit 1
 }
 
-# 发布前门禁步骤：失败时用专门退出码（TROSA_RELEASE_GATE_FAILED_EXIT），让调用方
-# 分清是“代码没过门禁”还是“发布链路本身失败（网络、SSH、冲突等）”。
+# 发布前门禁步骤：失败时用专门退出码（TROSA_RELEASE_GATE_FAILED_EXIT）并在
+# TROSA_RELEASE_GATE_FAILED_MARKER 指向的文件里留一行标记，让调用方分清是
+# “代码没过门禁”还是“发布链路本身失败（网络、SSH、备份等）。只认退出码不够：
+# 其他步骤（比如 backup-workbench.sh 的备份失败）也会返回 10，run_step 透传
+# 原始退出码，会被误判成门禁失败。
 run_gate_step() {
   local label=$1
   shift
@@ -105,6 +108,9 @@ run_gate_step() {
   else
     local status=$?
     printf '失败：%s（退出码 %s）\n' "$label" "$status" >&2
+    if [[ -n "${TROSA_RELEASE_GATE_FAILED_MARKER:-}" ]]; then
+      printf '%s\n' "$label" >> "$TROSA_RELEASE_GATE_FAILED_MARKER" 2>/dev/null || true
+    fi
     exit "${TROSA_RELEASE_GATE_FAILED_EXIT:-10}"
   fi
 }
@@ -203,8 +209,12 @@ if [[ "${TRADE_OS_RELEASE_DRIVER_MAIN:-0}" != "1" ]]; then
   else
     trosa_fetch_origin_base "$SOURCE_DIR" "$TARGET_BRANCH" \
       || fail "无法同步 origin/${TARGET_BRANCH}，不能确认发布脚本是否为最新；拒绝用旧脚本发布（fail closed）"
+    DRIVER_BASE="$(git -C "$SOURCE_DIR" rev-parse --verify --quiet "$BASE_REF" || true)"
+    [[ -n "$DRIVER_BASE" ]] || fail "无法读取 origin/$TARGET_BRANCH"
+    # 刚拉完就把不可变的 SHA 记下来，后面的基线同步步骤复用这次结果，不再重复联网。
+    export TRADE_OS_RELEASE_BASE_SHA="$DRIVER_BASE"
   fi
-  DRIVER_BASE="$(git -C "$SOURCE_DIR" rev-parse --verify --quiet "$BASE_REF" || true)"
+  DRIVER_BASE="${DRIVER_BASE:-$(git -C "$SOURCE_DIR" rev-parse --verify --quiet "$BASE_REF" || true)}"
   [[ -n "$DRIVER_BASE" ]] || fail "无法读取 origin/$TARGET_BRANCH"
   if release_driver_is_behind "$DRIVER_BASE"; then
     DRIVER_DIR="$(mktemp -d "${WORK_TMPDIR}/trosa-release-driver.XXXXXX")" \
