@@ -16609,7 +16609,11 @@ function renderDialogueList() {
   var open = dialogueArchivedIsOpen();
   var visible = ordered.filter(function(thread) { return open || dialogueGroup(thread) !== 'done'; });
   var motionKey = function(thread) { return thread.id; };
-  if (!listEl.querySelector(':scope > .dialogue-group')) {
+  // First paint, or a list with no live rows at all (every conversation is in
+  // the collapsed archive): rebuild the group sections outright. The keyed
+  // refresh below assumes live rows exist and would otherwise replace the whole
+  // list with a bare row, losing its group heading.
+  if (!listEl.querySelector(':scope > .dialogue-group') || !listEl.querySelector('.dialogue-row')) {
     // First paint stays still: nothing has changed yet, so nothing moves.
     var htmls = visible.map(dialogueRowHtml);
     var html = '';
@@ -16960,7 +16964,7 @@ function renderDialogueThreadHtml() {
         '<button type="button" class="dialogue-step" onclick="moveDialogueSelection(1)" title="下一条（J）" aria-label="下一条">' + uiIcon('right') + '</button>' +
       '</div>'
     : '';
-  var archive = closed || customerThread ? ''
+  var archive = closed ? ''
     : '<button type="button" class="dialogue-close-btn" onclick="closeDialogueThread()" title="已经处理好，不用再回复">' +
         uiIcon('archive') + '<span>归档</span></button>';
   var memoryButton = customerThread
@@ -17759,9 +17763,12 @@ async function submitDialogueReply(event) {
 
 async function closeDialogueThread() {
   if (!dialogueThread) return;
+  var customerThread = isCustomerDialogueThread(dialogueThread);
   var confirmed = await showAppConfirm({
     title: '归档这条对话？',
-    message: '你这边已经处理好了，不用再回复。归档后它会收进「已归档」；之后有新事，会另开一条来找你。',
+    message: customerThread
+      ? '你这边已经处理好了，不用再回复。归档后它会收进「已归档」；从客户详情再打开还是这一条。'
+      : '你这边已经处理好了，不用再回复。归档后它会收进「已归档」；之后有新事，会另开一条来找你。',
     submitLabel: '归档'
   });
   if (!confirmed) return;

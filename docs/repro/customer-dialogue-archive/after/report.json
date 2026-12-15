@@ -1,0 +1,61 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18193",
+  "generatedAt": "2026-12-15T06:51:23.289Z",
+  "checks": [
+    {
+      "id": "fixture-customer-created",
+      "title": "创建真实测试客户",
+      "pass": true,
+      "detail": "status=201"
+    },
+    {
+      "id": "customer-thread-opened",
+      "title": "从客户详情打开客户固定对话",
+      "pass": true,
+      "detail": "thread=20f4faa9-43d1-4f59-8b06-fa773d3e3a4f"
+    },
+    {
+      "id": "customer-thread-has-archive-button",
+      "title": "客户固定对话详情显示「归档」按钮",
+      "pass": true,
+      "detail": "归档按钮可见"
+    },
+    {
+      "id": "archive-persists",
+      "title": "点归档后服务端状态为已关闭且归档人为人",
+      "pass": true,
+      "detail": "{\"status\":\"closed\",\"closed_by\":\"human\"}"
+    },
+    {
+      "id": "archived-row-moves-to-archived-group",
+      "title": "归档后展开「已归档」分组，列表行在该分组内",
+      "pass": true,
+      "detail": "{\"present\":true,\"group\":\"done\",\"awaitingCount\":0}"
+    },
+    {
+      "id": "customer-page-reopens-same-thread",
+      "title": "归档后从客户页再打开仍是同一条对话",
+      "pass": true,
+      "detail": "thread=20f4faa9-43d1-4f59-8b06-fa773d3e3a4f"
+    },
+    {
+      "id": "reopen-persists-open",
+      "title": "重新打开后服务端状态回到等你回复",
+      "pass": true,
+      "detail": "{\"status\":\"open\",\"awaiting\":\"human\"}"
+    }
+  ],
+  "screenshots": [
+    "01-thread-before-archive.png",
+    "02-archive-confirm.png",
+    "03-thread-archived.png",
+    "04-archived-group-expanded.png",
+    "04-thread-reopened.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "customerId": 1,
+  "threadId": "20f4faa9-43d1-4f59-8b06-fa773d3e3a4f",
+  "exitCode": 0
+}

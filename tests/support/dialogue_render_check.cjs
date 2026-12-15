@@ -328,6 +328,28 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   win.syncInboxTabs('customers');
   assert.equal(doc.getElementById('inboxTabs').hidden, true);
 
+  // 客户固定对话（customer:<id>）同样可以归档：右上角有「归档」按钮。
+  const E = 'eeeeeeee-5555-4555-8555-555555555555';
+  const customerThread = { id: E, subject: 'customer:123', title: 'Customer AI Repro', status: 'open', awaiting: 'human',
+    revision: 2, opened_at: now(), updated_at: now(), closed_at: null, closed_by: null, closed_summary: null,
+    messages: [{ id: 'm7', thread_id: E, seq: 1, role: 'human', text: '这个客户最近怎么样',
+      suggested_replies: [], refs: [], hints: null, attachments: [], created_at: now() }] };
+  threads[E] = customerThread;
+  const originalFetch = win.fetch;
+  win.fetch = async (url, options) => {
+    const target = String(url);
+    if (target.indexOf('/api/inbox/customer-threads/') === 0) return jsonResponse({ suggestions: [], memories: [] });
+    if (target.indexOf('/api/inbox/threads/' + E) === 0) return jsonResponse({ success: true, thread: customerThread });
+    return originalFetch(url, options);
+  };
+  await win.selectDialogueThread(E, { keepList: true });
+  const customerPane = doc.getElementById('dialogueThreadPane');
+  assert.ok(customerPane.querySelector('.dialogue-thread-tools .dialogue-close-btn[onclick="closeDialogueThread()"]'),
+    '客户固定对话也应提供「归档」按钮');
+  assert.ok(customerPane.querySelector('.dialogue-thread-tools .dialogue-close-btn').closest('.dialogue-thread-tools').textContent.includes('归档'),
+    customerPane.querySelector('.dialogue-thread-tools').textContent);
+  win.fetch = originalFetch;
+
   process.stdout.write('dialogue render regression: OK\n', () => process.exit(0));
 })().catch((error) => {
   console.error(error && error.stack || error);

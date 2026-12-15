@@ -1,0 +1,33 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18194",
+  "generatedAt": "2026-12-15T06:47:21.042Z",
+  "checks": [
+    {
+      "id": "fixture-customer-created",
+      "title": "创建真实测试客户",
+      "pass": true,
+      "detail": "status=201"
+    },
+    {
+      "id": "customer-thread-opened",
+      "title": "从客户详情打开客户固定对话",
+      "pass": true,
+      "detail": "thread=7f7ac59c-3ca5-4d66-80e9-8b32e1fce79d"
+    },
+    {
+      "id": "customer-thread-has-archive-button",
+      "title": "客户固定对话详情显示「归档」按钮",
+      "pass": false,
+      "detail": "归档按钮不存在或不可见"
+    }
+  ],
+  "screenshots": [
+    "01-thread-before-archive.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "customerId": 3,
+  "threadId": "7f7ac59c-3ca5-4d66-80e9-8b32e1fce79d",
+  "exitCode": 20
+}
