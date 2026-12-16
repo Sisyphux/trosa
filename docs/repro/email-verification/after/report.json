@@ -1,0 +1,176 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18191",
+  "generatedAt": "2026-12-16T07:52:34.933Z",
+  "checks": [
+    {
+      "id": "toolbar-entry",
+      "title": "客户页工具栏有「邮箱核验」入口，不新增导航项",
+      "pass": true,
+      "detail": "邮箱核验"
+    },
+    {
+      "id": "contacts-listed",
+      "title": "客户详情联系人区显示邮箱",
+      "pass": true,
+      "detail": "3 行"
+    },
+    {
+      "id": "contact-unverified",
+      "title": "尚未核验的邮箱旁显示「未核验」，预置缓存过 SMTP 的邮箱显示「确定可发」",
+      "pass": true,
+      "detail": "2 行未核验，1 行确定可发"
+    },
+    {
+      "id": "contact-shows-result",
+      "title": "核验后邮箱旁显示结论、白话理由、上次核验时间和「重新核验」",
+      "pass": true,
+      "detail": "Alice Buyer 主要联系人 编辑 · 删除 alice.mxpu1tua@anthropic.com 可能可发 域名可以收信，尚未确认这个邮箱是否存在 2026-12-16 15:52 重新核验"
+    },
+    {
+      "id": "panel-opens",
+      "title": "点工具栏按钮打开核验面板，焦点落在输入框",
+      "pass": true,
+      "detail": "active=emailVerifyInput"
+    },
+    {
+      "id": "deep-disabled-unconfigured",
+      "title": "未配置 SMTP 时「深度核验（SMTP）」按钮不可点并给出原因",
+      "pass": true,
+      "detail": "disabled=true, title=深度核验尚未配置 SMTP 探测"
+    },
+    {
+      "id": "dedup-and-count",
+      "title": "重复地址去重，7 个地址逐个出结果",
+      "pass": true,
+      "detail": "7 行"
+    },
+    {
+      "id": "group-deliverable",
+      "title": "结果按「确定可发」分组",
+      "pass": true,
+      "detail": "确定可发: 1"
+    },
+    {
+      "id": "group-possible",
+      "title": "结果按「可能可发」分组",
+      "pass": true,
+      "detail": "可能可发: 3"
+    },
+    {
+      "id": "group-undeliverable",
+      "title": "结果按「不可发」分组",
+      "pass": true,
+      "detail": "不可发: 3"
+    },
+    {
+      "id": "every-row-has-reason",
+      "title": "每行都有地址、结论和一句白话理由",
+      "pass": true,
+      "detail": "7 行"
+    },
+    {
+      "id": "deliverable-row",
+      "title": "历史 SMTP 通过结果标为确定可发并注明 SMTP 已核验",
+      "pass": true,
+      "detail": "verified@anthropic.com 服务器确认这个邮箱可以收信 确定可发 SMTP 已核验 · 2026-12-16 15:00"
+    },
+    {
+      "id": "possible-free-reason",
+      "title": "免费邮箱标为可能可发并说明原因",
+      "pass": true,
+      "detail": "someone@gmail.com 免费邮箱服务商，无法验证这个地址是否存在 可能可发 2026-12-16 15:45"
+    },
+    {
+      "id": "undeliverable-format",
+      "title": "格式错误标为不可发并说明原因",
+      "pass": true,
+      "detail": "not-an-email 邮箱格式不正确 不可发 2026-12-16 15:45"
+    },
+    {
+      "id": "sendable-checked-default",
+      "title": "只有可发送地址有勾选框，默认全选",
+      "pass": true,
+      "detail": "4/4"
+    },
+    {
+      "id": "copy-primary-action",
+      "title": "主操作是复制可发送地址",
+      "pass": true,
+      "detail": "复制可发送地址（4）"
+    },
+    {
+      "id": "uncheck-one",
+      "title": "取消勾选个别地址后，复制数量和分组数量同步变化",
+      "pass": true,
+      "detail": "复制本组（2）"
+    },
+    {
+      "id": "single-row-copy",
+      "title": "点单行地址复制该邮箱",
+      "pass": true,
+      "detail": "alice.mxpu1tua@anthropic.com"
+    },
+    {
+      "id": "copy-sendable",
+      "title": "「复制可发送地址」只复制勾选的可发送地址，一行一个",
+      "pass": true,
+      "detail": "\"alice.mxpu1tua@anthropic.com\\ninfo.mxpu1tua@anthropic.com\\nverified@anthropic.com\""
+    },
+    {
+      "id": "copy-group",
+      "title": "每组有独立复制按钮，只复制本组勾选地址",
+      "pass": true,
+      "detail": "\"alice.mxpu1tua@anthropic.com\\ninfo.mxpu1tua@anthropic.com\""
+    },
+    {
+      "id": "csv-secondary",
+      "title": "CSV 只作次要出口，内容包含全部核验行",
+      "pass": true,
+      "detail": "邮箱核验-20261216-1552.csv 8 行"
+    },
+    {
+      "id": "input-change-clears",
+      "title": "输入变化后旧结果清空，避免深度核验用错列表",
+      "pass": true,
+      "detail": "结果已清空"
+    },
+    {
+      "id": "contacts-read-saved-result",
+      "title": "重新打开客户后，面板核验结果出现在对应邮箱旁",
+      "pass": true,
+      "detail": "Verified Contact 编辑 · 删除 verified@anthropic.com 确定可发 服务器确认这个邮箱可以收信 2026-12-16 15:00 重新核验"
+    },
+    {
+      "id": "mobile-layout",
+      "title": "375px 宽时核验面板不溢出屏幕",
+      "pass": true,
+      "detail": "{\"overflow\":false,\"left\":32,\"right\":343,\"width\":311,\"viewport\":375}"
+    }
+  ],
+  "measurements": {
+    "contact_email_updates": [
+      {
+        "id": 1,
+        "status": 200
+      },
+      {
+        "id": 2,
+        "status": 200
+      }
+    ],
+    "customer_id": 1
+  },
+  "screenshots": [
+    "01-contacts-before.png",
+    "02-contacts-after-recheck.png",
+    "03-panel-input.png",
+    "04-panel-results.png",
+    "05-panel-after-copy.png",
+    "06-contacts-reopened.png",
+    "07-panel-mobile-375.png"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "browser": "chromium 153.0.8010.12"
+}

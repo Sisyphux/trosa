@@ -758,3 +758,77 @@ html.motion-lite #trosa #customerEditModal .cw-nav .cw-nav-indicator{transition:
    紧挨列表的一个不占布局的容器：被删掉的行按屏上位置在里面原地淡出，列表本身
    只剩活行。行淡完即移除，容器空了也移除。 */
 #trosa .motion-leave-host{position:fixed;left:0;top:0;width:0;height:0;overflow:visible;pointer-events:none}
+
+/* ---- 邮箱核验面板与联系人核验摘要（2026-12-16） -----------------------------
+   白底墨字、细线和 2px 圆角，沿用现行设计变量；结论同时用文字和边框区分，
+   不只靠颜色。点击目标不小于 36px。 */
+#trosa #emailVerifyModal .email-verify-modal{max-width:760px;width:100%}
+#trosa #emailVerifyModal .email-verify-body{display:flex;flex-direction:column;gap:14px}
+#trosa #emailVerifyModal .email-verify-input-row{display:flex;flex-direction:column;gap:6px}
+#trosa #emailVerifyModal .email-verify-input{min-height:118px;resize:vertical;line-height:1.55;font-family:var(--sw-font);font-size:14px}
+#trosa #emailVerifyModal .email-verify-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#trosa #emailVerifyModal .email-verify-actions .btn,
+#trosa #emailVerifyModal .email-verify-output-actions .btn{min-height:36px;padding:8px 14px;font-size:13px}
+#trosa #emailVerifyModal .email-verify-status{min-height:20px;font-size:13px;line-height:1.5;color:var(--dl-ink-3)}
+#trosa #emailVerifyModal .email-verify-status.is-error{color:var(--dl-danger,#a4443a)}
+#trosa #emailVerifyModal .email-verify-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding-top:12px;border-top:1px solid var(--dl-hair-2)}
+#trosa #emailVerifyModal .email-verify-summary[hidden]{display:none}
+#trosa #emailVerifyModal .email-verify-counts{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--dl-ink-3)}
+#trosa #emailVerifyModal .ev-count-item b{font-weight:600;color:var(--dl-ink)}
+#trosa #emailVerifyModal .email-verify-output-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#trosa #emailVerifyModal .email-verify-results{display:flex;flex-direction:column;gap:18px}
+#trosa #emailVerifyModal .ev-group{display:flex;flex-direction:column}
+#trosa #emailVerifyModal .ev-group-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:2px 0 6px;border-bottom:1px solid var(--dl-hair)}
+#trosa #emailVerifyModal .ev-group-head h4{margin:0;font-size:13px;font-weight:600;color:var(--dl-ink)}
+#trosa #emailVerifyModal .ev-group-count{margin-left:6px;font-weight:400;color:var(--dl-ink-3)}
+#trosa #emailVerifyModal .ev-group-copy{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 6px;border:0;background:none;color:var(--dl-ink-2);font:inherit;font-size:12px;cursor:pointer}
+#trosa #emailVerifyModal .ev-group-copy:hover{color:var(--dl-ink);text-decoration:underline;text-underline-offset:3px}
+#trosa #emailVerifyModal .ev-group-copy:disabled{color:var(--dl-ink-3);opacity:.55;cursor:default;text-decoration:none}
+#trosa #emailVerifyModal .ev-row{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:start;gap:8px;padding:8px 0;border-bottom:1px solid var(--dl-hair-2)}
+#trosa #emailVerifyModal .ev-check-wrap{display:grid;place-items:center;width:36px;height:36px;margin:-6px 0 0 -8px;cursor:pointer}
+#trosa #emailVerifyModal .ev-check{width:17px;height:17px;margin:0;accent-color:var(--dl-ink);cursor:pointer}
+#trosa #emailVerifyModal .ev-check-slot{display:block;width:36px;height:1px}
+#trosa #emailVerifyModal .ev-main{min-width:0}
+#trosa #emailVerifyModal .ev-email{display:inline-flex;align-items:center;min-height:36px;max-width:100%;padding:0;border:0;background:none;color:var(--dl-ink);font:inherit;font-size:14px;font-weight:600;line-height:1.4;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+#trosa #emailVerifyModal .ev-email:hover{text-decoration:underline;text-underline-offset:3px}
+#trosa #emailVerifyModal .ev-email:focus-visible{outline:2px solid var(--dl-ink);outline-offset:2px}
+#trosa #emailVerifyModal .ev-reason{margin:0;font-size:13px;line-height:1.55;color:var(--dl-ink-3);overflow-wrap:anywhere}
+#trosa #emailVerifyModal .ev-note{margin:2px 0 0;font-size:12px;line-height:1.5;color:var(--dl-ink-3)}
+#trosa #emailVerifyModal .ev-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;min-width:0;text-align:right}
+#trosa #emailVerifyModal .ev-tier{display:inline-flex;align-items:center;min-height:24px;padding:2px 8px;border:1px solid var(--dl-hair);border-radius:2px;background:var(--dl-paper);color:var(--dl-ink);font-size:12px;font-weight:600;white-space:nowrap}
+#trosa #emailVerifyModal .ev-tier-deliverable{border-color:var(--dl-ink);background:var(--dl-ink);color:#fff}
+#trosa #emailVerifyModal .ev-tier-possible{border-color:var(--dl-ink)}
+#trosa #emailVerifyModal .ev-tier-uncertain{border-style:dashed;color:var(--dl-ink-2)}
+#trosa #emailVerifyModal .ev-tier-undeliverable{color:var(--dl-ink-3);text-decoration:line-through}
+#trosa #emailVerifyModal .ev-tier-pending{border-style:dashed;color:var(--dl-ink-3);font-weight:400}
+#trosa #emailVerifyModal .ev-meta{font-size:12px;line-height:1.4;color:var(--dl-ink-3);white-space:nowrap}
+@media (max-width:600px){
+  #trosa #emailVerifyModal .ev-row{grid-template-columns:36px minmax(0,1fr)}
+  #trosa #emailVerifyModal .ev-side{grid-column:1/-1;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-start;padding-left:36px;text-align:left}
+  #trosa #emailVerifyModal .email-verify-output-actions{width:100%}
+}
+
+/* 客户详情联系人邮箱旁的核验结论、理由、时间和重新核验 */
+#trosa #customerEditModal .cw-prow.has-email{flex-wrap:wrap;align-items:flex-start;gap:.2rem 1rem}
+#trosa #customerEditModal .cw-prow.has-email .cw-pmain{flex:1 1 100%;padding-right:6rem}
+#trosa #customerEditModal .cw-prow.has-email .cw-row-acts{top:.5rem;bottom:auto}
+#trosa #customerEditModal .cw-pemail{display:flex;flex-direction:column;align-items:flex-start;gap:4px;flex:1 1 100%;min-width:0;text-align:left}
+#trosa #customerEditModal .cw-pemail > a{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.68em;color:var(--dl-ink-2);text-decoration:none;border-bottom:1px solid var(--dl-hair)}
+#trosa #customerEditModal .cw-ev{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:4px 8px;max-width:100%;font-size:.72em;line-height:1.45;color:var(--dl-ink-3)}
+#trosa #customerEditModal .cw-ev-tier{display:inline-flex;align-items:center;min-height:22px;padding:1px 6px;border:1px solid var(--dl-hair);border-radius:2px;background:var(--dl-paper);color:var(--dl-ink);font-weight:600;white-space:nowrap}
+#trosa #customerEditModal .cw-ev-deliverable{border-color:var(--dl-ink);background:var(--dl-ink);color:#fff}
+#trosa #customerEditModal .cw-ev-possible{border-color:var(--dl-ink)}
+#trosa #customerEditModal .cw-ev-uncertain{border-style:dashed;color:var(--dl-ink-2)}
+#trosa #customerEditModal .cw-ev-undeliverable{color:var(--dl-ink-3);text-decoration:line-through}
+#trosa #customerEditModal .cw-ev-none{color:var(--dl-ink-3);font-weight:400}
+#trosa #customerEditModal .cw-ev-reason{flex:0 0 100%;color:var(--dl-ink-3);overflow-wrap:anywhere}
+#trosa #customerEditModal .cw-ev-meta{display:inline-flex;align-items:center;gap:6px;color:var(--dl-ink-3);white-space:nowrap}
+#trosa #customerEditModal .cw-ev-meta time{font-size:.92em;color:var(--dl-ink-3)}
+#trosa #customerEditModal .cw-ev-recheck{display:inline-flex;align-items:center;min-height:36px;margin:-8px 0;padding:0 4px;border:0;background:none;font:inherit;color:var(--dl-ink-2);cursor:pointer}
+#trosa #customerEditModal .cw-ev-recheck:hover{color:var(--dl-ink);text-decoration:underline;text-underline-offset:3px}
+#trosa #customerEditModal .cw-ev-recheck:disabled{color:var(--dl-ink-3);cursor:default;text-decoration:none}
+@media (max-width:820px){
+  #trosa #customerEditModal .cw-prow.has-email{gap:.4rem 1rem}
+  #trosa #customerEditModal .cw-prow.has-email .cw-pmain{padding-right:0}
+  #trosa #customerEditModal .cw-prow.has-email .cw-row-acts{top:auto;bottom:auto}
+}

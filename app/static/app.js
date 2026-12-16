@@ -11032,12 +11032,15 @@ function renderContacts(contacts) {
     var displayName = escapeHtml(c.name || c.email || '(未命名)');
     var sub = [c.title, c.is_primary ? '主要联系人' : ''].filter(Boolean).map(escapeHtml).join(' · ');
     var channels = [c.phone ? '电话 ' + c.phone : '', c.whatsapp ? 'WhatsApp ' + c.whatsapp : '', c.linkedin || ''].filter(Boolean).map(escapeHtml).join(' · ');
-    html += '<div class="cw-prow lit-row" data-contact-id="' + contactId + '" tabindex="0"><div class="cw-pmain"><b>' + displayName + '</b>' +
+    var emailBlock = c.email
+      ? '<div class="cw-pemail"><a href="mailto:' + escapeHtml(c.email) + '">' + escapeHtml(c.email) + '</a>' + contactEmailVerificationHtml(c) + '</div>'
+      : '';
+    html += '<div class="cw-prow lit-row' + (c.email ? ' has-email' : '') + '" data-contact-id="' + contactId + '" tabindex="0"><div class="cw-pmain"><b>' + displayName + '</b>' +
       (sub ? '<span class="cw-sm">' + sub + '</span>' : '') +
       (channels ? '<span class="cw-sm2">' + channels + '</span>' : '') +
       '<span class="cw-row-acts"><button class="cw-link" type="button" onclick="startContactEdit(' + contactId + ')" aria-label="编辑联系人 ' + displayName + '">编辑</button><i>·</i>' +
       '<button class="cw-link" type="button" onclick="deleteContact(' + contactId + ')" aria-label="删除联系人 ' + displayName + '">删除</button></span></div>' +
-      (c.email ? '<a href="mailto:' + escapeHtml(c.email) + '">' + escapeHtml(c.email) + '</a>' : '') + '</div>';
+      emailBlock + '</div>';
   });
   el.innerHTML = html;
   if (_editingContactId) {
@@ -11141,6 +11144,11 @@ function patchCustomerWorkspaceContact(contact, options) {
   options = options || {};
   var contactsLoaded = Array.isArray(_customerDetailCache.contacts);
   if (contactsLoaded) {
+    var existingContact = _customerDetailCache.contacts.find(function(item) { return Number(item.id) === Number(contact.id); });
+    if (existingContact && existingContact.email_verification && !Object.prototype.hasOwnProperty.call(contact, 'email_verification') &&
+        String(existingContact.email || '').trim().toLowerCase() === String(contact.email || '').trim().toLowerCase()) {
+      contact = Object.assign({}, contact, { email_verification: existingContact.email_verification });
+    }
     var nextContacts = _customerDetailCache.contacts.filter(function(item) { return Number(item.id) !== Number(contact.id); });
     if (!options.remove) nextContacts.push(contact);
     nextContacts.sort(function(a, b) { return Number(b.is_primary || 0) - Number(a.is_primary || 0) || Number(a.id || 0) - Number(b.id || 0); });
@@ -12782,6 +12790,560 @@ function renderEmailValidation(panelId, result) {
       var meta = [item.confidence === 'high' ? '高置信' : item.confidence === 'medium' ? '中等置信' : '', item.address_type === 'role_account' ? '部门邮箱' : item.address_type === 'free_provider' ? '免费邮箱' : ''].filter(Boolean).join(' · ');
       return '<div class="email-validation-item email-' + escapeHtml(item.status) + '"><span class="email-status">' + escapeHtml(item.category || item.status) + '</span><div><b>' + escapeHtml(item.normalized || item.email) + '</b><small>' + escapeHtml([meta, (item.reasons || [item.reason]).join('；')].filter(Boolean).join('：')) + '</small></div></div>';
     }).join('') + '</div>';
+}
+
+// ========== Email verify panel ==========
+var _emailVerifyTiers = [
+  { key: 'deliverable', label: '确定可发' },
+  { key: 'possible', label: '可能可发' },
+  { key: 'uncertain', label: '不确定' },
+  { key: 'undeliverable', label: '不可发' }
+];
+var _emailVerifyRows = {};
+var _emailVerifyOrder = [];
+var _emailVerifyPending = {};
+var _emailVerifyScanned = [];
+var _emailVerifySmtpConfigured = false;
+var _emailVerifyBusy = '';
+var _emailVerifyToken = 0;
+var _emailVerifyMax = 500;
+var _emailVerifyChunkSize = 40;
+
+function emailVerifyTierLabel(tier) {
+  for (var i = 0; i < _emailVerifyTiers.length; i++) {
+    if (_emailVerifyTiers[i].key === tier) return _emailVerifyTiers[i].label;
+  }
+  return '不确定';
+}
+
+function emailVerifyIsSendable(tier) {
+  return tier === 'deliverable' || tier === 'possible';
+}
+
+function emailVerifyShortTime(value) {
+  var text = String(value || '').trim();
+  if (!text) return '';
+  return text.length > 16 ? text.slice(0, 16) : text;
+}
+
+function parseEmailVerifyInput(text) {
+  var seen = {};
+  var pairs = [];
+  var uniqueCount = 0;
+  String(text || '').split(/[\s,;]+/).forEach(function(value) {
+    var entered = String(value || '').trim();
+    var key = entered.toLowerCase();
+    if (!key || seen[key]) return;
+    seen[key] = true;
+    uniqueCount += 1;
+    if (pairs.length < _emailVerifyMax) pairs.push({ key: key, email: entered });
+  });
+  return { pairs: pairs, uniqueCount: uniqueCount, truncated: uniqueCount > _emailVerifyMax };
+}
+
+function emailVerifyFriendlyError(error) {
+  if (!error) return '未知错误';
+  if (error.kind === 'network') return '网络中断，无法连接 Trosa';
+  if (error.kind === 'permission' || error.status === 403) return '当前账号没有权限使用邮箱核验';
+  if (error.kind === 'parse') return '服务返回的数据不完整';
+  if (error.kind === 'auth' || error.status === 401) return '登录已过期，请重新登录';
+  if (error.status && error.status >= 500) return '服务暂时不可用，请稍后再试';
+  return error.message || '请求失败';
+}
+
+function setEmailVerifyStatus(message, isError) {
+  var el = document.getElementById('emailVerifyStatus');
+  if (!el) return;
+  el.textContent = message || '';
+  el.classList.toggle('is-error', !!isError);
+}
+
+function openEmailVerifyPanel() {
+  if (!document.getElementById('emailVerifyModal')) return;
+  updateEmailVerifyControls();
+  openModal('emailVerifyModal');
+}
+
+function clearEmailVerifyPanel() {
+  if (_emailVerifyBusy) return;
+  _emailVerifyToken++;
+  var input = document.getElementById('emailVerifyInput');
+  if (input) {
+    input.value = '';
+    input.focus();
+  }
+  _emailVerifyRows = {};
+  _emailVerifyOrder = [];
+  _emailVerifyPending = {};
+  _emailVerifyScanned = [];
+  _emailVerifySmtpConfigured = false;
+  updateEmailVerifyControls();
+  renderEmailVerifyResults();
+  setEmailVerifyStatus('', false);
+}
+
+function onEmailVerifyInputChange() {
+  if (_emailVerifyBusy) return;
+  if (!_emailVerifyOrder.length && !_emailVerifyScanned.length) return;
+  var input = document.getElementById('emailVerifyInput');
+  var parsed = parseEmailVerifyInput(input ? input.value : '');
+  var currentKeys = parsed.pairs.map(function(pair) { return pair.key; });
+  var scannedKeys = _emailVerifyScanned.map(function(pair) { return pair.key; });
+  if (currentKeys.length === scannedKeys.length && currentKeys.every(function(key, index) { return key === scannedKeys[index]; })) return;
+  _emailVerifyToken++;
+  _emailVerifyRows = {};
+  _emailVerifyOrder = [];
+  _emailVerifyPending = {};
+  _emailVerifyScanned = [];
+  _emailVerifySmtpConfigured = false;
+  updateEmailVerifyControls();
+  renderEmailVerifyResults();
+  setEmailVerifyStatus('', false);
+}
+
+function emailVerifyRowsForTier(tier) {
+  return _emailVerifyOrder.map(function(key) { return _emailVerifyRows[key]; }).filter(function(row) {
+    return row && row.state === 'done' && row.tier === tier;
+  });
+}
+
+function emailVerifyPendingRows() {
+  return _emailVerifyOrder.map(function(key) { return _emailVerifyRows[key]; }).filter(function(row) {
+    return row && row.state !== 'done';
+  });
+}
+
+function emailVerifySelectedSendable() {
+  return _emailVerifyOrder.map(function(key) { return _emailVerifyRows[key]; }).filter(function(row) {
+    return row && row.state === 'done' && emailVerifyIsSendable(row.tier) && row.checked !== false;
+  });
+}
+
+function updateEmailVerifyGroupCopyButtons() {
+  _emailVerifyTiers.forEach(function(tier) {
+    var button = document.querySelector('#emailVerifyResults .ev-group-copy[data-tier="' + tier.key + '"]');
+    if (!button) return;
+    var rows = emailVerifyRowsForTier(tier.key);
+    if (emailVerifyIsSendable(tier.key)) {
+      rows = rows.filter(function(row) { return row.checked !== false; });
+    }
+    button.disabled = !!_emailVerifyBusy || !rows.length;
+    button.textContent = '复制本组（' + rows.length + '）';
+  });
+}
+
+function updateEmailVerifyControls() {
+  var runButton = document.getElementById('emailVerifyRunButton');
+  var deepButton = document.getElementById('emailVerifyDeepButton');
+  var clearButton = document.getElementById('emailVerifyClearButton');
+  var copyButton = document.getElementById('emailVerifyCopySendable');
+  var csvButton = document.getElementById('emailVerifyExportCsv');
+  var summary = document.getElementById('emailVerifySummary');
+  var countsEl = document.getElementById('emailVerifyCounts');
+  var input = document.getElementById('emailVerifyInput');
+  var hasCompleted = _emailVerifyOrder.some(function(key) {
+    return _emailVerifyRows[key] && _emailVerifyRows[key].state === 'done';
+  });
+  var selected = emailVerifySelectedSendable().length;
+  if (input) input.readOnly = !!_emailVerifyBusy;
+  if (runButton) {
+    runButton.disabled = !!_emailVerifyBusy;
+    runButton.textContent = _emailVerifyBusy === 'scan' ? '正在核验…' : '核验邮箱';
+    runButton.classList.toggle('btn-primary', !hasCompleted);
+  }
+  if (deepButton) {
+    deepButton.disabled = !!_emailVerifyBusy || !hasCompleted || !_emailVerifySmtpConfigured;
+    deepButton.textContent = _emailVerifyBusy === 'deep' ? '正在深度核验…' : '深度核验（SMTP）';
+    deepButton.title = !_emailVerifySmtpConfigured ? '深度核验尚未配置 SMTP 探测' : (!hasCompleted ? '先核验邮箱后使用' : '');
+  }
+  if (clearButton) clearButton.disabled = !!_emailVerifyBusy;
+  if (summary) summary.hidden = !_emailVerifyOrder.length;
+  if (countsEl) {
+    var counts = { deliverable: 0, possible: 0, uncertain: 0, undeliverable: 0 };
+    _emailVerifyOrder.forEach(function(key) {
+      var row = _emailVerifyRows[key];
+      if (row && row.state === 'done' && counts[row.tier] !== undefined) counts[row.tier] += 1;
+    });
+    countsEl.innerHTML = _emailVerifyTiers.map(function(tier) {
+      return '<span class="ev-count-item">' + tier.label + ' <b>' + counts[tier.key] + '</b></span>';
+    }).join('');
+  }
+  if (copyButton) {
+    copyButton.disabled = !selected || !!_emailVerifyBusy;
+    copyButton.textContent = '复制可发送地址（' + selected + '）';
+    copyButton.classList.toggle('btn-primary', hasCompleted);
+  }
+  if (csvButton) csvButton.disabled = !!_emailVerifyBusy || !hasCompleted;
+  updateEmailVerifyGroupCopyButtons();
+}
+
+function emailVerifyRowHtml(row) {
+  if (!row || row.state !== 'done') {
+    var failed = row && row.state === 'failed';
+    return '<div class="ev-row ev-row-pending">' +
+      '<span class="ev-check-slot" aria-hidden="true"></span>' +
+      '<div class="ev-main"><button type="button" class="ev-email" data-email="' + escapeHtml(row ? row.email : '') + '" onclick="copyEmailVerifyRow(this)" title="点击复制这个邮箱">' + escapeHtml(row ? row.email : '') + '</button>' +
+      '<p class="ev-reason">' + (failed ? '未完成核验，请重新核验' : '正在核验…') + '</p></div>' +
+      '<div class="ev-side"><span class="ev-tier ev-tier-pending">' + (failed ? '未完成' : '核验中') + '</span></div></div>';
+  }
+  var sendable = emailVerifyIsSendable(row.tier);
+  var checkHtml = sendable
+    ? '<label class="ev-check-wrap" title="勾选后会包含在复制结果里"><input type="checkbox" class="ev-check" data-key="' + escapeHtml(row.key) + '" onchange="toggleEmailVerifyRow(this)"' + (row.checked !== false ? ' checked' : '') + ' aria-label="包含 ' + escapeHtml(row.email) + '"></label>'
+    : '<span class="ev-check-slot" aria-hidden="true"></span>';
+  var metaParts = [];
+  if (row.smtp_checked) metaParts.push('SMTP 已核验');
+  var time = emailVerifyShortTime(row.checked_at);
+  if (time) metaParts.push(time);
+  var note = row.deep_status === 'rate_limited' ? (row.deep_message || '本小时深度核验次数已用完，稍后再试') : '';
+  return '<div class="ev-row" data-email-row="' + escapeHtml(row.key) + '">' +
+    checkHtml +
+    '<div class="ev-main"><button type="button" class="ev-email" data-email="' + escapeHtml(row.email) + '" onclick="copyEmailVerifyRow(this)" title="点击复制这个邮箱">' + escapeHtml(row.email) + '</button>' +
+    '<p class="ev-reason">' + escapeHtml(row.reason || '') + '</p>' +
+    (note ? '<p class="ev-note">' + escapeHtml(note) + '</p>' : '') +
+    '</div>' +
+    '<div class="ev-side"><span class="ev-tier ev-tier-' + escapeHtml(row.tier) + '">' + escapeHtml(row.label || emailVerifyTierLabel(row.tier)) + '</span>' +
+    (metaParts.length ? '<span class="ev-meta">' + escapeHtml(metaParts.join(' · ')) + '</span>' : '') +
+    '</div></div>';
+}
+
+function renderEmailVerifyResults() {
+  var container = document.getElementById('emailVerifyResults');
+  if (!container) return;
+  if (!_emailVerifyOrder.length) {
+    container.innerHTML = '';
+    updateEmailVerifyGroupCopyButtons();
+    return;
+  }
+  var html = '';
+  var pendingRows = emailVerifyPendingRows();
+  if (pendingRows.length) {
+    var allFailed = pendingRows.every(function(row) { return row.state === 'failed'; });
+    html += '<section class="ev-group ev-group-pending"><div class="ev-group-head"><h4>' + (allFailed ? '未完成' : '正在核验') +
+      '<span class="ev-group-count">' + pendingRows.length + '</span></h4></div>' +
+      pendingRows.map(emailVerifyRowHtml).join('') + '</section>';
+  }
+  _emailVerifyTiers.forEach(function(tier) {
+    var rows = emailVerifyRowsForTier(tier.key);
+    if (!rows.length) return;
+    html += '<section class="ev-group" data-tier="' + tier.key + '"><div class="ev-group-head"><h4>' + tier.label +
+      '<span class="ev-group-count">' + rows.length + '</span></h4>' +
+      '<button type="button" class="ev-group-copy" data-tier="' + tier.key + '" onclick="copyEmailVerifyGroup(this)">复制本组</button></div>' +
+      rows.map(emailVerifyRowHtml).join('') + '</section>';
+  });
+  container.innerHTML = html;
+  updateEmailVerifyGroupCopyButtons();
+}
+
+function applyEmailVerifyResults(keys, results) {
+  results = results || [];
+  keys.forEach(function(key, index) {
+    var item = results[index];
+    if (!item) return;
+    var tier = item.panel_tier || 'uncertain';
+    var prev = _emailVerifyRows[key] || { email: key };
+    var sendable = emailVerifyIsSendable(tier);
+    var keepChecked = prev && emailVerifyIsSendable(prev.tier) ? prev.checked !== false : true;
+    delete _emailVerifyPending[key];
+    _emailVerifyRows[key] = {
+      key: key,
+      email: item.email || prev.email || key,
+      state: 'done',
+      tier: tier,
+      label: item.panel_label || emailVerifyTierLabel(tier),
+      reason: item.panel_reason || '',
+      checked_at: item.checked_at || '',
+      smtp_checked: !!item.panel_smtp_checked,
+      deep_status: item.deep_status || '',
+      deep_message: item.panel_deep_message || '',
+      checked: sendable ? keepChecked : false
+    };
+  });
+}
+
+async function runEmailVerifyScan() {
+  if (_emailVerifyBusy) return;
+  var input = document.getElementById('emailVerifyInput');
+  var parsed = parseEmailVerifyInput(input ? input.value : '');
+  if (!parsed.pairs.length) {
+    setEmailVerifyStatus('请先粘贴至少一个邮箱地址', true);
+    showToast('请先粘贴至少一个邮箱地址', 'warning');
+    if (input) input.focus();
+    return;
+  }
+  var token = ++_emailVerifyToken;
+  var enteredByKey = {};
+  _emailVerifyOrder = parsed.pairs.map(function(pair) {
+    enteredByKey[pair.key] = pair.email;
+    return pair.key;
+  });
+  _emailVerifyRows = {};
+  _emailVerifyPending = {};
+  _emailVerifyScanned = parsed.pairs.slice();
+  parsed.pairs.forEach(function(pair) {
+    _emailVerifyRows[pair.key] = { key: pair.key, email: pair.email, state: 'pending', checked: false };
+    _emailVerifyPending[pair.key] = true;
+  });
+  _emailVerifySmtpConfigured = false;
+  _emailVerifyBusy = 'scan';
+  updateEmailVerifyControls();
+  renderEmailVerifyResults();
+  var total = _emailVerifyOrder.length;
+  var done = 0;
+  var failed = false;
+  var failureMessage = '';
+  setEmailVerifyStatus(parsed.truncated
+    ? ('一次最多核验 ' + _emailVerifyMax + ' 个地址，已保留前 ' + _emailVerifyMax + ' 个。正在核验 0/' + total + '…')
+    : ('正在核验 0/' + total + '…'), false);
+  for (var start = 0; start < _emailVerifyOrder.length; start += _emailVerifyChunkSize) {
+    if (token !== _emailVerifyToken) return;
+    var keys = _emailVerifyOrder.slice(start, start + _emailVerifyChunkSize);
+    try {
+      var data = await api('/api/emails/verify-panel/scan', {
+        method: 'POST',
+        body: JSON.stringify({ emails: keys.map(function(key) { return enteredByKey[key]; }) }),
+        silentError: true
+      });
+      if (token !== _emailVerifyToken) return;
+      _emailVerifySmtpConfigured = !!(data && data.smtp_configured);
+      applyEmailVerifyResults(keys, (data && data.results) || []);
+      done += keys.length;
+      updateEmailVerifyControls();
+      renderEmailVerifyResults();
+      if (done < total) setEmailVerifyStatus('正在核验 ' + done + '/' + total + '…', false);
+    } catch (e) {
+      if (token !== _emailVerifyToken) return;
+      failed = true;
+      failureMessage = emailVerifyFriendlyError(e);
+      Object.keys(_emailVerifyPending).forEach(function(key) {
+        if (_emailVerifyRows[key] && _emailVerifyRows[key].state === 'pending') _emailVerifyRows[key].state = 'failed';
+      });
+      _emailVerifyPending = {};
+      break;
+    }
+  }
+  if (token !== _emailVerifyToken) return;
+  _emailVerifyBusy = '';
+  updateEmailVerifyControls();
+  renderEmailVerifyResults();
+  if (failed) {
+    var remaining = Math.max(0, total - done);
+    setEmailVerifyStatus('核验中断：' + failureMessage + '。已完成 ' + done + '/' + total + ' 个，剩余 ' + remaining + ' 个未完成，请重试。', true);
+    showToast('邮箱核验中断：' + escapeHtml(failureMessage), 'error');
+  } else if (parsed.truncated) {
+    setEmailVerifyStatus('已核验 ' + done + ' 个地址（超出上限的未核验）。', false);
+  } else {
+    setEmailVerifyStatus('已核验 ' + done + ' 个地址。', false);
+  }
+}
+
+async function runEmailVerifyDeep() {
+  if (_emailVerifyBusy) return;
+  if (!_emailVerifyScanned.length) {
+    setEmailVerifyStatus('请先核验邮箱', true);
+    return;
+  }
+  if (!_emailVerifySmtpConfigured) {
+    setEmailVerifyStatus('深度核验尚未配置 SMTP 探测。', true);
+    return;
+  }
+  var token = ++_emailVerifyToken;
+  _emailVerifyBusy = 'deep';
+  updateEmailVerifyControls();
+  setEmailVerifyStatus('正在深度核验（SMTP）…', false);
+  try {
+    var data = await api('/api/emails/verify-panel/deep', {
+      method: 'POST',
+      body: JSON.stringify({ emails: _emailVerifyScanned.map(function(pair) { return pair.email; }) }),
+      silentError: true
+    });
+    if (token !== _emailVerifyToken) return;
+    _emailVerifySmtpConfigured = !!(data && data.smtp_configured);
+    applyEmailVerifyResults(_emailVerifyScanned.map(function(pair) { return pair.key; }), (data && data.results) || []);
+    _emailVerifyBusy = '';
+    updateEmailVerifyControls();
+    renderEmailVerifyResults();
+    var remaining = data && data.remaining_domain_probes != null ? data.remaining_domain_probes : 0;
+    if (data && data.rate_limited) {
+      setEmailVerifyStatus('本小时深度核验次数已用完，部分地址未深度核验。剩余 ' + remaining + ' 次。', false);
+    } else {
+      setEmailVerifyStatus('深度核验完成，本小时还可核验 ' + remaining + ' 个域名。', false);
+    }
+  } catch (e) {
+    if (token !== _emailVerifyToken) return;
+    _emailVerifyBusy = '';
+    updateEmailVerifyControls();
+    renderEmailVerifyResults();
+    if (e && e.code === 'rate_limited') {
+      var minutes = Math.max(1, Math.ceil(Number(e.retry_after_seconds || 3600) / 60));
+      var limitText = e.limit ? ('每个成员每小时最多 ' + e.limit + ' 个域名') : '本小时上限';
+      setEmailVerifyStatus('深度核验次数已达上限（' + limitText + '），约 ' + minutes + ' 分钟后再试。', true);
+      showToast('深度核验次数已达上限，请稍后再试', 'warning');
+    } else if (e && e.code === 'smtp_not_configured') {
+      _emailVerifySmtpConfigured = false;
+      updateEmailVerifyControls();
+      setEmailVerifyStatus('深度核验尚未配置 SMTP 探测。', true);
+    } else {
+      var friendly = emailVerifyFriendlyError(e);
+      setEmailVerifyStatus('深度核验失败：' + friendly + '。', true);
+      showToast('深度核验失败：' + escapeHtml(friendly), 'error');
+    }
+  }
+}
+
+function toggleEmailVerifyRow(checkbox) {
+  var key = checkbox && checkbox.getAttribute('data-key');
+  var row = key && _emailVerifyRows[key];
+  if (!row) return;
+  row.checked = !!checkbox.checked;
+  updateEmailVerifyControls();
+}
+
+function emailVerifyCopyWithToast(text, message) {
+  return entryCopyText(text).then(function(copied) {
+    if (copied) showToast(message, 'success');
+    else showToast('复制失败，请手动选择地址', 'error');
+    return copied;
+  });
+}
+
+function copyEmailVerifyRow(button) {
+  var email = button && button.getAttribute('data-email');
+  if (!email) return;
+  emailVerifyCopyWithToast(email, '已复制 ' + escapeHtml(email));
+}
+
+function copyEmailVerifySendable() {
+  var rows = emailVerifySelectedSendable();
+  if (!rows.length) {
+    showToast('没有勾选可发送的地址', 'warning');
+    return;
+  }
+  var seen = {};
+  var list = [];
+  rows.forEach(function(row) {
+    var address = String(row.email || '').trim();
+    var key = address.toLowerCase();
+    if (!key || seen[key]) return;
+    seen[key] = true;
+    list.push(address);
+  });
+  if (!list.length) return;
+  emailVerifyCopyWithToast(list.join('\n'), '已复制 ' + list.length + ' 个可发送地址');
+}
+
+function copyEmailVerifyGroup(button) {
+  var tier = button && button.getAttribute('data-tier');
+  if (!tier) return;
+  var rows = emailVerifyRowsForTier(tier);
+  if (emailVerifyIsSendable(tier)) {
+    rows = rows.filter(function(row) { return row.checked !== false; });
+  }
+  if (!rows.length) {
+    showToast(emailVerifyIsSendable(tier) ? '本组没有勾选地址' : '本组没有地址', 'warning');
+    return;
+  }
+  var seen = {};
+  var list = [];
+  rows.forEach(function(row) {
+    var address = String(row.email || '').trim();
+    var key = address.toLowerCase();
+    if (!key || seen[key]) return;
+    seen[key] = true;
+    list.push(address);
+  });
+  if (!list.length) return;
+  emailVerifyCopyWithToast(list.join('\n'), '已复制「' + escapeHtml(emailVerifyTierLabel(tier)) + '」' + list.length + ' 个地址');
+}
+
+function emailVerifyCsvCell(value) {
+  var text = String(value == null ? '' : value);
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+
+function exportEmailVerifyCsv() {
+  var rows = _emailVerifyOrder.map(function(key) { return _emailVerifyRows[key]; }).filter(function(row) {
+    return row && row.state === 'done';
+  });
+  if (!rows.length) {
+    showToast('还没有可导出的核验结果', 'warning');
+    return;
+  }
+  var lines = ['邮箱,结论,理由,核验时间'];
+  rows.forEach(function(row) {
+    lines.push([row.email, row.label || emailVerifyTierLabel(row.tier), row.reason || '', row.checked_at || '']
+      .map(emailVerifyCsvCell).join(','));
+  });
+  var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  var url = URL.createObjectURL(blob);
+  var link = document.createElement('a');
+  var now = new Date();
+  var pad = function(value) { return (value < 10 ? '0' : '') + value; };
+  link.href = url;
+  link.download = '邮箱核验-' + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + '-' + pad(now.getHours()) + pad(now.getMinutes()) + '.csv';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+  showToast('已导出 ' + rows.length + ' 条核验结果', 'success');
+}
+
+function contactEmailVerificationHtml(contact) {
+  var contactId = Number(contact && contact.id);
+  var verification = contact && contact.email_verification;
+  if (!verification) {
+    return '<div class="cw-ev" data-contact-ev="' + contactId + '">' +
+      '<span class="cw-ev-tier cw-ev-none">未核验</span>' +
+      '<span class="cw-ev-meta"><button type="button" class="cw-link cw-ev-recheck" onclick="recheckContactEmail(' + contactId + ', this)">核验</button></span></div>';
+  }
+  var tier = String(verification.panel_tier || 'uncertain');
+  var time = emailVerifyShortTime(verification.checked_at);
+  return '<div class="cw-ev" data-contact-ev="' + contactId + '">' +
+    '<span class="cw-ev-tier cw-ev-' + escapeHtml(tier) + '">' + escapeHtml(verification.panel_label || emailVerifyTierLabel(tier)) + '</span>' +
+    '<span class="cw-ev-reason">' + escapeHtml(verification.panel_reason || '') + '</span>' +
+    '<span class="cw-ev-meta">' + (time ? '<time title="上次核验时间">' + escapeHtml(time) + '</time>' : '') +
+    '<button type="button" class="cw-link cw-ev-recheck" onclick="recheckContactEmail(' + contactId + ', this)">重新核验</button></span></div>';
+}
+
+async function recheckContactEmail(contactId, button) {
+  if (!_customerDetailCache || !Array.isArray(_customerDetailCache.contacts)) return;
+  contactId = Number(contactId);
+  var contact = _customerDetailCache.contacts.find(function(item) { return Number(item.id) === contactId; });
+  if (!contact) return;
+  var email = String(contact.email || '').trim();
+  if (!email) {
+    showToast('这个联系人没有邮箱', 'warning');
+    return;
+  }
+  var hadVerification = !!contact.email_verification;
+  if (button) {
+    button.disabled = true;
+    button.textContent = '核验中…';
+  }
+  var scope = beginCustomerScope(_customerDetailCache.id);
+  try {
+    var data = await api('/api/emails/verify-panel/scan', {
+      method: 'POST',
+      body: JSON.stringify({ emails: [email], force: true }),
+      silentError: true
+    });
+    if (!liveCustomerCache(scope)) return;
+    var fresh = data && data.results && data.results[0];
+    if (!fresh) throw new Error('没有返回核验结果');
+    var cache = liveCustomerCache(scope);
+    var target = (cache.contacts || []).find(function(item) { return Number(item.id) === contactId; });
+    if (!target) return;
+    target.email_verification = fresh;
+    var node = document.querySelector('#contactsList .cw-ev[data-contact-ev="' + contactId + '"]');
+    if (node) node.outerHTML = contactEmailVerificationHtml(target);
+    else if (!_editingContactId) renderContacts(cache.contacts);
+    showToast('已完成核验', 'success');
+  } catch (e) {
+    if (button && button.isConnected) {
+      button.disabled = false;
+      button.textContent = hadVerification ? '重新核验' : '核验';
+    }
+    showToast('核验失败：' + escapeHtml(emailVerifyFriendlyError(e)), 'error');
+  }
 }
 
 function removeDraftContactsByEmail(prefix, emails) {
