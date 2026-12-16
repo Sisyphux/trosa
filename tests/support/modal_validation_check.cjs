@@ -79,7 +79,6 @@ function isInvalid(id) {
 const PAIRS = [
   { modal: 'addNewCustomerModal', field: 'newCustomerName', error: 'newCustomerNameError', submit: () => win.submitNewCustomer(), message: /请填写公司名称/ },
   { modal: 'addCustomerModal', field: 'addExistName', error: 'addExistNameError', submit: () => win.submitExistCustomer(false), message: /请填写公司名称/ },
-  { modal: 'batchAddModal', field: 'batchAddText', error: 'batchAddTextError', submit: () => win.submitBatchAdd(), message: /请输入客户数据/ },
 ];
 
 (async function main() {

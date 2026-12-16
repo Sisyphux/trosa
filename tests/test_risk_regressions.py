@@ -4098,7 +4098,7 @@ class ModalSubmitStateRegressionTest(unittest.TestCase):
     def test_small_window_submits_carry_ids_and_busy_state(self):
         for button_id in (
             'batchCompleteSubmit', 'newCustomerSubmit', 'existCustomerSubmit',
-            'todayQuickEditSubmit', 'followEditSubmit', 'batchAddSubmit',
+            'todayQuickEditSubmit', 'followEditSubmit',
             'saveInboxReplyButton',
         ):
             self.assertIn('id="' + button_id + '"', self.html, button_id)
@@ -4107,7 +4107,7 @@ class ModalSubmitStateRegressionTest(unittest.TestCase):
         self.assertIn("button.setAttribute('aria-busy', 'true');", self.js)
         self.assertIn('function setActionFeedback(button, state, label)', self.js)
         # re-entrancy guards
-        for key in ('batchComplete', 'newCustomer', 'existCustomer', 'todayQuickEdit', 'followEdit', 'batchAdd'):
+        for key in ('batchComplete', 'newCustomer', 'existCustomer', 'todayQuickEdit', 'followEdit'):
             self.assertIn("beginWrite('" + key + "')", self.js)
         self.assertIn("endWrite('followEdit'); resetFollow(0);", self.js)
 
@@ -4160,7 +4160,6 @@ class ModalValidationRegressionTest(unittest.TestCase):
             ('addExistName', 'addExistNameError'),
             ('customerTaskTitle', 'customerTaskTitleError'),
             ('customerTaskDate', 'customerTaskDateError'),
-            ('batchAddText', 'batchAddTextError'),
             ('inboxReplyContent', 'inboxReplyContentError'),
             ('inboxReplyCustomerSearch', 'inboxReplyCustomerError'),
         ):
@@ -4171,7 +4170,6 @@ class ModalValidationRegressionTest(unittest.TestCase):
         self.assertIn("oninput=\"setFieldInlineError('newCustomerName','newCustomerNameError','')\"", self.html)
         self.assertIn("oninput=\"setFieldInlineError('addExistName','addExistNameError','')\"", self.html)
         self.assertIn("oninput=\"setFieldInlineError('customerTaskTitle','customerTaskTitleError','')\"", self.html)
-        self.assertIn("oninput=\"setFieldInlineError('batchAddText','batchAddTextError','')\"", self.html)
 
     def test_no_required_modal_falls_back_to_a_toast(self):
         # Only the small-window required checks are in scope here. The Today wide
@@ -4179,7 +4177,6 @@ class ModalValidationRegressionTest(unittest.TestCase):
         # covers 弹窗), so their messages are intentionally not asserted here.
         for toast in (
             "showToast('请填写公司名称', 'warning')",
-            "showToast('请输入客户数据', 'warning')",
             "showToast('请至少选择一项要修改的字段，或填写跟进内容', 'warning')",
             "showToast('请搜索并选择客户', 'warning')",
         ):

@@ -143,12 +143,14 @@ async function runScenario(browser, options, outDir, report) {
       report.measurements.contact_email_updates = refreshed;
     }
     report.measurements.customer_id = customerId;
-    const standaloneEntryVisible = await page.locator('#roomTop #emailVerifyTopButton').isVisible();
-    await page.click('#roomTop #emailVerifyTopButton');
+    await page.evaluate(async () => { switchPage('customers'); });
+    await page.waitForSelector('#emailVerifyShelfButton', { state: 'visible', timeout: 15000 });
+    const shelfEntryVisible = await page.locator('#emailVerifyShelfButton').isVisible();
+    await page.click('#emailVerifyShelfButton');
     await page.waitForSelector('#emailVerifyModal.show', { timeout: 10000 });
-    check('standalone-entry', '未打开客户详情时，全局顶栏可直接打开邮箱核验面板',
-      standaloneEntryVisible && await page.locator('#emailVerifyInput').isVisible(),
-      await page.locator('#emailVerifyTopButton').getAttribute('aria-label'));
+    check('standalone-entry', '客户页命令架可直接打开邮箱核验面板，不用先打开或新建客户',
+      shelfEntryVisible && await page.locator('#emailVerifyInput').isVisible(),
+      await page.locator('#emailVerifyShelfButton').getAttribute('aria-label'));
     await page.click('#emailVerifyModal .modal-close');
     await page.waitForSelector('#emailVerifyModal:not(.show)', { timeout: 10000 });
 

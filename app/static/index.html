@@ -89,7 +89,6 @@
     <button type="button" class="room-brand" id="roomBrand" onclick="openRoomIndex()" aria-haspopup="dialog" aria-expanded="false" aria-controls="roomIndex" aria-label="打开导航与搜索" title="导航与搜索">操作台</button>
     <span class="room-page" id="roomPageName" aria-live="polite">今天</span>
     <span class="room-top-spacer"></span>
-    <button type="button" class="room-tool" id="emailVerifyTopButton" onclick="openEmailVerifyPanel()" aria-label="邮箱核验" title="邮箱核验"><svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M3.45 6.11C9.18 6.58 14.91 6.28 20.64 5.96C19.99 10.2 20.11 14.45 20.42 18.71C14.84 17.95 9.26 17.88 3.67 18.49C3.15 14.42 2.91 10.34 3.35 6.25"/></g><path class="s" pathLength="1" d="M3.45 6.11C9.18 6.58 14.91 6.28 20.64 5.96C19.99 10.2 20.11 14.45 20.42 18.71C14.84 17.95 9.26 17.88 3.67 18.49C3.15 14.42 2.91 10.34 3.35 6.25"/><path class="s" pathLength="1" d="M4.12 6.91C6.92 8.73 9.5 10.82 11.81 13.23C14.68 11.33 17.4 9.24 19.79 6.75"/><path class="s" pathLength="1" d="M11.95 15.33C12.69 16.04 13.35 16.82 13.95 17.63C15.3 15.91 16.74 14.31 18.24 12.81"/></svg></button>
     <button type="button" class="room-key" onclick="openRoomIndex()" aria-label="搜索与导航" title="搜索与导航"><span class="room-key-label">搜索与导航</span><kbd id="roomKeyHint">Ctrl K</kbd></button>
     <span class="room-who" id="sidebarIdentity"><i aria-hidden="true"></i><span id="sidebarUserName">当前用户</span></span>
   </header>
@@ -311,9 +310,7 @@
           <button class="command-icon" type="button" onclick="exportAllContacts()" aria-label="导出联系人" title="导出联系人">
             <svg class="hi" data-hand="export" viewBox="0 0 24 24" aria-hidden="true"><path class="s" pathLength="1" d="M11.89 4.24C12.27 7.79 12.18 11.34 11.96 14.89"/><path class="s" pathLength="1" d="M7.42 10.63C9.1 11.97 10.54 13.54 11.97 15.14C13.25 13.4 14.75 11.87 16.36 10.45"/><path class="s" pathLength="1" d="M4.74 19.8C9.63 19.37 14.52 19.4 19.41 19.85"/></svg>
           </button>
-          <button class="command-icon" type="button" onclick="openBatchAddModal()" aria-label="批量添加" title="批量添加">
-            <svg class="hi" data-hand="batch" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M3.51 3.58C5.9 3.78 8.29 3.86 10.68 3.63C10.39 5.87 10.34 8.11 10.62 10.35C8.25 10.05 5.87 10.19 3.49 10.31C3.33 7.97 3.47 5.64 3.74 3.31"/></g><path class="s" pathLength="1" d="M3.51 3.58C5.9 3.78 8.29 3.86 10.68 3.63C10.39 5.87 10.34 8.11 10.62 10.35C8.25 10.05 5.87 10.19 3.49 10.31C3.33 7.97 3.47 5.64 3.74 3.31"/><path class="s" pathLength="1" d="M13.46 3.58C15.75 3.35 18.04 3.36 20.33 3.54C20.58 5.93 20.53 8.33 20.42 10.73C18.11 10.85 15.81 10.63 13.52 10.35C13.75 8 13.51 5.66 13.33 3.31"/><path class="s" pathLength="1" d="M3.53 13.43C5.84 13.26 8.13 13.5 10.43 13.68C10.15 15.89 10.16 18.11 10.26 20.34C7.98 20.66 5.7 20.58 3.42 20.39C3.6 18.09 3.57 15.78 3.34 13.48"/><path class="s" pathLength="1" d="M16.96 13.16C17.36 15.68 17.26 18.22 17.21 20.76"/><path class="s" pathLength="1" d="M13.19 17.09C15.72 17.41 18.25 17.43 20.78 17.17"/></svg>
-          </button>
+          <button class="command-icon" id="emailVerifyShelfButton" type="button" onclick="openEmailVerifyPanel()" aria-label="邮箱核验" title="邮箱核验"><svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M3.45 6.11C9.18 6.58 14.91 6.28 20.64 5.96C19.99 10.2 20.11 14.45 20.42 18.71C14.84 17.95 9.26 17.88 3.67 18.49C3.15 14.42 2.91 10.34 3.35 6.25"/></g><path class="s" pathLength="1" d="M3.45 6.11C9.18 6.58 14.91 6.28 20.64 5.96C19.99 10.2 20.11 14.45 20.42 18.71C14.84 17.95 9.26 17.88 3.67 18.49C3.15 14.42 2.91 10.34 3.35 6.25"/><path class="s" pathLength="1" d="M4.12 6.91C6.92 8.73 9.5 10.82 11.81 13.23C14.68 11.33 17.4 9.24 19.79 6.75"/><path class="s" pathLength="1" d="M11.95 15.33C12.69 16.04 13.35 16.82 13.95 17.63C15.3 15.91 16.74 14.31 18.24 12.81"/></svg></button>
           <button class="command-primary" type="button" onclick="openAddCustomerModal()" aria-label="添加客户" title="添加客户">
             <svg class="hi" data-hand="plus" viewBox="0 0 24 24" aria-hidden="true"><path class="s" pathLength="1" d="M11.97 4.99C12.42 9.67 12.64 14.34 12.08 19.02"/><path class="s" pathLength="1" d="M5.16 11.83C9.75 12.42 14.34 12.24 18.93 11.82"/></svg>
             <span class="command-label">添加客户</span>
@@ -1026,24 +1023,6 @@
     <div class="modal-footer"><button class="btn cw-act" onclick="continueEditingCustomerForm()">继续编辑</button><button class="btn btn-danger cw-act" onclick="discardCustomerFormChanges()">放弃修改</button><button class="btn btn-primary cw-act cw-primary" id="unsavedSaveButton" onclick="savePendingCustomerForm()">保存并退出</button></div>
   </div>
 </div>
-
-<!-- Batch Add Modal -->
-<div class="modal-overlay" id="batchAddModal">
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="batchAddModalTitle" style="max-width:600px;">
-    <div class="modal-header">
-      <h3 id="batchAddModalTitle">批量添加</h3>
-      <button class="modal-close" onclick="closeModal('batchAddModal')" aria-label="关闭"><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button>
-    </div>
-    <div class="modal-body">
-      <div class="form-group"><label class="form-label">客户列表</label><textarea class="form-control" id="batchAddText" rows="10" oninput="setFieldInlineError('batchAddText','batchAddTextError','')" placeholder="每行一条：姓名, 公司, 国家, 行业, 备注&#10;例如：Mia, ABC GmbH, 德国, 工程塑料, 展会客户&#10;或只填写公司名称"></textarea><div class="field-inline-error" id="batchAddTextError" role="alert" hidden></div></div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn cw-act" onclick="closeModal('batchAddModal')">取消</button>
-      <button class="btn btn-primary cw-act cw-primary" id="batchAddSubmit" onclick="submitBatchAdd()">批量添加</button>
-    </div>
-  </div>
-</div>
-
 
 <!-- Email Verify Modal -->
 <div class="modal-overlay" id="emailVerifyModal">

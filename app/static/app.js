@@ -7632,7 +7632,6 @@ function ledgerInit() {
     else if (name === 'clear-filters') clearCustomerFilters();
     else if (name === 'all-view') setCustomerView('all');
     else if (name === 'add') openAddCustomerModal();
-    else if (name === 'import') openBatchAddModal();
     else if (name === 'open') ledgerOpen(Number(action.dataset.id));
     else if (name === 'archive') ledgerArchive(Number(action.dataset.id));
   });
@@ -8294,7 +8293,7 @@ function ledgerShowState(kind) {
     html = '<div class="ld-st" role="status"><h3>正在读取客户…</h3><div class="ld-sks">' + lines + '</div></div>';
   } else if (kind === 'empty') {
     html = '<div class="ld-st">' + emptyIllustration('customers') + '<h3>这里还没有客户</h3><p>添加第一位客户，或导入 Excel 与邮件里的联系人。</p>' +
-      '<div class="ld-acts"><button type="button" class="ld-open ld-open-solid" data-ld-act="add">添加客户</button><button type="button" class="ld-ghost" data-ld-act="import">批量添加</button></div></div>';
+      '<div class="ld-acts"><button type="button" class="ld-open ld-open-solid" data-ld-act="add">添加客户</button></div></div>';
   } else if (kind === 'error') {
     var error = LD.error || ledgerDescribeError(null);
     html = '<div class="ld-st" role="alert"><p class="ld-code">' + escapeHtml(error.code) + '</p><h3>' + escapeHtml(error.title) + '</h3><p>' + escapeHtml(error.text) + '</p>' +
@@ -13817,42 +13816,6 @@ async function submitNewCustomer() {
   }
 }
 
-function openBatchAddModal() {
-  document.getElementById('batchAddText').value = '';
-  setFieldInlineError('batchAddText', 'batchAddTextError', '');
-  openModal('batchAddModal');
-}
-
-async function submitBatchAdd() {
-  if (!beginWrite('batchAdd')) return;
-  var resetBatchAdd = setActionFeedback(document.getElementById('batchAddSubmit'), 'pending', '保存中…');
-  try {
-    var text = document.getElementById('batchAddText').value.trim();
-    if (!text) {
-      setFieldInlineError('batchAddText', 'batchAddTextError', '请输入客户数据');
-      document.getElementById('batchAddText').focus();
-      return;
-    }
-    setFieldInlineError('batchAddText', 'batchAddTextError', '');
-    var lines = text.split('\n').filter(function(l) { return l.trim(); });
-    var count = 0;
-    for (var i = 0; i < lines.length; i++) {
-      var parts = lines[i].split(',').map(function(s) { return s.trim(); });
-      if (parts[0]) {
-        try {
-          await api('/api/customers', { method: 'POST', body: JSON.stringify({ name: parts[0], company: parts[1] || '', country: parts[2] || '', field: parts[3] || '', notes: parts[4] || '' }) });
-          count++;
-        } catch(e) {}
-      }
-    }
-    showToast('Added ' + count + ' new clients', 'success');
-    closeModal('batchAddModal', true);
-    loadDashboard();
-  } finally {
-    endWrite('batchAdd');
-  }
-}
-
 // ========== CALENDAR ==========
 var _calendarLoadFailed = false;
 var _calendarLastError = null;
@@ -14724,7 +14687,6 @@ var _modalSaveHandlers = {
   batchCompleteModal: submitBatchComplete,
   addCustomerModal: submitExistCustomer,
   addNewCustomerModal: submitNewCustomer,
-  batchAddModal: submitBatchAdd,
   customerTaskModal: createCustomerTask,
   inboxReplyModal: saveInboxReply,
   batchSetModal: submitBatchSet,
