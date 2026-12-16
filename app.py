@@ -2265,6 +2265,7 @@ def _merge_contact_candidates(contacts):
     return merged
 
 
+import email_verifier
 from email_verification import (
     _DISPOSABLE_EMAIL_DOMAINS,
     _ROLE_EMAIL_PREFIXES,
@@ -2278,6 +2279,18 @@ from email_verification import (
     _save_email_verification,
     _queue_smtp_verification,
     _result_from_saved_verification,
+    DEEP_PROBE_DOMAIN_LIMIT,
+    apply_catchall_evidence,
+    apply_probe_outcome,
+    consume_deep_probe_domain,
+    deep_probe_remaining,
+    enrich_panel_result,
+    latest_catchall_event,
+    latest_smtp_event,
+    load_domain_probe_rows,
+    load_verification_rows,
+    merge_saved_smtp_evidence,
+    panel_classification,
 )
 
 
@@ -22825,6 +22838,14 @@ def get_contacts(customer_id):
         'SELECT * FROM contacts WHERE customer_id = ? ORDER BY is_primary DESC, created_at DESC', (customer_id,)
     ).fetchall())
     contacts = [dict(row) for row in contacts]
+    email_keys = [_canonical_email(item.get('email')) for item in contacts if _canonical_email(item.get('email'))]
+    saved = load_verification_rows(conn.cursor(), email_keys)
+    for item in contacts:
+        key = _canonical_email(item.get('email'))
+        row = saved.get(key)
+        item['email_verification'] = (
+            enrich_panel_result(_result_from_saved_verification(row)) if row else None
+        )
     conn.close()
     return jsonify(contacts)
 
@@ -23049,6 +23070,299 @@ def validate_emails():
             status: sum(1 for item in results if item['status'] == status)
             for status in ('valid', 'suspicious', 'invalid', 'duplicate')
         },
+    })
+
+
+def _panel_email_pairs(raw_emails):
+    if isinstance(raw_emails, str):
+        raw_emails = re.split(r'[\s,;]+', raw_emails)
+    if not isinstance(raw_emails, (list, tuple)):
+        raw_emails = []
+    pairs = []
+    seen = set()
+    for value in raw_emails:
+        entered = _email_input_value(value if isinstance(value, str) else str(value or ''))
+        key = _canonical_email(entered)
+        if key and key not in seen:
+            seen.add(key)
+            pairs.append((key, entered))
+        if len(pairs) >= 500:
+            break
+    return pairs
+
+
+def _panel_counts(results):
+    counts = {tier: 0 for tier in ('deliverable', 'possible', 'uncertain', 'undeliverable')}
+    for item in results:
+        tier = item.get('panel_tier') or 'uncertain'
+        if tier in counts:
+            counts[tier] += 1
+    return counts
+
+
+def deep_probe_remaining_limit():
+    return DEEP_PROBE_DOMAIN_LIMIT
+
+
+def _panel_domain_for(result, key):
+    normalized = _canonical_email(result.get('normalized') or key)
+    if '@' not in normalized:
+        return ''
+    return normalized.rsplit('@', 1)[1].lower()
+
+
+@app.route('/api/emails/verify-panel/scan', methods=['POST'])
+@login_required
+def verify_panel_scan():
+    """Run DNS-layer verification only; never queue background SMTP probes."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        data = {}
+    force = bool(data.get('force'))
+    pairs = _panel_email_pairs(data.get('emails'))
+    user = getattr(g, 'current_user', '') or ''
+    if not pairs:
+        return jsonify({
+            'results': [], 'smtp_configured': email_verifier.is_configured(),
+            'counts': _panel_counts([]), 'deep_probe_remaining': deep_probe_remaining(user),
+        })
+    emails = [key for key, _ in pairs]
+    conn = get_db()
+    cursor = conn.cursor()
+    now = _calendar_now_text()
+    rows = load_verification_rows(cursor, emails)
+    pending = []
+    for key, entered in pairs:
+        row = rows.get(key)
+        if not force and row and str(row.get('expires_at') or '') > now:
+            continue
+        pending.append((key, entered))
+    fresh = {}
+    if pending:
+        workers = min(8, max(1, len(pending)))
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='email-panel') as pool:
+            verified = list(pool.map(_verify_email_with_original_rules, [entered for _, entered in pending]))
+        fresh = dict(zip([key for key, _ in pending], verified))
+    results_by_key = {}
+    for key, entered in pairs:
+        row = rows.get(key)
+        if not force and row and str(row.get('expires_at') or '') > now:
+            result = _result_from_saved_verification(row)
+        else:
+            result = dict(fresh[key])
+            if force and row:
+                result = merge_saved_smtp_evidence(result, _result_from_saved_verification(row))
+            _save_email_verification(cursor, result)
+        panel = enrich_panel_result(result)
+        panel['email'] = entered
+        panel['deep_status'] = 'cached' if panel.get('panel_smtp_checked') else ''
+        results_by_key[key] = panel
+    conn.commit()
+    conn.close()
+    results = [results_by_key[key] for key, _ in pairs]
+    return jsonify({
+        'results': results,
+        'smtp_configured': email_verifier.is_configured(),
+        'counts': _panel_counts(results),
+        'deep_probe_remaining': deep_probe_remaining(user),
+    })
+
+
+@app.route('/api/emails/verify-panel/deep', methods=['POST'])
+@login_required
+def verify_panel_deep():
+    """Probe one representative address per domain, honouring caches and rate limits."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        data = {}
+    pairs = _panel_email_pairs(data.get('emails'))
+    user = getattr(g, 'current_user', '') or ''
+    if not pairs:
+        return jsonify({
+            'results': [], 'smtp_configured': email_verifier.is_configured(),
+            'counts': _panel_counts([]), 'deep_probe_remaining': deep_probe_remaining(user),
+        })
+    if not email_verifier.is_configured():
+        return jsonify({
+            'error': '深度核验尚未配置 SMTP 探测', 'code': 'smtp_not_configured',
+            'smtp_configured': False,
+        }), 409
+    emails = [key for key, _ in pairs]
+    conn = get_db()
+    cursor = conn.cursor()
+    now = _calendar_now_text()
+    rows = load_verification_rows(cursor, emails)
+    base_by_key = {}
+    pending = []
+    for key, entered in pairs:
+        row = rows.get(key)
+        if row and str(row.get('expires_at') or '') > now:
+            base_by_key[key] = _result_from_saved_verification(row)
+        else:
+            pending.append((key, entered))
+    if pending:
+        workers = min(8, max(1, len(pending)))
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='email-panel-deep') as pool:
+            verified = list(pool.map(_verify_email_with_original_rules, [entered for _, entered in pending]))
+        for (key, _), result in zip(pending, verified):
+            _save_email_verification(cursor, result)
+            base_by_key[key] = result
+
+    domains = {}
+    for key, _ in pairs:
+        domain = _panel_domain_for(base_by_key[key], key)
+        if domain:
+            domains.setdefault(domain, []).append(key)
+    probe_cache = load_domain_probe_rows(cursor, domains.keys())
+    deep_status = {
+        key: ('cached' if panel_classification(base_by_key[key])['smtp_checked'] else '')
+        for key, _ in pairs
+    }
+    handled = set()
+    for domain, keys in domains.items():
+        cached_probe = probe_cache.get(domain)
+        if not cached_probe or cached_probe.get('catchall_status') != 'accepts_unknown_recipients':
+            continue
+        catchall = {
+            'status': 'accepts_unknown_recipients', 'cached': True,
+            'evidence': _sela_json_value(cached_probe.get('evidence'), []),
+        }
+        for key in keys:
+            base = base_by_key[key]
+            if panel_classification(base)['tier'] == 'undeliverable':
+                continue
+            updated = apply_catchall_evidence(base, catchall)
+            _save_email_verification(cursor, updated)
+            base_by_key[key] = updated
+            deep_status[key] = 'cached'
+        handled.add(domain)
+
+    rate_limited_domains = {}
+    probes_done = 0
+    for domain, keys in domains.items():
+        if domain in handled:
+            continue
+        representative = next((key for key in keys if deep_status.get(key) == 'cached'), None)
+        probed_now = False
+        catchall_payload = None
+        if representative:
+            smtp_event = latest_smtp_event(base_by_key[representative]) or {}
+            catchall_event = latest_catchall_event(base_by_key[representative])
+            probe_payload = smtp_event
+            if catchall_event:
+                catchall_payload = {
+                    'status': catchall_event.get('status') or '',
+                    'cached': bool(catchall_event.get('cached')),
+                    'evidence': catchall_event.get('evidence') or [],
+                }
+        else:
+            candidate = next((
+                key for key in keys
+                if base_by_key[key].get('deliverability_status') == 'likely_deliverable'
+                and base_by_key[key].get('address_type') != 'free_provider'
+            ), None)
+            if not candidate:
+                continue
+            allowed, _, retry_after = consume_deep_probe_domain(user, domain)
+            if not allowed:
+                rate_limited_domains[domain] = retry_after
+                for key in keys:
+                    if not deep_status.get(key):
+                        deep_status[key] = 'rate_limited'
+                continue
+            representative = candidate
+            mx_records = base_by_key[representative].get('mx') or []
+            try:
+                probed = email_verifier.probe_address(
+                    cursor, base_by_key[representative].get('normalized') or _canonical_email(representative),
+                    mx_records, domain,
+                )
+            except Exception:
+                logger.error('email deep verification probe failed')
+                probed = {
+                    'probe': {
+                        'outcome': 'temporarily_unavailable', 'smtp_code': '', 'enhanced_status': '',
+                        'diagnostic_text': '探测暂时失败', 'remote_mta': '',
+                    },
+                    'catchall': None,
+                }
+            probe_payload = probed.get('probe') or {}
+            catchall_payload = probed.get('catchall')
+            updated = apply_probe_outcome(base_by_key[representative], probe_payload, catchall_payload)
+            _save_email_verification(cursor, updated)
+            base_by_key[representative] = updated
+            deep_status[representative] = 'probed'
+            probes_done += 1
+            probed_now = True
+
+        outcome = (probe_payload or {}).get('outcome') or ''
+        catchall_status = (catchall_payload or {}).get('status') or ''
+        if outcome == 'accepted' and catchall_status == 'accepts_unknown_recipients':
+            if not catchall_payload:
+                catchall_payload = {'status': catchall_status, 'cached': True, 'evidence': []}
+            for key in keys:
+                if key == representative and probed_now:
+                    continue
+                base = base_by_key[key]
+                if panel_classification(base)['tier'] == 'undeliverable':
+                    continue
+                if key == representative and latest_catchall_event(base):
+                    continue
+                updated = apply_catchall_evidence(base, catchall_payload)
+                _save_email_verification(cursor, updated)
+                base_by_key[key] = updated
+                deep_status[key] = 'probed' if probed_now else 'cached'
+        elif outcome in ('policy_blocked', 'temporarily_unavailable', 'unknown', 'unsupported_smtputf8'):
+            for key in keys:
+                if key == representative and probed_now:
+                    continue
+                base = base_by_key[key]
+                if panel_classification(base)['smtp_checked']:
+                    continue
+                if panel_classification(base)['tier'] == 'undeliverable':
+                    continue
+                updated = apply_probe_outcome(base, probe_payload, None)
+                _save_email_verification(cursor, updated)
+                base_by_key[key] = updated
+                deep_status[key] = 'probed' if probed_now else 'cached'
+        elif outcome == 'accepted':
+            for key in keys:
+                if key == representative:
+                    continue
+                if panel_classification(base_by_key[key])['smtp_checked']:
+                    continue
+                if not deep_status.get(key):
+                    deep_status[key] = 'domain_hint'
+
+    conn.commit()
+    conn.close()
+    retry_after = max(rate_limited_domains.values()) if rate_limited_domains else 0
+    any_deep_result = any(status in ('cached', 'probed', 'domain_hint') for status in deep_status.values())
+    if rate_limited_domains and probes_done == 0 and not any_deep_result:
+        return jsonify({
+            'error': '深度核验次数已达每小时上限，请稍后再试', 'code': 'rate_limited',
+            'limit': deep_probe_remaining_limit(), 'retry_after_seconds': retry_after or 3600,
+            'smtp_configured': True,
+        }), 429
+    results = []
+    for key, entered in pairs:
+        panel = enrich_panel_result(base_by_key[key])
+        panel['email'] = entered
+        status = deep_status.get(key, '')
+        panel['deep_status'] = status
+        if status == 'domain_hint' and panel.get('panel_tier') == 'possible':
+            panel['panel_reason'] = '同一域名已验证可收信，但这个地址没有单独确认'
+        if status == 'rate_limited':
+            panel['panel_deep_message'] = '本小时深度核验次数已用完，稍后再试'
+        results.append(panel)
+    return jsonify({
+        'results': results,
+        'smtp_configured': True,
+        'rate_limited': bool(rate_limited_domains),
+        'limit': deep_probe_remaining_limit(),
+        'remaining_domain_probes': deep_probe_remaining(user),
+        'retry_after_seconds': retry_after,
+        'counts': _panel_counts(results),
     })
 
 

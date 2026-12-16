@@ -1,6 +1,8 @@
 """Email address verification: local format, DNS routing and persisted results."""
 
 import json
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import dns.resolver
@@ -329,3 +331,280 @@ def _result_from_saved_verification(row, job_status=''):
         result['reasons'].append('SMTP 收件人复核正在后台进行')
     result['reason'] = '；'.join(result['reasons'])
     return result
+
+
+PANEL_TIER_LABELS = {
+    'deliverable': '确定可发',
+    'possible': '可能可发',
+    'uncertain': '不确定',
+    'undeliverable': '不可发',
+}
+
+_INVALID_STATUSES = {
+    'invalid_address', 'invalid_domain', 'domain_does_not_accept_mail', 'invalid_mailbox',
+}
+_SMTP_CHECKED_OUTCOMES = {
+    'accepted', 'invalid_mailbox', 'policy_blocked', 'temporarily_unavailable',
+    'unknown', 'unsupported_smtputf8',
+}
+
+
+def _evidence_items(result):
+    raw = result.get('evidence') if isinstance(result, dict) else []
+    if isinstance(raw, str):
+        raw = _sela_json_value(raw, [])
+    return [item for item in (raw or []) if isinstance(item, dict)]
+
+
+def latest_smtp_event(result):
+    for item in reversed(_evidence_items(result)):
+        if item.get('type') == 'smtp_rcpt' and item.get('outcome') != 'queued':
+            return item
+    return None
+
+
+def latest_catchall_event(result):
+    for item in reversed(_evidence_items(result)):
+        if item.get('type') == 'catchall':
+            return item
+    return None
+
+
+def panel_classification(result):
+    """Translate detailed verification evidence into four plain-language tiers."""
+    result = result or {}
+    status = result.get('deliverability_status') or ''
+    smtp = latest_smtp_event(result)
+    outcome = (smtp or {}).get('outcome') or ''
+    catchall = latest_catchall_event(result)
+    catchall_status = (catchall or {}).get('status') or ''
+    address_type = result.get('address_type') or 'person'
+    risk_flags = result.get('risk_flags') or []
+    smtp_checked = outcome in _SMTP_CHECKED_OUTCOMES
+
+    if status == 'invalid_address':
+        tier, reason = 'undeliverable', '邮箱格式不正确'
+    elif status == 'domain_does_not_accept_mail':
+        tier, reason = 'undeliverable', '域名声明不接收邮件'
+    elif status == 'invalid_domain':
+        details = ' '.join(str(item.get('detail') or '') for item in _evidence_items(result))
+        if '没有 MX 或 A/AAAA' in details:
+            reason = '域名没有可用的收信服务器'
+        else:
+            reason = '域名不存在，无法收信'
+        tier = 'undeliverable'
+    elif status == 'invalid_mailbox' or outcome == 'invalid_mailbox':
+        tier, reason = 'undeliverable', '服务器确认这个邮箱不存在'
+    elif status == 'accepts_unknown_recipients' or catchall_status == 'accepts_unknown_recipients':
+        tier, reason = 'possible', '域名对任意地址都收信（catch-all），无法确认这个邮箱是否存在'
+    elif status == 'policy_blocked' or outcome == 'policy_blocked':
+        tier, reason = 'uncertain', '对方服务器拒绝核验（反垃圾策略），不代表邮箱不存在'
+    elif status == 'temporarily_unavailable' or outcome == 'temporarily_unavailable':
+        if smtp:
+            reason = '对方服务器暂时没有回应（限流、灰名单或超时），稍后可重试'
+        else:
+            reason = 'DNS 查询暂时失败，稍后可以重试'
+        tier = 'uncertain'
+    elif smtp and outcome in ('unknown', 'unsupported_smtputf8'):
+        tier, reason = 'uncertain', '对方服务器没有给出明确答复，暂时无法确认'
+    elif outcome == 'accepted':
+        if address_type == 'role_account' or 'role_account' in risk_flags:
+            tier, reason = 'possible', '部门公共邮箱，服务器确认可收信，建议另找具体负责人'
+        elif address_type == 'free_provider':
+            tier, reason = 'possible', '免费邮箱服务商，无法核验收件箱是否存在'
+        elif 'disposable_domain' in risk_flags:
+            tier, reason = 'possible', '一次性或临时邮箱域名，不建议作为客户主邮箱'
+        else:
+            tier, reason = 'deliverable', '服务器确认这个邮箱可以收信'
+    elif status in ('likely_deliverable', 'valid'):
+        if address_type == 'free_provider':
+            tier, reason = 'possible', '免费邮箱服务商，无法验证这个地址是否存在'
+        elif address_type == 'role_account' or 'role_account' in risk_flags:
+            tier, reason = 'possible', '部门公共邮箱，适合首次联系'
+        elif 'disposable_domain' in risk_flags:
+            tier, reason = 'possible', '一次性或临时邮箱域名，不建议作为客户主邮箱'
+        else:
+            tier, reason = 'possible', '域名可以收信，尚未确认这个邮箱是否存在'
+    else:
+        tier, reason = 'uncertain', '信息还不够，建议稍后重新核验'
+
+    return {
+        'tier': tier,
+        'label': PANEL_TIER_LABELS[tier],
+        'reason': reason,
+        'smtp_checked': smtp_checked,
+    }
+
+
+def enrich_panel_result(result):
+    info = panel_classification(result)
+    enriched = dict(result)
+    enriched['panel_tier'] = info['tier']
+    enriched['panel_label'] = info['label']
+    enriched['panel_reason'] = info['reason']
+    enriched['panel_smtp_checked'] = info['smtp_checked']
+    enriched['checked_at'] = result.get('checked_at') or _calendar_now_text()
+    return enriched
+
+
+def apply_probe_outcome(base_result, probe, catchall=None):
+    """Merge one SMTP probe result into a base result and persistable status."""
+    result = dict(base_result)
+    evidence = [item for item in _evidence_items(result)
+                if item.get('type') not in ('smtp_rcpt', 'catchall')]
+    checked_at = _calendar_now_text()
+    probe_event = {
+        'type': 'smtp_rcpt',
+        'outcome': probe.get('outcome') or '',
+        'smtp_code': probe.get('smtp_code') or '',
+        'enhanced_status': probe.get('enhanced_status') or '',
+        'diagnostic_text': probe.get('diagnostic_text') or '',
+        'remote_mta': probe.get('remote_mta') or '',
+        'checked_at': checked_at,
+    }
+    evidence.append(probe_event)
+    if catchall:
+        evidence.append({'type': 'catchall', **catchall, 'checked_at': checked_at})
+    result['evidence'] = evidence
+    result['checked_at'] = checked_at
+    outcome = probe_event['outcome']
+    if outcome == 'accepted':
+        if catchall and catchall.get('status') == 'accepts_unknown_recipients':
+            result['deliverability_status'] = 'accepts_unknown_recipients'
+            result['confidence'] = 'medium'
+        else:
+            result['deliverability_status'] = 'likely_deliverable'
+            result['confidence'] = 'high'
+    elif outcome == 'invalid_mailbox':
+        result['deliverability_status'] = 'invalid_mailbox'
+        result['confidence'] = 'high'
+    elif outcome == 'policy_blocked':
+        result['deliverability_status'] = 'policy_blocked'
+        result['confidence'] = 'low'
+    elif outcome == 'temporarily_unavailable':
+        result['deliverability_status'] = 'temporarily_unavailable'
+        result['confidence'] = 'low'
+    else:
+        result['deliverability_status'] = 'unknown'
+        result['confidence'] = 'low'
+    result['reasons'] = [
+        item.get('detail') or item.get('diagnostic_text') or item.get('outcome') or ''
+        for item in _evidence_items(result)
+    ]
+    result['reasons'] = [reason for reason in result['reasons'] if reason]
+    result['reason'] = '；'.join(result['reasons']) or result.get('reason', '')
+    return result
+
+
+def apply_catchall_evidence(base_result, catchall):
+    result = dict(base_result)
+    evidence = [item for item in _evidence_items(result) if item.get('type') != 'catchall']
+    checked_at = _calendar_now_text()
+    evidence.append({'type': 'catchall', **catchall, 'checked_at': checked_at})
+    result['evidence'] = evidence
+    result['deliverability_status'] = 'accepts_unknown_recipients'
+    result['confidence'] = 'medium'
+    result['checked_at'] = checked_at
+    return result
+
+
+def merge_saved_smtp_evidence(fresh_result, old_result):
+    """Keep a stronger existing SMTP conclusion when refreshing DNS facts."""
+    if fresh_result.get('deliverability_status') != 'likely_deliverable':
+        return fresh_result
+    old_smtp = latest_smtp_event(old_result)
+    if not old_smtp:
+        return fresh_result
+    old_catchall = latest_catchall_event(old_result)
+    return apply_probe_outcome(fresh_result, old_smtp, old_catchall)
+
+
+def load_verification_rows(cursor, emails, *, include_expired=True):
+    """Load this member's saved results keyed by canonical address."""
+    keys = []
+    for value in emails or []:
+        key = _canonical_email(value)
+        if key and key not in keys:
+            keys.append(key)
+    if not keys:
+        return {}
+    placeholders = ','.join('?' for _ in keys)
+    relation = 'trosa.email_verifications' if postgres_mode() else 'email_verifications'
+    scope = ('organization_id=trosa.compat_org_id() AND legacy_user_id=trosa.compat_current_user() AND '
+             if postgres_mode() else '')
+    sql = f'''SELECT * FROM {relation}
+               WHERE {scope}lower(trim(email)) IN ({placeholders})'''
+    params = list(keys)
+    if not include_expired:
+        sql += ' AND expires_at > ?'
+        params.append(_calendar_now_text())
+    rows = {}
+    for row in cursor.execute(sql, params).fetchall():
+        data = row if isinstance(row, dict) else dict(row)
+        rows[_canonical_email(data.get('email'))] = data
+    return rows
+
+
+def load_domain_probe_rows(cursor, domains):
+    keys = []
+    for value in domains or []:
+        domain = (value or '').strip().lower()
+        if domain and domain not in keys:
+            keys.append(domain)
+    if not keys:
+        return {}
+    placeholders = ','.join('?' for _ in keys)
+    relation = 'trosa.email_domain_probes' if postgres_mode() else 'email_domain_probes'
+    scope = ('organization_id=trosa.compat_org_id() AND legacy_user_id=trosa.compat_current_user() AND '
+             if postgres_mode() else '')
+    sql = f'''SELECT * FROM {relation}
+               WHERE {scope}domain IN ({placeholders}) AND next_check_at > ?'''
+    rows = {}
+    for row in cursor.execute(sql, [*keys, _calendar_now_text()]).fetchall():
+        data = row if isinstance(row, dict) else dict(row)
+        rows[(data.get('domain') or '').lower()] = data
+    return rows
+
+
+DEEP_PROBE_DOMAIN_LIMIT = 40
+DEEP_PROBE_WINDOW_SECONDS = 3600
+_DEEP_PROBE_LOCK = threading.Lock()
+_DEEP_PROBE_USAGE = {}
+
+
+def reset_deep_probe_usage():
+    with _DEEP_PROBE_LOCK:
+        _DEEP_PROBE_USAGE.clear()
+
+
+def _deep_probe_user_key(user):
+    return str(user or '').strip() or 'hamid'
+
+
+def consume_deep_probe_domain(user, domain, now=None):
+    """Allow a bounded number of new-domain probes per member per hour."""
+    current = time.time() if now is None else now
+    key = _deep_probe_user_key(user)
+    domain = (domain or '').strip().lower()
+    with _DEEP_PROBE_LOCK:
+        entry = _DEEP_PROBE_USAGE.get(key)
+        if not entry or current - entry['start'] >= DEEP_PROBE_WINDOW_SECONDS:
+            entry = {'start': current, 'domains': set()}
+            _DEEP_PROBE_USAGE[key] = entry
+        if domain in entry['domains']:
+            return True, max(0, DEEP_PROBE_DOMAIN_LIMIT - len(entry['domains'])), 0
+        if len(entry['domains']) >= DEEP_PROBE_DOMAIN_LIMIT:
+            retry = max(1, int(entry['start'] + DEEP_PROBE_WINDOW_SECONDS - current))
+            return False, 0, retry
+        entry['domains'].add(domain)
+        return True, max(0, DEEP_PROBE_DOMAIN_LIMIT - len(entry['domains'])), 0
+
+
+def deep_probe_remaining(user, now=None):
+    current = time.time() if now is None else now
+    key = _deep_probe_user_key(user)
+    with _DEEP_PROBE_LOCK:
+        entry = _DEEP_PROBE_USAGE.get(key)
+        if not entry or current - entry['start'] >= DEEP_PROBE_WINDOW_SECONDS:
+            return DEEP_PROBE_DOMAIN_LIMIT
+        return max(0, DEEP_PROBE_DOMAIN_LIMIT - len(entry['domains']))

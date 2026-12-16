@@ -176,6 +176,15 @@ def _domain_catchall_probe(cursor, domain, mx_records):
     return {'status': status, 'cached': False, 'evidence': evidence}
 
 
+
+def probe_address(cursor, email, mx_records, domain):
+    """Run one explicit MAIL/RCPT probe plus catch-all check when enabled."""
+    probe = _probe_mx(email, mx_records)
+    catchall = None
+    if probe.get('outcome') == 'accepted':
+        catchall = _domain_catchall_probe(cursor, domain, mx_records)
+    return {'probe': probe, 'catchall': catchall}
+
 def process_pending_email_verification_jobs(max_jobs=5):
     """Run a bounded number of due jobs for the current database user."""
     if not is_configured():
