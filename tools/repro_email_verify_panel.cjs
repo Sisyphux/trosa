@@ -143,6 +143,14 @@ async function runScenario(browser, options, outDir, report) {
       report.measurements.contact_email_updates = refreshed;
     }
     report.measurements.customer_id = customerId;
+    const standaloneEntryVisible = await page.locator('#roomTop #emailVerifyTopButton').isVisible();
+    await page.click('#roomTop #emailVerifyTopButton');
+    await page.waitForSelector('#emailVerifyModal.show', { timeout: 10000 });
+    check('standalone-entry', '未打开客户详情时，全局顶栏可直接打开邮箱核验面板',
+      standaloneEntryVisible && await page.locator('#emailVerifyInput').isVisible(),
+      await page.locator('#emailVerifyTopButton').getAttribute('aria-label'));
+    await page.click('#emailVerifyModal .modal-close');
+    await page.waitForSelector('#emailVerifyModal:not(.show)', { timeout: 10000 });
 
     await page.evaluate(async (id) => { await openEditModal(id); }, customerId);
     await page.waitForSelector('#customerEditModal.show', { timeout: 20000 });
@@ -150,9 +158,9 @@ async function runScenario(browser, options, outDir, report) {
     await page.waitForSelector('#contactsList .cw-prow.has-email', { timeout: 15000 });
     await settle(page);
     const contactRows = await page.locator('#contactsList .cw-prow.has-email').count();
-    check('toolbar-entry', '客户页工具栏有「邮箱核验」入口，不新增导航项',
+    check('toolbar-entry', '客户页工具栏有「邮箱核验」图标入口，不新增导航项',
       await page.locator('#cwExportTools #emailVerifyToolButton').isVisible(),
-      await page.locator('#emailVerifyToolButton').innerText());
+      await page.locator('#emailVerifyToolButton').getAttribute('aria-label'));
     check('contacts-listed', '客户详情联系人区显示邮箱', contactRows === 3, `${contactRows} 行`);
     const initialContactText = await page.locator('#contactsList').innerText();
     check('contact-unverified', '尚未核验的邮箱旁显示「未核验」，预置缓存过 SMTP 的邮箱显示「确定可发」',

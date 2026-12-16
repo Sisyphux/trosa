@@ -1,11 +1,17 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18191",
-  "generatedAt": "2026-12-16T07:52:34.933Z",
+  "generatedAt": "2026-12-16T08:22:16.760Z",
   "checks": [
     {
+      "id": "standalone-entry",
+      "title": "未打开客户详情时，全局顶栏可直接打开邮箱核验面板",
+      "pass": true,
+      "detail": "邮箱核验"
+    },
+    {
       "id": "toolbar-entry",
-      "title": "客户页工具栏有「邮箱核验」入口，不新增导航项",
+      "title": "客户页工具栏有「邮箱核验」图标入口，不新增导航项",
       "pass": true,
       "detail": "邮箱核验"
     },
@@ -25,7 +31,7 @@
       "id": "contact-shows-result",
       "title": "核验后邮箱旁显示结论、白话理由、上次核验时间和「重新核验」",
       "pass": true,
-      "detail": "Alice Buyer 主要联系人 编辑 · 删除 alice.mxpu1tua@anthropic.com 可能可发 域名可以收信，尚未确认这个邮箱是否存在 2026-12-16 15:52 重新核验"
+      "detail": "Alice Buyer 主要联系人 编辑 · 删除 alice.mxpv40oq@anthropic.com 可能可发 域名可以收信，尚未确认这个邮箱是否存在 2026-12-16 16:22 重新核验"
     },
     {
       "id": "panel-opens",
@@ -109,25 +115,25 @@
       "id": "single-row-copy",
       "title": "点单行地址复制该邮箱",
       "pass": true,
-      "detail": "alice.mxpu1tua@anthropic.com"
+      "detail": "alice.mxpv40oq@anthropic.com"
     },
     {
       "id": "copy-sendable",
       "title": "「复制可发送地址」只复制勾选的可发送地址，一行一个",
       "pass": true,
-      "detail": "\"alice.mxpu1tua@anthropic.com\\ninfo.mxpu1tua@anthropic.com\\nverified@anthropic.com\""
+      "detail": "\"alice.mxpv40oq@anthropic.com\\ninfo.mxpv40oq@anthropic.com\\nverified@anthropic.com\""
     },
     {
       "id": "copy-group",
       "title": "每组有独立复制按钮，只复制本组勾选地址",
       "pass": true,
-      "detail": "\"alice.mxpu1tua@anthropic.com\\ninfo.mxpu1tua@anthropic.com\""
+      "detail": "\"alice.mxpv40oq@anthropic.com\\ninfo.mxpv40oq@anthropic.com\""
     },
     {
       "id": "csv-secondary",
       "title": "CSV 只作次要出口，内容包含全部核验行",
       "pass": true,
-      "detail": "邮箱核验-20261216-1552.csv 8 行"
+      "detail": "邮箱核验-20261216-1622.csv 8 行"
     },
     {
       "id": "input-change-clears",

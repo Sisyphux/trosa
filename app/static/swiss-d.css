@@ -809,6 +809,14 @@ html.motion-lite #trosa #customerEditModal .cw-nav .cw-nav-indicator{transition:
 }
 
 /* 客户详情联系人邮箱旁的核验结论、理由、时间和重新核验 */
+#trosa .room-top .room-tool{display:inline-grid;place-items:center;flex:0 0 auto;width:36px;height:36px;padding:0;border:1px solid var(--dl-hair);border-radius:999px;background:none;color:var(--dl-ink-3);cursor:pointer;transition:color .3s var(--room-ease),border-color .3s var(--room-ease)}
+#trosa .room-top .room-tool:hover{color:var(--dl-ink);border-color:var(--dl-hair-strong)}
+#trosa .room-top .room-tool:focus-visible{outline:2px solid var(--dl-ink);outline-offset:2px}
+#trosa .room-top .room-tool .hi{width:1.15rem;height:1.15rem}
+@media (pointer:coarse){
+  #trosa .room-top .room-tool{min-width:44px;min-height:44px}
+}
+
 #trosa #customerEditModal .cw-prow.has-email{flex-wrap:wrap;align-items:flex-start;gap:.2rem 1rem}
 #trosa #customerEditModal .cw-prow.has-email .cw-pmain{flex:1 1 100%;padding-right:6rem}
 #trosa #customerEditModal .cw-prow.has-email .cw-row-acts{top:.5rem;bottom:auto}
