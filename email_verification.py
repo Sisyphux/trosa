@@ -179,12 +179,13 @@ def _verify_email_with_original_rules(email):
         return result
 
     local_lower = local.lower()
-    for prefix in _ROLE_EMAIL_PREFIXES:
-        if local_lower == prefix or local_lower.startswith(f'{prefix}-'):
-            result['address_type'] = 'role_account'
-            result['risk_flags'].append('role_account')
-            _add_email_evidence(result, 'address_type', 'role_account', f'部门公共邮箱（{prefix}@），适合首次联系')
-            break
+    if result['address_type'] != 'free_provider':
+        for prefix in _ROLE_EMAIL_PREFIXES:
+            if local_lower == prefix or local_lower.startswith(f'{prefix}-'):
+                result['address_type'] = 'role_account'
+                result['risk_flags'].append('role_account')
+                _add_email_evidence(result, 'address_type', 'role_account', f'部门公共邮箱（{prefix}@），适合首次联系')
+                break
 
     _set_email_outcome(result, 'valid', '可以尝试发送', 'likely_deliverable', 'medium')
     _add_email_evidence(result, 'local_check', 'passed', '未发现明确无效证据')
@@ -509,11 +510,11 @@ def apply_catchall_evidence(base_result, catchall):
 
 
 def merge_saved_smtp_evidence(fresh_result, old_result):
-    """Keep a stronger existing SMTP conclusion when refreshing DNS facts."""
+    """Keep a definitive existing SMTP conclusion when refreshing DNS facts."""
     if fresh_result.get('deliverability_status') != 'likely_deliverable':
         return fresh_result
     old_smtp = latest_smtp_event(old_result)
-    if not old_smtp:
+    if not old_smtp or old_smtp.get('outcome') not in ('accepted', 'invalid_mailbox'):
         return fresh_result
     old_catchall = latest_catchall_event(old_result)
     return apply_probe_outcome(fresh_result, old_smtp, old_catchall)
@@ -564,6 +565,99 @@ def load_domain_probe_rows(cursor, domains):
         data = row if isinstance(row, dict) else dict(row)
         rows[(data.get('domain') or '').lower()] = data
     return rows
+
+
+PANEL_DOMAIN_PROBE_PREFIX = 'panel:'
+_DEEP_PROBE_DOMAIN_LOCKS = {}
+_DEEP_PROBE_DOMAIN_LOCKS_GUARD = threading.Lock()
+
+
+def deep_probe_domain_lock(domain):
+    key = (domain or '').strip().lower()
+    with _DEEP_PROBE_DOMAIN_LOCKS_GUARD:
+        lock = _DEEP_PROBE_DOMAIN_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _DEEP_PROBE_DOMAIN_LOCKS[key] = lock
+        return lock
+
+
+def save_domain_probe_result(cursor, domain, probe, catchall=None, representative=''):
+    """Persist one SMTP domain probe outcome for same-domain reuse and quota safety."""
+    domain = (domain or '').strip().lower()
+    if not domain:
+        return
+    probe = probe or {}
+    outcome = probe.get('outcome') or 'unknown'
+    catchall_status = (catchall or {}).get('status') or ''
+    now = _calendar_now_text()
+    probe_record = {key: probe.get(key) or '' for key in
+                    ('outcome', 'smtp_code', 'enhanced_status', 'diagnostic_text', 'remote_mta')}
+    cache_days = max(1, int(EMAIL_VERIFICATION_CONFIG.get('domain_probe_cache_days') or 7))
+    if outcome == 'accepted' and catchall_status == 'accepts_unknown_recipients':
+        status = 'accepts_unknown_recipients'
+        evidence = (catchall or {}).get('evidence') or []
+        lifetime = timedelta(days=cache_days)
+    else:
+        status = PANEL_DOMAIN_PROBE_PREFIX + outcome
+        evidence = [{
+            'type': 'panel_domain_probe',
+            'outcome': outcome,
+            'representative': _canonical_email(representative) if representative else '',
+            'probe': probe_record,
+            'catchall': catchall or None,
+            'checked_at': now,
+        }]
+        if outcome == 'temporarily_unavailable':
+            lifetime = timedelta(hours=1)
+        elif outcome in ('accepted', 'invalid_mailbox'):
+            lifetime = timedelta(days=cache_days)
+        else:
+            lifetime = timedelta(days=3)
+    expires = (datetime.now(_CALENDAR_TZ) + lifetime).strftime('%Y-%m-%d %H:%M:%S')
+    payload = json.dumps(evidence, ensure_ascii=False)
+    if postgres_mode():
+        cursor.execute('''INSERT INTO trosa.email_domain_probes
+                          (organization_id, legacy_user_id, legacy_id, domain,
+                           catchall_status, evidence, checked_at, next_check_at)
+                          VALUES (trosa.compat_org_id(), trosa.compat_current_user(),
+                                  trosa.compat_next_id('email_domain_probes', trosa.compat_current_user()),
+                                  ?, ?, ?::jsonb, ?, ?)
+                          ON CONFLICT (organization_id, legacy_user_id, domain)
+                          DO UPDATE SET catchall_status=excluded.catchall_status,
+                              evidence=excluded.evidence, checked_at=excluded.checked_at,
+                              next_check_at=excluded.next_check_at''',
+                       (domain, status, payload, now, expires))
+    else:
+        cursor.execute('''INSERT INTO email_domain_probes (domain, catchall_status, evidence, checked_at, next_check_at)
+                          VALUES (?, ?, ?, ?, ?)
+                          ON CONFLICT(domain) DO UPDATE SET catchall_status=excluded.catchall_status,
+                              evidence=excluded.evidence, checked_at=excluded.checked_at, next_check_at=excluded.next_check_at''',
+                       (domain, status, payload, now, expires))
+
+
+def domain_probe_cache_entry(row):
+    """Normalize a saved domain probe row into the outcome used by the panel."""
+    if not row:
+        return None
+    status = str(row.get('catchall_status') or '')
+    evidence = _sela_json_value(row.get('evidence') if isinstance(row, dict) else row['evidence'], [])
+    if status == 'accepts_unknown_recipients':
+        return {'kind': 'catchall', 'outcome': 'accepted', 'status': status,
+                'evidence': evidence, 'catchall': {'status': status, 'evidence': evidence}}
+    if status in ('not_detected', 'unknown'):
+        return {'kind': 'panel', 'outcome': 'accepted', 'representative': '',
+                'probe': {'outcome': 'accepted'},
+                'catchall': {'status': status, 'evidence': evidence, 'cached': True}}
+    if status.startswith(PANEL_DOMAIN_PROBE_PREFIX):
+        payload = next((item for item in (evidence if isinstance(evidence, list) else [])
+                        if isinstance(item, dict) and item.get('type') == 'panel_domain_probe'), None)
+        outcome = (payload or {}).get('outcome') or status[len(PANEL_DOMAIN_PROBE_PREFIX):]
+        return {'kind': 'panel', 'outcome': outcome,
+                'representative': (payload or {}).get('representative') or '',
+                'probe': (payload or {}).get('probe') or {'outcome': outcome},
+                'catchall': (payload or {}).get('catchall')}
+    return None
 
 
 DEEP_PROBE_DOMAIN_LIMIT = 40

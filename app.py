@@ -2283,7 +2283,9 @@ from email_verification import (
     apply_catchall_evidence,
     apply_probe_outcome,
     consume_deep_probe_domain,
+    deep_probe_domain_lock,
     deep_probe_remaining,
+    domain_probe_cache_entry,
     enrich_panel_result,
     latest_catchall_event,
     latest_smtp_event,
@@ -2291,6 +2293,7 @@ from email_verification import (
     load_verification_rows,
     merge_saved_smtp_evidence,
     panel_classification,
+    save_domain_probe_result,
 )
 
 
@@ -23150,7 +23153,7 @@ def verify_panel_scan():
             result = _result_from_saved_verification(row)
         else:
             result = dict(fresh[key])
-            if force and row:
+            if row:
                 result = merge_saved_smtp_evidence(result, _result_from_saved_verification(row))
             _save_email_verification(cursor, result)
         panel = enrich_panel_result(result)
@@ -23213,34 +23216,81 @@ def verify_panel_deep():
         domain = _panel_domain_for(base_by_key[key], key)
         if domain:
             domains.setdefault(domain, []).append(key)
-    probe_cache = load_domain_probe_rows(cursor, domains.keys())
     deep_status = {
         key: ('cached' if panel_classification(base_by_key[key])['smtp_checked'] else '')
         for key, _ in pairs
     }
     handled = set()
-    for domain, keys in domains.items():
-        cached_probe = probe_cache.get(domain)
-        if not cached_probe or cached_probe.get('catchall_status') != 'accepts_unknown_recipients':
-            continue
-        catchall = {
-            'status': 'accepts_unknown_recipients', 'cached': True,
-            'evidence': _sela_json_value(cached_probe.get('evidence'), []),
-        }
-        for key in keys:
-            base = base_by_key[key]
-            if panel_classification(base)['tier'] == 'undeliverable':
-                continue
-            updated = apply_catchall_evidence(base, catchall)
-            _save_email_verification(cursor, updated)
-            base_by_key[key] = updated
-            deep_status[key] = 'cached'
-        handled.add(domain)
+
+    def apply_cached_domain(domain, keys, entry):
+        """Apply one persisted domain-level SMTP outcome to this batch."""
+        if not entry:
+            return False
+        outcome = entry.get('outcome') or ''
+        probe_payload = entry.get('probe') or {'outcome': outcome}
+        if entry.get('kind') == 'catchall':
+            catchall = {
+                'status': 'accepts_unknown_recipients', 'cached': True,
+                'evidence': entry.get('evidence') or [],
+            }
+            for key in keys:
+                base = base_by_key[key]
+                if panel_classification(base)['tier'] == 'undeliverable':
+                    continue
+                updated = apply_catchall_evidence(base, catchall)
+                _save_email_verification(cursor, updated)
+                base_by_key[key] = updated
+                deep_status[key] = 'cached'
+            return True
+        representative = _canonical_email(entry.get('representative') or '')
+        catchall = entry.get('catchall')
+        if outcome == 'accepted':
+            for key in keys:
+                base = base_by_key[key]
+                if panel_classification(base)['tier'] == 'undeliverable':
+                    continue
+                if representative and key == representative:
+                    if not panel_classification(base)['smtp_checked']:
+                        updated = apply_probe_outcome(base, probe_payload, catchall)
+                        _save_email_verification(cursor, updated)
+                        base_by_key[key] = updated
+                    deep_status[key] = 'cached'
+                elif not panel_classification(base)['smtp_checked']:
+                    deep_status[key] = 'domain_hint'
+            return True
+        if outcome == 'invalid_mailbox':
+            if representative and representative in base_by_key:
+                base = base_by_key[representative]
+                if not panel_classification(base)['smtp_checked'] and panel_classification(base)['tier'] != 'undeliverable':
+                    updated = apply_probe_outcome(base, probe_payload, None)
+                    _save_email_verification(cursor, updated)
+                    base_by_key[representative] = updated
+                deep_status[representative] = 'cached'
+            return True
+        if outcome in ('policy_blocked', 'temporarily_unavailable', 'unknown', 'unsupported_smtputf8'):
+            for key in keys:
+                if key == representative and deep_status.get(key) == 'cached':
+                    continue
+                base = base_by_key[key]
+                if panel_classification(base)['smtp_checked']:
+                    continue
+                if panel_classification(base)['tier'] == 'undeliverable':
+                    continue
+                updated = apply_probe_outcome(base, probe_payload, None)
+                _save_email_verification(cursor, updated)
+                base_by_key[key] = updated
+                deep_status[key] = 'cached'
+            return True
+        return False
 
     rate_limited_domains = {}
     probes_done = 0
     for domain, keys in domains.items():
-        if domain in handled:
+        cached_entry = domain_probe_cache_entry(load_domain_probe_rows(cursor, [domain]).get(domain))
+        if apply_cached_domain(domain, keys, cached_entry):
+            handled.add(domain)
+            continue
+        if probes_done >= 1:
             continue
         representative = next((key for key in keys if deep_status.get(key) == 'cached'), None)
         probed_now = False
@@ -23263,31 +23313,45 @@ def verify_panel_deep():
             ), None)
             if not candidate:
                 continue
-            allowed, _, retry_after = consume_deep_probe_domain(user, domain)
-            if not allowed:
-                rate_limited_domains[domain] = retry_after
-                for key in keys:
-                    if not deep_status.get(key):
-                        deep_status[key] = 'rate_limited'
-                continue
-            representative = candidate
-            mx_records = base_by_key[representative].get('mx') or []
-            try:
-                probed = email_verifier.probe_address(
-                    cursor, base_by_key[representative].get('normalized') or _canonical_email(representative),
-                    mx_records, domain,
+            with deep_probe_domain_lock(domain):
+                # Re-read under the per-domain lock so two requests never probe
+                # the same domain concurrently or bypass each other's cache.
+                fresh_entry = domain_probe_cache_entry(load_domain_probe_rows(cursor, [domain]).get(domain))
+                if fresh_entry:
+                    if apply_cached_domain(domain, keys, fresh_entry):
+                        conn.commit()
+                        handled.add(domain)
+                        continue
+                allowed, _, retry_after = consume_deep_probe_domain(user, domain)
+                if not allowed:
+                    rate_limited_domains[domain] = retry_after
+                    for key in keys:
+                        if not deep_status.get(key):
+                            deep_status[key] = 'rate_limited'
+                    continue
+                representative = candidate
+                mx_records = base_by_key[representative].get('mx') or []
+                try:
+                    probed = email_verifier.probe_address(
+                        cursor, base_by_key[representative].get('normalized') or _canonical_email(representative),
+                        mx_records, domain,
+                    )
+                except Exception:
+                    logger.error('email deep verification probe failed')
+                    probed = {
+                        'probe': {
+                            'outcome': 'temporarily_unavailable', 'smtp_code': '', 'enhanced_status': '',
+                            'diagnostic_text': '探测暂时失败', 'remote_mta': '',
+                        },
+                        'catchall': None,
+                    }
+                probe_payload = probed.get('probe') or {}
+                catchall_payload = probed.get('catchall')
+                save_domain_probe_result(
+                    cursor, domain, probe_payload, catchall_payload,
+                    representative=base_by_key[representative].get('normalized') or _canonical_email(representative),
                 )
-            except Exception:
-                logger.error('email deep verification probe failed')
-                probed = {
-                    'probe': {
-                        'outcome': 'temporarily_unavailable', 'smtp_code': '', 'enhanced_status': '',
-                        'diagnostic_text': '探测暂时失败', 'remote_mta': '',
-                    },
-                    'catchall': None,
-                }
-            probe_payload = probed.get('probe') or {}
-            catchall_payload = probed.get('catchall')
+                conn.commit()
             updated = apply_probe_outcome(base_by_key[representative], probe_payload, catchall_payload)
             _save_email_verification(cursor, updated)
             base_by_key[representative] = updated

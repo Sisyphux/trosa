@@ -135,10 +135,12 @@ def _domain_catchall_probe(cursor, domain, mx_records):
                                      FROM trosa.email_domain_probes
                                     WHERE organization_id=trosa.compat_org_id()
                                       AND legacy_user_id=trosa.compat_current_user()
-                                      AND domain=? AND next_check_at > ?''', (domain, now)).fetchone()
+                                      AND domain=? AND next_check_at > ?
+                                      AND catchall_status NOT LIKE 'panel:%' ''', (domain, now)).fetchone()
     else:
         cached = cursor.execute('''SELECT catchall_status, evidence FROM email_domain_probes
-                                   WHERE domain=? AND next_check_at > ?''', (domain, now)).fetchone()
+                                   WHERE domain=? AND next_check_at > ?
+                                     AND catchall_status NOT LIKE 'panel:%' ''', (domain, now)).fetchone()
     if cached:
         return {'status': cached['catchall_status'], 'cached': True,
                 'evidence': _json_value(cached['evidence'], [])}

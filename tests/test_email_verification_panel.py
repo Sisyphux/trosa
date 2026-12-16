@@ -165,6 +165,26 @@ class EmailVerificationPanelTest(unittest.TestCase):
         self.assertEqual(row['panel_tier'], 'undeliverable')
         self.assertEqual(row['panel_reason'], '服务器确认这个邮箱不存在')
 
+    def test_scan_force_drops_temporary_smtp_failure_and_keeps_definitive(self):
+        from email_verification import merge_saved_smtp_evidence, panel_classification
+        fresh = dns_result('a@example.test')
+        temp = {**fresh, 'deliverability_status': 'temporarily_unavailable',
+                'evidence': [{'type': 'smtp_rcpt', 'outcome': 'temporarily_unavailable',
+                              'diagnostic_text': '451 try later'}]}
+        merged = merge_saved_smtp_evidence(fresh, temp)
+        self.assertEqual(merged['deliverability_status'], 'likely_deliverable')
+        accepted = {**fresh, 'deliverability_status': 'accepted',
+                    'evidence': [{'type': 'smtp_rcpt', 'outcome': 'accepted',
+                                  'diagnostic_text': '250 ok'}]}
+        self.assertEqual(panel_classification(merge_saved_smtp_evidence(fresh, accepted))['tier'], 'deliverable')
+
+    def test_free_provider_prefix_is_not_role_account(self):
+        from email_verification import _verify_email_with_original_rules
+        with mock.patch.object(self.email_verification, '_resolve_domain_addresses',
+                               return_value=(['mx.gmail.com'], [])):
+            result = _verify_email_with_original_rules('info@gmail.com')
+        self.assertEqual(result['address_type'], 'free_provider')
+
     def test_deep_requires_smtp_configuration(self):
         response = self.client.post('/api/emails/verify-panel/deep', json={'emails': ['a@example.test']})
         self.assertEqual(response.status_code, 409)
@@ -183,14 +203,21 @@ class EmailVerificationPanelTest(unittest.TestCase):
                                   side_effect=lambda email: dns_result(email)), \
                 mock.patch.object(self.module.email_verifier, '_probe_mx', side_effect=fake_probe):
             response = self.client.post('/api/emails/verify-panel/deep', json={
-                'emails': ['a@foo.test', 'b@foo.test', 'c@bar.test'],
+                'emails': ['a@foo.test', 'b@foo.test'],
             })
-        self.assertEqual(response.status_code, 200, response.get_json())
-        payload = response.get_json()
-        by_email = {row['email']: row for row in payload['results']}
-        self.assertEqual(by_email['a@foo.test']['panel_tier'], 'deliverable')
-        self.assertEqual(by_email['b@foo.test']['panel_tier'], 'possible')
-        self.assertIn('同一域名已验证', by_email['b@foo.test']['panel_reason'])
+            self.assertEqual(response.status_code, 200, response.get_json())
+            payload = response.get_json()
+            by_email = {row['email']: row for row in payload['results']}
+            self.assertEqual(by_email['a@foo.test']['panel_tier'], 'deliverable')
+            self.assertEqual(by_email['b@foo.test']['panel_tier'], 'possible')
+            self.assertIn('同一域名已验证', by_email['b@foo.test']['panel_reason'])
+            self.assertEqual(probe_calls, ['a@foo.test'])
+
+            bar = self.client.post('/api/emails/verify-panel/deep', json={
+                'emails': ['c@bar.test'],
+            })
+        self.assertEqual(bar.status_code, 200, bar.get_json())
+        by_email = {row['email']: row for row in bar.get_json()['results']}
         self.assertEqual(by_email['c@bar.test']['panel_tier'], 'deliverable')
         self.assertEqual(sorted(probe_calls), ['a@foo.test', 'c@bar.test'])
 

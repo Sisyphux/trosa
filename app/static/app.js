@@ -13149,43 +13149,84 @@ async function runEmailVerifyDeep() {
   var token = ++_emailVerifyToken;
   _emailVerifyBusy = 'deep';
   updateEmailVerifyControls();
-  setEmailVerifyStatus('正在深度核验（SMTP）…', false);
+  var groups = [];
+  var byDomain = {};
+  _emailVerifyScanned.forEach(function(pair) {
+    var email = String(pair.email || '').trim();
+    var at = email.lastIndexOf('@');
+    var domain = at >= 0 ? email.slice(at + 1).toLowerCase() : '';
+    if (!byDomain[domain]) {
+      byDomain[domain] = [];
+      groups.push(domain);
+    }
+    byDomain[domain].push(pair);
+  });
+  var total = groups.length;
+  var done = 0;
+  var remaining = 0;
+  var rateLimited = false;
+  var failure = '';
   try {
-    var data = await api('/api/emails/verify-panel/deep', {
-      method: 'POST',
-      body: JSON.stringify({ emails: _emailVerifyScanned.map(function(pair) { return pair.email; }) }),
-      silentError: true
-    });
-    if (token !== _emailVerifyToken) return;
-    _emailVerifySmtpConfigured = !!(data && data.smtp_configured);
-    applyEmailVerifyResults(_emailVerifyScanned.map(function(pair) { return pair.key; }), (data && data.results) || []);
+    for (var i = 0; i < groups.length; i++) {
+      if (token !== _emailVerifyToken) return;
+      var pairs = byDomain[groups[i]];
+      setEmailVerifyStatus('正在深度核验（SMTP） ' + done + '/' + total + '…', false);
+      var data;
+      try {
+        data = await api('/api/emails/verify-panel/deep', {
+          method: 'POST',
+          body: JSON.stringify({ emails: pairs.map(function(pair) { return pair.email; }) }),
+          silentError: true
+        });
+      } catch (e) {
+        if (token !== _emailVerifyToken) return;
+        if (e && e.code === 'rate_limited') {
+          rateLimited = true;
+          var minutes = Math.max(1, Math.ceil(Number(e.retry_after_seconds || 3600) / 60));
+          var limitText = e.limit ? ('每个成员每小时最多 ' + e.limit + ' 个域名') : '本小时上限';
+          failure = '深度核验次数已达上限（' + limitText + '），约 ' + minutes + ' 分钟后再试。';
+          showToast('深度核验次数已达上限，请稍后再试', 'warning');
+        } else if (e && e.code === 'smtp_not_configured') {
+          _emailVerifySmtpConfigured = false;
+          updateEmailVerifyControls();
+          failure = '深度核验尚未配置 SMTP 探测。';
+        } else {
+          var friendly = emailVerifyFriendlyError(e);
+          failure = '深度核验失败：' + friendly + '。';
+          showToast('深度核验失败：' + escapeHtml(friendly), 'error');
+        }
+        break;
+      }
+      if (token !== _emailVerifyToken) return;
+      _emailVerifySmtpConfigured = !!(data && data.smtp_configured);
+      applyEmailVerifyResults(pairs.map(function(pair) { return pair.key; }), (data && data.results) || []);
+      if (data && data.remaining_domain_probes != null) remaining = data.remaining_domain_probes;
+      done += 1;
+      renderEmailVerifyResults();
+      if (data && data.rate_limited) {
+        rateLimited = true;
+        failure = '本小时深度核验次数已用完，部分地址未深度核验。';
+        break;
+      }
+    }
     _emailVerifyBusy = '';
     updateEmailVerifyControls();
     renderEmailVerifyResults();
-    var remaining = data && data.remaining_domain_probes != null ? data.remaining_domain_probes : 0;
-    if (data && data.rate_limited) {
-      setEmailVerifyStatus('本小时深度核验次数已用完，部分地址未深度核验。剩余 ' + remaining + ' 次。', false);
+    if (failure) {
+      if (rateLimited && remaining === 0 && done === 0) {
+        setEmailVerifyStatus(failure, true);
+      } else if (rateLimited) {
+        setEmailVerifyStatus(failure + ' 已完成 ' + done + '/' + total + ' 组，剩余 ' + remaining + ' 次。', false);
+      } else {
+        setEmailVerifyStatus(failure + ' 已完成 ' + done + '/' + total + ' 组。', true);
+      }
     } else {
       setEmailVerifyStatus('深度核验完成，本小时还可核验 ' + remaining + ' 个域名。', false);
     }
-  } catch (e) {
-    if (token !== _emailVerifyToken) return;
-    _emailVerifyBusy = '';
-    updateEmailVerifyControls();
-    renderEmailVerifyResults();
-    if (e && e.code === 'rate_limited') {
-      var minutes = Math.max(1, Math.ceil(Number(e.retry_after_seconds || 3600) / 60));
-      var limitText = e.limit ? ('每个成员每小时最多 ' + e.limit + ' 个域名') : '本小时上限';
-      setEmailVerifyStatus('深度核验次数已达上限（' + limitText + '），约 ' + minutes + ' 分钟后再试。', true);
-      showToast('深度核验次数已达上限，请稍后再试', 'warning');
-    } else if (e && e.code === 'smtp_not_configured') {
-      _emailVerifySmtpConfigured = false;
+  } finally {
+    if (token === _emailVerifyToken && _emailVerifyBusy === 'deep') {
+      _emailVerifyBusy = '';
       updateEmailVerifyControls();
-      setEmailVerifyStatus('深度核验尚未配置 SMTP 探测。', true);
-    } else {
-      var friendly = emailVerifyFriendlyError(e);
-      setEmailVerifyStatus('深度核验失败：' + friendly + '。', true);
-      showToast('深度核验失败：' + escapeHtml(friendly), 'error');
     }
   }
 }
