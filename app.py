@@ -10172,6 +10172,72 @@ def sela_customer_thread_outbound_targets(thread_id):
         conn.close()
 
 
+def _customer_draft_id_for_confirmation(conn, thread_id, confirmed_by_message_id):
+    """The draft card confirmed by one human message, or empty when it was free text."""
+    if not confirmed_by_message_id:
+        return ''
+    message = _dialogue._message_row(conn, confirmed_by_message_id)
+    if not message or str(message.get('thread_id')) != str(thread_id):
+        return ''
+    if message.get('role') != 'human':
+        return ''
+    hints = _dialogue._load(message.get('hints'), None)
+    if not isinstance(hints, dict):
+        return ''
+    confirmation = hints.get('draft_confirmation')
+    if not isinstance(confirmation, dict):
+        return ''
+    draft_id = str(confirmation.get('draft_id') or '')
+    return draft_id if _dialogue._is_uuid(draft_id) else ''
+
+
+def _existing_reply_undo_token(conn, thread_id, activity_id):
+    rows = conn.execute(
+        f'SELECT after_json FROM {_dialogue._t("inbox_customer_ai_audit")} '
+        "WHERE thread_id=? AND operation='outbound_reply' ORDER BY created_at DESC",
+        [thread_id],
+    ).fetchall()
+    for raw in rows:
+        after = _dialogue._load(_dialogue._row_dict(raw).get('after_json'), {}) or {}
+        if after.get('activity_id') == int(activity_id) and after.get('undo_token'):
+            return after.get('undo_token')
+    return None
+
+
+@app.route('/api/inbox/customer-threads/<thread_id>/drafts', methods=['GET'])
+@login_required
+def inbox_customer_thread_drafts(thread_id):
+    denied = _customer_ai_hamid_only()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        _, customer_id, customer = _customer_ai_thread(conn, thread_id)
+        drafts = _dialogue.list_customer_drafts(
+            conn, thread_id=thread_id, customer_id=customer_id)
+        company = str(customer.get('company') or customer.get('name') or '').strip()
+        for item in drafts:
+            if item['status'] not in ('confirmed', 'sent'):
+                continue
+            base = item.get('sent_at') or item.get('confirmed_at')
+            due = _sela_reply_follow_date(base)
+            try:
+                due = (datetime.fromisoformat(due).date() + timedelta(days=3)).isoformat()
+            except ValueError:
+                due = (datetime.now().date() + timedelta(days=3)).isoformat()
+            item['follow_up'] = {
+                'title': f'跟进 {company} 的邮件回复'.strip() or '跟进邮件回复',
+                'due_date': due,
+            }
+        return jsonify({'success': True, 'drafts': drafts})
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_drafts_list')
+    finally:
+        conn.close()
+
+
 @app.route('/api/integrations/sela/customer-threads/<thread_id>/outbound-replies', methods=['POST'])
 @login_required
 def sela_customer_thread_outbound_reply(thread_id):
@@ -10198,15 +10264,20 @@ def sela_customer_thread_outbound_reply(thread_id):
         sent_at = str(payload.get('sent_at') or '').strip()[:200]
         gmail_thread_id = str(payload.get('gmail_thread_id') or '').strip()[:1000]
         in_reply_to = str(payload.get('in_reply_to') or '').strip()[:1000]
+        confirmed_by_message_id = str(payload.get('confirmed_by_message_id') or '').strip()[:64]
         key = str(request.headers.get('X-Idempotency-Key') or payload.get('idempotency_key') or '').strip()
         if not key or len(key) > 200:
             raise _dialogue.DialogueError('invalid_request', '缺少有效的幂等键')
         row, customer_id, _ = _customer_ai_thread(conn, thread_id)
-        request_hash = _dialogue._hash({
+        draft_id = _customer_draft_id_for_confirmation(conn, thread_id, confirmed_by_message_id)
+        hash_payload = {
             'op': 'outbound_reply', 'thread_id': thread_id, 'message_id': message_id,
             'to_email': to_email, 'subject': subject, 'body': body, 'sent_at': sent_at,
             'gmail_thread_id': gmail_thread_id, 'in_reply_to': in_reply_to,
-        })
+        }
+        if confirmed_by_message_id:
+            hash_payload['confirmed_by_message_id'] = confirmed_by_message_id
+        request_hash = _dialogue._hash(hash_payload)
         replay = _customer_audit_replay_active(
             conn, thread_id=thread_id, customer_id=customer_id, operation='outbound_reply',
             idempotency_key=key, request_hash=request_hash)
@@ -10234,7 +10305,7 @@ def sela_customer_thread_outbound_reply(thread_id):
                 (customer_id, marker + '%')).fetchone()
         if existing:
             result = {'success': True, 'duplicate': True, 'activity_id': int(existing['id']),
-                      'undo_token': None}
+                      'undo_token': None, 'draft_id': draft_id}
             _dialogue.write_customer_audit(
                 db_conn, thread_id=thread_id, customer_id=customer_id,
                 operation='outbound_reply', actor='sela', source_message_id=None,
@@ -10243,6 +10314,13 @@ def sela_customer_thread_outbound_reply(thread_id):
             _dialogue.set_customer_audit_after(
                 db_conn, thread_id=thread_id, operation='outbound_reply',
                 idempotency_key=key, after=result)
+            if draft_id:
+                _dialogue.record_draft_sent(
+                    db_conn, thread_id=thread_id, customer_id=customer_id,
+                    idempotency_key=key, draft_id=draft_id,
+                    confirmed_by_message_id=confirmed_by_message_id,
+                    gmail_message_id=message_id, sent_at=sent_at,
+                    activity_id=int(existing['id']), undo_token=_existing_reply_undo_token(db_conn, thread_id, existing['id']))
             return result
         lines = [marker, 'AI 对话发送的邮件回复', f'收件人：{to_email}', f'主题：{subject}']
         lines.append(f'消息 ID：{message_id}')
@@ -10277,7 +10355,7 @@ def sela_customer_thread_outbound_reply(thread_id):
                           _snapshot_entity(db_conn, 'follow_up_logs', activity_id))],
             '撤销记录 AI 对话发送的回复')
         result = {'success': True, 'duplicate': False, 'activity_id': int(activity_id),
-                  'undo_token': undo_token}
+                  'undo_token': undo_token, 'draft_id': draft_id}
         _dialogue.write_customer_audit(
             db_conn, thread_id=thread_id, customer_id=customer_id,
             operation='outbound_reply', actor='sela', source_message_id=None,
@@ -10286,6 +10364,13 @@ def sela_customer_thread_outbound_reply(thread_id):
         _dialogue.set_customer_audit_after(
             db_conn, thread_id=thread_id, operation='outbound_reply',
             idempotency_key=key, after=result)
+        if draft_id:
+            _dialogue.record_draft_sent(
+                db_conn, thread_id=thread_id, customer_id=customer_id,
+                idempotency_key=key, draft_id=draft_id,
+                confirmed_by_message_id=confirmed_by_message_id,
+                gmail_message_id=message_id, sent_at=sent_at,
+                activity_id=int(activity_id), undo_token=undo_token)
         return result
 
     try:

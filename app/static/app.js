@@ -17095,6 +17095,9 @@ var dialogueAttachments = [];
 var dialogueUploading = false;
 var dialogueCustomerSuggestions = [];
 var dialogueCustomerMemories = [];
+var dialogueCustomerDrafts = [];
+var dialogueDraftSending = false;
+var dialogueDraftFollowUps = {};
 var dialogueCustomerStateError = null;
 // 「和 sela 说」：人自己开一条新对话（还没有 thread），右栏显示空白输入框。
 var dialogueNoteMode = false;
@@ -17371,18 +17374,22 @@ async function loadDialogueCustomerState(thread, requestToken) {
   if (requestToken !== dialogueThreadToken) return;
   dialogueCustomerSuggestions = [];
   dialogueCustomerMemories = [];
+  dialogueCustomerDrafts = [];
   dialogueCustomerStateError = null;
   if (!isCustomerDialogueThread(thread)) return;
   var threadId = encodeURIComponent(thread.id);
   var parts = await Promise.allSettled([
     api('/api/inbox/customer-threads/' + threadId + '/suggestions'),
-    api('/api/inbox/customer-threads/' + threadId + '/memories')
+    api('/api/inbox/customer-threads/' + threadId + '/memories'),
+    api('/api/inbox/customer-threads/' + threadId + '/drafts')
   ]);
   if (requestToken !== dialogueThreadToken) return;
   if (parts[0].status === 'fulfilled') dialogueCustomerSuggestions = (parts[0].value && parts[0].value.suggestions) || [];
   if (parts[1].status === 'fulfilled') dialogueCustomerMemories = (parts[1].value && parts[1].value.memories) || [];
+  if (parts[2].status === 'fulfilled') dialogueCustomerDrafts = (parts[2].value && parts[2].value.drafts) || [];
   dialogueCustomerStateError = parts[0].status === 'rejected' ? parts[0].reason
-    : parts[1].status === 'rejected' ? parts[1].reason : null;
+    : parts[1].status === 'rejected' ? parts[1].reason
+    : parts[2].status === 'rejected' ? parts[2].reason : null;
 }
 
 function retryDialogueCustomerState() {
@@ -18202,7 +18209,7 @@ function renderDialogueThreadHtml() {
         '<button type="button" class="btn btn-sm" onclick="reloadDialogueThread()">刷新</button></div>'
     : '';
   var customerStateError = customerThread && dialogueCustomerStateError
-    ? '<div class="dialogue-inline-error" role="alert">建议或记忆读取失败，请重试。<button type="button" class="dialogue-link-btn" onclick="retryDialogueCustomerState()">重新读取</button></div>'
+    ? '<div class="dialogue-inline-error" role="alert">建议、草稿或记忆读取失败，请重试。<button type="button" class="dialogue-link-btn" onclick="retryDialogueCustomerState()">重新读取</button></div>'
     : '';
   // 助手收尾时那句总结（记了什么、排了哪天的待办）是给人看的最后一句话，不能只存不显示。
   var lastMessage = messages[messages.length - 1];
@@ -18577,27 +18584,238 @@ function dialogueTextHtml(text, asking) {
   return out;
 }
 
+function dialogueMessageDraftHint(message) {
+  var hints = message && message.hints;
+  if (!hints || typeof hints !== 'object') return null;
+  var draft = hints.draft;
+  if (!draft || typeof draft !== 'object') return null;
+  if (String(message.role || '') !== 'sela') return null;
+  return draft;
+}
+
+// 助手消息里的草稿块（收件人：… 起）由卡片呈现，正文只留前面的中文判断。
+function dialogueDraftIntroText(text) {
+  var lines = String(text || '').split('\n');
+  var cut = lines.length;
+  for (var i = 0; i < lines.length; i++) {
+    if (/^\s*收件人\s*[：:]/.test(lines[i])) { cut = i; break; }
+  }
+  return lines.slice(0, cut).join('\n').trim();
+}
+
+function dialogueDraftCardFor(draftId) {
+  for (var i = 0; i < dialogueCustomerDrafts.length; i++) {
+    if (dialogueCustomerDrafts[i] && dialogueCustomerDrafts[i].draft_id === draftId) return dialogueCustomerDrafts[i];
+  }
+  return null;
+}
+
+function dialogueDraftConfirmedByMessage(draftId) {
+  var messages = dialogueThread && Array.isArray(dialogueThread.messages) ? dialogueThread.messages : [];
+  for (var i = 0; i < messages.length; i++) {
+    var message = messages[i];
+    var hints = message && message.hints;
+    var confirmation = hints && typeof hints === 'object' ? hints.draft_confirmation : null;
+    if (confirmation && typeof confirmation === 'object' && confirmation.draft_id === draftId) {
+      return { message: message, confirmation: confirmation };
+    }
+  }
+  return null;
+}
+
+function dialogueDraftState(draftId, hint) {
+  var card = dialogueDraftCardFor(draftId);
+  if (card) return card;
+  var confirmed = dialogueDraftConfirmedByMessage(draftId);
+  if (confirmed) {
+    var confirmation = confirmed.confirmation;
+    return {
+      draft_id: draftId,
+      status: 'confirmed',
+      to: confirmation.to || hint.to || '',
+      subject: confirmation.subject || hint.subject || '',
+      body: confirmation.body || hint.body || '',
+      attachments: Array.isArray(confirmation.attachments) ? confirmation.attachments : (hint.attachments || []),
+      summary: hint.summary || '',
+      changed: Array.isArray(confirmation.changed) ? confirmation.changed : [],
+      edited: !!(confirmation.changed && confirmation.changed.length),
+      confirmed_at: confirmed.message.created_at || null,
+      sent_at: null,
+      timeline_recorded: false,
+      follow_up: null
+    };
+  }
+  return {
+    draft_id: draftId,
+    status: 'draft',
+    to: hint.to || '',
+    subject: hint.subject || '',
+    body: hint.body || '',
+    attachments: Array.isArray(hint.attachments) ? hint.attachments : [],
+    summary: hint.summary || '',
+    changed: [],
+    edited: false,
+    follow_up: null
+  };
+}
+
+function dialogueDraftAttachmentsText(list) {
+  return (Array.isArray(list) ? list : []).join('、');
+}
+
+function dialogueDraftFieldsTextHtml(state) {
+  var changed = Array.isArray(state.changed) ? state.changed : [];
+  var rows = [
+    ['收件人', state.to, 'to'],
+    ['主题', state.subject, 'subject'],
+    ['正文', state.body, 'body'],
+    ['附件', dialogueDraftAttachmentsText(state.attachments), 'attachments']
+  ];
+  var html = '<dl class="dialogue-draft-fields">';
+  rows.forEach(function(row) {
+    html += '<div class="dialogue-draft-row' + (changed.indexOf(row[2]) >= 0 ? ' is-edited' : '') + '">' +
+      '<dt>' + escapeHtml(row[0]) + '</dt>' +
+      '<dd class="dialogue-draft-pre">' + escapeHtml(row[1] || '无') + '</dd></div>';
+  });
+  return html + '</dl>';
+}
+
+function dialogueDraftCardHtml(message) {
+  var hint = dialogueMessageDraftHint(message);
+  if (!hint) return '';
+  var draftId = String(hint.draft_id || message.id || '');
+  var state = dialogueDraftState(draftId, hint);
+  var status = state.status || 'draft';
+  var html = '<div class="dialogue-draft-card dialogue-draft-card--' + escapeHtml(status) + '" data-draft-card="' + escapeHtml(draftId) + '">';
+  if (state.summary) html += '<p class="dialogue-draft-summary">' + escapeHtml(state.summary) + '</p>';
+  if (status === 'draft') {
+    html += '<label class="dialogue-draft-field">收件人<input data-draft-field="to" type="email" value="' + escapeHtml(state.to || '') + '"></label>' +
+      '<label class="dialogue-draft-field">主题<input data-draft-field="subject" value="' + escapeHtml(state.subject || '') + '"></label>' +
+      '<label class="dialogue-draft-field">正文<textarea data-draft-field="body" rows="' + Math.min(18, Math.max(5, String(state.body || '').split('\n').length + 1)) + '">' + escapeHtml(state.body || '') + '</textarea></label>' +
+      '<label class="dialogue-draft-field">附件<input data-draft-field="attachments" value="' + escapeHtml(dialogueDraftAttachmentsText(state.attachments)) + '"></label>' +
+      '<div class="dialogue-draft-foot">' +
+        '<button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueDraftCard(\'' + escapeHtml(draftId) + '\')">发送</button>' +
+      '</div>';
+  } else {
+    html += dialogueDraftFieldsTextHtml(state);
+    if (status === 'confirmed') {
+      html += '<div class="dialogue-draft-foot"><span class="dialogue-draft-state">已确认，等待发出</span></div>';
+    } else {
+      var timeline = state.timeline_recorded ? '已记入时间线' : '时间线待补记';
+      var when = state.sent_at ? dialogueClockHtml(state.sent_at) : '';
+      html += '<div class="dialogue-draft-foot">' +
+        '<span class="dialogue-draft-state">已发出' + (when ? ' ' + when : '') + '</span>' +
+        '<span class="dialogue-draft-state">' + escapeHtml(timeline) + '</span>' +
+        (state.undo_token ? '<button type="button" class="dialogue-link-btn" onclick="undoDialogueDraftTimeline(\'' + escapeHtml(state.undo_token) + '\')">撤销时间线记录</button>' : '') +
+      '</div>';
+      if (state.follow_up) {
+        var done = !!dialogueDraftFollowUps[draftId];
+        html += '<div class="dialogue-draft-follow">' +
+          (done ? '<span class="dialogue-draft-state">已建跟进待办</span>'
+                : '<button type="button" class="btn btn-sm" onclick="createDialogueDraftFollowUp(\'' + escapeHtml(draftId) + '\')">建跟进待办 ' + escapeHtml(state.follow_up.due_date || '') + '</button>') +
+          '</div>';
+      }
+    }
+  }
+  return html + '</div>';
+}
+
 function renderDialogueMessageHtml(message, index, messages, focus) {
   var role = String(message.role || 'system');
   var who = role === 'human' ? '你' : (role === 'system' ? '系统' : '助手');
   var refs = renderDialogueRefsHtml(message.refs);
   var attachments = renderDialogueAttachmentsHtml(message.attachments);
+  var draftHtml = isCustomerDialogueThread(dialogueThread) ? dialogueDraftCardHtml(message) : '';
   var suggestions = isCustomerDialogueThread(dialogueThread)
     ? dialogueCustomerSuggestions.filter(function(item) { return item.status === 'pending' && item.source_message_id === message.id; })
     : [];
   var previous = Array.isArray(messages) && index > 0 ? messages[index - 1] : null;
   var continued = previous && String(previous.role || 'system') === role && role !== 'system';
+  var messageText = draftHtml ? dialogueDraftIntroText(message.text || '') : (message.text || '');
   return '<div class="dialogue-msg dialogue-msg--' + escapeHtml(role) + (continued ? ' is-cont' : '') + (focus ? ' is-focus' : '') + '" data-role="' + escapeHtml(role) + '">' +
       '<div class="dialogue-msg-head"><span class="dialogue-msg-who">' + escapeHtml(who) + '</span>' +
         dialogueClockHtml(message.created_at) +
         (focus ? '<span class="dialogue-msg-ask">等你回答</span>' : '') + '</div>' +
       '<div class="dialogue-msg-body">' +
-        '<div class="dialogue-msg-text">' + dialogueTextHtml(message.text || '', focus) + '</div>' +
+        (messageText ? '<div class="dialogue-msg-text">' + dialogueTextHtml(messageText, focus) + '</div>' : '') +
+        (draftHtml ? '<div class="dialogue-draft">' + draftHtml + '</div>' : '') +
         (attachments ? '<div class="dialogue-msg-attachments">' + attachments + '</div>' : '') +
         (refs ? '<div class="dialogue-msg-refs">' + refs + '</div>' : '') +
         (suggestions.length ? '<div class="dialogue-ai-suggestions">' + renderDialogueSuggestionsHtml(suggestions) + '</div>' : '') +
       '</div>' +
     '</div>';
+}
+
+function dialogueDraftAttachmentList(text) {
+  return String(text || '').split(/[\n,，、;；]+/).map(function(item) { return item.trim(); }).filter(Boolean);
+}
+
+async function confirmDialogueDraftCard(draftId) {
+  if (!dialogueThread || dialogueDraftSending) return;
+  var card = document.querySelector('[data-draft-card="' + draftId + '"]');
+  if (!card) return;
+  var to = ((card.querySelector('[data-draft-field="to"]') || {}).value || '').trim();
+  var subject = ((card.querySelector('[data-draft-field="subject"]') || {}).value || '').trim();
+  var body = ((card.querySelector('[data-draft-field="body"]') || {}).value || '').trim();
+  var attachments = dialogueDraftAttachmentList((card.querySelector('[data-draft-field="attachments"]') || {}).value || '');
+  if (!to || !subject || !body) { showToast('收件人、主题和正文不能为空', 'warning'); return; }
+  var button = card.querySelector('.btn-primary');
+  if (button) { button.disabled = true; button.textContent = '正在确认…'; }
+  dialogueDraftSending = true;
+  var payload = { draft_id: draftId, to: to, subject: subject, body: body, attachments: attachments };
+  try {
+    await api('/api/inbox/threads/' + encodeURIComponent(dialogueThread.id) + '/reply', {
+      method: 'POST',
+      body: JSON.stringify({
+        text: '发送这封邮件：' + subject,
+        seen_revision: dialogueThread.revision,
+        draft: payload,
+        idempotency_key: 'customer-draft-confirm:' + draftId + ':' + dialogueHashText(JSON.stringify(payload))
+      })
+    });
+    dialogueDraftSending = false;
+    await reloadDialogueThread();
+  } catch (error) {
+    dialogueDraftSending = false;
+    if (button) { button.disabled = false; button.textContent = '发送'; }
+    if (error && error.error && error.error.code === 'thread_changed') {
+      dialogueConflictNote = true;
+      await reloadDialogueThread();
+    }
+    showToast((error && error.message) || '确认发送失败', 'error');
+  }
+}
+
+async function undoDialogueDraftTimeline(token) {
+  try {
+    await api('/api/undo/' + encodeURIComponent(token), { method: 'POST', body: '{}' });
+    showToast('已撤销时间线记录', 'success');
+    await reloadDialogueThread();
+  } catch (error) { showToast((error && error.message) || '撤销失败', 'error'); }
+}
+
+async function createDialogueDraftFollowUp(draftId) {
+  var customerId = dialogueCustomerIdFromSubject(dialogueThread);
+  var state = dialogueDraftCardFor(draftId);
+  if (!customerId || !state || !state.follow_up) return;
+  try {
+    var result = await api('/api/customers/' + encodeURIComponent(customerId) + '/tasks', {
+      method: 'POST',
+      body: JSON.stringify({ title: state.follow_up.title, due_date: state.follow_up.due_date })
+    });
+    dialogueDraftFollowUps[draftId] = true;
+    if (result && result.undo_token) {
+      showToastAction('已建跟进待办，可撤销', 'success', '撤销', async function() {
+        try {
+          await api('/api/undo/' + encodeURIComponent(result.undo_token), { method: 'POST', body: '{}' });
+          delete dialogueDraftFollowUps[draftId];
+          showToast('已撤销跟进待办', 'success');
+          renderDialogueThread();
+        } catch (error) { showToast((error && error.message) || '撤销失败', 'error'); }
+      });
+    }
+    renderDialogueThread();
+  } catch (error) { showToast((error && error.message) || '建跟进待办失败', 'error'); }
 }
 
 var dialogueMemoryPanelOpen = false;

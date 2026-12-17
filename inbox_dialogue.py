@@ -48,6 +48,8 @@ MAX_REFS = 50
 MAX_ATTACHMENTS = 5
 MAX_SUGGESTED = 3
 REF_TYPES = ('prospect', 'customer', 'message', 'action_receipt', 'file', 'thread')
+MAX_DRAFT_ATTACHMENTS = 10
+DRAFT_CHANGE_FIELDS = ('to', 'subject', 'body', 'attachments')
 
 # Canonical labels stored in ``inbox_legacy_route_hits.route``.
 LEGACY_ROUTE_LABELS = {
@@ -263,6 +265,149 @@ def _attachments(value):
             entry['size_bytes'] = size
         out.append(entry)
     return out
+
+
+def _hints(value):
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise DialogueError('invalid_request', 'hints 必须是对象')
+    if len(_dump(value)) > 20000:
+        raise DialogueError('invalid_request', 'hints 过长')
+    return value
+
+
+def _hint_text(value, *, field, minimum=1, maximum):
+    if not isinstance(value, str) or not (minimum <= len(value) <= maximum):
+        raise DialogueError('invalid_request', f'hints.{field} 无效')
+    return value
+
+
+def _hint_attachments(value):
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_DRAFT_ATTACHMENTS:
+        raise DialogueError('invalid_request', 'hints.attachments 无效')
+    out = []
+    for item in value:
+        if not isinstance(item, str) or not (1 <= len(item) <= 300):
+            raise DialogueError('invalid_request', 'hints.attachments 无效')
+        out.append(item)
+    return out
+
+
+def _draft_fields(value):
+    """Validate the editable email fields of one draft card (contract §3B.6)."""
+    if not isinstance(value, dict):
+        raise DialogueError('invalid_request', 'draft 必须是对象')
+    to = _hint_text(value.get('to'), field='to', minimum=3, maximum=320)
+    subject = _hint_text(value.get('subject'), field='subject', minimum=1, maximum=300)
+    body = _hint_text(value.get('body'), field='body', minimum=1, maximum=20000)
+    attachments = _hint_attachments(value.get('attachments'))
+    out = {'to': to, 'subject': subject, 'body': body, 'attachments': attachments}
+    if 'summary' in value:
+        out['summary'] = _hint_text(value.get('summary'), field='summary', minimum=1, maximum=500)
+    return out
+
+
+def _draft_hints(value, *, customer_thread=False):
+    """Normalise a sela draft annotation.  draft_id is filled with the stored message id."""
+    hints = _hints(value)
+    if hints is None:
+        return None
+    if 'draft' not in hints:
+        return hints
+    if not customer_thread:
+        raise DialogueError('invalid_request', '草稿卡片只用于客户对话')
+    draft = _draft_fields(hints.get('draft'))
+    if 'summary' not in draft:
+        raise DialogueError('invalid_request', 'hints.draft.summary 无效')
+    draft_id = hints.get('draft', {}).get('draft_id')
+    if draft_id is not None and not _is_uuid(draft_id):
+        raise DialogueError('invalid_request', 'hints.draft.draft_id 无效')
+    clean = dict(hints)
+    clean['draft'] = draft
+    return clean
+
+
+def _draft_confirmation(value):
+    """Validate the human's draft confirmation sent with a reply (contract §3B.6)."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise DialogueError('invalid_request', 'draft 必须是对象')
+    draft_id = value.get('draft_id')
+    if not _is_uuid(draft_id):
+        raise DialogueError('invalid_request', 'draft.draft_id 无效')
+    fields = _draft_fields(value)
+    return {'draft_id': str(draft_id), **fields}
+
+
+def _draft_cards(messages):
+    """Map draft_id -> {message_id, seq, fields} for sela draft cards in a thread."""
+    cards = {}
+    ordered = sorted(messages, key=lambda item: int(item.get('seq') or 0))
+    for message in ordered:
+        if message.get('role') != 'sela':
+            continue
+        hints = _load(message.get('hints'), None)
+        if not isinstance(hints, dict):
+            continue
+        draft = hints.get('draft')
+        if not isinstance(draft, dict):
+            continue
+        message_id = str(message.get('id'))
+        draft_id = str(draft.get('draft_id') or message_id)
+        cards[draft_id] = {
+            'draft_id': draft_id,
+            'message_id': message_id,
+            'seq': int(message.get('seq') or 0),
+            'fields': {
+                'to': str(draft.get('to') or ''),
+                'subject': str(draft.get('subject') or ''),
+                'body': str(draft.get('body') or ''),
+                'attachments': list(draft.get('attachments') or []),
+            },
+            'summary': str(draft.get('summary') or ''),
+        }
+    return cards
+
+
+def _latest_draft_card(messages):
+    ordered = sorted(messages, key=lambda item: int(item.get('seq') or 0))
+    card = None
+    for message in ordered:
+        if message.get('role') != 'sela':
+            continue
+        hints = _load(message.get('hints'), None)
+        if isinstance(hints, dict) and isinstance(hints.get('draft'), dict):
+            draft = hints['draft']
+            card = {
+                'draft_id': str(draft.get('draft_id') or message.get('id')),
+                'message_id': str(message.get('id')),
+                'seq': int(message.get('seq') or 0),
+                'fields': {
+                    'to': str(draft.get('to') or ''),
+                    'subject': str(draft.get('subject') or ''),
+                    'body': str(draft.get('body') or ''),
+                    'attachments': list(draft.get('attachments') or []),
+                },
+                'summary': str(draft.get('summary') or ''),
+            }
+    return card
+
+
+def draft_changes(original, final):
+    changed = []
+    for field in DRAFT_CHANGE_FIELDS:
+        left = original.get(field)
+        right = final.get(field)
+        if field == 'attachments':
+            left = list(left or [])
+            right = list(right or [])
+        if left != right:
+            changed.append(field)
+    return changed
 
 
 def _attachment_ids(value):
@@ -492,8 +637,9 @@ def _insert_thread(conn, *, thread_id, subject, title, now, awaiting='human',
 
 def _insert_message(conn, *, thread_id, seq, role, text, actor=None,
                     suggested_replies=None, refs=None, hints=None, attachments=None,
-                    awaiting_after=None, idempotency_key=None, created_at=None):
-    message_id = str(uuid.uuid4())
+                    awaiting_after=None, idempotency_key=None, created_at=None,
+                    message_id=None):
+    message_id = str(message_id or uuid.uuid4())
     created_at = created_at or _now()
     suggested = _dump(suggested_replies or [])
     refs_json = _dump(refs or [])
@@ -622,12 +768,16 @@ def create_thread(conn, *, payload, idempotency_key=None, actor='sela'):
     suggested = _suggested(payload.get('suggested_replies'))
     refs = _refs(payload.get('refs'))
     attachments = _attachments(payload.get('attachments'))
+    hints = _draft_hints(payload.get('hints'), customer_thread=is_customer_subject(subject))
     awaiting = _awaiting(payload.get('awaiting')) or 'human'
-    request_hash = _hash({
+    hash_payload = {
         'op': 'create', 'subject': subject, 'title': title, 'text': text,
         'suggested_replies': suggested, 'refs': refs, 'attachments': attachments,
         'awaiting': awaiting,
-    })
+    }
+    if hints is not None:
+        hash_payload['hints'] = hints
+    request_hash = _hash(hash_payload)
     replay = _receipt_replay(conn, 'create', idempotency_key, request_hash)
     if replay is not None:
         return replay
@@ -644,10 +794,14 @@ def create_thread(conn, *, payload, idempotency_key=None, actor='sela'):
     now = _now()
     _insert_thread(conn, thread_id=thread_id, subject=subject, title=title, now=now,
                    awaiting=awaiting, revision=1)
+    message_id = str(uuid.uuid4())
+    if hints is not None and isinstance(hints.get('draft'), dict):
+        hints = {**hints, 'draft': {**hints['draft'], 'draft_id': message_id}}
     message_id = _insert_message(
         conn, thread_id=thread_id, seq=1, role='sela', text=text, actor=actor,
-        suggested_replies=suggested, refs=refs, attachments=attachments,
+        suggested_replies=suggested, refs=refs, hints=hints, attachments=attachments,
         awaiting_after=awaiting, idempotency_key=idempotency_key, created_at=now,
+        message_id=message_id,
     )
     body = {'success': True, 'created': True,
             'thread': _thread_dict(conn, _thread_row(conn, thread_id))}
@@ -665,11 +819,15 @@ def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sel
     attachments = _attachments(payload.get('attachments'))
     awaiting = _awaiting(payload.get('awaiting'))
     seen = _seen_revision(payload.get('seen_revision'))
-    request_hash = _hash({
+    hints = _hints(payload.get('hints'))
+    hash_payload = {
         'op': 'append', 'thread_id': thread_id, 'text': text,
         'suggested_replies': suggested, 'refs': refs, 'attachments': attachments,
         'awaiting': awaiting, 'seen_revision': seen, 'role': role,
-    })
+    }
+    if hints is not None:
+        hash_payload['hints'] = hints
+    request_hash = _hash(hash_payload)
     replay = _receipt_replay(conn, 'append', idempotency_key, request_hash)
     if replay is not None:
         return replay
@@ -678,7 +836,12 @@ def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sel
         raise DialogueError('not_found', '对话不存在', 404)
     if row['status'] == 'closed':
         raise DialogueError('thread_closed', '对话已关闭', 409)
-    if is_customer_subject(row.get('subject')):
+    customer_thread = is_customer_subject(row.get('subject'))
+    if hints is not None and 'draft' in hints:
+        if not customer_thread or role != 'sela':
+            raise DialogueError('invalid_request', '草稿卡片只用于客户对话的 AI 消息')
+        hints = _draft_hints(hints, customer_thread=True)
+    if customer_thread:
         if role != 'system':
             if awaiting not in (None, 'human'):
                 raise DialogueError('customer_restricted', '客户对话的 AI 回复必须等待人确认', 409)
@@ -691,10 +854,14 @@ def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sel
     seq = _next_seq(conn, thread_id)
     awaiting_after = awaiting or 'human'
     now = _now()
+    message_id = str(uuid.uuid4())
+    if hints is not None and isinstance(hints.get('draft'), dict):
+        hints = {**hints, 'draft': {**hints['draft'], 'draft_id': message_id}}
     message_id = _insert_message(
         conn, thread_id=thread_id, seq=seq, role=role, text=text, actor=actor,
-        suggested_replies=suggested, refs=refs, attachments=attachments,
+        suggested_replies=suggested, refs=refs, hints=hints, attachments=attachments,
         awaiting_after=awaiting_after, idempotency_key=idempotency_key, created_at=now,
+        message_id=message_id,
     )
     _touch_thread(conn, thread_id, revision=seq, awaiting=awaiting_after, updated_at=now)
     body = {'success': True, 'thread': _thread_dict(conn, _thread_row(conn, thread_id))}
@@ -778,8 +945,12 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
     text = _text(payload.get('text'), field='text')
     seen = _seen_revision(payload.get('seen_revision'), required=True)
     attachment_ids = _attachment_ids(payload.get('attachment_ids'))
-    request_hash = _hash({'op': 'reply', 'thread_id': thread_id, 'text': text,
-                          'seen_revision': seen, 'attachment_ids': attachment_ids})
+    draft = _draft_confirmation(payload.get('draft'))
+    hash_payload = {'op': 'reply', 'thread_id': thread_id, 'text': text,
+                    'seen_revision': seen, 'attachment_ids': attachment_ids}
+    if draft is not None:
+        hash_payload['draft'] = draft
+    request_hash = _hash(hash_payload)
     replay = _receipt_replay(conn, 'reply', idempotency_key, request_hash)
     if replay is not None:
         return replay
@@ -793,6 +964,31 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
             'current_revision': int(row['revision']),
             'current_awaiting': row['awaiting'],
         })
+    hints = None
+    if draft is not None:
+        if not is_customer_subject(row.get('subject')):
+            raise DialogueError('invalid_request', '只有客户对话可以确认邮件草稿')
+        ordered = _messages(conn, thread_id)
+        cards = _draft_cards(ordered)
+        card = cards.get(draft['draft_id'])
+        latest = _latest_draft_card(ordered)
+        if not card:
+            raise DialogueError('draft_not_found', '找不到这张邮件草稿', 409)
+        if not latest or latest['draft_id'] != draft['draft_id']:
+            raise DialogueError('draft_not_latest', '只能发送最新一张邮件草稿', 409)
+        already = any(
+            item.get('role') == 'human' and isinstance(_load(item.get('hints'), None), dict)
+            and isinstance(_load(item.get('hints'), {}).get('draft_confirmation'), dict)
+            and str(_load(item.get('hints'), {})['draft_confirmation'].get('draft_id')) == draft['draft_id']
+            for item in ordered
+        )
+        if already:
+            raise DialogueError('draft_already_confirmed', '这张邮件草稿已经确认过了', 409)
+        fields = {key: draft[key] for key in ('to', 'subject', 'body', 'attachments')}
+        hints = {'draft_confirmation': {
+            'draft_id': draft['draft_id'], **fields,
+            'changed': draft_changes(card['fields'], fields),
+        }}
     seq = _next_seq(conn, thread_id)
     now = _now()
     attachments = []
@@ -800,7 +996,7 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
         attachments = attachment_lookup(conn, attachment_ids) or []
     message_id = _insert_message(
         conn, thread_id=thread_id, seq=seq, role='human', text=text,
-        actor=actor or None, attachments=attachments, awaiting_after='sela',
+        actor=actor or None, hints=hints, attachments=attachments, awaiting_after='sela',
         idempotency_key=idempotency_key, created_at=now,
     )
     _touch_thread(conn, thread_id, revision=seq, awaiting='sela', updated_at=now)
@@ -2003,6 +2199,118 @@ def update_customer_summary(conn, *, thread_id, customer_id, summarized_seq, sum
             (thread_id, ORG_ID, scope_user(), customer_id, summarized_seq, summary, now),
         )
     return get_customer_summary(conn, thread_id=thread_id, customer_id=customer_id), current
+
+
+def list_customer_drafts(conn, *, thread_id, customer_id=None):
+    """Draft cards in a customer thread with confirmation and sent state."""
+    require_customer_thread(conn, thread_id, customer_id=customer_id)
+    row = _thread_row(conn, thread_id)
+    messages = _messages(conn, thread_id)
+    cards = _draft_cards(messages)
+    confirmations = {}
+    for message in sorted(messages, key=lambda item: int(item.get('seq') or 0)):
+        if message.get('role') != 'human':
+            continue
+        hints = _load(message.get('hints'), None)
+        if not isinstance(hints, dict):
+            continue
+        confirmation = hints.get('draft_confirmation')
+        if not isinstance(confirmation, dict):
+            continue
+        draft_id = str(confirmation.get('draft_id') or '')
+        if draft_id and draft_id not in confirmations:
+            confirmations[draft_id] = {
+                'message_id': str(message.get('id')),
+                'confirmed_at': _ts_val(message.get('created_at')),
+                'to': str(confirmation.get('to') or ''),
+                'subject': str(confirmation.get('subject') or ''),
+                'body': str(confirmation.get('body') or ''),
+                'attachments': list(confirmation.get('attachments') or []),
+                'changed': list(confirmation.get('changed') or []),
+            }
+    where, params = _scope()
+    audit_rows = conn.execute(
+        f'SELECT * FROM {_t("inbox_customer_ai_audit")} '
+        f"WHERE thread_id=? AND operation='draft_sent' AND {where} ORDER BY created_at ASC, id ASC",
+        [thread_id] + params,
+    ).fetchall()
+    sent = {}
+    for raw in audit_rows:
+        data = _row_dict(raw)
+        after = _load(data.get('after_json'), {}) or {}
+        draft_id = str(after.get('draft_id') or '')
+        if draft_id:
+            sent[draft_id] = after
+    out = []
+    for draft_id, card in cards.items():
+        confirmation = confirmations.get(draft_id)
+        final = confirmation or card['fields']
+        record = {
+            'draft_id': draft_id,
+            'status': 'draft',
+            'to': final['to'], 'subject': final['subject'], 'body': final['body'],
+            'attachments': list(final['attachments']), 'summary': card['summary'],
+            'confirmation_message_id': None,
+            'confirmed_at': None,
+            'edited': False,
+            'changed': [],
+            'sent_at': None,
+            'gmail_message_id': None,
+            'timeline_recorded': False,
+            'activity_id': None,
+            'undo_token': None,
+            'follow_up': None,
+        }
+        if confirmation:
+            record.update({
+                'status': 'confirmed',
+                'confirmation_message_id': confirmation['message_id'],
+                'confirmed_at': confirmation['confirmed_at'],
+                'edited': bool(confirmation['changed']),
+                'changed': confirmation['changed'],
+            })
+        sent_record = sent.get(draft_id)
+        if sent_record and confirmation:
+            record.update({
+                'status': 'sent',
+                'sent_at': sent_record.get('sent_at') or None,
+                'gmail_message_id': sent_record.get('gmail_message_id') or None,
+                'timeline_recorded': sent_record.get('activity_id') is not None,
+                'activity_id': sent_record.get('activity_id'),
+                'undo_token': sent_record.get('undo_token'),
+            })
+        out.append(record)
+    return out
+
+
+def record_draft_sent(conn, *, thread_id, customer_id, idempotency_key, draft_id,
+                      confirmed_by_message_id, gmail_message_id, sent_at,
+                      activity_id, undo_token):
+    """Attach the Gmail receipt of an outbound reply to the draft card it confirmed."""
+    if not draft_id or not idempotency_key:
+        return
+    where, params = _scope()
+    existing = conn.execute(
+        f'SELECT id FROM {_t("inbox_customer_ai_audit")} '
+        f"WHERE thread_id=? AND operation='draft_sent' AND idempotency_key=? AND {where}",
+        [thread_id, idempotency_key] + params,
+    ).fetchone()
+    after = {
+        'draft_id': str(draft_id),
+        'confirmed_by_message_id': confirmed_by_message_id,
+        'gmail_message_id': gmail_message_id,
+        'sent_at': sent_at,
+        'activity_id': activity_id,
+        'undo_token': undo_token,
+    }
+    if existing:
+        return
+    write_customer_audit(
+        conn, thread_id=thread_id, customer_id=customer_id, operation='draft_sent',
+        actor='sela', source_message_id=confirmed_by_message_id,
+        idempotency_key=idempotency_key,
+        request_hash=_hash({'op': 'draft_sent', 'thread_id': thread_id, **after}),
+        before=None, after=after, undo_token=undo_token)
 
 
 def customer_audit_replay(conn, *, thread_id, customer_id, operation, idempotency_key, request_hash):

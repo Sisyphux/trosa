@@ -629,6 +629,34 @@ html.motion-reduced #trosa .dialogue-mark.is-erasing{opacity:0}
 #trosa .dialogue-memory-empty,#trosa .dialogue-inline-error{font-size:13px;color:var(--dl-ink-3);margin:8px 0}
 #trosa .dialogue-inline-error{color:var(--dl-danger)}
 #trosa :is(.dialogue-suggest-card,.dialogue-memory-panel) :is(button,textarea,input):focus-visible{outline:2px solid var(--dl-ink);outline-offset:2px}
+#trosa .dialogue-draft{margin-top:14px}
+#trosa .dialogue-draft-card{border:1px solid var(--dl-ink);border-radius:2px;background:var(--dl-paper);padding:16px 18px 14px;max-width:640px}
+#trosa .dialogue-draft-card--sent,#trosa .dialogue-draft-card--confirmed{border-color:var(--dl-hair-strong)}
+#trosa .dialogue-draft-summary{margin:0 0 12px;font-size:var(--dl-fs-body-s);line-height:1.6;color:var(--dl-ink-2)}
+#trosa .dialogue-draft-field{display:block;font-size:12px;font-weight:600;color:var(--dl-ink-3);margin-top:10px}
+#trosa .dialogue-draft-field:first-of-type{margin-top:0}
+#trosa .dialogue-draft-field input,#trosa .dialogue-draft-field textarea{display:block;width:100%;box-sizing:border-box;margin-top:4px;border:1px solid var(--dl-hair-strong);border-radius:2px;background:var(--dl-paper);color:var(--dl-ink);font:inherit;font-size:var(--dl-fs-body-s);line-height:1.6;padding:7px 10px}
+#trosa .dialogue-draft-field textarea{min-height:112px;resize:vertical;white-space:pre-wrap}
+#trosa .dialogue-draft-fields{margin:0;padding:0}
+#trosa .dialogue-draft-row{display:grid;grid-template-columns:54px minmax(0,1fr);column-gap:10px;padding:7px 0;border-top:1px solid var(--dl-hair-2)}
+#trosa .dialogue-draft-row:first-child{border-top:0;padding-top:0}
+#trosa .dialogue-draft-row dt{font-size:12px;color:var(--dl-ink-3);line-height:1.6}
+#trosa .dialogue-draft-row dd{margin:0;font-size:var(--dl-fs-body-s);line-height:1.6;color:var(--dl-ink);overflow-wrap:anywhere}
+#trosa .dialogue-draft-row.is-edited dt{color:var(--dl-ink);font-weight:600}
+#trosa .dialogue-draft-pre{white-space:pre-wrap}
+#trosa .dialogue-draft-foot{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin-top:12px}
+#trosa .dialogue-draft-state{font-size:12px;color:var(--dl-ink-2)}
+#trosa .dialogue-draft-card .btn-primary{min-height:36px}
+#trosa .dialogue-draft-card :is(button,textarea,input):focus-visible{outline:2px solid var(--dl-ink);outline-offset:2px}
+#trosa .dialogue-draft-follow{display:flex;align-items:center;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--dl-hair-2)}
+@media (pointer:coarse){
+  #trosa .dialogue-draft-card .btn{min-height:44px}
+  #trosa .dialogue-draft-card .dialogue-link-btn{min-height:44px}
+}
+@media (max-width:760px){
+  #trosa .dialogue-draft-card{padding:12px}
+  #trosa .dialogue-draft-row{grid-template-columns:46px minmax(0,1fr)}
+}
 @media (pointer:coarse){
   #trosa #customerAiInboxButton{width:44px;height:44px}
   #trosa .dialogue-link-btn,#trosa .dialogue-suggest-card .btn,#trosa .dialogue-memory-new .btn{min-height:44px}

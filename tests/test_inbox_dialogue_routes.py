@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 import db  # noqa: E402
 from tests import pg_isolation  # noqa: E402
+import datetime
 
 SERVICE_TOKEN = 'trosa_sela_dialogue_test_token'
 
@@ -792,6 +793,136 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
             json={'idempotency_key': 'reply-record-4', 'message_id': 'x', 'to_email': 'buyer@contoso.example'},
             headers={**self.service_headers, 'X-Idempotency-Key': 'reply-record-4'})
         self.assertEqual(bad.status_code, 400)
+
+    def draft_reply(self, thread_id, text='草稿', seen_revision=0, **draft):
+        body = {
+            'text': text,
+            'seen_revision': seen_revision,
+            'hints': {'draft': {
+                'to': draft.get('to', 'buyer@contoso.example'),
+                'subject': draft.get('subject', 'Re: Acrylic sheets'),
+                'body': draft.get('body', 'Hello Ana, our sheets are 100% virgin material.'),
+                'attachments': draft.get('attachments', ['catalog.pdf']),
+                'summary': draft.get('summary', '回复客户我们提供 100% 新料亚克力板。'),
+            }},
+        }
+        response = self.service.post(
+            f'/api/integrations/sela/threads/{thread_id}/messages',
+            json=body, headers=self.service_headers)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        return response.get_json()['thread']['messages'][-1]
+
+    def test_email_draft_card_confirmation_state_and_sent_timeline(self):
+        thread_id = self.open_thread()['thread']['id']
+        self.human.post(f'/api/customers/{self.customer_id}/contacts', json={
+            'name': 'Ana', 'email': 'buyer@contoso.example', 'is_primary': True})
+        card = self.draft_reply(thread_id, seen_revision=0)
+        draft_id = card['id']
+        self.assertEqual(card['hints']['draft']['draft_id'], draft_id)
+        state = self.human.get(f'/api/inbox/customer-threads/{thread_id}/drafts')
+        self.assertEqual(state.status_code, 200, state.get_data(as_text=True))
+        drafts = state.get_json()['drafts']
+        self.assertEqual(len(drafts), 1)
+        self.assertEqual(drafts[0]['status'], 'draft')
+        self.assertEqual(drafts[0]['draft_id'], draft_id)
+
+        final_body = 'Hello Ana, our sheets are 100% virgin material and the catalogue is attached.'
+        reply = self.human.post(f'/api/inbox/threads/{thread_id}/reply', json={
+            'text': '发送这封邮件：Re: Acrylic sheets',
+            'seen_revision': 1,
+            'draft': {
+                'draft_id': draft_id,
+                'to': 'buyer@contoso.example',
+                'subject': 'Re: Acrylic sheets',
+                'body': final_body,
+                'attachments': ['catalog.pdf'],
+            },
+            'idempotency_key': 'confirm-draft-1',
+        })
+        self.assertEqual(reply.status_code, 200, reply.get_data(as_text=True))
+        message = reply.get_json()['message']
+        self.assertEqual(message['role'], 'human')
+        confirmation = message['hints']['draft_confirmation']
+        self.assertEqual(confirmation['draft_id'], draft_id)
+        self.assertEqual(confirmation['body'], final_body)
+        self.assertEqual(confirmation['changed'], ['body'])
+        self.assertEqual(reply.get_json()['thread']['awaiting'], 'sela')
+
+        state = self.human.get(f'/api/inbox/customer-threads/{thread_id}/drafts').get_json()['drafts']
+        self.assertEqual(state[0]['status'], 'confirmed')
+        self.assertEqual(state[0]['body'], final_body)
+        self.assertTrue(state[0]['edited'])
+        self.assertEqual(state[0]['changed'], ['body'])
+        self.assertEqual(state[0]['confirmation_message_id'], message['id'])
+        confirmed_day = datetime.date.fromisoformat(state[0]['confirmed_at'][:10])
+        self.assertEqual(state[0]['follow_up']['due_date'], (confirmed_day + datetime.timedelta(days=3)).isoformat())
+
+        duplicate = self.human.post(f'/api/inbox/threads/{thread_id}/reply', json={
+            'text': '再发一次', 'seen_revision': 2,
+            'draft': {
+                'draft_id': draft_id, 'to': 'buyer@contoso.example',
+                'subject': 'Re: Acrylic sheets', 'body': final_body,
+                'attachments': ['catalog.pdf'],
+            },
+        })
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertEqual(duplicate.get_json()['error']['code'], 'draft_already_confirmed')
+
+        recorded = self.service.post(
+            f'/api/integrations/sela/customer-threads/{thread_id}/outbound-replies',
+            json={
+                'idempotency_key': 'reply-record-draft-1',
+                'message_id': 'gmail-draft-1',
+                'confirmed_by_message_id': message['id'],
+                'to_email': 'buyer@contoso.example',
+                'subject': 'Re: Acrylic sheets',
+                'body': final_body,
+                'sent_at': '2026-12-17T08:01:12+08:00',
+            },
+            headers={**self.service_headers, 'X-Idempotency-Key': 'reply-record-draft-1'})
+        self.assertEqual(recorded.status_code, 200, recorded.get_data(as_text=True))
+        self.assertEqual(recorded.get_json()['draft_id'], draft_id)
+        state = self.human.get(f'/api/inbox/customer-threads/{thread_id}/drafts').get_json()['drafts']
+        self.assertEqual(state[0]['status'], 'sent')
+        self.assertEqual(state[0]['gmail_message_id'], 'gmail-draft-1')
+        self.assertEqual(state[0]['sent_at'], '2026-12-17T08:01:12+08:00')
+        self.assertTrue(state[0]['timeline_recorded'])
+        self.assertEqual(state[0]['activity_id'], recorded.get_json()['activity_id'])
+        self.assertTrue(state[0]['undo_token'])
+
+    def test_non_latest_or_unknown_draft_cannot_be_confirmed(self):
+        thread_id = self.open_thread()['thread']['id']
+        first = self.draft_reply(thread_id, seen_revision=0, subject='第一封')
+        second = self.draft_reply(thread_id, seen_revision=1, subject='第二封')
+        stale = self.human.post(f'/api/inbox/threads/{thread_id}/reply', json={
+            'text': '发送这封邮件：第一封', 'seen_revision': 2,
+            'draft': {
+                'draft_id': first['id'], 'to': 'buyer@contoso.example',
+                'subject': '第一封', 'body': 'Hello', 'attachments': [],
+            },
+        })
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.get_json()['error']['code'], 'draft_not_latest')
+        unknown = self.human.post(f'/api/inbox/threads/{thread_id}/reply', json={
+            'text': '发送这封邮件：第二封', 'seen_revision': 2,
+            'draft': {
+                'draft_id': '00000000-0000-4000-8000-000000000000',
+                'to': 'buyer@contoso.example', 'subject': '第二封',
+                'body': 'Hello', 'attachments': [],
+            },
+        })
+        self.assertEqual(unknown.status_code, 409)
+        self.assertEqual(unknown.get_json()['error']['code'], 'draft_not_found')
+        ok = self.human.post(f'/api/inbox/threads/{thread_id}/reply', json={
+            'text': '发送这封邮件：第二封', 'seen_revision': 2,
+            'draft': {
+                'draft_id': second['id'], 'to': 'buyer@contoso.example',
+                'subject': '第二封', 'body': 'Hello', 'attachments': [],
+            },
+        })
+        self.assertEqual(ok.status_code, 200, ok.get_data(as_text=True))
+        drafts = self.human.get(f'/api/inbox/customer-threads/{thread_id}/drafts').get_json()['drafts']
+        self.assertEqual([item['status'] for item in drafts], ['draft', 'confirmed'])
 
     def test_summary_monotonic_and_exa_failure_degrades(self):
         from unittest.mock import patch
