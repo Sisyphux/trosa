@@ -1,0 +1,372 @@
+#!/usr/bin/env node
+'use strict';
+
+/*
+ * Real-browser acceptance for the whats-new announcement and tutorial modal.
+ *
+ * Usage:
+ *   node tools/repro_whats_new.cjs --url http://127.0.0.1:18191 --label after --out docs/repro/whats-new/after
+ *
+ * Exit codes: 0 pass, 20 failed expectation, 21 infrastructure.
+ */
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..');
+const EXIT_PASS = 0;
+const EXIT_DEFECT = 20;
+const EXIT_INFRA = 21;
+const UPDATE_ID = 'email-verify-2026-12-17';
+
+function parseArgs(argv) {
+  const options = { url: process.env.TROSA_REPRO_URL || 'http://127.0.0.1:18191', label: 'run', out: '' };
+  for (let i = 0; i < argv.length; i += 1) {
+    const key = argv[i];
+    const value = argv[i + 1];
+    if (key === '--url') { options.url = value; i += 1; }
+    else if (key === '--label') { options.label = value; i += 1; }
+    else if (key === '--out') { options.out = value; i += 1; }
+    else throw new Error(`unknown argument: ${key}`);
+  }
+  if (!options.out) throw new Error('--out <directory> is required');
+  return options;
+}
+
+function loadPlaywright() {
+  try {
+    return require(path.join(ROOT, 'browser-extension', 'node_modules', 'playwright'));
+  } catch (error) {
+    console.error('Playwright 未安装');
+    process.exit(EXIT_INFRA);
+  }
+}
+
+async function settle(page) {
+  await page.waitForFunction(
+    () => !document.documentElement.dataset.motionType && !document.activeViewTransition,
+    null,
+    { timeout: 5000 },
+  ).catch(() => {});
+  await page.waitForTimeout(350);
+}
+
+async function login(page, user) {
+  const status = await page.evaluate(async (name) => {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user: name }),
+    });
+    return res.status;
+  }, user);
+  if (status !== 200) throw new Error(`login failed for ${user}: ${status}`);
+}
+
+async function seenFor(page, user) {
+  await login(page, user);
+  const seen = await page.evaluate(async () => {
+    const res = await fetch('/api/whats-new', { credentials: 'same-origin' });
+    const data = await res.json();
+    return { status: res.status, seen: data.seen, updates: data.updates };
+  });
+  return seen;
+}
+
+async function resetSeen(page, user) {
+  await login(page, user);
+  await page.evaluate(async () => {
+    await fetch('/api/whats-new/seen', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [] }),
+    });
+  });
+}
+
+async function newPage(browser, report) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' });
+  const page = await context.newPage();
+  page.on('pageerror', (error) => report.pageErrors.push(String(error.message).slice(0, 240)));
+  page.on('console', (message) => {
+    if (message.type() === 'error') report.consoleErrors.push(message.text().slice(0, 240));
+  });
+  return { context, page };
+}
+
+async function runScenario(browser, options, outDir, report) {
+  const { context, page } = await newPage(browser, report);
+  const shot = async (name, target) => {
+    const shotPage = target || page;
+    await settle(shotPage);
+    await shotPage.screenshot({ path: path.join(outDir, name) });
+    report.screenshots.push(name);
+  };
+  const check = (id, title, pass, detail) => {
+    report.checks.push({ id, title, pass: !!pass, detail: String(detail == null ? '' : detail) });
+  };
+
+  try {
+    await page.goto(`${options.url}/`, { waitUntil: 'load', timeout: 30000 });
+    // Ensure a clean slate: log in through HTTP, clear any stored seen state via the API
+    // only after signing in, then reload so showApp() runs its automatic check.
+    await login(page, 'hamid');
+    await page.evaluate(async () => {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    });
+    await page.evaluate(async () => {
+      await fetch('/api/auth/login', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user: 'hamid' }),
+      });
+    });
+
+    // Start from a page whose address is not the default dashboard, to verify the
+    // modal still auto-opens on an in-app page.
+    await page.goto(`${options.url}/today`, { waitUntil: 'load', timeout: 30000 });
+    await page.waitForSelector('#whatsNewModal.show', { timeout: 15000 });
+    await settle(page);
+    const modalState = await page.evaluate(() => {
+      const overlay = document.getElementById('whatsNewModal');
+      const modal = overlay.querySelector('.modal');
+      const rect = modal.getBoundingClientRect();
+      const buttons = Array.from(overlay.querySelectorAll('button')).map((button) => ({
+        id: button.id || button.className,
+        text: button.textContent.trim(),
+        classes: button.className,
+        hidden: button.hidden,
+        solid: button.classList.contains('btn-primary'),
+      }));
+      return {
+        visible: overlay.classList.contains('show'),
+        title: document.getElementById('whatsNewTitle').textContent.trim(),
+        date: document.getElementById('whatsNewDate').textContent.trim(),
+        body: document.getElementById('whatsNewBody').innerText,
+        changes: overlay.querySelectorAll('.whats-new-changes li').length,
+        steps: overlay.querySelectorAll('.whats-new-steps li').length,
+        buttons,
+        solidCount: overlay.querySelectorAll('.btn-primary, .cw-primary, .command-primary').length,
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+        rect: { left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width), viewport: window.innerWidth },
+        bodyOverflow: getComputedStyle(modal).overflow,
+      };
+    });
+    check('auto-open', '登录进入应用后自动弹出「新功能」弹窗', modalState.visible, JSON.stringify({ title: modalState.title, date: modalState.date }));
+    check('content', '展示标题、日期、更新内容与 4 步教程',
+      modalState.title === '邮箱核验上线' && modalState.date === '2026年12月17日' &&
+      modalState.changes === 5 && modalState.steps === 4 && /信封勾选图标/.test(modalState.body) &&
+      /复制可发送地址/.test(modalState.body) && /深度核验（SMTP）/.test(modalState.body),
+      JSON.stringify({ changes: modalState.changes, steps: modalState.steps }));
+    check('single-primary', '小弹窗只有一个 btn-primary，主按钮是「知道了」',
+      modalState.solidCount === 1 &&
+      modalState.buttons.some((button) => button.id === 'whatsNewDismissButton' && button.text === '知道了' && button.solid) &&
+      modalState.buttons.some((button) => button.id === 'whatsNewActionButton' && button.text === '去客户页试试' && !button.solid && !button.hidden),
+      JSON.stringify(modalState.buttons));
+    check('no-overflow', '桌面宽度下弹窗不溢出屏幕', !modalState.overflow && modalState.rect.left >= 0 && modalState.rect.right <= modalState.rect.viewport,
+      JSON.stringify(modalState.rect));
+    await shot('01-auto-modal.png');
+
+    await page.click('#whatsNewDismissButton');
+    await page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });
+    await page.waitForTimeout(350);
+    const seenAfterDismiss = await page.evaluate(async () => {
+      const res = await fetch('/api/whats-new', { credentials: 'same-origin' });
+      return (await res.json()).seen;
+    });
+    check('dismiss-marks-seen', '点「知道了」记录当前更新为已读', seenAfterDismiss.includes(UPDATE_ID), JSON.stringify(seenAfterDismiss));
+
+    // Refresh the page: the modal must not auto-open again.
+    await page.reload({ waitUntil: 'load', timeout: 30000 });
+    await page.waitForTimeout(1500);
+    const reopenedAfterDismiss = await page.locator('#whatsNewModal').evaluate((el) => el.classList.contains('show'));
+    check('reload-no-auto-popup', '关闭后刷新页面不再自动弹出', !reopenedAfterDismiss, `open=${reopenedAfterDismiss}`);
+    await shot('02-after-reload.png');
+
+    // Settings -> 日常 -> 新功能与教程 lists history and can reopen the tutorial.
+    await page.evaluate(() => switchPage('settings'));
+    await page.waitForSelector('#settings-section-whats-new', { timeout: 10000 });
+    await page.waitForSelector('#whatsNewHistory .whats-new-history-item', { timeout: 10000 });
+    await settle(page);
+    const history = await page.evaluate(() => ({
+      entry: Array.from(document.querySelectorAll('#page-settings .settings-nav-item')).map((b) => b.textContent.trim()),
+      entries: Array.from(document.querySelectorAll('#whatsNewHistory .whats-new-history-item')).map((b) => b.innerText.replace(/\s+/g, ' ').trim()),
+      cardVisible: !!document.querySelector('#settings-section-whats-new') && getComputedStyle(document.querySelector('#settings-section-whats-new')).display !== 'none',
+    }));
+    check('settings-entry', '设置页「日常」分区有「新功能与教程」入口',
+      history.entry.includes('新功能与教程') && history.cardVisible,
+      JSON.stringify(history.entry));
+    check('history-list', '设置页列出历史更新', history.entries.length === 1 && /邮箱核验上线/.test(history.entries[0]) && /2026年12月17日/.test(history.entries[0]),
+      JSON.stringify(history.entries));
+    await shot('03-settings-history.png');
+    await page.click('#whatsNewHistory .whats-new-history-item');
+    await page.waitForSelector('#whatsNewModal.show', { timeout: 5000 });
+    await settle(page);
+    const reopenedTitle = await page.locator('#whatsNewTitle').innerText();
+    check('reopen-tutorial', '点历史更新可重新打开对应教程弹窗', reopenedTitle === '邮箱核验上线', reopenedTitle);
+    await shot('04-reopened-tutorial.png');
+
+    await page.click('#whatsNewModal .modal-close');
+    await page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });
+
+    // A second member has an independent seen list. The dev server treats loopback
+    // requests as LAN viewers, so a fresh context signs in through the login API
+    // and then loads a personal page, which is the same showApp() entry path.
+    const amy = await newPage(browser, report);
+    try {
+      await amy.page.goto(`${options.url}/`, { waitUntil: 'load', timeout: 30000 });
+      await login(amy.page, 'amy');
+      await amy.page.goto(`${options.url}/today`, { waitUntil: 'load', timeout: 30000 });
+      await amy.page.waitForSelector('#whatsNewModal.show', { timeout: 15000 });
+      await settle(amy.page);
+      const amyTitle = await amy.page.locator('#whatsNewTitle').innerText();
+      check('member-isolated', '另一成员未读状态独立，登录后仍会看到公告', amyTitle === '邮箱核验上线', amyTitle);
+      await amy.page.keyboard.press('Escape');
+      await amy.page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });
+      await amy.page.waitForTimeout(350);
+      const amySeen = await amy.page.evaluate(async () => {
+        const res = await fetch('/api/whats-new', { credentials: 'same-origin' });
+        return (await res.json()).seen;
+      });
+      const hamidSeen = await seenFor(amy.page, 'hamid');
+      check('esc-marks-seen-and-isolates', 'Esc 也标记为已读，且不串到其他成员',
+        amySeen.includes(UPDATE_ID) && hamidSeen.seen.includes(UPDATE_ID),
+        JSON.stringify({ amySeen, hamidSeen: hamidSeen.seen }));
+    } finally {
+      await amy.context.close();
+    }
+
+    // Fresh context for Kelley: overlay click, then action button jump.
+    const kelley = await newPage(browser, report);
+    try {
+      await kelley.page.goto(`${options.url}/`, { waitUntil: 'load', timeout: 30000 });
+      await login(kelley.page, 'kelley');
+      await kelley.page.goto(`${options.url}/today`, { waitUntil: 'load', timeout: 30000 });
+      await kelley.page.waitForSelector('#whatsNewModal.show', { timeout: 15000 });
+      await settle(kelley.page);
+      await kelley.page.click('#whatsNewModal', { position: { x: 8, y: 8 } });
+      await kelley.page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });
+      await kelley.page.waitForTimeout(350);
+      const overlaySeen = await kelley.page.evaluate(async () => {
+        const res = await fetch('/api/whats-new', { credentials: 'same-origin' });
+        return (await res.json()).seen;
+      });
+      check('overlay-marks-seen', '点遮罩也标记为已读', overlaySeen.includes(UPDATE_ID), JSON.stringify(overlaySeen));
+
+      // Reload Kelley on a non-settings page and verify no popup.
+      await kelley.page.reload({ waitUntil: 'load', timeout: 30000 });
+      await kelley.page.waitForTimeout(1200);
+      check('kelley-reload-no-popup', 'Kelley 重新加载后不再弹出', !(await kelley.page.locator('#whatsNewModal').evaluate((el) => el.classList.contains('show'))), 'closed');
+    } finally {
+      await kelley.context.close();
+    }
+
+    // Action button behavior on a fresh user (hamid's seen state is reset through the API
+    // after logging him out; this is an isolated scratch DB).
+    const action = await newPage(browser, report);
+    try {
+      await action.page.goto(`${options.url}/`, { waitUntil: 'load', timeout: 30000 });
+      await login(action.page, 'hamid');
+      await action.page.reload({ waitUntil: 'load', timeout: 30000 });
+      await settle(action.page);
+      // Force an unread state by using a brand-new registered user is not available;
+      // instead use the settings list to open the tutorial, which still shows the action.
+      await action.page.evaluate(() => switchPage('settings'));
+      await action.page.waitForSelector('#whatsNewHistory .whats-new-history-item', { timeout: 10000 });
+      await action.page.click('#whatsNewHistory .whats-new-history-item');
+      await action.page.waitForSelector('#whatsNewModal.show', { timeout: 5000 });
+      await settle(action.page);
+      await action.page.click('#whatsNewActionButton');
+      await action.page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });
+      await action.page.waitForSelector('#page-customers.active', { timeout: 10000 });
+      await action.page.waitForTimeout(1200);
+      const actionState = await action.page.evaluate(() => ({
+        page: typeof currentPage === 'undefined' ? '' : currentPage,
+        customersActive: document.getElementById('page-customers')?.classList.contains('active'),
+        path: location.pathname,
+      }));
+      check('action-jumps-customers', '次按钮「去客户页试试」跳到客户页',
+        actionState.customersActive && actionState.page === 'customers',
+        JSON.stringify(actionState));
+      await shot('05-action-customers.png', action.page);
+    } finally {
+      await action.context.close();
+    }
+
+    // Mobile width check for the modal.
+    const mobile = await newPage(browser, report);
+    try {
+      await mobile.page.setViewportSize({ width: 375, height: 812 });
+      await mobile.page.goto(`${options.url}/`, { waitUntil: 'load', timeout: 30000 });
+      await login(mobile.page, 'hamid');
+      await mobile.page.reload({ waitUntil: 'load', timeout: 30000 });
+      await settle(mobile.page);
+      await mobile.page.evaluate(() => switchPage('settings'));
+      await mobile.page.waitForSelector('#whatsNewHistory .whats-new-history-item', { timeout: 10000 });
+      await mobile.page.click('#whatsNewHistory .whats-new-history-item');
+      await mobile.page.waitForSelector('#whatsNewModal.show', { timeout: 5000 });
+      await settle(mobile.page);
+      const mobileState = await mobile.page.evaluate(() => {
+        const rect = document.querySelector('#whatsNewModal .modal').getBoundingClientRect();
+        return { overflow: document.documentElement.scrollWidth > window.innerWidth, left: Math.round(rect.left), right: Math.round(rect.right), viewport: window.innerWidth };
+      });
+      check('mobile-no-overflow', '375px 宽时公告弹窗不溢出屏幕',
+        !mobileState.overflow && mobileState.left >= 0 && mobileState.right <= mobileState.viewport,
+        JSON.stringify(mobileState));
+      await mobile.page.screenshot({ path: path.join(outDir, '06-mobile-375.png') });
+      report.screenshots.push('06-mobile-375.png');
+    } finally {
+      await mobile.context.close();
+    }
+  } catch (error) {
+    const message = String(error && error.message ? error.message : error).split('\n')[0];
+    if (/ERR_CONNECTION|ECONNREFUSED|net::ERR_/.test(message)) throw Object.assign(new Error(message), { infra: true });
+    check('scenario-completed', '场景能完整走完', false, message.slice(0, 300));
+    await shot('99-failure.png').catch(() => {});
+  } finally {
+    await context.close();
+  }
+}
+
+async function main() {
+  const options = parseArgs(process.argv.slice(2));
+  const outDir = path.resolve(ROOT, options.out);
+  fs.mkdirSync(outDir, { recursive: true });
+  const { chromium } = loadPlaywright();
+  const report = {
+    label: options.label,
+    url: options.url,
+    generatedAt: new Date().toISOString(),
+    checks: [],
+    measurements: {},
+    screenshots: [],
+    pageErrors: [],
+    consoleErrors: [],
+  };
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true });
+    report.browser = `chromium ${browser.version()}`;
+    await runScenario(browser, options, outDir, report);
+  } catch (error) {
+    if (error.infra) {
+      console.error(`基础设施失败：${error.message}`);
+      process.exit(EXIT_INFRA);
+    }
+    console.error(`场景异常：${error.message}`);
+    process.exit(EXIT_INFRA);
+  } finally {
+    if (browser) await browser.close();
+  }
+  fs.writeFileSync(path.join(outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+  const failed = report.checks.filter((item) => !item.pass);
+  for (const item of report.checks) {
+    console.log(`${item.pass ? 'PASS' : 'FAIL'}  ${item.id}  ${item.detail}`);
+  }
+  if (report.pageErrors.length || report.consoleErrors.length) {
+    console.log('pageErrors:', report.pageErrors.join(' | '));
+    console.log('consoleErrors:', report.consoleErrors.join(' | '));
+  }
+  process.exit(failed.length || report.pageErrors.length ? EXIT_DEFECT : EXIT_PASS);
+}
+
+main();

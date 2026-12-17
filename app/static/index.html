@@ -489,6 +489,7 @@
             <div class="settings-nav-group">
               <div class="settings-nav-title">日常</div>
               <button type="button" class="settings-nav-item is-active" data-settings-target="personal" onclick="scrollToSettingsSection('personal')">账户与界面</button>
+              <button type="button" class="settings-nav-item" data-settings-target="whats-new" onclick="scrollToSettingsSection('whats-new')">新功能与教程</button>
               <button type="button" class="settings-nav-item" data-settings-target="ai" onclick="scrollToSettingsSection('ai')">AI 接口</button>
               <button type="button" class="settings-nav-item" data-settings-target="team" onclick="scrollToSettingsSection('team')">团队成员</button>
             </div>
@@ -505,6 +506,10 @@
             </div>
           </nav>
           <div class="settings-sections">
+        <div class="card whats-new-settings-card" data-settings-section="whats-new" id="settings-section-whats-new">
+          <div class="card-header"><div><h3>新功能与教程</h3></div></div>
+          <div class="card-body" id="whatsNewHistory" aria-live="polite"></div>
+        </div>
         <div class="card personalization-card" data-settings-section="personal" id="settings-section-personal">
           <div class="card-header"><div><h3>个人使用设置</h3></div><button class="btn btn-sm btn-primary" onclick="savePersonalSettings()">保存设置</button></div>
           <div class="card-body">
@@ -1050,6 +1055,25 @@
         </div>
       </div>
       <div class="email-verify-results" id="emailVerifyResults"></div>
+    </div>
+  </div>
+</div>
+
+<!-- What's New Modal -->
+<div class="modal-overlay" id="whatsNewModal">
+  <div class="modal whats-new-modal" role="dialog" aria-modal="true" aria-labelledby="whatsNewTitle">
+    <div class="modal-header">
+      <div class="modal-head-copy">
+        <span class="modal-eyebrow">新功能</span>
+        <h3 id="whatsNewTitle">新功能</h3>
+        <span class="whats-new-date tnum" id="whatsNewDate"></span>
+      </div>
+      <button class="modal-close" type="button" onclick="closeWhatsNewModal()" aria-label="关闭"><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button>
+    </div>
+    <div class="modal-body whats-new-body" id="whatsNewBody"></div>
+    <div class="modal-footer">
+      <button class="btn" id="whatsNewActionButton" type="button" onclick="followWhatsNewAction()">去客户页试试</button>
+      <button class="btn btn-primary" id="whatsNewDismissButton" type="button" onclick="closeWhatsNewModal()">知道了</button>
     </div>
   </div>
 </div>

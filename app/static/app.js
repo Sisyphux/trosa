@@ -14505,6 +14505,7 @@ async function loadServerStatus() {
 async function loadSettings() {
   if (!userPreferences) await loadUserPreferences();
   renderPersonalSettings();
+  loadWhatsNewHistory();
   var teamCard = document.getElementById('teamMembersSettingsCard');
   if (teamCard) teamCard.style.display = currentUser && currentUser.role === 'admin' ? '' : 'none';
   if (typeof initSettingsSectionNav === 'function') initSettingsSectionNav();
@@ -14673,6 +14674,151 @@ async function runHealthCheck() {
   } catch(e) {
     panel.innerHTML = '<div class="empty-state"><p style="color:var(--danger);">健康检测失败: ' + escapeHtml(e.message || '网络错误') + '</p><button class="btn btn-sm" onclick="runHealthCheck()" style="margin-top:10px;">重新检测</button></div>';
   }
+}
+
+// ========== 新功能与教程 ==========
+var _whatsNewState = {
+  updates: [],
+  seen: [],
+  autoChecked: false,
+  activeId: ''
+};
+
+function whatsNewById(id) {
+  return _whatsNewState.updates.find(function(item) { return item.id === id; }) || null;
+}
+
+function whatsNewFormatDate(value) {
+  var text = String(value || '');
+  var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  return match ? match[1] + '年' + Number(match[2]) + '月' + Number(match[3]) + '日' : text;
+}
+
+function renderWhatsNewList(target, updates, seen) {
+  if (!target) return;
+  var seenSet = {};
+  (seen || []).forEach(function(id) { seenSet[id] = true; });
+  if (!updates || !updates.length) {
+    target.innerHTML = '<p class="settings-help">还没有新功能记录。</p>';
+    return;
+  }
+  target.innerHTML = '<div class="whats-new-history-list">' + updates.map(function(item) {
+    var isUnread = !seenSet[item.id];
+    return '<button type="button" class="whats-new-history-item" data-whats-new-id="' + escapeHtml(item.id) + '" onclick="openWhatsNew(this.dataset.whatsNewId)">' +
+      '<span class="whats-new-history-copy"><span class="whats-new-history-title">' + escapeHtml(item.title) + '</span>' +
+      '<span class="whats-new-history-summary">' + escapeHtml(item.summary || '') + '</span></span>' +
+      '<span class="whats-new-history-meta"><span class="tnum">' + escapeHtml(whatsNewFormatDate(item.date)) + '</span>' +
+      (isUnread ? '<span class="whats-new-unread">新</span>' : '') + '</span></button>';
+  }).join('') + '</div>';
+}
+
+function loadWhatsNewHistory() {
+  var target = document.getElementById('whatsNewHistory');
+  if (!target) return;
+  target.innerHTML = '<p class="settings-help">正在读取新功能…</p>';
+  api('/api/whats-new').then(function(data) {
+    if (!data) return;
+    _whatsNewState.updates = Array.isArray(data.updates) ? data.updates : [];
+    _whatsNewState.seen = Array.isArray(data.seen) ? data.seen : [];
+    renderWhatsNewList(target, _whatsNewState.updates, _whatsNewState.seen);
+  }).catch(function() {
+    target.innerHTML = '<p class="settings-help">新功能记录暂时无法读取。' +
+      '<button type="button" class="btn btn-sm" onclick="loadWhatsNewHistory()">重试</button></p>';
+  });
+}
+
+function renderWhatsNewModal(item) {
+  if (!item) return;
+  document.getElementById('whatsNewTitle').textContent = item.title || '新功能';
+  document.getElementById('whatsNewDate').textContent = whatsNewFormatDate(item.date);
+  var body = document.getElementById('whatsNewBody');
+  var html = '';
+  if (item.summary) html += '<p class="whats-new-summary">' + escapeHtml(item.summary) + '</p>';
+  if (Array.isArray(item.changes) && item.changes.length) {
+    html += '<div class="whats-new-section"><h4>更新内容</h4><ul class="whats-new-changes">' +
+      item.changes.map(function(line) { return '<li>' + escapeHtml(line) + '</li>'; }).join('') + '</ul></div>';
+  }
+  if (Array.isArray(item.steps) && item.steps.length) {
+    html += '<div class="whats-new-section"><h4>怎么用</h4><ol class="whats-new-steps">' +
+      item.steps.map(function(step) { return '<li>' + escapeHtml(step) + '</li>'; }).join('') + '</ol></div>';
+  }
+  body.innerHTML = html;
+  var action = item.action && item.action.label && item.action.page ? item.action : null;
+  var actionButton = document.getElementById('whatsNewActionButton');
+  actionButton.hidden = !action;
+  actionButton.textContent = action ? action.label : '';
+  actionButton.dataset.page = action ? action.page : '';
+}
+
+function openWhatsNew(id) {
+  var item = whatsNewById(id);
+  if (!item) return;
+  _whatsNewState.activeId = item.id;
+  renderWhatsNewModal(item);
+  openModal('whatsNewModal');
+}
+
+function pendingWhatsNewIds() {
+  var seenSet = {};
+  _whatsNewState.seen.forEach(function(id) { seenSet[id] = true; });
+  return _whatsNewState.updates.filter(function(item) { return !seenSet[item.id]; }).map(function(item) { return item.id; });
+}
+
+function checkWhatsNew() {
+  if (!currentUser || _whatsNewState.autoChecked) return;
+  _whatsNewState.autoChecked = true;
+  var appEl = document.getElementById('appLayout');
+  if (!appEl || appEl.style.display === 'none') { _whatsNewState.autoChecked = false; return; }
+  api('/api/whats-new').then(function(data) {
+    if (!data || !currentUser) return;
+    _whatsNewState.updates = Array.isArray(data.updates) ? data.updates : [];
+    _whatsNewState.seen = Array.isArray(data.seen) ? data.seen : [];
+    var unread = _whatsNewState.updates.find(function(item) {
+      return _whatsNewState.seen.indexOf(item.id) < 0;
+    });
+    if (!unread) return;
+    _whatsNewState.activeId = unread.id;
+    renderWhatsNewModal(unread);
+    openModal('whatsNewModal');
+  }).catch(function() {
+    // 网络失败时下次登录再检查，不把一次错误当成“没有新功能”。
+    _whatsNewState.autoChecked = false;
+  });
+}
+
+function markWhatsNewSeen(ids) {
+  var targets = (ids || []).filter(function(id, index, list) { return list.indexOf(id) === index; });
+  if (!targets.length) return;
+  api('/api/whats-new/seen', {
+    method: 'POST', skipGlobalSync: true, silentError: true,
+    body: JSON.stringify({ ids: targets })
+  }).then(function(data) {
+    if (data && Array.isArray(data.seen)) _whatsNewState.seen = data.seen;
+    else targets.forEach(function(id) { if (_whatsNewState.seen.indexOf(id) < 0) _whatsNewState.seen.push(id); });
+    refreshWhatsNewHistory();
+  }).catch(function() {
+    targets.forEach(function(id) { if (_whatsNewState.seen.indexOf(id) < 0) _whatsNewState.seen.push(id); });
+    refreshWhatsNewHistory();
+  });
+}
+
+function refreshWhatsNewHistory() {
+  var target = document.getElementById('whatsNewHistory');
+  if (target && _whatsNewState.updates.length) renderWhatsNewList(target, _whatsNewState.updates, _whatsNewState.seen);
+}
+
+function closeWhatsNewModal() {
+  var ids = pendingWhatsNewIds();
+  closeModal('whatsNewModal', true);
+  markWhatsNewSeen(ids);
+}
+
+function followWhatsNewAction() {
+  var button = document.getElementById('whatsNewActionButton');
+  var page = button && button.dataset.page ? button.dataset.page : '';
+  if (!page) return;
+  closeWhatsNewModal();
+  switchPage(page);
 }
 
 // ========== MODAL HELPERS ==========
@@ -15072,7 +15218,8 @@ function savePendingCustomerForm() {
 document.querySelectorAll('.modal-overlay').forEach(function(overlay) {
   overlay.addEventListener('click', function(e) {
     if (e.target !== this || this.id === 'unsavedChangesModal') return;
-    closeModal(this.id);
+    if (this.id === 'whatsNewModal') closeWhatsNewModal();
+    else closeModal(this.id);
   });
 });
 document.addEventListener('keydown', function(e) {
@@ -15085,6 +15232,7 @@ document.addEventListener('keydown', function(e) {
   var top = openModals[openModals.length - 1];
   if (top) {
     if (top.id === 'unsavedChangesModal') continueEditingCustomerForm();
+    else if (top.id === 'whatsNewModal') closeWhatsNewModal();
     else if (top.classList.contains('ephemeral-modal')) closeEphemeralModal(top);
     else closeModal(top.id);
   }
@@ -15869,6 +16017,10 @@ window.addEventListener('resize', function() {
 // 全部丢弃，否则下一位使用者会在缓存期内读到上一位的客户、时间线和私密备注，
 // 旧身份还在途的请求也可能写进新会话。新增任何按用户分域的缓存都要加到这里。
 function resetUserScopedState() {
+  _whatsNewState.updates = [];
+  _whatsNewState.seen = [];
+  _whatsNewState.autoChecked = false;
+  _whatsNewState.activeId = '';
   _customerScopeGeneration++;
   if (_customerDetailController) {
     try { _customerDetailController.abort(); } catch (ignore) {}
@@ -16222,6 +16374,7 @@ async function showApp() {
   refreshInboxBadge();
   startInboxAutoRefresh();
   refreshDialogueBadge();
+  checkWhatsNew();
 }
 
 // ========== OVERVIEW（全新设计：周报为主体 + 可展开客户表）==========

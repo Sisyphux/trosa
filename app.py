@@ -86,6 +86,7 @@ import inbox_questions as _inbox_questions
 import inbox_dialogue as _dialogue
 import followup_store as _followup_store
 import ask_customer as _ask_customer
+import app_updates
 from inbox_attachment_analysis import analyze_import_file as _analyze_inbox_import_file
 from excel_reader import cell_text as _spreadsheet_cell_text
 from excel_reader import read_sheets as _read_spreadsheet_sheets
@@ -1194,6 +1195,66 @@ def user_preferences():
     conn.close()
     log_operation('UPDATE', 'preferences', details='更新个人界面与模块设置')
     return jsonify({'success': True, 'preferences': preferences})
+
+
+def _whats_new_known_ids():
+    return {item['id'] for item in app_updates.UPDATES}
+
+
+def _load_whats_new_seen(user):
+    conn = get_system_db()
+    try:
+        row = conn.execute(
+            'SELECT value FROM app_settings WHERE key=?',
+            (f'whats_new_seen:{user}',),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row or not row['value']:
+        return []
+    try:
+        raw = json.loads(row['value'])
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(raw, list):
+        return []
+    stored = {item for item in raw if isinstance(item, str)}
+    return [item['id'] for item in app_updates.UPDATES if item['id'] in stored]
+
+
+@app.route('/api/whats-new', methods=['GET'])
+@login_required
+def whats_new_updates():
+    user = g.current_user
+    return jsonify({'updates': app_updates.UPDATES, 'seen': _load_whats_new_seen(user)})
+
+
+@app.route('/api/whats-new/seen', methods=['POST'])
+@login_required
+def mark_whats_new_seen():
+    user = g.current_user
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get('ids'), list):
+        return jsonify({'error': 'ids 必须是列表'}), 400
+    known = _whats_new_known_ids()
+    requested = []
+    for item in payload['ids']:
+        if isinstance(item, str) and item in known and item not in requested:
+            requested.append(item)
+    seen = _load_whats_new_seen(user)
+    for item in requested:
+        if item not in seen:
+            seen.append(item)
+    order = {item['id']: index for index, item in enumerate(app_updates.UPDATES)}
+    seen = sorted(seen, key=lambda item: order.get(item, len(order)))
+    conn = get_system_db()
+    conn.execute('''INSERT INTO app_settings (key, value, updated_at)
+                    VALUES (?, ?, datetime('now', 'localtime'))
+                    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at''',
+                 (f'whats_new_seen:{user}', json.dumps(seen, ensure_ascii=False)))
+    conn.commit()
+    conn.close()
+    return jsonify({'success': True, 'seen': seen})
 
 
 # ========== 操作日志 ==========

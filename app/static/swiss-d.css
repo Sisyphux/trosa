@@ -832,3 +832,37 @@ html.motion-lite #trosa #customerEditModal .cw-nav .cw-nav-indicator{transition:
   #trosa #customerEditModal .cw-prow.has-email .cw-pmain{padding-right:0}
   #trosa #customerEditModal .cw-prow.has-email .cw-row-acts{top:auto;bottom:auto}
 }
+
+
+/* ---- 2026-12-17 新功能公告与教程 -------------------------------------------
+   沿用现有纸面弹层、细线和圆角；只做一张小而清楚的说明卡，不放插画。 */
+#trosa #whatsNewModal .whats-new-modal{max-width:560px;width:100%}
+#trosa #whatsNewModal .whats-new-body{display:flex;flex-direction:column;gap:18px}
+#trosa #whatsNewModal .whats-new-date{display:block;margin-top:6px;font-size:12px;color:var(--dl-ink-3)}
+#trosa #whatsNewModal .whats-new-summary{margin:0;font-size:15px;line-height:1.65;color:var(--dl-ink-2)}
+#trosa #whatsNewModal .whats-new-section h4{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--dl-ink-3)}
+#trosa #whatsNewModal .whats-new-changes,
+#trosa #whatsNewModal .whats-new-steps{margin:0;padding-left:22px;color:var(--dl-ink);font-size:14px;line-height:1.7}
+#trosa #whatsNewModal .whats-new-changes{list-style:none;padding-left:0}
+#trosa #whatsNewModal .whats-new-changes li{position:relative;padding-left:16px;margin:0 0 9px}
+#trosa #whatsNewModal .whats-new-changes li:last-child{margin-bottom:0}
+#trosa #whatsNewModal .whats-new-changes li::before{content:"";position:absolute;left:0;top:.72em;width:5px;height:5px;border-radius:50%;background:var(--dl-ink-3)}
+#trosa #whatsNewModal .whats-new-steps{padding-left:20px;counter-reset:none}
+#trosa #whatsNewModal .whats-new-steps li{padding-left:3px;margin:0 0 6px;color:var(--dl-ink-2)}
+#trosa #whatsNewModal .whats-new-steps li:last-child{margin-bottom:0}
+#trosa #whatsNewModal .whats-new-steps li::marker{color:var(--dl-ink-3);font-size:12px}
+#trosa #whatsNewModal .modal-footer{align-items:center}
+#trosa #whatsNewModal .modal-footer .btn[hidden]{display:none}
+#trosa .whats-new-history-list{display:flex;flex-direction:column}
+#trosa .whats-new-history-item{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;width:100%;min-height:52px;padding:12px 2px;border:0;border-bottom:1px solid var(--dl-hair-2);background:none;color:inherit;text-align:left;font:inherit;cursor:pointer}
+#trosa .whats-new-history-item:last-child{border-bottom:0}
+#trosa .whats-new-history-item:hover{background:var(--dl-ink-wash)}
+#trosa .whats-new-history-copy{display:flex;flex-direction:column;gap:4px;min-width:0}
+#trosa .whats-new-history-title{font-size:14px;font-weight:600;color:var(--dl-ink)}
+#trosa .whats-new-history-summary{font-size:12.5px;line-height:1.5;color:var(--dl-ink-3)}
+#trosa .whats-new-history-meta{display:inline-flex;align-items:center;gap:8px;flex:0 0 auto;padding-top:2px;font-size:12px;color:var(--dl-ink-3);white-space:nowrap}
+#trosa .whats-new-unread{display:inline-flex;align-items:center;min-height:20px;padding:1px 6px;border:1px solid var(--dl-ink);border-radius:2px;color:var(--dl-ink);font-size:11px;font-weight:600}
+@media (max-width:560px){
+  #trosa .whats-new-history-item{gap:10px}
+  #trosa .whats-new-history-meta{flex-direction:column;align-items:flex-end;gap:4px}
+}

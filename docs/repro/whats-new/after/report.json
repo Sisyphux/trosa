@@ -1,0 +1,109 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18193",
+  "generatedAt": "2026-12-17T02:22:51.319Z",
+  "checks": [
+    {
+      "id": "auto-open",
+      "title": "登录进入应用后自动弹出「新功能」弹窗",
+      "pass": true,
+      "detail": "{\"title\":\"邮箱核验上线\",\"date\":\"2026年12月17日\"}"
+    },
+    {
+      "id": "content",
+      "title": "展示标题、日期、更新内容与 4 步教程",
+      "pass": true,
+      "detail": "{\"changes\":5,\"steps\":4}"
+    },
+    {
+      "id": "single-primary",
+      "title": "小弹窗只有一个 btn-primary，主按钮是「知道了」",
+      "pass": true,
+      "detail": "[{\"id\":\"modal-close\",\"text\":\"\",\"classes\":\"modal-close\",\"hidden\":false,\"solid\":false},{\"id\":\"whatsNewActionButton\",\"text\":\"去客户页试试\",\"classes\":\"btn\",\"hidden\":false,\"solid\":false},{\"id\":\"whatsNewDismissButton\",\"text\":\"知道了\",\"classes\":\"btn btn-primary\",\"hidden\":false,\"solid\":true}]"
+    },
+    {
+      "id": "no-overflow",
+      "title": "桌面宽度下弹窗不溢出屏幕",
+      "pass": true,
+      "detail": "{\"left\":440,\"right\":1000,\"width\":560,\"viewport\":1440}"
+    },
+    {
+      "id": "dismiss-marks-seen",
+      "title": "点「知道了」记录当前更新为已读",
+      "pass": true,
+      "detail": "[\"email-verify-2026-12-17\"]"
+    },
+    {
+      "id": "reload-no-auto-popup",
+      "title": "关闭后刷新页面不再自动弹出",
+      "pass": true,
+      "detail": "open=false"
+    },
+    {
+      "id": "settings-entry",
+      "title": "设置页「日常」分区有「新功能与教程」入口",
+      "pass": true,
+      "detail": "[\"账户与界面\",\"新功能与教程\",\"AI 接口\",\"团队成员\",\"邮件同步\",\"导入与恢复\",\"服务器\",\"系统健康\",\"系统信息\"]"
+    },
+    {
+      "id": "history-list",
+      "title": "设置页列出历史更新",
+      "pass": true,
+      "detail": "[\"邮箱核验上线 批量核验客户邮箱，把能发的地址一次挑出来。 2026年12月17日\"]"
+    },
+    {
+      "id": "reopen-tutorial",
+      "title": "点历史更新可重新打开对应教程弹窗",
+      "pass": true,
+      "detail": "邮箱核验上线"
+    },
+    {
+      "id": "member-isolated",
+      "title": "另一成员未读状态独立，登录后仍会看到公告",
+      "pass": true,
+      "detail": "邮箱核验上线"
+    },
+    {
+      "id": "esc-marks-seen-and-isolates",
+      "title": "Esc 也标记为已读，且不串到其他成员",
+      "pass": true,
+      "detail": "{\"amySeen\":[\"email-verify-2026-12-17\"],\"hamidSeen\":[\"email-verify-2026-12-17\"]}"
+    },
+    {
+      "id": "overlay-marks-seen",
+      "title": "点遮罩也标记为已读",
+      "pass": true,
+      "detail": "[\"email-verify-2026-12-17\"]"
+    },
+    {
+      "id": "kelley-reload-no-popup",
+      "title": "Kelley 重新加载后不再弹出",
+      "pass": true,
+      "detail": "closed"
+    },
+    {
+      "id": "action-jumps-customers",
+      "title": "次按钮「去客户页试试」跳到客户页",
+      "pass": true,
+      "detail": "{\"page\":\"customers\",\"customersActive\":true,\"path\":\"/customers\"}"
+    },
+    {
+      "id": "mobile-no-overflow",
+      "title": "375px 宽时公告弹窗不溢出屏幕",
+      "pass": true,
+      "detail": "{\"overflow\":false,\"left\":32,\"right\":343,\"viewport\":375}"
+    }
+  ],
+  "measurements": {},
+  "screenshots": [
+    "01-auto-modal.png",
+    "02-after-reload.png",
+    "03-settings-history.png",
+    "04-reopened-tutorial.png",
+    "05-action-customers.png",
+    "06-mobile-375.png"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "browser": "chromium 153.0.8010.12"
+}
