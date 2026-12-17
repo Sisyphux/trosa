@@ -26,6 +26,13 @@
         "string",
         "null"
       ]
+    },
+    "draft_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
     }
   }
 }

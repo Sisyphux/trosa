@@ -1,0 +1,31 @@
+{
+  "schema": "message",
+  "value": {
+    "id": "22222222-2222-4222-8222-222222222232",
+    "thread_id": "11111111-1111-4111-8111-111111111111",
+    "seq": 3,
+    "role": "human",
+    "actor": "luoxin",
+    "text": "发送这封邮件：Re: Acrylic sheets inquiry",
+    "suggested_replies": [],
+    "refs": [],
+    "hints": {
+      "draft_confirmation": {
+        "draft_id": "22222222-2222-4222-8222-222222222221",
+        "to": "buyer@acme.example",
+        "subject": "Re: Acrylic sheets inquiry",
+        "body": "Hello Ana,\n\nYes, our sheets are 100% virgin material. I attached the catalog.\n\nBest regards,\nHamid",
+        "attachments": [
+          "PRONAMAX-Catalog.pdf"
+        ],
+        "changed": [
+          "body"
+        ]
+      }
+    },
+    "attachments": [],
+    "awaiting_after": "sela",
+    "idempotency_key": "human:draft-confirm:22222222-2222-4222-8222-222222222232",
+    "created_at": "2026-10-05T09:02:00Z"
+  }
+}

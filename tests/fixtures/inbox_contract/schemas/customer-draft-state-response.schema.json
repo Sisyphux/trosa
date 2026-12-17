@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "inbox-dialogue-schemas/customer-draft-state-response.schema.json",
+  "title": "Customer dialogue email draft cards and their send state",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "success",
+    "drafts"
+  ],
+  "properties": {
+    "success": {
+      "const": true
+    },
+    "drafts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "draft_id",
+          "status",
+          "to",
+          "subject",
+          "body",
+          "attachments",
+          "summary"
+        ],
+        "properties": {
+          "draft_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "confirmed",
+              "sent"
+            ]
+          },
+          "to": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 320
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "attachments": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            }
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "confirmation_message_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "edited": {
+            "type": "boolean"
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "to",
+                "subject",
+                "body",
+                "attachments"
+              ]
+            }
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gmail_message_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeline_recorded": {
+            "type": "boolean"
+          },
+          "activity_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "undo_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "follow_up": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "title",
+              "due_date"
+            ],
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              "due_date": {
+                "type": "string",
+                "minLength": 10,
+                "maxLength": 10
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

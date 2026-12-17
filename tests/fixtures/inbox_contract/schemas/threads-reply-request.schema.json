@@ -5,9 +5,16 @@
   "description": "The human replies with verbatim text and the revision they last saw. The server never overwrites silently.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["text", "seen_revision"],
+  "required": [
+    "text",
+    "seen_revision"
+  ],
   "properties": {
-    "text": { "type": "string", "minLength": 1, "maxLength": 8000 },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8000
+    },
     "seen_revision": {
       "type": "integer",
       "minimum": 0,
@@ -16,9 +23,58 @@
     "attachment_ids": {
       "type": "array",
       "maxItems": 5,
-      "items": { "type": "string", "format": "uuid" },
+      "items": {
+        "type": "string",
+        "format": "uuid"
+      },
       "description": "Ids of already uploaded core.file_objects."
     },
-    "idempotency_key": { "type": "string", "minLength": 1, "maxLength": 200 }
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "draft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "draft_id",
+        "to",
+        "subject",
+        "body",
+        "attachments"
+      ],
+      "description": "Confirms and sends one email draft card shown earlier in this customer thread. The server checks draft_id against the message id of the latest sela draft card in this thread and stores the final fields plus changed field names in the human message's hints.draft_confirmation.",
+      "properties": {
+        "draft_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "to": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 320
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "attachments": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        }
+      }
+    }
   }
 }

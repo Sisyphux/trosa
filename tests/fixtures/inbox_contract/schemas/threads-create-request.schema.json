@@ -5,30 +5,68 @@
   "description": "sela opens a thread with its first message. If the subject already has an open thread the server returns that thread instead and does not create a new one.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["text"],
+  "required": [
+    "text"
+  ],
   "properties": {
-    "subject": { "type": ["string", "null"], "maxLength": 200 },
-    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
-    "text": { "type": "string", "minLength": 1, "maxLength": 8000 },
+    "subject": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8000
+    },
     "suggested_replies": {
       "type": "array",
       "maxItems": 3,
-      "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      }
     },
     "refs": {
       "type": "array",
       "maxItems": 50,
-      "items": { "$ref": "message.schema.json#/$defs/ref" }
+      "items": {
+        "$ref": "message.schema.json#/$defs/ref"
+      }
     },
     "attachments": {
       "type": "array",
       "maxItems": 5,
-      "items": { "$ref": "message.schema.json#/$defs/attachment" }
+      "items": {
+        "$ref": "message.schema.json#/$defs/attachment"
+      }
     },
     "awaiting": {
-      "enum": ["human", "sela"],
+      "enum": [
+        "human",
+        "sela"
+      ],
       "description": "Defaults to human. A thread may not be created already finished."
     },
-    "idempotency_key": { "type": "string", "minLength": 1, "maxLength": 200 }
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "hints": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Optional annotation stored with the first sela message (see message.schema.json)."
+    }
   }
 }

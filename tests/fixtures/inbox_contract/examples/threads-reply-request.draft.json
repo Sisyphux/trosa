@@ -1,0 +1,18 @@
+{
+  "schema": "threads-reply-request",
+  "value": {
+    "text": "发送这封邮件：Re: Acrylic sheets inquiry",
+    "seen_revision": 2,
+    "attachment_ids": [],
+    "draft": {
+      "draft_id": "22222222-2222-4222-8222-222222222221",
+      "to": "buyer@acme.example",
+      "subject": "Re: Acrylic sheets inquiry",
+      "body": "Hello Ana,\n\nYes, our sheets are 100% virgin material. I attached the catalog.\n\nBest regards,\nHamid",
+      "attachments": [
+        "PRONAMAX-Catalog.pdf"
+      ]
+    },
+    "idempotency_key": "human:draft-confirm:draft-1"
+  }
+}

@@ -50,6 +50,11 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 200
+    },
+    "confirmed_by_message_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "The human confirmation message in the thread that authorised this send. Trosa uses it to attach the sent receipt to the draft card it confirmed."
     }
   },
   "description": "Sent by sela from Gmail after a person explicitly asked in the dialogue. Trosa records the sent fact once, keyed by Gmail message id, with undo. It never sends."

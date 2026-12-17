@@ -5,26 +5,43 @@
   "description": "sela appends a message to an existing thread and may set the next awaiting value.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["text"],
+  "required": [
+    "text"
+  ],
   "properties": {
-    "text": { "type": "string", "minLength": 1, "maxLength": 8000 },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8000
+    },
     "suggested_replies": {
       "type": "array",
       "maxItems": 3,
-      "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      }
     },
     "refs": {
       "type": "array",
       "maxItems": 50,
-      "items": { "$ref": "message.schema.json#/$defs/ref" }
+      "items": {
+        "$ref": "message.schema.json#/$defs/ref"
+      }
     },
     "attachments": {
       "type": "array",
       "maxItems": 5,
-      "items": { "$ref": "message.schema.json#/$defs/attachment" }
+      "items": {
+        "$ref": "message.schema.json#/$defs/attachment"
+      }
     },
     "awaiting": {
-      "enum": ["human", "sela"],
+      "enum": [
+        "human",
+        "sela"
+      ],
       "description": "Defaults to human: sela normally posts and then waits for the human. Using sela makes the thread immediately available again to the inbox runner."
     },
     "seen_revision": {
@@ -32,6 +49,17 @@
       "minimum": 0,
       "description": "Optional optimistic concurrency token. When present and not equal to the current revision the write is rejected with 409."
     },
-    "idempotency_key": { "type": "string", "minLength": 1, "maxLength": 200 }
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "hints": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Optional annotation stored with the sela message. Customer dialogue email draft cards put the final fields under {\"draft\": {...}} (see message.schema.json); draft_id is assigned to the stored message id by the server."
+    }
   }
 }
