@@ -73,6 +73,10 @@ class WhatsNewApiTest(unittest.TestCase):
         self.assertEqual(email['id'], 'email-verify-2026-12-17')
         self.assertEqual(email['date'], '2026-12-17')
         self.assertEqual(email['title'], '邮箱核验上线')
+        self.assertEqual(email['summary'], '粘贴多个邮箱，一次挑出能发的地址。')
+        self.assertEqual(email['demo'], 'email-verify')
+        self.assertEqual(len(email['changes']), 5)
+        self.assertLessEqual(len(email['steps']), 4)
         self.assertEqual(email['action'], {'label': '去客户页试试', 'page': 'customers'})
 
     def test_requires_login_for_both_endpoints(self):

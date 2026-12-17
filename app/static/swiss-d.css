@@ -835,9 +835,10 @@ html.motion-lite #trosa #customerEditModal .cw-nav .cw-nav-indicator{transition:
 
 
 /* ---- 2026-12-17 新功能公告与教程 -------------------------------------------
-   沿用现有纸面弹层、细线和圆角；只做一张小而清楚的说明卡，不放插画。 */
-#trosa #whatsNewModal .whats-new-modal{max-width:560px;width:100%}
-#trosa #whatsNewModal .whats-new-body{display:flex;flex-direction:column;gap:18px}
+   沿用现有纸面弹层、细线和圆角；只做一张小而清楚的说明卡，演示用真实控件
+   的缩略画面，不放插画。 */
+#trosa #whatsNewModal .whats-new-modal{max-width:620px;width:100%}
+#trosa #whatsNewModal .whats-new-body{display:flex;flex-direction:column;gap:16px}
 #trosa #whatsNewModal .whats-new-date{display:block;margin-top:6px;font-size:12px;color:var(--dl-ink-3)}
 #trosa #whatsNewModal .whats-new-summary{margin:0;font-size:15px;line-height:1.65;color:var(--dl-ink-2)}
 #trosa #whatsNewModal .whats-new-section h4{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--dl-ink-3)}
@@ -853,6 +854,70 @@ html.motion-lite #trosa #customerEditModal .cw-nav .cw-nav-indicator{transition:
 #trosa #whatsNewModal .whats-new-steps li::marker{color:var(--dl-ink-3);font-size:12px}
 #trosa #whatsNewModal .modal-footer{align-items:center}
 #trosa #whatsNewModal .modal-footer .btn[hidden]{display:none}
+#trosa #whatsNewModal .whats-new-body .whats-new-demo[hidden],
+#trosa #whatsNewModal .whats-new-body .whats-new-section[hidden]{display:none}
+
+/* 弹窗里的教学演示：只用站内已有的细线、墨色和纸面变量，画面会自己走一遍。 */
+#trosa #whatsNewModal .whats-new-demo{padding:14px;border:1px solid var(--dl-hair);border-radius:6px;background:var(--dl-paper)}
+#trosa #whatsNewModal .wn-demo{display:flex;flex-direction:column;gap:10px}
+#trosa #whatsNewModal .wn-compose{display:flex;flex-direction:column;gap:8px}
+#trosa #whatsNewModal .wn-compose-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#trosa #whatsNewModal .wn-addresses{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 260px;min-width:0}
+#trosa #whatsNewModal .wn-chip{display:inline-flex;align-items:center;min-height:26px;padding:2px 8px;border:1px solid var(--dl-hair);border-radius:4px;font-size:11.5px;line-height:1.3;color:var(--dl-ink-2);opacity:0;transform:translateY(4px);animation:wnChipIn .35s var(--dl-ease,cubic-bezier(.16,1,.3,1)) both}
+#trosa #whatsNewModal .wn-chip.is-deliverable{border-color:var(--dl-ink);color:var(--dl-ink);animation-delay:.05s}
+#trosa #whatsNewModal .wn-chip.is-possible{border-color:var(--dl-ink-3);animation-delay:.12s}
+#trosa #whatsNewModal .wn-chip.is-uncertain{border-style:dashed;animation-delay:.19s}
+#trosa #whatsNewModal .wn-chip.is-undeliverable{color:var(--dl-ink-3);text-decoration:line-through;animation-delay:.26s}
+#trosa #whatsNewModal .wn-btn{display:inline-flex;align-items:center;justify-content:center;min-height:28px;padding:3px 9px;border:1px solid var(--dl-ink);border-radius:4px;background:var(--dl-paper);color:var(--dl-ink);font:inherit;font-size:11.5px;cursor:default;pointer-events:none;transition:background .25s var(--dl-ease),color .25s var(--dl-ease),border-color .25s var(--dl-ease),box-shadow .25s var(--dl-ease)}
+#trosa #whatsNewModal .wn-btn.is-ghost{border-color:var(--dl-hair);color:var(--dl-ink-3)}
+#trosa #whatsNewModal .wn-result{display:flex;flex-direction:column;border-top:1px solid var(--dl-hair-2)}
+#trosa #whatsNewModal .wn-rows{display:contents}
+#trosa #whatsNewModal .wn-rows .wn-row{max-height:72px;overflow:hidden}
+#trosa #whatsNewModal .wn-result-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:8px 0}
+#trosa #whatsNewModal .wn-counts{display:flex;flex-wrap:wrap;gap:3px 10px;font-size:11px;color:var(--dl-ink-3)}
+#trosa #whatsNewModal .wn-counts b{font-weight:600;color:var(--dl-ink)}
+#trosa #whatsNewModal .wn-copy{display:inline-flex;align-items:center;min-height:28px;padding:3px 9px;border:1px solid var(--dl-ink);border-radius:4px;background:var(--dl-paper);color:var(--dl-ink);font-size:11.5px;font-weight:600;line-height:1.2;transition:transform .25s var(--dl-ease),opacity .25s var(--dl-ease),background .25s var(--dl-ease)}
+#trosa #whatsNewModal .wn-copy-done{display:none}
+#trosa #whatsNewModal .wn-row{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:start;gap:2px 8px;padding:6px 0;border-bottom:1px solid var(--dl-hair-2);animation:wnRowIn .36s var(--dl-ease,cubic-bezier(.16,1,.3,1)) both;animation-delay:calc(.05s + var(--i,0) * .08s)}
+#trosa #whatsNewModal .wn-row:last-child{border-bottom:0}
+#trosa #whatsNewModal .wn-check{position:relative;grid-column:1;grid-row:1;width:14px;height:14px;margin-top:3px;border:1.5px solid var(--dl-ink);border-radius:3px;transition:background .25s var(--dl-ease)}
+#trosa #whatsNewModal .wn-check::after{content:"";position:absolute;left:3px;top:0;width:5px;height:8px;border-right:1.8px solid var(--dl-paper);border-bottom:1.8px solid var(--dl-paper);transform:rotate(42deg) scale(0);transform-origin:center;transition:transform .22s var(--dl-ease)}
+#trosa #whatsNewModal .wn-check.is-none{border-style:dashed;border-color:var(--dl-hair-strong)}
+#trosa #whatsNewModal .wn-check.is-none::after{display:none}
+#trosa #whatsNewModal .wn-email{grid-column:2;grid-row:1;font-size:12.5px;font-weight:600;line-height:1.35;color:var(--dl-ink);overflow-wrap:anywhere}
+#trosa #whatsNewModal .wn-reason{grid-column:2 / 4;grid-row:2;font-size:11.5px;line-height:1.4;color:var(--dl-ink-3)}
+#trosa #whatsNewModal .wn-tier{grid-column:3;grid-row:1;display:inline-flex;align-items:center;min-height:20px;padding:1px 6px;border:1px solid var(--dl-hair);border-radius:4px;background:var(--dl-paper);color:var(--dl-ink);font-size:10.5px;font-weight:600;white-space:nowrap}
+#trosa #whatsNewModal .wn-tier.is-deliverable{border-color:var(--dl-ink);background:var(--dl-ink);color:var(--dl-paper)}
+#trosa #whatsNewModal .wn-tier.is-possible{border-color:var(--dl-ink)}
+#trosa #whatsNewModal .wn-tier.is-uncertain{border-style:dashed;color:var(--dl-ink-2)}
+#trosa #whatsNewModal .wn-tier.is-undeliverable{color:var(--dl-ink-3);text-decoration:line-through}
+#trosa #whatsNewModal .wn-demo-foot{position:relative;display:flex;align-items:center;justify-content:center;gap:10px;min-height:24px;padding-top:8px;border-top:1px solid var(--dl-hair-2)}
+#trosa #whatsNewModal .wn-demo-caption{font-size:12px;line-height:1.45;color:var(--dl-ink);text-align:center}
+#trosa #whatsNewModal .wn-demo-caption:not(.is-current){display:none}
+#trosa #whatsNewModal .wn-demo[data-phase="0"] .wn-btn:not(.is-ghost){background:var(--dl-ink-wash);box-shadow:0 0 0 3px var(--dl-ink-wash-2)}
+#trosa #whatsNewModal .wn-demo[data-phase="1"] .wn-result{border-radius:4px;outline:1px solid var(--dl-hair-strong);outline-offset:5px}
+#trosa #whatsNewModal .wn-demo[data-phase="0"] .wn-result{border-top-color:transparent}
+#trosa #whatsNewModal .wn-demo[data-phase="0"] .wn-result-head{display:none}
+#trosa #whatsNewModal .wn-demo[data-phase="0"] .wn-rows .wn-row{opacity:0;max-height:0;padding-top:0;padding-bottom:0;border-bottom-color:transparent;animation:none}
+#trosa #whatsNewModal .wn-demo-cursor{position:absolute;left:0;top:0;width:18px;height:18px;pointer-events:none;opacity:0;transform:translate(-3px,-2px);transition:left .5s var(--dl-ease,cubic-bezier(.16,1,.3,1)),top .5s var(--dl-ease,cubic-bezier(.16,1,.3,1)),opacity .2s ease;filter:drop-shadow(0 1px 2px rgba(17,17,17,.3))}
+#trosa #whatsNewModal .wn-demo-cursor svg{display:block;width:100%;height:100%;color:var(--dl-ink)}
+#trosa #whatsNewModal .wn-demo[data-phase="2"] .wn-copy{transform:scale(.96);background:var(--dl-ink-wash)}
+#trosa #whatsNewModal .wn-demo[data-phase="2"] .wn-copy .wn-copy-idle,
+#trosa #whatsNewModal .wn-demo[data-phase="3"] .wn-copy .wn-copy-idle{display:none}
+#trosa #whatsNewModal .wn-demo[data-phase="2"] .wn-copy .wn-copy-done,
+#trosa #whatsNewModal .wn-demo[data-phase="3"] .wn-copy .wn-copy-done{display:inline}
+#trosa #whatsNewModal .wn-demo[data-phase="2"] .wn-row.is-deliverable .wn-check,
+#trosa #whatsNewModal .wn-demo[data-phase="3"] .wn-row.is-deliverable .wn-check,
+#trosa #whatsNewModal .wn-demo[data-phase="2"] .wn-row.is-possible .wn-check,
+#trosa #whatsNewModal .wn-demo[data-phase="3"] .wn-row.is-possible .wn-check{background:var(--dl-ink)}
+#trosa #whatsNewModal .wn-demo[data-phase="2"] .wn-row.is-deliverable .wn-check::after,
+#trosa #whatsNewModal .wn-demo[data-phase="3"] .wn-row.is-deliverable .wn-check::after,
+#trosa #whatsNewModal .wn-demo[data-phase="2"] .wn-row.is-possible .wn-check::after,
+#trosa #whatsNewModal .wn-demo[data-phase="3"] .wn-row.is-possible .wn-check::after{transform:rotate(42deg) scale(1)}
+#trosa #whatsNewModal .wn-demo[data-phase="3"] .wn-btn.is-ghost{border-color:var(--dl-ink);background:var(--dl-ink-wash);color:var(--dl-ink);box-shadow:0 0 0 3px var(--dl-ink-wash-2)}
+#trosa #whatsNewModal .wn-demo.is-reduced .wn-chip,
+#trosa #whatsNewModal .wn-demo.is-reduced .wn-row{opacity:1;transform:none;animation:none}
+#trosa #whatsNewModal .wn-demo.is-reduced .wn-demo-cursor{display:none}
 #trosa .whats-new-history-list{display:flex;flex-direction:column}
 #trosa .whats-new-history-item{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;width:100%;min-height:52px;padding:12px 2px;border:0;border-bottom:1px solid var(--dl-hair-2);background:none;color:inherit;text-align:left;font:inherit;cursor:pointer}
 #trosa .whats-new-history-item:last-child{border-bottom:0}
@@ -862,7 +927,18 @@ html.motion-lite #trosa #customerEditModal .cw-nav .cw-nav-indicator{transition:
 #trosa .whats-new-history-summary{font-size:12.5px;line-height:1.5;color:var(--dl-ink-3)}
 #trosa .whats-new-history-meta{display:inline-flex;align-items:center;gap:8px;flex:0 0 auto;padding-top:2px;font-size:12px;color:var(--dl-ink-3);white-space:nowrap}
 #trosa .whats-new-unread{display:inline-flex;align-items:center;min-height:20px;padding:1px 6px;border:1px solid var(--dl-ink);border-radius:2px;color:var(--dl-ink);font-size:11px;font-weight:600}
+@keyframes wnChipIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes wnRowIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){
+  #trosa #whatsNewModal .wn-chip,#trosa #whatsNewModal .wn-row{animation:none !important;opacity:1 !important;transform:none !important}
+  #trosa #whatsNewModal .wn-demo-cursor{display:none}
+}
+html.motion-reduced #trosa #whatsNewModal .wn-chip,
+html.motion-reduced #trosa #whatsNewModal .wn-row{animation:none !important;opacity:1 !important;transform:none !important}
+html.motion-reduced #trosa #whatsNewModal .wn-demo-cursor{display:none}
 @media (max-width:560px){
   #trosa .whats-new-history-item{gap:10px}
   #trosa .whats-new-history-meta{flex-direction:column;align-items:flex-end;gap:4px}
+  #trosa #whatsNewModal .wn-row{grid-template-columns:18px minmax(0,1fr) auto}
+  #trosa #whatsNewModal .wn-reason{grid-column:2 / 4;grid-row:2}
 }

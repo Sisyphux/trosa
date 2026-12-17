@@ -1070,13 +1070,82 @@
       </div>
       <button class="modal-close" type="button" onclick="closeWhatsNewModal()" aria-label="关闭"><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button>
     </div>
-    <div class="modal-body whats-new-body" id="whatsNewBody"></div>
+    <div class="modal-body whats-new-body" id="whatsNewBody">
+      <p class="whats-new-summary" id="whatsNewSummary"></p>
+      <div class="whats-new-demo" id="whatsNewDemo" hidden aria-label="操作演示"></div>
+      <div class="whats-new-section" id="whatsNewChangesSection">
+        <h4>更新内容</h4>
+        <ul class="whats-new-changes" id="whatsNewChanges"></ul>
+      </div>
+      <div class="whats-new-section" id="whatsNewStepsSection">
+        <h4>怎么用</h4>
+        <ol class="whats-new-steps" id="whatsNewSteps"></ol>
+      </div>
+    </div>
     <div class="modal-footer">
       <button class="btn" id="whatsNewActionButton" type="button" onclick="followWhatsNewAction()">去客户页试试</button>
       <button class="btn btn-primary" id="whatsNewDismissButton" type="button" onclick="closeWhatsNewModal()">知道了</button>
     </div>
   </div>
 </div>
+
+<template id="whatsNewDemoEmailVerify" data-whats-new-demo="email-verify">
+  <div class="wn-demo" data-demo="email-verify">
+    <div class="wn-compose">
+      <div class="wn-compose-bar">
+        <span class="wn-addresses">
+          <span class="wn-chip is-deliverable">sales@acme.com</span>
+          <span class="wn-chip is-possible">jane@acme.com</span>
+          <span class="wn-chip is-uncertain">ops@partner.test</span>
+          <span class="wn-chip is-undeliverable">bad@invalid.test</span>
+        </span>
+        <button type="button" class="wn-btn" tabindex="-1">核验邮箱</button>
+        <button type="button" class="wn-btn is-ghost" tabindex="-1">深度核验（SMTP）</button>
+      </div>
+      <div class="wn-result">
+        <div class="wn-result-head">
+          <span class="wn-counts"><span><b>1</b> 确定可发</span><span><b>1</b> 可能可发</span><span><b>1</b> 不确定</span><span><b>1</b> 不可发</span></span>
+          <span class="wn-copy"><span class="wn-copy-idle">复制可发送地址（2）</span><span class="wn-copy-done">已复制 2 个</span></span>
+        </div>
+        <div class="wn-rows">
+          <div class="wn-row is-deliverable" style="--i:0">
+            <span class="wn-check" aria-hidden="true"></span>
+            <span class="wn-email">sales@acme.com</span>
+            <span class="wn-reason">服务器确认这个邮箱可以收信</span>
+            <span class="wn-tier is-deliverable">确定可发</span>
+          </div>
+          <div class="wn-row is-possible" style="--i:1">
+            <span class="wn-check" aria-hidden="true"></span>
+            <span class="wn-email">jane@acme.com</span>
+            <span class="wn-reason">域名可以收信，尚未确认这个邮箱是否存在</span>
+            <span class="wn-tier is-possible">可能可发</span>
+          </div>
+          <div class="wn-row is-uncertain" style="--i:2">
+            <span class="wn-check is-none" aria-hidden="true"></span>
+            <span class="wn-email">ops@partner.test</span>
+            <span class="wn-reason">对方服务器拒绝核验，不代表邮箱不存在</span>
+            <span class="wn-tier is-uncertain">不确定</span>
+          </div>
+          <div class="wn-row is-undeliverable" style="--i:3">
+            <span class="wn-check is-none" aria-hidden="true"></span>
+            <span class="wn-email">bad@invalid.test</span>
+            <span class="wn-reason">域名声明不接收邮件</span>
+            <span class="wn-tier is-undeliverable">不可发</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="wn-demo-foot">
+      <span class="wn-demo-cursor" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.8 1.6L9.8 19 5 3z" fill="currentColor" stroke="var(--dl-paper)" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      </span>
+      <span class="wn-demo-caption is-current" data-phase="0">粘贴邮箱，点「核验邮箱」</span>
+      <span class="wn-demo-caption" data-phase="1">四档结论，每行都有白话理由</span>
+      <span class="wn-demo-caption" data-phase="2">点「复制可发送地址」，只带能发的</span>
+      <span class="wn-demo-caption" data-phase="3">需要再确认，点「深度核验（SMTP）」</span>
+    </div>
+  </div>
+</template>
 
 <!-- Next Task Modal -->
 <div class="modal-overlay" id="customerTaskModal">

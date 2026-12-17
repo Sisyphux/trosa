@@ -14727,22 +14727,95 @@ function loadWhatsNewHistory() {
   });
 }
 
+function renderWhatsNewDemo(item) {
+  var demo = document.getElementById('whatsNewDemo');
+  if (!demo) return;
+  demo.innerHTML = '';
+  demo.hidden = true;
+  if (!item || !item.demo) return;
+  var template = document.querySelector('template[data-whats-new-demo="' + item.demo + '"]');
+  if (!template && item.demo === 'email-verify') template = document.getElementById('whatsNewDemoEmailVerify');
+  if (!template) return;
+  var node = template.content.cloneNode(true);
+  demo.appendChild(node);
+  demo.hidden = false;
+  startWhatsNewDemo(demo);
+}
+
+var _whatsNewDemoTimer = null;
+function stopWhatsNewDemo() {
+  if (_whatsNewDemoTimer) {
+    clearInterval(_whatsNewDemoTimer);
+    _whatsNewDemoTimer = null;
+  }
+}
+
+function startWhatsNewDemo(container) {
+  stopWhatsNewDemo();
+  var demo = container && container.querySelector('.wn-demo');
+  if (!demo) return;
+  var captions = Array.prototype.slice.call(demo.querySelectorAll('.wn-demo-caption'));
+  var phaseCount = captions.length || 1;
+  var reduced = document.documentElement.classList.contains('motion-reduced') || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if (reduced) demo.classList.add('is-reduced');
+  var cursor = demo.querySelector('.wn-demo-cursor');
+  var cursorTargets = [
+    demo.querySelector('.wn-btn:not(.is-ghost)'),
+    demo.querySelector('.wn-result'),
+    demo.querySelector('.wn-copy'),
+    demo.querySelector('.wn-btn.is-ghost')
+  ];
+  var phase = 0;
+  var apply = function(next) {
+    phase = next % phaseCount;
+    demo.dataset.phase = String(phase);
+    captions.forEach(function(caption) {
+      caption.classList.toggle('is-current', Number(caption.dataset.phase) === phase);
+    });
+    if (!cursor || reduced) return;
+    var target = cursorTargets[phase];
+    if (!target) { cursor.style.opacity = '0'; return; }
+    var cursorBox = cursor.offsetParent || demo;
+    var boxRect = cursorBox.getBoundingClientRect();
+    var targetRect = target.getBoundingClientRect();
+    if (!boxRect.width || !targetRect.width) return;
+    var x = targetRect.left - boxRect.left + Math.min(targetRect.width / 2, 26);
+    var y = targetRect.top - boxRect.top + targetRect.height / 2 - 2;
+    if (phase === 1) { x = targetRect.left - boxRect.left + 42; y = targetRect.top - boxRect.top + 52; }
+    cursor.style.left = x + 'px';
+    cursor.style.top = y + 'px';
+    cursor.style.opacity = '1';
+  };
+  apply(reduced ? 1 : 0);
+  if (reduced || demo.hidden) return;
+  // 弹窗刚插入时可能还没完成布局，等一帧后再按实际位置放一次光标。
+  setTimeout(function() {
+    if (demo.isConnected) apply(phase);
+  }, 360);
+  _whatsNewDemoTimer = setInterval(function() {
+    apply(phase + 1);
+  }, 2200);
+}
+
 function renderWhatsNewModal(item) {
   if (!item) return;
   document.getElementById('whatsNewTitle').textContent = item.title || '新功能';
   document.getElementById('whatsNewDate').textContent = whatsNewFormatDate(item.date);
-  var body = document.getElementById('whatsNewBody');
-  var html = '';
-  if (item.summary) html += '<p class="whats-new-summary">' + escapeHtml(item.summary) + '</p>';
-  if (Array.isArray(item.changes) && item.changes.length) {
-    html += '<div class="whats-new-section"><h4>更新内容</h4><ul class="whats-new-changes">' +
-      item.changes.map(function(line) { return '<li>' + escapeHtml(line) + '</li>'; }).join('') + '</ul></div>';
-  }
-  if (Array.isArray(item.steps) && item.steps.length) {
-    html += '<div class="whats-new-section"><h4>怎么用</h4><ol class="whats-new-steps">' +
-      item.steps.map(function(step) { return '<li>' + escapeHtml(step) + '</li>'; }).join('') + '</ol></div>';
-  }
-  body.innerHTML = html;
+  document.getElementById('whatsNewSummary').textContent = item.summary || '';
+  var demo = document.getElementById('whatsNewDemo');
+  if (demo) renderWhatsNewDemo(item);
+  var changes = Array.isArray(item.changes) ? item.changes : [];
+  var steps = Array.isArray(item.steps) ? item.steps : [];
+  var changesSection = document.getElementById('whatsNewChangesSection');
+  var stepsSection = document.getElementById('whatsNewStepsSection');
+  document.getElementById('whatsNewChanges').innerHTML = changes.map(function(line) {
+    return '<li>' + escapeHtml(line) + '</li>';
+  }).join('');
+  document.getElementById('whatsNewSteps').innerHTML = steps.map(function(step) {
+    return '<li>' + escapeHtml(step) + '</li>';
+  }).join('');
+  changesSection.hidden = !changes.length;
+  stepsSection.hidden = !steps.length;
   var action = item.action && item.action.label && item.action.page ? item.action : null;
   var actionButton = document.getElementById('whatsNewActionButton');
   actionButton.hidden = !action;
@@ -14809,6 +14882,7 @@ function refreshWhatsNewHistory() {
 
 function closeWhatsNewModal() {
   var ids = pendingWhatsNewIds();
+  stopWhatsNewDemo();
   closeModal('whatsNewModal', true);
   markWhatsNewSeen(ids);
 }
@@ -16017,6 +16091,7 @@ window.addEventListener('resize', function() {
 // 全部丢弃，否则下一位使用者会在缓存期内读到上一位的客户、时间线和私密备注，
 // 旧身份还在途的请求也可能写进新会话。新增任何按用户分域的缓存都要加到这里。
 function resetUserScopedState() {
+  stopWhatsNewDemo();
   _whatsNewState.updates = [];
   _whatsNewState.seen = [];
   _whatsNewState.autoChecked = false;

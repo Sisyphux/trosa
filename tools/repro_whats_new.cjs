@@ -142,8 +142,14 @@ async function runScenario(browser, options, outDir, report) {
         title: document.getElementById('whatsNewTitle').textContent.trim(),
         date: document.getElementById('whatsNewDate').textContent.trim(),
         body: document.getElementById('whatsNewBody').innerText,
+        summary: document.getElementById('whatsNewSummary').textContent.trim(),
         changes: overlay.querySelectorAll('.whats-new-changes li').length,
         steps: overlay.querySelectorAll('.whats-new-steps li').length,
+        demoVisible: !!document.querySelector('#whatsNewDemo .wn-demo') && !document.getElementById('whatsNewDemo').hidden,
+        demoPhase: document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '',
+        demoRows: overlay.querySelectorAll('#whatsNewDemo .wn-row').length,
+        demoCaptions: overlay.querySelectorAll('#whatsNewDemo .wn-demo-caption').length,
+        demoEmails: Array.from(overlay.querySelectorAll('#whatsNewDemo .wn-email')).map((el) => el.textContent.trim()),
         buttons,
         solidCount: overlay.querySelectorAll('.btn-primary, .cw-primary, .command-primary').length,
         overflow: document.documentElement.scrollWidth > window.innerWidth,
@@ -154,9 +160,14 @@ async function runScenario(browser, options, outDir, report) {
     check('auto-open', '登录进入应用后自动弹出「新功能」弹窗', modalState.visible, JSON.stringify({ title: modalState.title, date: modalState.date }));
     check('content', '展示标题、日期、更新内容与 4 步教程',
       modalState.title === '邮箱核验上线' && modalState.date === '2026年12月17日' &&
-      modalState.changes === 5 && modalState.steps === 4 && /信封勾选图标/.test(modalState.body) &&
+      modalState.summary === '粘贴多个邮箱，一次挑出能发的地址。' &&
+      modalState.changes === 5 && modalState.steps === 4 && /信封图标/.test(modalState.body) &&
       /复制可发送地址/.test(modalState.body) && /深度核验（SMTP）/.test(modalState.body),
-      JSON.stringify({ changes: modalState.changes, steps: modalState.steps }));
+      JSON.stringify({ summary: modalState.summary, changes: modalState.changes, steps: modalState.steps }));
+    check('demo-present', '弹窗内展示邮箱核验教学演示（四档结果与操作步骤）',
+      modalState.demoVisible && modalState.demoRows === 4 && modalState.demoCaptions === 4 &&
+      modalState.demoEmails.every((email) => /@(acme\.com|partner\.test|invalid\.test)$/.test(email)),
+      JSON.stringify({ phase: modalState.demoPhase, rows: modalState.demoRows, captions: modalState.demoCaptions, emails: modalState.demoEmails }));
     check('single-primary', '小弹窗只有一个 btn-primary，主按钮是「知道了」',
       modalState.solidCount === 1 &&
       modalState.buttons.some((button) => button.id === 'whatsNewDismissButton' && button.text === '知道了' && button.solid) &&
@@ -166,6 +177,15 @@ async function runScenario(browser, options, outDir, report) {
       JSON.stringify(modalState.rect));
     await shot('01-auto-modal.png');
 
+    const phaseBefore = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
+    await page.waitForTimeout(2500);
+    const phaseAfter = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
+    check('demo-advances', '教学演示会自动推进阶段',
+      phaseBefore === '0' && phaseAfter !== phaseBefore,
+      JSON.stringify({ before: phaseBefore, after: phaseAfter }));
+    await page.screenshot({ path: path.join(outDir, '01b-demo-phase.png') });
+    report.screenshots.push('01b-demo-phase.png');
+
     await page.click('#whatsNewDismissButton');
     await page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });
     await page.waitForTimeout(350);
@@ -174,6 +194,8 @@ async function runScenario(browser, options, outDir, report) {
       return (await res.json()).seen;
     });
     check('dismiss-marks-seen', '点「知道了」记录当前更新为已读', seenAfterDismiss.includes(UPDATE_ID), JSON.stringify(seenAfterDismiss));
+    const demoTimer = await page.evaluate(() => typeof _whatsNewDemoTimer === 'undefined' ? 'missing' : _whatsNewDemoTimer);
+    check('dismiss-stops-demo', '关闭弹窗后教学演示定时器停止', demoTimer === null, String(demoTimer));
 
     // Refresh the page: the modal must not auto-open again.
     await page.reload({ waitUntil: 'load', timeout: 30000 });

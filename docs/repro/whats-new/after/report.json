@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18193",
-  "generatedAt": "2026-12-17T02:22:51.319Z",
+  "generatedAt": "2026-12-17T02:47:12.447Z",
   "checks": [
     {
       "id": "auto-open",
@@ -13,25 +13,43 @@
       "id": "content",
       "title": "展示标题、日期、更新内容与 4 步教程",
       "pass": true,
-      "detail": "{\"changes\":5,\"steps\":4}"
+      "detail": "{\"summary\":\"粘贴多个邮箱，一次挑出能发的地址。\",\"changes\":5,\"steps\":4}"
+    },
+    {
+      "id": "demo-present",
+      "title": "弹窗内展示邮箱核验教学演示（四档结果与操作步骤）",
+      "pass": true,
+      "detail": "{\"phase\":\"0\",\"rows\":4,\"captions\":4,\"emails\":[\"sales@acme.com\",\"jane@acme.com\",\"ops@partner.test\",\"bad@invalid.test\"]}"
     },
     {
       "id": "single-primary",
       "title": "小弹窗只有一个 btn-primary，主按钮是「知道了」",
       "pass": true,
-      "detail": "[{\"id\":\"modal-close\",\"text\":\"\",\"classes\":\"modal-close\",\"hidden\":false,\"solid\":false},{\"id\":\"whatsNewActionButton\",\"text\":\"去客户页试试\",\"classes\":\"btn\",\"hidden\":false,\"solid\":false},{\"id\":\"whatsNewDismissButton\",\"text\":\"知道了\",\"classes\":\"btn btn-primary\",\"hidden\":false,\"solid\":true}]"
+      "detail": "[{\"id\":\"modal-close\",\"text\":\"\",\"classes\":\"modal-close\",\"hidden\":false,\"solid\":false},{\"id\":\"wn-btn\",\"text\":\"核验邮箱\",\"classes\":\"wn-btn\",\"hidden\":false,\"solid\":false},{\"id\":\"wn-btn is-ghost\",\"text\":\"深度核验（SMTP）\",\"classes\":\"wn-btn is-ghost\",\"hidden\":false,\"solid\":false},{\"id\":\"whatsNewActionButton\",\"text\":\"去客户页试试\",\"classes\":\"btn\",\"hidden\":false,\"solid\":false},{\"id\":\"whatsNewDismissButton\",\"text\":\"知道了\",\"classes\":\"btn btn-primary\",\"hidden\":false,\"solid\":true}]"
     },
     {
       "id": "no-overflow",
       "title": "桌面宽度下弹窗不溢出屏幕",
       "pass": true,
-      "detail": "{\"left\":440,\"right\":1000,\"width\":560,\"viewport\":1440}"
+      "detail": "{\"left\":410,\"right\":1030,\"width\":620,\"viewport\":1440}"
+    },
+    {
+      "id": "demo-advances",
+      "title": "教学演示会自动推进阶段",
+      "pass": true,
+      "detail": "{\"before\":\"0\",\"after\":\"1\"}"
     },
     {
       "id": "dismiss-marks-seen",
       "title": "点「知道了」记录当前更新为已读",
       "pass": true,
       "detail": "[\"email-verify-2026-12-17\"]"
+    },
+    {
+      "id": "dismiss-stops-demo",
+      "title": "关闭弹窗后教学演示定时器停止",
+      "pass": true,
+      "detail": "null"
     },
     {
       "id": "reload-no-auto-popup",
@@ -49,7 +67,7 @@
       "id": "history-list",
       "title": "设置页列出历史更新",
       "pass": true,
-      "detail": "[\"邮箱核验上线 批量核验客户邮箱，把能发的地址一次挑出来。 2026年12月17日\"]"
+      "detail": "[\"邮箱核验上线 粘贴多个邮箱，一次挑出能发的地址。 2026年12月17日\"]"
     },
     {
       "id": "reopen-tutorial",
@@ -97,6 +115,7 @@
   "measurements": {},
   "screenshots": [
     "01-auto-modal.png",
+    "01b-demo-phase.png",
     "02-after-reload.png",
     "03-settings-history.png",
     "04-reopened-tutorial.png",
