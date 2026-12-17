@@ -11013,6 +11013,13 @@ function syncContactEditInputValues(contact) {
   });
 }
 
+function whatsappLinkDigits(value) {
+  if (!value) return '';
+  var digits = String(value).replace(/\D/g, '');
+  if (digits.indexOf('00') === 0) digits = digits.slice(2);
+  return digits.length >= 7 && digits.length <= 15 ? digits : '';
+}
+
 function renderContacts(contacts) {
   var el = document.getElementById('contactsList');
   if (!contacts || contacts.length === 0) {
@@ -11030,7 +11037,13 @@ function renderContacts(contacts) {
     }
     var displayName = escapeHtml(c.name || c.email || '(未命名)');
     var sub = [c.title, c.is_primary ? '主要联系人' : ''].filter(Boolean).map(escapeHtml).join(' · ');
-    var channels = [c.phone ? '电话 ' + c.phone : '', c.whatsapp ? 'WhatsApp ' + c.whatsapp : '', c.linkedin || ''].filter(Boolean).map(escapeHtml).join(' · ');
+    var whatsappDigits = whatsappLinkDigits(c.whatsapp);
+    var whatsappHtml = c.whatsapp
+      ? (whatsappDigits
+          ? '<a class="cw-contact-whatsapp" href="https://wa.me/' + whatsappDigits + '" target="_blank" rel="noopener noreferrer">' + escapeHtml('WhatsApp ' + c.whatsapp) + '</a>'
+          : escapeHtml('WhatsApp ' + c.whatsapp))
+      : '';
+    var channels = [c.phone ? escapeHtml('电话 ' + c.phone) : '', whatsappHtml, c.linkedin ? escapeHtml(c.linkedin) : ''].filter(Boolean).join(' · ');
     var emailBlock = c.email
       ? '<div class="cw-pemail"><a href="mailto:' + escapeHtml(c.email) + '">' + escapeHtml(c.email) + '</a>' + contactEmailVerificationHtml(c) + '</div>'
       : '';

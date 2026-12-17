@@ -814,6 +814,8 @@ html.motion-lite #trosa #customerEditModal .cw-nav .cw-nav-indicator{transition:
 #trosa #customerEditModal .cw-prow.has-email .cw-row-acts{top:.5rem;bottom:auto}
 #trosa #customerEditModal .cw-pemail{display:flex;flex-direction:column;align-items:flex-start;gap:4px;flex:1 1 100%;min-width:0;text-align:left}
 #trosa #customerEditModal .cw-pemail > a{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.68em;color:var(--dl-ink-2);text-decoration:none;border-bottom:1px solid var(--dl-hair)}
+#trosa #customerEditModal .cw-sm2 a.cw-contact-whatsapp{color:inherit;text-decoration:none;border-bottom:1px solid var(--dl-hair)}
+#trosa #customerEditModal .cw-sm2 a.cw-contact-whatsapp:hover{color:var(--dl-ink);border-bottom-color:currentColor}
 #trosa #customerEditModal .cw-ev{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:4px 8px;max-width:100%;font-size:.72em;line-height:1.45;color:var(--dl-ink-3)}
 #trosa #customerEditModal .cw-ev-tier{display:inline-flex;align-items:center;min-height:22px;padding:1px 6px;border:1px solid var(--dl-hair);border-radius:2px;background:var(--dl-paper);color:var(--dl-ink);font-weight:600;white-space:nowrap}
 #trosa #customerEditModal .cw-ev-deliverable{border-color:var(--dl-ink);background:var(--dl-ink);color:#fff}
