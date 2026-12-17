@@ -282,12 +282,27 @@
           <div class="dialogue-stats">
             <div class="dialogue-overview" id="dialogueOverview" role="status" aria-live="polite"></div>
             <div class="dialogue-stats-act">
+              <button type="button" class="dialogue-note-btn dialogue-notify-btn" id="dialogueNotifyBtn" onclick="requestDialogueNotifications()" aria-label="开启桌面通知" title="开启桌面通知" hidden><span class="ui-icon ui-icon-message" aria-hidden="true"></span></button>
               <button type="button" class="dialogue-note-btn" onclick="startDialogueNote()" aria-label="和 sela 说" data-tip="和 sela 说" title="和 sela 说今天的情况，或者要它对哪一家做点什么"><span class="ui-icon ui-icon-edit" aria-hidden="true"></span></button>
             </div>
           </div>
           <div class="dialogue-body">
             <aside class="dialogue-list-pane" aria-label="对话列表">
+              <div class="dialogue-list-tools">
+                <div class="dialogue-search">
+                  <span class="ui-icon ui-icon-search" aria-hidden="true"></span>
+                  <input id="dialogueSearchInput" type="search" autocomplete="off" placeholder="搜索公司或聊天内容" aria-label="搜索公司、主题或聊天内容" oninput="onDialogueSearchInput(this.value)" onkeydown="dialogueSearchKeydown(event)">
+                  <button type="button" class="dialogue-search-clear" id="dialogueSearchClear" aria-label="清空搜索" onclick="clearDialogueSearch()" hidden><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button>
+                </div>
+                <div class="dialogue-filters" id="dialogueFilters" role="group" aria-label="筛选对话">
+                  <button type="button" class="dialogue-filter-btn is-active" data-dialogue-filter="all" aria-pressed="true" onclick="dialogueSetFilter('all')">全部</button>
+                  <button type="button" class="dialogue-filter-btn" data-dialogue-filter="awaiting" aria-pressed="false" onclick="dialogueSetFilter('awaiting')">等你</button>
+                  <button type="button" class="dialogue-filter-btn" data-dialogue-filter="sela" aria-pressed="false" onclick="dialogueSetFilter('sela')">处理中</button>
+                  <button type="button" class="dialogue-filter-btn" data-dialogue-filter="done" aria-pressed="false" onclick="dialogueSetFilter('done')">已归档</button>
+                </div>
+              </div>
               <div class="dialogue-list" id="dialogueList"><span class="wait wait-in wait-block" role="status"><svg class="wait-paper" viewBox="0 0 38 46" aria-hidden="true"><path d="M4 3.5c10-.8 20-.8 30 0 .7 13 .7 26 0 39-10 .7-20 .7-30 0-.7-13-.7-26 0-39z"/><path class="ln ln1" pathLength="100" d="M10 14c3-2 6 2 9 0s6 2 9 0"/><path class="ln ln2" pathLength="100" d="M10 22c3-2 6 2 9 0s6 2 9 0"/><path class="ln ln3" pathLength="100" d="M10 30c3-2 6 2 9 0"/></svg><span class="wait-text">正在加载对话…</span></span></div>
+              <div class="dialogue-list-more" id="dialogueListMore" hidden><button type="button" onclick="loadMoreDialogue()">加载更多</button></div>
             </aside>
             <section class="dialogue-thread-pane" id="dialogueThreadPane" aria-label="对话内容"
               ondragover="return dialogueDragOver(event)" ondragleave="dialogueDragLeave(event)" ondrop="dropDialogueAttachment(event)">

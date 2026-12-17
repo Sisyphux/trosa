@@ -68,10 +68,10 @@ class InboxDialogueRoutesTest(unittest.TestCase):
             os.environ['CRM_SEED_DEMO_DATA'] = self.original_demo
         self.tempdir.cleanup()
 
-    def _create_thread(self, text='sela 提问'):
+    def _create_thread(self, text='sela 提问', subject='prospect:route'):
         response = self.service.post(
             '/api/integrations/sela/threads',
-            json={'title': '路由测试', 'text': text, 'subject': 'prospect:route'},
+            json={'title': '路由测试', 'text': text, 'subject': subject},
             headers=self.service_headers,
         )
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
@@ -359,6 +359,75 @@ class InboxDialogueRoutesTest(unittest.TestCase):
         self.assertEqual(response.get_json()['error']['code'], 'invalid_request')
         response = human.get('/api/inbox/threads?updated_after=2026-10-01T00:00:00Z')
         self.assertEqual(response.status_code, 200)
+
+    def test_human_list_search_finds_archived_and_company_matches(self):
+        archived_id = self._create_thread(text='这条聊到了 Northwind 竞品')
+        human = self.module.app.test_client()
+        human.post('/api/auth/login', json={'user': 'hamid'})
+        self.assertEqual(human.post(
+            f'/api/inbox/threads/{archived_id}/close', json={'seen_revision': 1}).status_code, 200)
+        other_id = self._create_thread(text='别的内容', subject='prospect:other-search')
+        # 归档后还能按消息正文搜回来。
+        found = human.get('/api/inbox/threads?status=all&q=northwind').get_json()
+        self.assertEqual([t['id'] for t in found['threads']], [archived_id])
+        open_only = human.get('/api/inbox/threads?status=open&q=northwind').get_json()
+        self.assertEqual(open_only['threads'], [])
+        # 公司名匹配：通过 profile 找到客户和 prospect 对话。
+        conn = self.module.get_db()
+        conn.execute(
+            "INSERT INTO customers (name, company, country) VALUES ('Ana', 'Acme Acrylics', '巴西')")
+        customer_id = conn.execute(
+            "SELECT id FROM customers WHERE company='Acme Acrylics'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO agent_prospect_profiles (legacy_user_id, source, source_id, customer_id) "
+            "VALUES ('hamid', 'sela', 'acme-search', ?)", (customer_id,))
+        conn.commit()
+        conn.close()
+        original = (self.module._sela_profile_by_source, self.module._sela_profile_customer)
+        try:
+            self.module._sela_profile_by_source = lambda conn, source_id: (
+                {'customer_id': customer_id} if source_id == 'acme-search' else None)
+            self.module._sela_profile_customer = lambda conn, cid: (
+                {'id': cid, 'is_deleted': 0, 'company': 'Acme Acrylics', 'country': '巴西'}
+                if int(cid) == customer_id else None)
+            prospect_id = self._create_thread(text='与公司名无关', subject='prospect:acme-search')
+            matched = human.get('/api/inbox/threads?status=all&q=acme').get_json()
+        finally:
+            self.module._sela_profile_by_source, self.module._sela_profile_customer = original
+        row = next(t for t in matched['threads'] if t['id'] == prospect_id)
+        self.assertEqual(row['company'], 'Acme Acrylics')
+        self.assertEqual(row['country'], '巴西')
+        self.assertNotIn(other_id, [t['id'] for t in matched['threads']])
+        # sela 的列表接口不因 human 搜索字段改变结构。
+        sela = self.service.get('/api/integrations/sela/threads?status=all', headers=self.service_headers).get_json()
+        self.assertNotIn('company', next(t for t in sela['threads'] if t['id'] == prospect_id))
+
+    def test_human_unarchive_restores_thread_and_is_idempotent(self):
+        thread_id = self._create_thread(text='归档后再放回来')
+        human = self.module.app.test_client()
+        human.post('/api/auth/login', json={'user': 'hamid'})
+        anon = self.module.app.test_client()
+        self.assertEqual(
+            anon.post(f'/api/inbox/threads/{thread_id}/unarchive', json={}).status_code, 401)
+        self.assertIn(
+            self.service.post(f'/api/inbox/threads/{thread_id}/unarchive', json={},
+                              headers=self.service_headers).status_code, (401, 403))
+        self.assertEqual(human.post(
+            f'/api/inbox/threads/{thread_id}/close', json={'seen_revision': 1}).status_code, 200)
+        response = human.post(f'/api/inbox/threads/{thread_id}/unarchive',
+                              json={'seen_revision': 1, 'idempotency_key': 'undo-route-1'})
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        body = response.get_json()
+        self.assertTrue(body['reopened'])
+        self.assertEqual(body['thread']['status'], 'open')
+        self.assertEqual(body['thread']['awaiting'], 'human')
+        self.assertEqual(len(body['thread']['messages']), 1)
+        again = human.post(f'/api/inbox/threads/{thread_id}/unarchive',
+                           json={'seen_revision': 1, 'idempotency_key': 'undo-route-1'})
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(again.get_json()['thread']['status'], 'open')
+        listing = human.get('/api/inbox/threads?status=open').get_json()
+        self.assertIn(thread_id, [t['id'] for t in listing['threads']])
 
 
 if __name__ == '__main__':

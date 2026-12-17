@@ -384,6 +384,91 @@ class InboxDialogueMatrixTest(DialogueTestCase):
         self.assertEqual(len(second['threads']), 1)
         self.assertIsNone(second['next_cursor'])
 
+    def test_list_search_matches_title_summary_and_messages_including_archived(self):
+        open_thread = self.create(subject='prospect:search-open', title='Northwind 竞品')['thread']['id']
+        archived = self.create(subject='prospect:search-done', title='别的标题',
+                               text='回复里提到 100% 纯料')['thread']['id']
+        dialogue.user_close(self.conn, thread_id=archived,
+                            payload={'seen_revision': 1, 'note': '排除了竞品'})
+        other = self.create(subject='prospect:search-other', title='无关对话')['thread']['id']
+        self.assertEqual(
+            [t['id'] for t in dialogue.list_threads(self.conn, status='all', q='northwind')['threads']],
+            [open_thread])
+        # 归档摘要也能搜到；归档后的对话照样能搜回来。
+        self.assertEqual(
+            [t['id'] for t in dialogue.list_threads(self.conn, status='all', q='排除')['threads']],
+            [archived])
+        # 消息正文里的 % 是字面量，不是通配符。
+        self.assertEqual(
+            [t['id'] for t in dialogue.list_threads(self.conn, status='all', q='100%')['threads']],
+            [archived])
+        self.assertEqual(
+            [t['id'] for t in dialogue.list_threads(self.conn, status='all', q='纯料')['threads']],
+            [archived])
+        self.assertEqual(dialogue.list_threads(self.conn, status='all', q='不存在的内容')['threads'], [])
+        self.assertNotIn(other, [t['id'] for t in dialogue.list_threads(self.conn, status='all', q='纯料')['threads']])
+
+    def test_list_search_combines_with_status_and_subject_hits(self):
+        closed_id = self.create(subject='prospect:extra-hit', title='标题不含关键词')['thread']['id']
+        dialogue.user_close(self.conn, thread_id=closed_id, payload={'seen_revision': 1})
+        second_closed = self.create(subject='prospect:extra-two', title='另一条')['thread']['id']
+        dialogue.user_close(self.conn, thread_id=second_closed, payload={'seen_revision': 1})
+        hits = dialogue.list_threads(self.conn, status='all', q='anything',
+                                     extra_subjects=['prospect:extra-hit'])
+        self.assertEqual([t['id'] for t in hits['threads']], [closed_id])
+        reopened = dialogue.list_threads(self.conn, status='open', q='anything',
+                                         extra_subjects=['prospect:extra-hit'])
+        self.assertEqual(reopened['threads'], [])
+
+    def test_search_rejects_bad_query(self):
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.list_threads(self.conn, q='x' * 201)
+        self.assert_error(ctx, 'invalid_request')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.list_threads(self.conn, q=42)
+        self.assert_error(ctx, 'invalid_request')
+
+    def test_unarchive_reopens_without_writing_messages(self):
+        thread_id = self.create(subject='prospect:undo')['thread']['id']
+        dialogue.user_close(self.conn, thread_id=thread_id,
+                            payload={'seen_revision': 1, 'note': '归档了'})
+        body = dialogue.unarchive_thread(
+            self.conn, thread_id=thread_id,
+            payload={'seen_revision': 1}, idempotency_key='undo-1')
+        self.assertTrue(body['reopened'])
+        thread = body['thread']
+        self.assertEqual(thread['status'], 'open')
+        self.assertEqual(thread['awaiting'], 'human')
+        self.assertIsNone(thread['closed_at'])
+        self.assertIsNone(thread['closed_by'])
+        self.assertIsNone(thread['closed_summary'])
+        self.assertEqual(len(thread['messages']), 1)
+        self.assertEqual(thread['revision'], 1)
+        # 幂等重放。
+        again = dialogue.unarchive_thread(
+            self.conn, thread_id=thread_id,
+            payload={'seen_revision': 1}, idempotency_key='undo-1')
+        self.assertEqual(again['thread']['id'], thread['id'])
+        # 已打开的对话再取消归档是空操作。
+        noop = dialogue.unarchive_thread(self.conn, thread_id=thread_id, payload={})
+        self.assertFalse(noop['reopened'])
+        self.assertEqual(noop['thread']['status'], 'open')
+
+    def test_unarchive_rejects_stale_and_subject_open(self):
+        first = self.create(subject='prospect:undo-dup')['thread']['id']
+        dialogue.user_close(self.conn, thread_id=first, payload={'seen_revision': 1})
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.unarchive_thread(self.conn, thread_id=first, payload={'seen_revision': 0})
+        self.assert_error(ctx, 'thread_changed')
+        second = self.create(subject='prospect:undo-dup')['thread']['id']
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.unarchive_thread(self.conn, thread_id=first, payload={'seen_revision': 1})
+        self.assert_error(ctx, 'subject_open')
+        self.assertEqual(ctx.exception.details['thread_id'], second)
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.unarchive_thread(self.conn, thread_id='00000000-0000-0000-0000-000000000000', payload={})
+        self.assert_error(ctx, 'not_found')
+
     def test_observability_and_legacy_hits(self):
         self.create(subject='prospect:obs')
         dialogue.record_legacy_hit(self.conn, 'POST /api/inbox/questions/<id>/respond')

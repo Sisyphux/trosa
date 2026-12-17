@@ -1105,8 +1105,69 @@ def _counts(conn, exclude_subjects=None):
     }
 
 
+def _like_term(value):
+    """Escape ``%``/``_``/``\\`` so a search term matches literally (case-folded)."""
+    text = str(value).strip().lower()
+    text = text.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+    return '%' + text + '%'
+
+
+def unarchive_thread(conn, *, thread_id, payload, idempotency_key=None, actor=''):
+    """Put an archived conversation back in the queue (undo archive / 取消归档).
+
+    Only the thread state changes: no message is written, so the history stays
+    exactly as it was.  The conversation returns waiting for the human, which is
+    where an undo is expected to land.
+    """
+    seen = _seen_revision(payload.get('seen_revision'), required=False)
+    request_hash = _hash({'op': 'unarchive', 'thread_id': thread_id, 'seen_revision': seen})
+    replay = _receipt_replay(conn, 'unarchive', idempotency_key, request_hash)
+    if replay is not None:
+        return replay
+    row = _thread_row(conn, thread_id)
+    if not row:
+        raise DialogueError('not_found', '对话不存在', 404)
+    reopened = False
+    if row['status'] == 'closed':
+        if seen is not None and seen != int(row['revision']):
+            raise DialogueError('thread_changed', '对话已被更新', 409, {
+                'current_revision': int(row['revision']),
+                'current_awaiting': row['awaiting'],
+            })
+        subject = row.get('subject')
+        if subject:
+            open_row = _find_open_thread_by_subject(conn, subject)
+            if open_row and str(open_row['id']) != str(thread_id):
+                raise DialogueError('subject_open', '这家已经有一条没归档的对话，去那条接着说',
+                                    409, {'thread_id': str(open_row['id'])})
+        now = _now()
+        summary = (row.get('closed_summary') or '').strip()
+        last = _last_message(conn, thread_id)
+        revision = int(row['revision'])
+        if (row.get('closed_by') != 'human' and summary
+                and not (last and last.get('role') == 'sela'
+                         and (last.get('text') or '').strip() == summary)):
+            seq = _next_seq(conn, thread_id)
+            _insert_message(conn, thread_id=thread_id, seq=seq,
+                            role='sela', text=summary, actor='sela', created_at=now)
+            revision = seq
+        clear_progress(conn, thread_id)
+        conn.execute(
+            f'UPDATE {_t("inbox_threads")} SET status=\'open\', awaiting=\'human\', '
+            'closed_at=NULL, closed_by=NULL, closed_summary=NULL, revision=?, updated_at=? WHERE id=?',
+            (revision, now, thread_id),
+        )
+        row = _thread_row(conn, thread_id)
+        reopened = True
+    body = {'success': True, 'reopened': reopened, 'thread': _thread_dict(conn, row)}
+    _receipt_write(conn, thread_id=thread_id, operation='unarchive', key=idempotency_key,
+                   request_hash=request_hash, response=body)
+    return body
+
+
 def list_threads(conn, *, awaiting=None, status='open', subject=None,
-                 updated_after=None, limit=50, cursor=None, exclude_subjects=None):
+                 updated_after=None, limit=50, cursor=None, exclude_subjects=None,
+                 q=None, extra_subjects=None):
     if awaiting not in (None, 'human', 'sela', 'none'):
         raise DialogueError('invalid_request', 'awaiting 无效')
     if status not in ('open', 'closed', 'all'):
@@ -1116,7 +1177,7 @@ def list_threads(conn, *, awaiting=None, status='open', subject=None,
     except (TypeError, ValueError):
         raise DialogueError('invalid_request', 'limit 无效')
     limit = max(1, min(limit, 200))
-    where, params = _scope()
+    where, params = _scope('th')
     clause, extra_params = _exclude_clause(exclude_subjects)
     where += clause
     params = params + extra_params
@@ -1136,6 +1197,27 @@ def list_threads(conn, *, awaiting=None, status='open', subject=None,
             raise DialogueError('invalid_request', 'updated_after 需要 ISO 时间，例如 2026-10-01T00:00:00Z')
         where += ' AND updated_at>=?'
         params.append(updated_after)
+    if q is not None and not isinstance(q, str):
+        raise DialogueError('invalid_request', 'q 无效')
+    query = (q or '').strip()
+    if len(query) > 200:
+        raise DialogueError('invalid_request', 'q 过长')
+    if query:
+        pattern = _like_term(query)
+        condition = (
+            '(LOWER(COALESCE(th.title, \'\')) LIKE ? ESCAPE \'\\\''
+            ' OR LOWER(COALESCE(th.closed_summary, \'\')) LIKE ? ESCAPE \'\\\''
+            f' OR EXISTS (SELECT 1 FROM {_t("inbox_messages")} m'
+            ' WHERE m.thread_id=th.id'
+            ' AND LOWER(COALESCE(m.text, \'\')) LIKE ? ESCAPE \'\\\'))'
+        )
+        params.extend([pattern, pattern, pattern])
+        subject_hits = [str(item) for item in (extra_subjects or ()) if item][:1000]
+        if subject_hits:
+            condition = ('(' + condition + ' OR th.subject IN (' +
+                         ','.join('?' * len(subject_hits)) + '))')
+            params.extend(subject_hits)
+        where += ' AND ' + condition
     order = 'ASC' if awaiting == 'sela' else 'DESC'
     offset = 0
     if cursor:
@@ -1144,8 +1226,8 @@ def list_threads(conn, *, awaiting=None, status='open', subject=None,
         except Exception:
             raise DialogueError('invalid_request', 'cursor 无效')
     rows = conn.execute(
-        f'SELECT * FROM {_t("inbox_threads")} WHERE {where} '
-        f'ORDER BY updated_at {order}, id {order} LIMIT ? OFFSET ?',
+        f'SELECT th.* FROM {_t("inbox_threads")} th WHERE {where} '
+        f'ORDER BY th.updated_at {order}, th.id {order} LIMIT ? OFFSET ?',
         params + [limit + 1, offset],
     ).fetchall()
     rows = [_row_dict(row) for row in rows]

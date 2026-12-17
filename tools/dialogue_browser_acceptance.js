@@ -37,6 +37,7 @@ await page.locator('#roomBrand').waitFor({ state: 'visible', timeout: 15000 });
 
 const dismissWhatsNewIfOpen = async () => {
   const modal = page.locator('#whatsNewModal.show');
+  await modal.waitFor({ state: 'visible', timeout: 1500 }).catch(() => {});
   if (await modal.isVisible().catch(() => false)) {
     await page.locator('#whatsNewDismissButton').click();
     await modal.waitFor({ state: 'hidden', timeout: 10000 });
@@ -61,6 +62,7 @@ const groupOrder = async () => page.locator('.dialogue-group').evaluateAll((els)
 const selectedId = () => page.evaluate(() => window.dialogueSelectedId);
 
 // ---- 1. Today entry counts only「等你」and the badge matches -----------------
+await dismissWhatsNewIfOpen();
 await page.locator('#todayDialogueEntry').waitFor({ state: 'visible', timeout: 15000 });
 await page.waitForFunction(() => (document.getElementById('todayDialogueCount') || {}).textContent === '4', null, { timeout: 15000 });
 const todayCount = (await page.locator('#todayDialogueCount').innerText()).trim();
@@ -87,38 +89,40 @@ const order = await groupOrder();
 if (order.join(',') !== 'awaiting,sela,done') throw new Error('list group order is wrong: ' + order.join(','));
 if (await groupCount('awaiting') !== 4) throw new Error('等你 group count is wrong: ' + await groupCount('awaiting'));
 if (await groupCount('sela') !== 2) throw new Error('sela group count is wrong: ' + await groupCount('sela'));
-if (await groupCount('done') !== 1) throw new Error('done group count is wrong: ' + await groupCount('done'));
+// 已归档分组默认折叠、不显示条数；点开后能看到那一条。
+const doneSection = page.locator('.dialogue-group[data-group="done"]');
+if (await doneSection.getAttribute('data-open') !== 'false') throw new Error('已归档 group should be collapsed by default');
+if (await doneSection.locator('.dialogue-group-label .tnum').count()) throw new Error('已归档 group should not show a count');
+await doneSection.locator('.dialogue-group-toggle').click();
+await page.waitForFunction(() => document.querySelector('.dialogue-group[data-group="done"]')?.getAttribute('data-open') === 'true', null, { timeout: 8000 });
+if (await groupCount('done') !== 1) throw new Error('done group count is wrong after expanding: ' + await groupCount('done'));
+await doneSection.locator('.dialogue-group-toggle').click();
+await page.waitForFunction(() => document.querySelector('.dialogue-group[data-group="done"]')?.getAttribute('data-open') === 'false', null, { timeout: 8000 });
 const overview = (await page.locator('#dialogueOverview').innerText()).trim();
-if (!overview.includes('4') || !overview.includes('2')) throw new Error('dialogue overview counts wrong: ' + overview);
+// 顶部只显示「等你回复」条数（4）和等待时长刻度，不显示归档数。
+if (!overview.includes('4') || !overview.includes('等你回复')) throw new Error('dialogue overview counts wrong: ' + overview);
 // First sela message states what to decide, then evidence refs; suggestions are buttons.
 const firstAsk = (await page.locator('.dialogue-msg--sela .dialogue-msg-text').first().innerText()).trim();
 if (!firstAsk) throw new Error('opening sela message is empty');
 const refChips = await page.locator('.dialogue-msg--sela .dialogue-msg-refs .dialogue-ref').count();
 await shot('01-wide-list-thread.png');
 
-// ---- 3. Suggestion is fill-only, then process ONE thread in <=3 operations --
-await page.evaluate(() => {
-  window.__dialogueReplyPosts = 0;
-  const original = window.fetch;
-  window.fetch = function (input, init) {
-    const url = typeof input === 'string' ? input : (input && input.url) || '';
-    if (/\/api\/inbox\/threads\/[^/]+\/reply$/.test(url)) window.__dialogueReplyPosts += 1;
-    return original.apply(this, arguments);
-  };
-});
+// ---- 3. Reply stays in place;「下一条等你」moves on, one operation each ------
 await selectThread(threads['dialogue-01']);
-const suggestionText = (await page.locator('.dialogue-suggestion').first().innerText()).trim();
-await page.locator('.dialogue-suggestion').first().click();               // operation 1
-const filled = await page.locator('#dialogueReplyInput').inputValue();
-if (filled !== suggestionText) throw new Error('suggestion did not fill the reply box verbatim: ' + JSON.stringify(filled));
-if (await page.evaluate(() => window.__dialogueReplyPosts) !== 0) throw new Error('clicking a suggestion sent a reply');
-await page.locator('#dialogueReplyInput').press('Enter');                 // operation 2
-await toast('sela 已收到').first().waitFor({ timeout: 15000 });
-await page.waitForFunction((id) => window.dialogueSelectedId && window.dialogueSelectedId !== id, threads['dialogue-01'], { timeout: 15000 });
-const opsToOneThread = 2;
+await page.locator('#dialogueReplyInput').fill('请把最新报价单发我，我来核对。');
+await page.locator('#dialogueReplyInput').press('Enter');                 // operation 1
+await toast('已收到').first().waitFor({ timeout: 15000 });
+// 发出去后留在这条对话里看「处理中」，不再自动跳走。
+await page.waitForFunction((id) => window.dialogueSelectedId === id, threads['dialogue-01'], { timeout: 15000 });
 if (await groupCount('awaiting') !== 3) throw new Error('reply did not move the thread out of 等你: ' + await groupCount('awaiting'));
 await page.waitForFunction(() => (document.getElementById('dialogueNavCount') || {}).textContent === '3', null, { timeout: 15000 });
+const nextButton = page.locator('#dialogueThreadPane .dialogue-next-btn');
+if (!await nextButton.isVisible().catch(() => false)) throw new Error('reply thread has no「下一条等你」button');
 await shot('02-wide-after-reply.png');
+const nextId = await page.evaluate(() => dialogueNextAwaitingId(window.dialogueSelectedId));
+await nextButton.click();                                                 // operation 2
+await page.waitForFunction((id) => window.dialogueSelectedId === id, nextId, { timeout: 15000 });
+const opsToOneThread = 2;
 
 // ---- 4. System message thread (dialogue-04) ---------------------------------
 await selectThread(threads['dialogue-04']);
@@ -135,7 +139,7 @@ const chipText = (await page.locator('.dialogue-composer-attachments .dialogue-a
 if (!chipText.includes('supported.csv')) throw new Error('uploaded attachment chip is wrong: ' + chipText);
 await page.locator('#dialogueReplyInput').fill('附件在这里，请查收。');
 await page.locator('.dialogue-send').click();
-await toast('sela 已收到').first().waitFor({ timeout: 15000 });
+await toast('已收到').first().waitFor({ timeout: 15000 });
 await selectThread(threads['dialogue-02']);
 await page.locator('.dialogue-msg--human .dialogue-msg-attachments .dialogue-attachment').first().waitFor({ timeout: 15000 });
 const sentAttachment = (await page.locator('.dialogue-msg--human .dialogue-msg-attachments .dialogue-attachment').first().innerText()).trim();
@@ -258,8 +262,8 @@ if (focusedReply !== 'dialogueReplyInput') throw new Error('Enter did not focus 
 const keyboardThread = await selectedId();
 await page.keyboard.type('键盘回复：收到。');
 await page.keyboard.press('Enter');
-await toast('sela 已收到').first().waitFor({ timeout: 15000 });
-await page.waitForFunction((id) => window.dialogueSelectedId !== id, keyboardThread, { timeout: 15000 });
+await toast('已收到').first().waitFor({ timeout: 15000 });
+await page.waitForFunction((id) => window.dialogueSelectedId === id, keyboardThread, { timeout: 15000 });
 await page.evaluate(() => { const row = document.querySelector('.dialogue-row.is-selected') || document.querySelector('.dialogue-row'); if (row) row.focus(); });
 await page.keyboard.press('Escape');
 await page.waitForFunction(() => !document.getElementById('page-dialogue').classList.contains('dialogue-thread-open'), null, { timeout: 15000 });
@@ -292,8 +296,8 @@ const metrics = {
   operationsToProcessOneThread: opsToOneThread,
   awaitingBefore: 4,
   awaitingAfterOneReply: 3,
-  autoAdvanced: true,
-  suggestionFillsOnly: true,
+  staysAfterReply: true,
+  nextAwaitingButton: true,
   keyboardJkEnterEsc: true,
   conflictPrompt: true,
   systemMessage: true,

@@ -9509,6 +9509,31 @@ def inbox_thread_user_close(thread_id):
         conn.close()
 
 
+@app.route('/api/inbox/threads/<thread_id>/unarchive', methods=['POST'])
+@login_required
+def inbox_thread_user_unarchive(thread_id):
+    """Human puts an archived conversation back in the queue (undo archive)."""
+    conn = get_db()
+    try:
+        payload = _dialogue_json_body()
+        key = _dialogue_idempotency_key(payload)
+        conn.execute('BEGIN IMMEDIATE')
+        body = _dialogue.unarchive_thread(
+            conn, thread_id=thread_id, payload=payload, idempotency_key=key,
+            actor=str(getattr(g, 'current_user', '') or ''),
+        )
+        conn.commit()
+        return jsonify(body)
+    except _dialogue.DialogueError as error:
+        conn.rollback()
+        return _dialogue_error_response(error)
+    except Exception:
+        conn.rollback()
+        return _dialogue_write_failure('user_unarchive')
+    finally:
+        conn.close()
+
+
 @app.route('/api/inbox/threads', methods=['POST'])
 @login_required
 def inbox_thread_human_create():
@@ -10632,6 +10657,33 @@ def _spreadsheet_attachment_text(path, filename, *, max_rows=_SELA_SPREADSHEET_M
 
 
 
+def _dialogue_customer_row(conn, customer_id):
+    customer = _sela_profile_customer(conn, int(customer_id))
+    customer = dict(customer) if customer else None
+    if (not customer or customer.get('is_deleted')
+            or customer.get('deleted_at')):
+        return None
+    return customer
+
+
+def _dialogue_subject_customer(conn, subject):
+    """The visible customer a thread subject belongs to (prospect or fixed customer thread)."""
+    subject = str(subject or '')
+    customer_subject_id = _dialogue.customer_id_from_subject(subject)
+    if customer_subject_id is not None:
+        return _dialogue_customer_row(conn, customer_subject_id)
+    if not subject.startswith('prospect:'):
+        return None
+    source_id = subject[len('prospect:'):].strip()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', source_id):
+        return None
+    profile = _sela_profile_by_source(conn, source_id)
+    customer_id = dict(profile).get('customer_id') if profile else None
+    if not customer_id:
+        return None
+    return _dialogue_customer_row(conn, int(customer_id))
+
+
 def _dialogue_open_prospect_customers(conn):
     """``{subject: customer row or None}`` for open ``prospect:<id>`` conversations.
 
@@ -10663,6 +10715,45 @@ def _dialogue_open_prospect_customers(conn):
     return customers
 
 
+def _dialogue_search_subjects(conn, query):
+    """Thread subjects whose company / customer name matches the human search term."""
+    text = str(query or '').strip().lower()
+    if not text:
+        return []
+    pattern = _dialogue._like_term(text)
+    customers_table = 'trosa.customers' if postgres_mode() else 'customers'
+    deleted_filter = 'COALESCE(is_deleted, 0)=0' if postgres_mode() else '(is_deleted=0 OR is_deleted IS NULL)'
+    rows = conn.execute(
+        f'SELECT id FROM {customers_table} WHERE {deleted_filter} AND ('
+        'LOWER(COALESCE(company, \'\')) LIKE ? ESCAPE \'\\\''
+        ' OR LOWER(COALESCE(name, \'\')) LIKE ? ESCAPE \'\\\') LIMIT 500',
+        (pattern, pattern),
+    ).fetchall()
+    customer_ids = []
+    for row in rows:
+        data = dict(row)
+        try:
+            customer_ids.append(int(data.get('id')))
+        except (TypeError, ValueError):
+            continue
+    subjects = [f'customer:{cid}' for cid in customer_ids]
+    if not customer_ids:
+        return subjects
+    profiles = 'trosa.agent_prospect_profiles' if postgres_mode() else 'agent_prospect_profiles'
+    org_scope = 'organization_id=trosa.compat_org_id() AND ' if postgres_mode() else ''
+    placeholders = ','.join('?' * len(customer_ids))
+    profile_rows = conn.execute(
+        f'SELECT source_id FROM {profiles} WHERE {org_scope}legacy_user_id=? '
+        f'AND source=? AND customer_id IN ({placeholders})',
+        [_sela_prospect_user(), _SELA_PROSPECT_SOURCE] + customer_ids,
+    ).fetchall()
+    for row in profile_rows:
+        source_id = str(dict(row).get('source_id') or '').strip()
+        if re.fullmatch(r'[A-Za-z0-9_-]{1,128}', source_id):
+            subjects.append('prospect:' + source_id)
+    return subjects
+
+
 @app.route('/api/inbox/threads', methods=['GET'])
 @login_required
 def inbox_threads_list():
@@ -10674,6 +10765,8 @@ def inbox_threads_list():
     conn = get_db()
     try:
         customers = _dialogue_open_prospect_customers(conn)
+        query = request.args.get('q') or ''
+        search_subjects = _dialogue_search_subjects(conn, query) if query.strip() else []
         body = _dialogue.list_threads(
             conn,
             awaiting=request.args.get('awaiting'),
@@ -10683,13 +10776,21 @@ def inbox_threads_list():
             limit=request.args.get('limit') or 50,
             cursor=request.args.get('cursor'),
             exclude_subjects=[subject for subject, customer in customers.items() if customer is None],
+            q=query,
+            extra_subjects=search_subjects,
         )
         _dialogue.attach_progress(conn, body.get('threads') or [])
-        # Display-only: the list table shows each company's country (the sela body is untouched).
+        # Display-only: the list shows each company's name and country (the sela body is untouched).
+        resolved = dict(customers)
         for thread in body.get('threads') or []:
-            customer = customers.get(str(thread.get('subject') or ''))
+            subject = str(thread.get('subject') or '')
+            if subject not in resolved:
+                resolved[subject] = _dialogue_subject_customer(conn, subject)
+            customer = resolved.get(subject)
             if customer and customer.get('country'):
                 thread['country'] = str(customer['country'])
+            if customer and (customer.get('company') or customer.get('name')):
+                thread['company'] = str(customer.get('company') or customer.get('name'))
         return jsonify(body)
     except _dialogue.DialogueError as error:
         return _dialogue_error_response(error)

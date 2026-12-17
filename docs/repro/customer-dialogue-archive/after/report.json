@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18193",
-  "generatedAt": "2026-12-15T06:54:00.196Z",
+  "generatedAt": "2026-12-17T08:58:13.578Z",
   "checks": [
     {
       "id": "fixture-customer-created",
@@ -13,7 +13,7 @@
       "id": "customer-thread-opened",
       "title": "从客户详情打开客户固定对话",
       "pass": true,
-      "detail": "thread=c0e2f55c-08e9-4ee0-afa7-ba19d51efdd7"
+      "detail": "thread=375a705f-07e7-479d-88ab-2dbfcb6fa84e"
     },
     {
       "id": "customer-thread-has-archive-button",
@@ -22,22 +22,46 @@
       "detail": "归档按钮可见"
     },
     {
+      "id": "archive-stays-in-thread",
+      "title": "点归档后不弹确认框、留在原对话并显示「已归档」提示",
+      "pass": true,
+      "detail": "{\"threadId\":\"375a705f-07e7-479d-88ab-2dbfcb6fa84e\",\"note\":\"归档\\n已归档\",\"modalOpen\":false}"
+    },
+    {
       "id": "archive-persists",
       "title": "点归档后服务端状态为已关闭且归档人为人",
       "pass": true,
       "detail": "{\"status\":\"closed\",\"closed_by\":\"human\"}"
     },
     {
-      "id": "archived-row-moves-to-archived-group",
-      "title": "归档后展开「已归档」分组，列表行在该分组内",
+      "id": "archive-undo-toast",
+      "title": "归档后的提示带「撤销」按钮",
       "pass": true,
-      "detail": "{\"present\":true,\"group\":\"done\",\"awaitingCount\":0}"
+      "detail": ""
+    },
+    {
+      "id": "archived-row-moves-to-archived-group",
+      "title": "归档后列表行进「已归档」分组且该组不显示条数",
+      "pass": true,
+      "detail": "{\"present\":true,\"group\":\"done\",\"doneOpen\":\"true\",\"doneHasCount\":false,\"awaitingCount\":2}"
+    },
+    {
+      "id": "undo-restores-thread",
+      "title": "点撤销后回到等你回复",
+      "pass": true,
+      "detail": "{\"status\":\"open\",\"awaiting\":\"human\"}"
+    },
+    {
+      "id": "search-finds-archived-thread",
+      "title": "在对话搜索框输入公司名能找回已归档的对话",
+      "pass": true,
+      "detail": "{\"found\":true,\"group\":\"done\"}"
     },
     {
       "id": "customer-page-reopens-same-thread",
       "title": "归档后从客户页再打开仍是同一条对话",
       "pass": true,
-      "detail": "thread=c0e2f55c-08e9-4ee0-afa7-ba19d51efdd7"
+      "detail": "thread=375a705f-07e7-479d-88ab-2dbfcb6fa84e"
     },
     {
       "id": "reopen-persists-open",
@@ -48,14 +72,15 @@
   ],
   "screenshots": [
     "01-thread-before-archive.png",
-    "02-archive-confirm.png",
     "03-thread-archived.png",
     "04-archived-group-expanded.png",
+    "05-thread-undone.png",
+    "06-search-archived.png",
     "04-thread-reopened.png"
   ],
   "pageErrors": [],
   "browser": "chromium 153.0.8010.12",
-  "customerId": 1,
-  "threadId": "c0e2f55c-08e9-4ee0-afa7-ba19d51efdd7",
+  "customerId": 5,
+  "threadId": "375a705f-07e7-479d-88ab-2dbfcb6fa84e",
   "exitCode": 0
 }

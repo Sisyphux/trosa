@@ -2950,6 +2950,9 @@ async function backgroundRefreshPage() {
     else if (currentPage === 'customers') await loadCustomers({ preservePosition: true });
     else if (currentPage === 'overview') await loadOverview();
     else if (currentPage === 'calendar') await loadCalendar({ background: true });
+    // 对话页也用非静默刷新：后台出现新回话或助手归档时要弹提示、留未读。
+    else if (currentPage === 'dialogue') await loadDialogue();
+    refreshDialogueActivity();
   } catch (e) {
   } finally {
     _bgRefreshing = false;
@@ -9779,8 +9782,8 @@ async function openCustomerAiInbox() {
     });
     var threadId = opened && opened.thread && opened.thread.id;
     if (!threadId) throw new Error('没有打开客户对话');
-    dialogueDraft = '';
-    dialogueAttachments = [];
+    captureDialogueDraftFromInput();
+    dialogueStoreDraft();
     dialogueNoteMode = false;
     closeModal('customerEditModal');
     switchPage('dialogue');
@@ -16168,6 +16171,21 @@ function resetUserScopedState() {
   dialogueMobileView = 'list';
   dialogueListToken++;
   dialogueThreadToken++;
+  if (dialogueSearchTimer) { clearTimeout(dialogueSearchTimer); dialogueSearchTimer = null; }
+  dialogueDrafts = {};
+  dialogueSearchQuery = '';
+  dialogueFilter = 'all';
+  dialogueNextCursor = null;
+  dialogueLoadingMore = false;
+  dialogueSeen = null;
+  dialogueReadMap = null;
+  dialogueReadScope = null;
+  var searchInput = document.getElementById('dialogueSearchInput');
+  if (searchInput) searchInput.value = '';
+  var searchClear = document.getElementById('dialogueSearchClear');
+  if (searchClear) searchClear.hidden = true;
+  try { syncDialogueFilterButtons(); } catch (ignore) {}
+  syncDialogueNotifyButton();
   dashboardReminders = [];
   todayScheduleData = {};
   calendarData = {};
@@ -17082,6 +17100,17 @@ var dialogueCustomerStateError = null;
 var dialogueNoteMode = false;
 var dialogueConflictNote = null;
 var dialogueMobileView = 'list';
+// 每条对话各自留一份没发出去的草稿（文字 + 附件）；「和 sela 说」用 'note' 这个键。
+var dialogueDrafts = {};
+var dialogueSearchQuery = '';
+var dialogueSearchTimer = null;
+var dialogueFilter = 'all';
+var dialogueNextCursor = null;
+var dialogueLoadingMore = false;
+// 上次完整列表的快照：用来发现有新回话 / 刚被助手归档，并给未读做对比。
+var dialogueSeen = null;
+var dialogueReadMap = null;
+var dialogueReadScope = null;
 
 var DIALOGUE_GROUP_LABELS = { awaiting: '等你', sela: '处理中', done: '已归档' };
 // Finished conversations are archived: the group stays collapsed unless the reader opens it.
@@ -17092,13 +17121,224 @@ try { dialogueArchivedOpen = localStorage.getItem('trosa.dialogue.archivedOpen')
 // archived conversation opens the group again.
 var dialogueArchivedShutFor = null;
 
+function dialogueSearchActive() { return dialogueSearchQuery.trim() !== ''; }
+
+function dialogueDoneExpanded() {
+  return dialogueArchivedIsOpen() || dialogueSearchActive() || dialogueFilter === 'done';
+}
+
+function dialogueDoneCollapsible() {
+  return !dialogueSearchActive() && dialogueFilter !== 'done';
+}
+
 function dialogueArchivedIsOpen() {
   if (dialogueArchivedOpen) return true;
   if (!dialogueSelectedId || dialogueArchivedShutFor === dialogueSelectedId) return false;
   return dialogueThreads.some(function(thread) { return thread.id === dialogueSelectedId && dialogueGroup(thread) === 'done'; });
 }
 
+// ---- 草稿：切换对话、刷新、去「和 sela 说」都不丢没发出去的话 -------------------
+function dialogueCurrentDraftKey() {
+  if (dialogueNoteMode) return 'note';
+  return dialogueSelectedId || null;
+}
+
+function dialogueStoreDraft() {
+  var key = dialogueCurrentDraftKey();
+  if (!key) return;
+  if (!dialogueDraft && !dialogueAttachments.length) { delete dialogueDrafts[key]; return; }
+  dialogueDrafts[key] = { text: String(dialogueDraft || ''), attachments: dialogueAttachments.slice() };
+}
+
+function dialogueLoadDraft(key) {
+  var entry = key ? dialogueDrafts[key] : null;
+  dialogueDraft = entry ? String(entry.text || '') : '';
+  dialogueAttachments = entry && Array.isArray(entry.attachments) ? entry.attachments.slice() : [];
+}
+
+function dialogueReleaseAttachments(list) {
+  (list || []).forEach(function(attachment) {
+    if (attachment && attachment.preview && window.URL && URL.revokeObjectURL) {
+      try { URL.revokeObjectURL(attachment.preview); } catch (error) { /* preview only */ }
+    }
+  });
+}
+
+function dialogueClearDraft(key) {
+  var entry = dialogueDrafts[key];
+  if (entry) dialogueReleaseAttachments(entry.attachments);
+  delete dialogueDrafts[key];
+  if (dialogueCurrentDraftKey() === key) { dialogueDraft = ''; dialogueAttachments = []; }
+}
+
+// 文本框里的字可能还没经过 oninput（例如脚本直接赋值）：切换前先收进当前草稿。
+function captureDialogueDraftFromInput() {
+  var key = dialogueCurrentDraftKey();
+  if (!key) return;
+  var input = document.getElementById('dialogueReplyInput');
+  if (input) dialogueDraft = input.value;
+  dialogueStoreDraft();
+}
+
+function dialogueDraftChanged(value) {
+  dialogueDraft = String(value || '');
+  dialogueStoreDraft();
+  growDialogueReply();
+}
+
+// ---- 未读 / 已读：新回话还没点开时，行上留一个记号 ----------------------------
+function dialogueReadStorageKey() {
+  var uid = currentUser && currentUser.id ? String(currentUser.id) : 'local';
+  return 'trosa.dialogue.read.v1:' + uid;
+}
+
+function dialogueEnsureReadMap() {
+  var key = dialogueReadStorageKey();
+  if (dialogueReadScope === key && dialogueReadMap) return;
+  dialogueReadScope = key;
+  var parsed = null;
+  try { parsed = JSON.parse(localStorage.getItem(key) || 'null'); } catch (error) { parsed = null; }
+  dialogueReadMap = parsed && typeof parsed === 'object' ? parsed : null;
+}
+
+function dialogueThreadSignature(thread) {
+  var preview = (thread && thread.last_message_preview) || {};
+  return [thread && thread.status, thread && thread.awaiting, thread && thread.revision,
+    preview.role || '', preview.created_at || '', thread && thread.updated_at || ''].join('|');
+}
+
+function dialogueSaveReadMap() {
+  dialogueEnsureReadMap();
+  try { localStorage.setItem(dialogueReadScope, JSON.stringify(dialogueReadMap || {})); } catch (error) { /* per-viewer convenience only */ }
+}
+
+function dialogueIsUnread(thread) {
+  if (!thread || dialogueGroup(thread) !== 'awaiting') return false;
+  if (thread.id === dialogueSelectedId) return false;
+  dialogueEnsureReadMap();
+  if (!dialogueReadMap) return false;
+  return dialogueReadMap[thread.id] !== dialogueThreadSignature(thread);
+}
+
+function dialogueMarkRead(id) {
+  if (!id) return;
+  dialogueEnsureReadMap();
+  if (!dialogueReadMap) dialogueReadMap = {};
+  var entry = null;
+  for (var i = 0; i < dialogueThreads.length; i++) {
+    if (dialogueThreads[i].id === id) { entry = dialogueThreads[i]; break; }
+  }
+  if (!entry || entry.status !== 'open' || entry.awaiting !== 'human') return;
+  var signature = dialogueThreadSignature(entry);
+  if (dialogueReadMap[id] === signature) return;
+  dialogueReadMap[id] = signature;
+  dialogueSaveReadMap();
+}
+
+// 第一次看到列表时把现有的都当作已读：之后新出现的回话才会留下未读记号。
+function dialogueSeedReadMap(threads) {
+  dialogueEnsureReadMap();
+  if (dialogueReadMap) return;
+  dialogueReadMap = {};
+  (threads || []).forEach(function(thread) {
+    if (thread && thread.status === 'open' && thread.awaiting === 'human') dialogueReadMap[thread.id] = dialogueThreadSignature(thread);
+  });
+  dialogueSaveReadMap();
+}
+
+// ---- 新回话 / 助手归档：给一句提示，点一下就把那条对话打开 ----------------------
+function dialogueSummaryState(thread) {
+  var preview = (thread && thread.last_message_preview) || {};
+  return {
+    title: (thread && (thread.title || dialogueSubjectText(thread.subject))) || '对话',
+    group: dialogueGroup(thread),
+    status: thread && thread.status,
+    awaiting: thread && thread.awaiting,
+    revision: thread && thread.revision,
+    closedBy: thread && thread.closed_by,
+    previewRole: preview.role || '',
+    previewAt: preview.created_at || ''
+  };
+}
+
+function openDialogueActivity(id) {
+  if (!id) return;
+  if (currentPage !== 'dialogue') switchPage('dialogue');
+  selectDialogueThread(id);
+}
+
+function dialogueNotifyBrowser(message, threadId) {
+  if (typeof window.Notification !== 'function' || window.Notification.permission !== 'granted') return;
+  try {
+    var note = new window.Notification('Trosa 对话', { body: message, tag: 'trosa-dialogue-' + threadId });
+    note.onclick = function() { try { window.focus(); } catch (error) {} openDialogueActivity(threadId); try { note.close(); } catch (error) {} };
+  } catch (error) { /* notification is best-effort */ }
+}
+
+function dialogueAnnounceActivity(events) {
+  if (!events || !events.length) return;
+  var lead = events[0];
+  var message = lead.kind === 'done'
+    ? '「' + lead.title + '」处理完了，已归档'
+    : '「' + lead.title + '」回话了';
+  if (events.length > 1) message += '（另有 ' + (events.length - 1) + ' 条新动态）';
+  showToastAction(message, 'info', '查看', function() { openDialogueActivity(lead.id); });
+  dialogueNotifyBrowser(message, lead.id);
+}
+
+function dialogueDetectActivity(threads, quiet) {
+  var next = {};
+  (threads || []).forEach(function(thread) { next[thread.id] = dialogueSummaryState(thread); });
+  var events = [];
+  if (dialogueSeen) {
+    (threads || []).forEach(function(thread) {
+      var now = next[thread.id];
+      var before = dialogueSeen[thread.id];
+      if (!before) return;
+      if (before.group !== 'done' && now.group === 'done' && before.status === 'open' && now.closedBy === 'sela') {
+        events.push({ id: thread.id, kind: 'done', title: now.title });
+        return;
+      }
+      if (now.status === 'open' && now.group === 'awaiting' && before.status === 'open' && before.group !== 'awaiting') {
+        events.push({ id: thread.id, kind: 'reply', title: now.title });
+      }
+    });
+  }
+  dialogueSeen = next;
+  if (!quiet) dialogueAnnounceActivity(events);
+}
+
+function dialogueNotificationsSupported() {
+  return typeof window.Notification === 'function';
+}
+
+function syncDialogueNotifyButton() {
+  var button = document.getElementById('dialogueNotifyBtn');
+  if (!button) return;
+  var supported = dialogueNotificationsSupported();
+  var permission = supported ? (window.Notification.permission || 'default') : 'denied';
+  button.hidden = !supported || permission !== 'default';
+  button.classList.toggle('is-on', supported && permission === 'granted');
+}
+
+function requestDialogueNotifications() {
+  if (!dialogueNotificationsSupported()) return;
+  try {
+    var result = window.Notification.requestPermission(function() {
+      syncDialogueNotifyButton();
+      if (window.Notification.permission === 'granted') showToast('有新回话时会提醒你', 'success');
+    });
+    if (result && typeof result.then === 'function') {
+      result.then(function(permission) {
+        syncDialogueNotifyButton();
+        if (permission === 'granted') showToast('有新回话时会提醒你', 'success');
+      }, function() {});
+    }
+  } catch (error) { /* permission is optional */ }
+}
+
 function toggleDialogueArchived() {
+  if (!dialogueDoneCollapsible()) return;
   // Flip what the reader currently sees: a selected archived conversation holds the group open
   // without the stored flag, so toggling the flag alone would never close it.
   if (dialogueArchivedIsOpen()) {
@@ -17152,8 +17392,8 @@ function retryDialogueCustomerState() {
 function dialogueGroup(thread) {
   if (!thread || thread.status === 'closed') return 'done';
   if (thread.awaiting === 'human') return 'awaiting';
-  if (thread.awaiting === 'sela') return 'sela';
-  return 'done';
+  // open 且不是 human：还在助手那边（旧数据可能没有 awaiting）。
+  return 'sela';
 }
 
 function orderedDialogueThreads() {
@@ -17272,6 +17512,7 @@ function refreshDialogueBadge() {
   return api('/api/inbox/threads?limit=1').then(function(data) {
     if (!data || !data.counts) return;
     dialogueCounts = data.counts;
+    syncDialogueNotifyButton();
     dialogueNavBadge();
     renderDialogueOverview();
     updateTodayDialogueEntry();
@@ -17283,9 +17524,13 @@ async function loadDialogue(options) {
   var token = ++dialogueListToken;
   var listEl = document.getElementById('dialogueList');
   if (listEl && !dialogueThreads.length && !dialogueListError) listEl.innerHTML = loadLoadingHtml('正在加载对话…');
+  var query = dialogueSearchQuery.trim();
+  var searching = query !== '';
+  var url = '/api/inbox/threads?status=all&limit=200';
+  if (searching) url += '&q=' + encodeURIComponent(query);
   var data;
   try {
-    data = await api('/api/inbox/threads?status=all&limit=200');
+    data = await api(url);
   } catch (error) {
     if (token !== dialogueListToken) return;
     dialogueListError = error; renderDialogueList(); return;
@@ -17293,27 +17538,161 @@ async function loadDialogue(options) {
   if (token !== dialogueListToken) return;
   if (data === null) { dialogueListError = loadAuthError(); renderDialogueList(); return; }
   dialogueListError = null;
+  dialogueNextCursor = data.next_cursor || null;
   dialogueThreads = Array.isArray(data.threads) ? data.threads : [];
   dialogueCounts = data.counts || dialogueCounts;
+  if (!searching) dialogueSeedReadMap(dialogueThreads);
+  dialogueDetectActivity(dialogueThreads, searching || options.quiet);
+  dialogueMarkRead(dialogueSelectedId);
+  _pageDataLoadedAt = Date.now();
+  syncDialogueNotifyButton();
   dialogueNavBadge();
   renderDialogueOverview();
   fitDialogueWorkspace();
   if (dialogueNoteMode) { renderDialogueList(); renderDialogueThread(); return; }
-  var stillPresent = dialogueSelectedId && dialogueThreads.some(function(t) { return t.id === dialogueSelectedId; });
+  var stillPresent = !!(dialogueSelectedId && dialogueThreads.some(function(t) { return t.id === dialogueSelectedId; }));
   if (options.afterReply) dialogueSelectedId = dialogueNextAwaitingId(options.sentId);
-  else if (stillPresent) dialogueSelectedId = dialogueSelectedId;
-  else dialogueSelectedId = dialogueNextAwaitingId(null) || (orderedDialogueThreads()[0] || {}).id || null;
+  else if (!stillPresent && !searching) dialogueSelectedId = dialogueNextAwaitingId(null) || (orderedDialogueThreads()[0] || {}).id || null;
   renderDialogueList();
-  if (dialogueSelectedId) await selectDialogueThread(dialogueSelectedId, { keepList: true, auto: true });
-  else { dialogueThread = null; dialogueThreadError = null; renderDialogueThread(); }
+  if (dialogueSelectedId && (stillPresent || !searching)) {
+    await selectDialogueThread(dialogueSelectedId, { keepList: true, auto: true });
+  } else if (!dialogueSelectedId) {
+    dialogueThread = null; dialogueThreadError = null; renderDialogueThread();
+  }
+}
+
+async function refreshDialogueActivity() {
+  // 不在对话页时也要知道有没有新回话 / 刚被助手归档，才能给提示和未读记号。
+  if (currentPage === 'dialogue') return;
+  var query = dialogueSearchQuery.trim();
+  var url = '/api/inbox/threads?status=all&limit=200' + (query ? '&q=' + encodeURIComponent(query) : '');
+  var data;
+  try { data = await api(url, { silentError: true, skipGlobalSync: true }); }
+  catch (error) { return; }
+  if (currentPage === 'dialogue' || !data) return;
+  dialogueNextCursor = data.next_cursor || null;
+  dialogueThreads = Array.isArray(data.threads) ? data.threads : [];
+  dialogueCounts = data.counts || dialogueCounts;
+  if (!query) dialogueSeedReadMap(dialogueThreads);
+  dialogueDetectActivity(dialogueThreads, !!query);
+  _pageDataLoadedAt = Date.now();
+  syncDialogueNotifyButton();
+  dialogueNavBadge();
+  renderDialogueOverview();
+  updateTodayDialogueEntry();
+  renderDialogueList();
+}
+
+function syncDialogueLoadMore() {
+  var host = document.getElementById('dialogueListMore');
+  if (!host) return;
+  host.hidden = !!dialogueListError || !dialogueNextCursor;
+  var button = host.querySelector('button');
+  if (button && !dialogueLoadingMore) { button.disabled = false; button.textContent = '加载更多'; }
+}
+
+async function loadMoreDialogue() {
+  if (!dialogueNextCursor || dialogueLoadingMore) return;
+  dialogueLoadingMore = true;
+  var button = document.querySelector('#dialogueListMore button');
+  if (button) { button.disabled = true; button.textContent = '正在加载…'; }
+  var token = dialogueListToken;
+  var query = dialogueSearchQuery.trim();
+  var url = '/api/inbox/threads?status=all&limit=200&cursor=' + encodeURIComponent(dialogueNextCursor) + (query ? '&q=' + encodeURIComponent(query) : '');
+  var data;
+  try {
+    data = await api(url);
+  } catch (error) {
+    dialogueLoadingMore = false;
+    syncDialogueLoadMore();
+    showToast('加载更多失败：' + ((error && error.message) || '请重试'), 'error');
+    return;
+  }
+  dialogueLoadingMore = false;
+  if (token !== dialogueListToken) return;
+  if (!data) { syncDialogueLoadMore(); return; }
+  var seen = {};
+  dialogueThreads.forEach(function(thread) { seen[thread.id] = true; });
+  (data.threads || []).forEach(function(thread) {
+    if (seen[thread.id]) return;
+    seen[thread.id] = true;
+    dialogueThreads.push(thread);
+  });
+  dialogueNextCursor = data.next_cursor || null;
+  dialogueCounts = data.counts || dialogueCounts;
+  if (!query) dialogueSeedReadMap(dialogueThreads);
+  dialogueDetectActivity(dialogueThreads, true);
+  dialogueNavBadge();
+  renderDialogueOverview();
+  renderDialogueList();
+  syncDialogueLoadMore();
+}
+
+function onDialogueSearchInput(value) {
+  dialogueSearchQuery = String(value || '');
+  var clear = document.getElementById('dialogueSearchClear');
+  if (clear) clear.hidden = !dialogueSearchQuery;
+  if (dialogueSearchTimer) clearTimeout(dialogueSearchTimer);
+  if (!dialogueSearchQuery.trim()) { dialogueSearchTimer = null; loadDialogue(); return; }
+  dialogueSearchTimer = setTimeout(function() { dialogueSearchTimer = null; loadDialogue(); }, 220);
+}
+
+function dialogueSearchKeydown(event) {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    if (dialogueSearchTimer) { clearTimeout(dialogueSearchTimer); dialogueSearchTimer = null; }
+    loadDialogue();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    clearDialogueSearch();
+  }
+}
+
+function resetDialogueSearchAndFilter() {
+  if (dialogueSearchTimer) { clearTimeout(dialogueSearchTimer); dialogueSearchTimer = null; }
+  dialogueSearchQuery = '';
+  dialogueFilter = 'all';
+  var input = document.getElementById('dialogueSearchInput');
+  if (input) input.value = '';
+  var clear = document.getElementById('dialogueSearchClear');
+  if (clear) clear.hidden = true;
+  syncDialogueFilterButtons();
+  loadDialogue();
+}
+
+function clearDialogueSearch() {
+  if (dialogueSearchTimer) { clearTimeout(dialogueSearchTimer); dialogueSearchTimer = null; }
+  dialogueSearchQuery = '';
+  var input = document.getElementById('dialogueSearchInput');
+  if (input) input.value = '';
+  var clear = document.getElementById('dialogueSearchClear');
+  if (clear) clear.hidden = true;
+  loadDialogue();
+}
+
+function syncDialogueFilterButtons() {
+  document.querySelectorAll('#dialogueFilters .dialogue-filter-btn').forEach(function(btn) {
+    var active = btn.dataset.dialogueFilter === dialogueFilter;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+}
+
+function dialogueSetFilter(filter) {
+  if (['all', 'awaiting', 'sela', 'done'].indexOf(filter) < 0) return;
+  dialogueFilter = filter;
+  syncDialogueFilterButtons();
+  renderDialogueList();
 }
 
 function dialogueGroupSectionHtml(group) {
   if (group === 'done') {
-    return '<section class="dialogue-group dialogue-group--archived" data-group="done" data-open="false">' +
-        '<button type="button" class="dialogue-group-label dialogue-group-toggle" aria-expanded="false"' +
-          ' onclick="toggleDialogueArchived()"><span>' + DIALOGUE_GROUP_LABELS[group] + '</span>' +
-          '<span class="tnum"></span></button>' +
+    var collapsible = dialogueDoneCollapsible();
+    var open = dialogueDoneExpanded();
+    return '<section class="dialogue-group dialogue-group--archived" data-group="done" data-open="' + (open ? 'true' : 'false') + '">' +
+        '<button type="button" class="dialogue-group-label dialogue-group-toggle" aria-expanded="' + (open ? 'true' : 'false') + '"' +
+          (collapsible ? '' : ' disabled') +
+          ' onclick="toggleDialogueArchived()"><span>' + DIALOGUE_GROUP_LABELS[group] + '</span></button>' +
       '</section>';
   }
   return '<section class="dialogue-group" data-group="' + group + '">' +
@@ -17340,7 +17719,10 @@ function dialogueGroupSection(listEl, group, count, open) {
   if (group === 'done') {
     section.dataset.open = open ? 'true' : 'false';
     var toggle = section.querySelector('.dialogue-group-toggle');
-    if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      toggle.disabled = !dialogueDoneCollapsible();
+    }
   }
   return section;
 }
@@ -17356,25 +17738,64 @@ function dialogueGroupRows(section) {
   return rows;
 }
 
+function dialogueEmptyListHtml() {
+  var narrow = !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches);
+  var filterOnly = dialogueFilter !== 'all' && !dialogueSearchActive();
+  if (dialogueSearchActive() || filterOnly) {
+    var label = dialogueSearchActive() ? '没有匹配的对话'
+      : dialogueFilter === 'awaiting' ? '没有等你回复的对话'
+      : dialogueFilter === 'sela' ? '没有处理中的对话' : '还没有已归档的对话';
+    var action = '<button type="button" class="cw-link" onclick="resetDialogueSearchAndFilter()">看全部对话</button>';
+    return narrow
+      ? emptyStateHtml('inbox', label, '', action)
+      : emptyStateHtml('inbox', label, '', action, { compact: true, noArt: true });
+  }
+  // On a phone the list is the whole page, so the desktop sidebar's text-only
+  // compact state would leave the screen blank. Keep the paper illustration,
+  // one explanation and one next step there.
+  return narrow
+    ? emptyStateHtml('inbox', '现在没有对话', '', '<button type="button" class="cw-link" onclick="switchPage(\'dashboard\')">去看今天要跟进的客户</button>')
+    : emptyStateHtml('inbox', '现在没有对话', '', '', { compact: true, noArt: true });
+}
+
+function dialogueVisibleThreads(ordered) {
+  var filter = dialogueFilter;
+  if (filter === 'all') {
+    var open = dialogueDoneExpanded();
+    return ordered.filter(function(thread) { return open || dialogueGroup(thread) !== 'done'; });
+  }
+  return ordered.filter(function(thread) { return dialogueGroup(thread) === filter; });
+}
+
 function renderDialogueList() {
   var listEl = document.getElementById('dialogueList');
   if (!listEl) return;
+  syncDialogueLoadMore();
   if (dialogueListError) { replaceAfterRowsFade(listEl, '.dialogue-row', loadFailureHtml(dialogueListError, '对话列表', 'loadDialogue()')); return; }
   if (!dialogueThreads.length) {
-    // On a phone the list is the whole page, so the desktop sidebar's text-only
-    // compact state would leave the screen blank. Keep the paper illustration,
-    // one explanation and one next step there.
-    var narrow = !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches);
-    replaceAfterRowsFade(listEl, '.dialogue-row', narrow
-      ? emptyStateHtml('inbox', '现在没有对话', '', '<button type="button" class="cw-link" onclick="switchPage(\'dashboard\')">去看今天要跟进的客户</button>')
-      : emptyStateHtml('inbox', '现在没有对话', '', '', { compact: true, noArt: true }));
+    replaceAfterRowsFade(listEl, '.dialogue-row', dialogueEmptyListHtml());
     return;
   }
   var ordered = orderedDialogueThreads();
   // A selected archived conversation keeps the group open until the reader collapses it.
-  var open = dialogueArchivedIsOpen();
-  var visible = ordered.filter(function(thread) { return open || dialogueGroup(thread) !== 'done'; });
+  var open = dialogueDoneExpanded();
+  var visible = dialogueVisibleThreads(ordered);
+  var filtered = dialogueFilter !== 'all';
+  var sectionCounts = { awaiting: 0, sela: 0, done: 0 };
+  ordered.forEach(function(thread) {
+    var group = dialogueGroup(thread);
+    if (filtered && group !== dialogueFilter) return;
+    sectionCounts[group] += 1;
+  });
+  var anySection = sectionCounts.awaiting + sectionCounts.sela + sectionCounts.done;
+  if (!anySection) {
+    replaceAfterRowsFade(listEl, '.dialogue-row', dialogueEmptyListHtml());
+    return;
+  }
+  var visibleByGroup = { awaiting: [], sela: [], done: [] };
+  visible.forEach(function(thread) { visibleByGroup[dialogueGroup(thread)].push(thread); });
   var motionKey = function(thread) { return thread.id; };
+  var collapsible = dialogueDoneCollapsible();
   // First paint, or a list with no live rows at all (every conversation is in
   // the collapsed archive): rebuild the group sections outright. The keyed
   // refresh below assumes live rows exist and would otherwise replace the whole
@@ -17384,17 +17805,18 @@ function renderDialogueList() {
     var htmls = visible.map(dialogueRowHtml);
     var html = '';
     ['awaiting', 'sela', 'done'].forEach(function(group) {
-      var rows = ordered.filter(function(thread) { return dialogueGroup(thread) === group; });
-      if (!rows.length) return;
+      if (!sectionCounts[group]) return;
+      var rows = visibleByGroup[group];
       if (group === 'done') {
         html += '<section class="dialogue-group dialogue-group--archived" data-group="done" data-open="' + (open ? 'true' : 'false') + '">' +
             '<button type="button" class="dialogue-group-label dialogue-group-toggle" aria-expanded="' + (open ? 'true' : 'false') + '"' +
-              ' onclick="toggleDialogueArchived()"><span>' + DIALOGUE_GROUP_LABELS[group] + '' + '</span>' +
-              '<span class="tnum">' + rows.length + '</span></button>' +
-            (open ? '<div class="dialogue-rows" role="list">' + rows.map(dialogueRowHtml).join('') + '</div>' : '') +
+              (collapsible ? '' : ' disabled') +
+              ' onclick="toggleDialogueArchived()"><span>' + DIALOGUE_GROUP_LABELS[group] + '</span></button>' +
+            (open && rows.length ? '<div class="dialogue-rows" role="list">' + rows.map(dialogueRowHtml).join('') + '</div>' : '') +
           '</section>';
         return;
       }
+      if (!rows.length) return;
       html += '<section class="dialogue-group" data-group="' + group + '">' +
           (group === 'awaiting' ? '' : '<div class="dialogue-group-label"><span>' + DIALOGUE_GROUP_LABELS[group] + '</span>' +
             '<span class="tnum">' + rows.length + '</span></div>') +
@@ -17411,12 +17833,10 @@ function renderDialogueList() {
   var sections = {};
   var placers = {};
   ['awaiting', 'sela', 'done'].forEach(function(group) {
-    var count = ordered.filter(function(thread) { return dialogueGroup(thread) === group; }).length;
+    var count = sectionCounts[group];
     if (!count) return;
     sections[group] = dialogueGroupSection(listEl, group, count, open);
-    if (visible.some(function(thread) { return dialogueGroup(thread) === group; })) {
-      placers[group] = keyedRowPlacer(dialogueGroupRows(sections[group]), '.dialogue-row');
-    }
+    if (visibleByGroup[group].length) placers[group] = keyedRowPlacer(dialogueGroupRows(sections[group]), '.dialogue-row');
   });
   reconcileKeyedElements(listEl, visible, {
     selector: '.dialogue-row',
@@ -17429,7 +17849,7 @@ function renderDialogueList() {
     prepare: function() {
       listEl.querySelectorAll(':scope > .dialogue-group').forEach(function(section) {
         // Rows that left are already fading beside the list; a group without
-        // conversations, or the collapsed archive, goes at once.
+        // conversations goes at once.
         if (!sections[section.dataset.group]) { section.remove(); return; }
         var rows = section.querySelector(':scope > .dialogue-rows');
         if (section.dataset.group === 'done' && !open && rows) rows.remove();
@@ -17443,13 +17863,21 @@ function dialogueRowHtml(thread) {
   var group = dialogueGroup(thread);
   var wait = dialogueWaitShort(thread.updated_at);
   var selected = thread.id === dialogueSelectedId;
+  var unread = dialogueIsUnread(thread);
   var title = thread.title || dialogueSubjectText(thread.subject) || '对话';
-  // 一条对话是台账里的两行：第一行 标题 ……… 等了多久；第二行 国家 · 最后一句话的开头。
+  // 一条对话是台账里的两行：第一行 标题 ……… 等了多久；第二行 最后一句话（带出处）· 国家。
   var preview = (thread.last_message_preview && thread.last_message_preview.text) || '';
   var line = preview.replace(/\s+/g, ' ').trim();
-  var sub = thread.country || '';
-  return '<div class="dialogue-row dialogue-row--' + group + (selected ? ' is-selected' : '') + '" role="listitem" tabindex="-1"' +
+  var role = (thread.last_message_preview && thread.last_message_preview.role) || '';
+  var speaker = role === 'human' ? '你' : role === 'sela' ? '助手' : '';
+  var parts = [];
+  if (thread.country) parts.push(thread.country);
+  if (!parts.length && thread.company && thread.company !== title) parts.push(thread.company);
+  if (line) parts.push((speaker ? speaker + ' · ' : '') + line);
+  var sub = parts.join(' · ');
+  return '<div class="dialogue-row dialogue-row--' + group + (selected ? ' is-selected' : '') + (unread ? ' is-unread' : '') + '" role="listitem" tabindex="-1"' +
       ' data-dialogue-id="' + escapeHtml(thread.id) + '" aria-current="' + (selected ? 'true' : 'false') + '"' +
+      ' data-unread="' + (unread ? 'true' : 'false') + '"' +
       ' onclick="selectDialogueThread(\'' + thread.id + '\')">' +
       '<span class="dialogue-row-mark" aria-hidden="true"></span>' +
       '<span class="dialogue-row-top">' +
@@ -17458,6 +17886,7 @@ function dialogueRowHtml(thread) {
         '<time class="dialogue-row-time tnum">' + (wait ? wait.n + ' ' + wait.u : '') + '</time>' +
       '</span>' +
       (sub ? '<span class="dialogue-row-sub">' + escapeHtml(sub) + '</span>' : '') +
+      (unread ? '<span class="sr-only">未读</span>' : '') +
       '<span class="sr-only">' + DIALOGUE_GROUP_LABELS[group] + '</span>' +
     '</div>';
 }
@@ -17465,11 +17894,17 @@ function dialogueRowHtml(thread) {
 async function selectDialogueThread(id, options) {
   options = options || {};
   if (!id) return;
-  if (dialogueNoteMode) { dialogueNoteMode = false; dialogueDraft = ''; dialogueAttachments = []; }
+  // 离开当前对话前先把没发出去的字和附件收好，回来还在。
+  captureDialogueDraftFromInput();
+  dialogueStoreDraft();
+  if (dialogueNoteMode) dialogueNoteMode = false;
   var notePage = document.getElementById('page-dialogue');
   if (notePage) notePage.classList.remove('dialogue-note-open');
   if (id !== dialogueSelectedId) dialogueConflictNote = null;
+  var changed = id !== dialogueSelectedId;
   dialogueSelectedId = id;
+  dialogueLoadDraft(id);
+  dialogueMarkRead(id);
   // 手机（单栏）上，列表加载完自动选中的那条只在右栏预备好，不替人点进去：先让人看到列表。
   var autoOnPhone = options.auto && window.matchMedia && window.matchMedia('(max-width: 760px)').matches;
   var page = document.getElementById('page-dialogue');
@@ -17481,7 +17916,7 @@ async function selectDialogueThread(id, options) {
   renderDialogueOverview();
   var token = ++dialogueThreadToken;
   dialogueThreadError = null;
-  if (!dialogueThread || dialogueThread.id !== id) { dialogueThread = null; dialogueDraft = ''; dialogueAttachments = []; }
+  if (!dialogueThread || dialogueThread.id !== id) dialogueThread = null;
   renderDialogueThread();
   var data;
   try {
@@ -17498,6 +17933,7 @@ async function selectDialogueThread(id, options) {
   await loadDialogueCustomerState(dialogueThread, token);
   if (token !== dialogueThreadToken) return;
   renderDialogueThread();
+  if (changed) dialogueMarkRead(id);
   if (options.focusList) focusDialogueRow(id);
   else if (!options.keepList) focusDialogueReply();
 }
@@ -17511,9 +17947,16 @@ function reconcileDialogueListEntry(thread) {
   for (var i = 0; i < dialogueThreads.length; i++) {
     if (dialogueThreads[i].id === thread.id) { entry = dialogueThreads[i]; break; }
   }
-  if (!entry || (entry.status === thread.status && entry.awaiting === thread.awaiting)) return;
-  entry.status = thread.status;
-  entry.awaiting = thread.awaiting;
+  if (!entry) return;
+  var stateChanged = entry.status !== thread.status || entry.awaiting !== thread.awaiting;
+  var fields = ['title', 'status', 'awaiting', 'revision', 'closed_at', 'closed_by', 'closed_summary', 'updated_at'];
+  fields.forEach(function(field) { if (thread[field] !== undefined) entry[field] = thread[field]; });
+  var messages = Array.isArray(thread.messages) ? thread.messages : [];
+  var last = messages.length ? messages[messages.length - 1] : null;
+  if (last) {
+    entry.last_message_preview = { role: last.role, text: String(last.text || '').slice(0, 500), created_at: last.created_at };
+  }
+  if (!stateChanged) return;
   renderDialogueList();
   refreshDialogueBadge();
 }
@@ -17733,6 +18176,11 @@ function renderDialogueThreadHtml() {
   var archive = closed ? ''
     : '<button type="button" class="dialogue-close-btn" onclick="closeDialogueThread()" title="已经处理好，不用再回复">' +
         uiIcon('archive') + '<span>归档</span></button>';
+  var nextAwaitingId = group === 'awaiting' ? null : dialogueNextAwaitingId(thread.id);
+  var nextButton = !closed && nextAwaitingId
+    ? '<button type="button" class="dialogue-close-btn dialogue-next-btn" onclick="goToNextDialogueAwaiting()" title="去下一条等你回复的对话">' +
+        '<span>下一条等你</span>' + uiIcon('right') + '</button>'
+    : '';
   var memoryButton = customerThread
     ? '<button type="button" class="dialogue-close-btn" onclick="toggleDialogueMemoryPanel()" aria-expanded="false" title="查看长期记忆">' +
         uiIcon('open') + '<span>记忆</span></button>'
@@ -17747,7 +18195,7 @@ function renderDialogueThreadHtml() {
           (group === 'awaiting' ? '' : '<span class="dialogue-thread-status dialogue-thread-status--' + group + '">' + DIALOGUE_GROUP_LABELS[group] + '</span>') + '</div>' +
         '<div class="dialogue-thread-title" role="heading" aria-level="3">' + titleInner + '</div>' +
       '</div>' +
-      '<div class="dialogue-thread-tools">' + stepper + memoryButton + archive + '</div>' +
+      '<div class="dialogue-thread-tools">' + stepper + nextButton + memoryButton + archive + '</div>' +
     '</header>';
   var conflict = dialogueConflictNote
     ? '<div class="dialogue-conflict" role="alert"><span>有新消息，请先看</span>' +
@@ -17764,6 +18212,14 @@ function renderDialogueThreadHtml() {
         '<div class="dialogue-msg-body"><div class="dialogue-msg-text">' + dialogueTextHtml(thread.closed_summary) + '</div></div>' +
       '</div>'
     : '';
+  var humanNote = '';
+  if (closed && thread.closed_by === 'human' && thread.closed_summary) {
+    humanNote = String(thread.closed_summary).replace(/^用户关闭[:：]?\s*/, '').trim();
+  }
+  var closedNoteHtml = closed
+    ? '<div class="dialogue-closed-note" role="status"><span class="dialogue-msg-head">归档</span>' +
+        '<span class="dialogue-msg-body">已归档' + (humanNote ? '<span class="dialogue-closed-reason">' + escapeHtml(humanNote) + '</span>' : '') + '</span></div>'
+    : '';
   var focusIndex = dialogueFocusIndex(messages, group);
   var body = '<div class="dialogue-messages" id="dialogueMessages" role="log" aria-live="polite" aria-relevant="additions">' +
       '<div class="dialogue-stream">' +
@@ -17776,8 +18232,7 @@ function renderDialogueThreadHtml() {
         '<div class="dialogue-msg-head"><span class="dialogue-msg-who">助手</span></div>' +
         '<div class="dialogue-msg-body">' + waitHtml('在处理…', 'inline') +
         '<div class="dialogue-progress" aria-live="polite"></div></div></div>' : '') +
-      (closed ? '<div class="dialogue-closed-note" role="status"><span class="dialogue-msg-head">归档</span>' +
-        '<span class="dialogue-msg-body">已归档</span></div>' : '') +
+      closedNoteHtml +
       '</div>' +
     '</div>';
   // 归档不等于说完：输入框照样留着，发出去就把这条对话重新打开。
@@ -17966,7 +18421,7 @@ function dialogueComposerFormHtml(opts) {
       '<textarea id="dialogueReplyInput" class="dialogue-reply-input" rows="' + opts.rows + '"' +
         ' placeholder="' + escapeHtml(opts.placeholder) + '"' +
         ' title="回车发送，Shift+回车换行，可直接粘贴截图"' +
-        ' oninput="dialogueDraft=this.value;growDialogueReply()" onkeydown="return dialogueReplyKeydown(event)" onpaste="return pasteDialogueAttachment(event)">' +
+        ' oninput="dialogueDraftChanged(this.value)" onkeydown="return dialogueReplyKeydown(event)" onpaste="return pasteDialogueAttachment(event)">' +
         escapeHtml(dialogueDraft) + '</textarea>' +
       '<div class="dialogue-composer-actions">' + dialogueAttachButtonHtml() +
         (dialogueUploading ? '<span class="dialogue-uploading">' + waitHtml('正在上传…', 'inline') + '</span>' : '') +
@@ -18382,13 +18837,15 @@ function renderDialogueAttachmentsHtml(list) {
 }
 
 function startDialogueNote() {
+  if (dialogueNoteMode) { focusDialogueReply(); return; }
+  captureDialogueDraftFromInput();
+  dialogueStoreDraft();
   dialogueNoteMode = true;
   dialogueSelectedId = null;
   dialogueThread = null;
   dialogueThreadError = null;
   dialogueConflictNote = null;
-  dialogueDraft = '';
-  dialogueAttachments = [];
+  dialogueLoadDraft('note');
   dialogueMobileView = 'thread';
   var page = document.getElementById('page-dialogue');
   if (page) { page.classList.add('dialogue-thread-open'); page.classList.add('dialogue-note-open'); }
@@ -18421,7 +18878,8 @@ function dialogueNoteHtml() {
 
 async function submitDialogueNote() {
   var input = document.getElementById('dialogueReplyInput');
-  var text = (input ? input.value : dialogueDraft || '').trim();
+  if (input) dialogueDraft = input.value;
+  var text = (dialogueDraft || '').trim();
   var attachmentIds = dialogueAttachments.map(function(a) { return a.file_object_id; }).filter(Boolean);
   if (dialogueUploading) { showDialogueComposerError({ message: '截图还在上传，稍等一下' }); return false; }
   if (!text && !attachmentIds.length) { if (input) input.focus(); return false; }
@@ -18442,8 +18900,7 @@ async function submitDialogueNote() {
   dialogueNoteMode = false;
   var notePage = document.getElementById('page-dialogue');
   if (notePage) notePage.classList.remove('dialogue-note-open');
-  dialogueDraft = '';
-  dialogueAttachments = [];
+  dialogueClearDraft('note');
   showToast('已发给 sela', 'success');
   var created = data && data.thread && data.thread.id;
   await loadDialogue();
@@ -18485,7 +18942,8 @@ async function submitDialogueReply(event) {
   if (!dialogueThread) return false;
   if (dialogueUploading) { showDialogueComposerError({ message: '附件还在上传，稍等一下' }); return false; }
   var input = document.getElementById('dialogueReplyInput');
-  var text = (input ? input.value : dialogueDraft || '').trim();
+  if (input) dialogueDraft = input.value;
+  var text = (dialogueDraft || '').trim();
   if (!text) { if (input) input.focus(); return false; }
   var threadId = dialogueThread.id;
   var closed = dialogueThread.status === 'closed';
@@ -18517,32 +18975,66 @@ async function submitDialogueReply(event) {
     return false;
   }
   dialogueSending = false;
-  dialogueDraft = '';
-  dialogueAttachments = [];
-  // 助手当场答了（轮到你了）：留在这条对话里看答案，别跳去下一条。
+  dialogueClearDraft(threadId);
+  // 发出去就留在这条对话里看「处理中」，不跳走；想换一条，右上角有「下一条等你」。
   var answered = !!(sent && sent.answered);
-  var customerThread = isCustomerDialogueThread(dialogueThread);
   if (!answered) showToast(closed ? '已重新打开，助手在处理' : '已收到', 'success');
-  await loadDialogue(answered || customerThread ? {} : { afterReply: true, sentId: threadId });
+  if (sent && sent.thread) {
+    dialogueThread = Object.assign({}, dialogueThread, sent.thread);
+    reconcileDialogueListEntry(dialogueThread);
+  }
+  await loadDialogue({ quiet: true });
   return false;
+}
+
+function goToNextDialogueAwaiting() {
+  var next = dialogueNextAwaitingId(dialogueSelectedId);
+  if (next) selectDialogueThread(next);
+}
+
+async function undoDialogueArchive(threadId, seenRevision) {
+  var data;
+  try {
+    data = await api('/api/inbox/threads/' + encodeURIComponent(threadId) + '/unarchive', {
+      method: 'POST',
+      body: JSON.stringify({ seen_revision: seenRevision })
+    });
+  } catch (error) {
+    var code = error && error.error && error.error.code;
+    if (code === 'thread_changed') {
+      showToast('这条对话有新变化，已刷新', 'warning');
+      await selectDialogueThread(threadId, { keepList: true });
+      return;
+    }
+    if (code === 'subject_open') {
+      var openId = error.error.details && error.error.details.thread_id;
+      showToast('这家已经有一条没归档的对话，去那条接着说', 'warning');
+      if (openId) openDialogueActivity(openId);
+      return;
+    }
+    showToast('撤销失败：' + ((error && error.error && error.error.message) || (error && error.message) || '请重试'), 'error');
+    return;
+  }
+  if (data && data.thread) {
+    if (dialogueThread && dialogueThread.id === threadId) {
+      dialogueThread = Object.assign({}, dialogueThread, data.thread);
+    }
+    reconcileDialogueListEntry(Object.assign({}, data.thread, dialogueThread && dialogueThread.id === threadId ? dialogueThread : {}));
+  }
+  showToast('已恢复，放回「等你」', 'success');
+  await loadDialogue({ quiet: true });
+  if (dialogueSelectedId === threadId) await selectDialogueThread(threadId, { keepList: true });
 }
 
 async function closeDialogueThread() {
   if (!dialogueThread) return;
-  var customerThread = isCustomerDialogueThread(dialogueThread);
-  var confirmed = await showAppConfirm({
-    title: '归档这条对话？',
-    message: customerThread
-      ? '你这边已经处理好了，不用再回复。归档后它会收进「已归档」；从客户详情再打开还是这一条。'
-      : '你这边已经处理好了，不用再回复。归档后它会收进「已归档」；之后有新事，会另开一条来找你。',
-    submitLabel: '归档'
-  });
-  if (!confirmed) return;
   var threadId = dialogueThread.id;
+  var seenRevision = dialogueThread.revision;
+  var data;
   try {
-    await api('/api/inbox/threads/' + encodeURIComponent(threadId) + '/close', {
+    data = await api('/api/inbox/threads/' + encodeURIComponent(threadId) + '/close', {
       method: 'POST',
-      body: JSON.stringify({ seen_revision: dialogueThread.revision, note: '' })
+      body: JSON.stringify({ seen_revision: seenRevision, note: '' })
     });
   } catch (error) {
     if (error && error.error && error.error.code === 'thread_changed') {
@@ -18554,8 +19046,18 @@ async function closeDialogueThread() {
     showToast('归档失败：' + ((error && error.error && error.error.message) || (error && error.message) || '请重试'), 'error');
     return;
   }
-  showToast('已归档', 'success');
-  await loadDialogue({ afterReply: true, sentId: threadId });
+  var returned = data && data.thread && data.thread.id === threadId ? data.thread : {};
+  var closedThread = Object.assign({}, dialogueThread, returned, {
+    status: 'closed', awaiting: 'none', closed_by: 'human',
+    closed_summary: returned.closed_summary || '用户关闭', closed_at: returned.closed_at || new Date().toISOString()
+  });
+  if (dialogueThread && dialogueThread.id === threadId) dialogueThread = closedThread;
+  reconcileDialogueListEntry(closedThread);
+  if (dialogueSeen && dialogueSeen[threadId]) dialogueSeen[threadId] = dialogueSummaryState(closedThread);
+  renderDialogueList();
+  renderDialogueThread();
+  showToastAction('已归档', 'success', '撤销', function() { undoDialogueArchive(threadId, seenRevision); });
+  await loadDialogue({ quiet: true });
 }
 
 function pasteDialogueAttachment(event) {
@@ -18583,6 +19085,7 @@ async function uploadDialogueAttachment(input) {
 
 async function sendDialogueAttachment(file, input) {
   if (!file) return;
+  var targetKey = dialogueCurrentDraftKey();
   dialogueUploading = true;
   if (dialogueThread || dialogueNoteMode) { renderDialogueThread(); focusDialogueReply(); }
   var form = new FormData();
@@ -18596,7 +19099,15 @@ async function sendDialogueAttachment(file, input) {
       if (/^image\//.test(file.type || '') && window.URL && URL.createObjectURL) {
         try { preview = URL.createObjectURL(file); } catch (error) { preview = ''; }
       }
-      dialogueAttachments.push({ file_object_id: uploaded.file_object_id, name: uploaded.name || file.name, preview: preview });
+      var attachment = { file_object_id: uploaded.file_object_id, name: uploaded.name || file.name, preview: preview };
+      // 上传期间可能已经切到别的对话：附件跟着发起上传时的那份草稿走。
+      if (targetKey && dialogueCurrentDraftKey() !== targetKey) {
+        if (!dialogueDrafts[targetKey]) dialogueDrafts[targetKey] = { text: '', attachments: [] };
+        dialogueDrafts[targetKey].attachments.push(attachment);
+      } else {
+        dialogueAttachments.push(attachment);
+        dialogueStoreDraft();
+      }
     } else {
       showToast('上传成功但未返回可用的附件编号。', 'error');
     }
@@ -18612,6 +19123,7 @@ async function sendDialogueAttachment(file, input) {
 function removeDialogueAttachment(index) {
   var removed = dialogueAttachments.splice(index, 1)[0];
   if (removed && removed.preview && window.URL && URL.revokeObjectURL) URL.revokeObjectURL(removed.preview);
+  dialogueStoreDraft();
   if (dialogueThread || dialogueNoteMode) renderDialogueThread();
   focusDialogueReply();
 }

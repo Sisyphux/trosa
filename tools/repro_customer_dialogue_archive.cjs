@@ -4,10 +4,10 @@
 /*
  * Real-browser reproduction for archiving a permanent customer dialogue.
  *
- * Before the change a customer:<id> thread has no 归档 button.  After the
- * change the thread opened from the customer workspace carries the button,
- * archives through the real API, moves to the 已归档 group, and can still be
- * reopened from the customer page as the same thread id.
+ * A customer:<id> thread opened from the customer workspace carries the 归档
+ * button.  Archiving it through the real API keeps the thread on screen with an
+ * 已归档 note and an undo toast, moves its list row to the 已归档 group, and
+ * the customer page still reopens the same thread id.
  *
  * Usage:
  *   node tools/repro_customer_dialogue_archive.cjs --url http://127.0.0.1:18193 --label after --out docs/repro/customer-dialogue-archive/after
@@ -97,6 +97,14 @@ async function signIn(page, baseUrl) {
     { timeout: 15000 },
   );
   await settle(page);
+  // A fresh account sees the unread new-feature announcement first; dismiss it.
+  const whatsNew = page.locator('#whatsNewModal.show');
+  await whatsNew.waitFor({ state: 'visible', timeout: 2500 }).catch(() => {});
+  if (await whatsNew.isVisible().catch(() => false)) {
+    await page.click('#whatsNewDismissButton');
+    await whatsNew.waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {});
+    await settle(page);
+  }
 }
 
 async function openCustomerThread(page, company, customerId) {
@@ -170,42 +178,85 @@ async function runScenario(browser, options, outDir, report) {
     if (!archiveShown) return;
 
     await archiveButton.click();
-    await page.waitForSelector('#appDialogModal.show', { timeout: 8000 });
+    await page.waitForSelector('#dialogueThreadPane .dialogue-closed-note', { timeout: 12000 }).catch(() => {});
+    await page.locator('#toastContainer .toast-action').first().waitFor({ timeout: 12000 }).catch(() => {});
     await settle(page);
-    await shot('02-archive-confirm.png');
-    await page.click('#appDialogSubmit');
-    await page.waitForFunction(
-      (id) => !document.querySelector(`#dialogueThreadPane article[data-thread-id="${id}"] .dialogue-close-btn`),
-      threadId,
-      { timeout: 15000 },
-    ).catch(() => {});
-    await settle(page);
+
+    const stayState = await page.evaluate((id) => {
+      const article = document.querySelector('#dialogueThreadPane article[data-thread-id]');
+      const note = document.querySelector('#dialogueThreadPane .dialogue-closed-note');
+      const modal = document.getElementById('appDialogModal');
+      return {
+        threadId: article ? article.getAttribute('data-thread-id') : null,
+        note: note ? note.innerText.trim() : '',
+        modalOpen: !!(modal && modal.classList.contains('show')),
+      };
+    }, threadId);
+    check('archive-stays-in-thread',
+      '点归档后不弹确认框、留在原对话并显示「已归档」提示',
+      !stayState.modalOpen && stayState.threadId === threadId && stayState.note.includes('已归档'),
+      JSON.stringify(stayState));
 
     const archived = await threadStatus(page, threadId);
     check('archive-persists', '点归档后服务端状态为已关闭且归档人为人',
       archived.status === 200 && archived.thread && archived.thread.status === 'closed' && archived.thread.closed_by === 'human',
       JSON.stringify(archived.thread && { status: archived.thread.status, closed_by: archived.thread.closed_by }));
+    const undoButton = page.locator('#toastContainer .toast-action').first();
+    const undoShown = await undoButton.isVisible().catch(() => false);
+    check('archive-undo-toast', '归档后的提示带「撤销」按钮', undoShown, '');
     await shot('03-thread-archived.png');
 
-    const archivedGroup = page.locator('#dialogueList .dialogue-group--archived');
-    const archivedGroupCount = await archivedGroup.count();
-    if (archivedGroupCount) {
-      await archivedGroup.locator('.dialogue-group-toggle').click();
-      await page.waitForSelector(`#dialogueList .dialogue-group--archived [data-dialogue-id="${threadId}"]`, { timeout: 10000 }).catch(() => {});
-      await settle(page);
-    }
     const listState = await page.evaluate((id) => {
       const row = document.querySelector(`#dialogueList [data-dialogue-id="${id}"]`);
       const group = row && row.closest('.dialogue-group');
+      const doneSection = document.querySelector('#dialogueList .dialogue-group[data-group="done"]');
       return {
         present: !!row,
         group: group ? group.getAttribute('data-group') : null,
+        doneOpen: doneSection ? doneSection.getAttribute('data-open') : null,
+        doneHasCount: !!(doneSection && doneSection.querySelector('.dialogue-group-label .tnum')),
         awaitingCount: typeof dialogueCounts === 'object' ? Number(dialogueCounts.awaiting_human || 0) : null,
       };
     }, threadId);
-    check('archived-row-moves-to-archived-group', '归档后展开「已归档」分组，列表行在该分组内',
-      listState.present && listState.group === 'done', JSON.stringify(listState));
+    check('archived-row-moves-to-archived-group', '归档后列表行进「已归档」分组且该组不显示条数',
+      listState.present && listState.group === 'done' && !listState.doneHasCount, JSON.stringify(listState));
     await shot('04-archived-group-expanded.png');
+
+    if (undoShown) {
+      await undoButton.click();
+      await page.waitForFunction((id) => {
+        const article = document.querySelector(`#dialogueThreadPane article[data-thread-id="${id}"]`);
+        return !!article && !article.querySelector('.dialogue-closed-note');
+      }, threadId, { timeout: 12000 }).catch(() => {});
+      await settle(page);
+    }
+    const undone = await threadStatus(page, threadId);
+    check('undo-restores-thread', '点撤销后回到等你回复',
+      !!undone.thread && undone.thread.status === 'open' && undone.thread.awaiting === 'human',
+      JSON.stringify(undone.thread && { status: undone.thread.status, awaiting: undone.thread.awaiting }));
+    await shot('05-thread-undone.png');
+
+    // 搜索能找回已归档的记录：先再归档一次，然后在搜索框输入公司名。
+    const archiveAgain = page.locator('#dialogueThreadPane .dialogue-close-btn', { hasText: '归档' });
+    if (await archiveAgain.isVisible().catch(() => false)) {
+      await archiveAgain.click();
+      await page.waitForSelector('#dialogueThreadPane .dialogue-closed-note', { timeout: 12000 }).catch(() => {});
+      await settle(page);
+    }
+    await page.waitForSelector('#dialogueSearchInput', { state: 'visible', timeout: 12000 });
+    await page.fill('#dialogueSearchInput', company);
+    await page.waitForFunction((id) => !!document.querySelector(`#dialogueList [data-dialogue-id="${id}"]`), threadId, { timeout: 12000 }).catch(() => {});
+    await settle(page);
+    const searchState = await page.evaluate((id) => {
+      const row = document.querySelector(`#dialogueList [data-dialogue-id="${id}"]`);
+      const group = row && row.closest('.dialogue-group');
+      return { found: !!row, group: group ? group.getAttribute('data-group') : null };
+    }, threadId);
+    check('search-finds-archived-thread', '在对话搜索框输入公司名能找回已归档的对话',
+      searchState.found && searchState.group === 'done', JSON.stringify(searchState));
+    await shot('06-search-archived.png');
+    await page.fill('#dialogueSearchInput', '');
+    await settle(page);
 
     const reopenedId = await openCustomerThread(page, company, customerId);
     check('customer-page-reopens-same-thread', '归档后从客户页再打开仍是同一条对话',

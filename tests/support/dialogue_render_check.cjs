@@ -1,10 +1,12 @@
 // 对话界面回归检查：通过真实 loadDialogue / selectDialogueThread / submitDialogueReply
 // 数据流驱动 renderDialogueList / renderDialogueThreadHtml。
 //
-//   * 列表按「等你 / 处理中 / 已归档」分组，每行是公司、国家、等了多久；最后一句话在悬停提示里。
+//   * 列表按「等你 / 处理中 / 已归档」分组，每行是标题、等了多久、最后一句话摘要；已归档不显示条数。
 //   * 打开一条对话后显示消息（含 system）；不给现成的回复选项，回话就是自己写一句。
 //   * 有这家公司的资料时，右栏卷宗显示开发理由与背调；没有就不出这一栏。
-//   * 发送后提示「已收到」，并自动跳到下一条「等你」。
+//   * 发送后提示「已收到」，留在原对话，右上角出现「下一条等你」。
+//   * 归档不弹确认：留在原对话显示已归档，并给「撤销」；撤销走 /unarchive 放回「等你」。
+//   * 切换对话不丢没发出去的字；新回话给提示并留未读记号；搜索能找回已归档的对话。
 //   * thread_changed 冲突显示「有新消息，请先看」提示，不静默重试。
 //   * 归档的对话照样有输入框，发一句走 /resume 把它重新打开，不当成新对话。
 //   * 列表为空显示明确空状态；加载失败显示失败原因而不是「没有数据」。
@@ -63,6 +65,24 @@ const summaries = [
     last_message_preview: { role: 'sela', text: '这件事已完成', created_at: now() } },
 ];
 
+function resetSummaries() {
+  summaries.length = 0;
+  summaries.push(
+    { id: A, subject: 'prospect:alpha', title: 'Alpha 竞品排除', status: 'open', awaiting: 'human', revision: 2,
+      opened_at: now(), updated_at: now(), closed_at: null, closed_by: null, closed_summary: null,
+      last_message_preview: { role: 'sela', text: 'Northwind 是不是已经排除了？', created_at: now() } },
+    { id: B, subject: 'prospect:beta', title: 'Beta 联系方式', status: 'open', awaiting: 'human', revision: 3,
+      opened_at: now(), updated_at: now(), closed_at: null, closed_by: null, closed_summary: null,
+      last_message_preview: { role: 'sela', text: '有可用的联系邮箱吗？', created_at: now() } },
+    { id: C, subject: 'prospect:gamma', title: 'Gamma 进度', status: 'open', awaiting: 'sela', revision: 1,
+      opened_at: now(), updated_at: now(), closed_at: null, closed_by: null, closed_summary: null,
+      last_message_preview: { role: 'human', text: '继续跟进', created_at: now() } },
+    { id: D, subject: 'prospect:delta', title: 'Delta 已完成', status: 'closed', awaiting: 'none', revision: 4,
+      opened_at: now(), updated_at: now(), closed_at: now(), closed_by: 'human', closed_summary: '用户关闭',
+      last_message_preview: { role: 'sela', text: '这件事已完成', created_at: now() } },
+  );
+}
+
 const threads = {
   [A]: { id: A, subject: 'prospect:alpha', title: 'Alpha 竞品排除', status: 'open', awaiting: 'human', revision: 2,
     opened_at: now(), updated_at: now(), closed_at: null, closed_by: null, closed_summary: null,
@@ -97,6 +117,7 @@ const threads = {
 
 const counts = { awaiting_human: 2, awaiting_sela: 1, open: 3 };
 let listMode = 'ok';       // 'ok' | 'empty' | 'error'
+let listNextCursor = null;
 let replyMode = 'success'; // 'success' | 'conflict'
 let replyPosts = 0;
 let closePosts = 0;
@@ -117,9 +138,23 @@ win.fetch = async (url, options) => {
   if (target.indexOf('/api/inbox/threads') !== -1) {
     if (method === 'POST' && /\/resume$/.test(target)) {
       resumePosts += 1;
-      const reopened = Object.assign({}, threads[D], { status: 'open', awaiting: 'sela', revision: 5,
+      const resumedId = decodeURIComponent(target.split('/api/inbox/threads/')[1].split('/')[0]);
+      const reopened = Object.assign({}, threads[resumedId], { status: 'open', awaiting: 'sela', revision: 5,
         closed_at: null, closed_by: null, closed_summary: null });
+      threads[resumedId] = reopened;
+      const summary = summaries.find((item) => item.id === resumedId);
+      if (summary) Object.assign(summary, { status: 'open', awaiting: 'sela', revision: 5, closed_at: null, closed_by: null, closed_summary: null });
       return jsonResponse({ success: true, reopened: true, thread: reopened, message: {}, undo_token: null });
+    }
+    if (method === 'POST' && /\/unarchive$/.test(target)) {
+      const id = decodeURIComponent(target.split('/api/inbox/threads/')[1].split('/')[0]);
+      const source = summaries.find((item) => item.id === id) || threads[id];
+      const reopened = Object.assign({}, threads[id] || source, { status: 'open', awaiting: 'human',
+        revision: source.revision, closed_at: null, closed_by: null, closed_summary: null });
+      threads[id] = reopened;
+      const summary = summaries.find((item) => item.id === id);
+      if (summary) Object.assign(summary, { status: 'open', awaiting: 'human', closed_at: null, closed_by: null, closed_summary: null });
+      return jsonResponse({ success: true, reopened: true, thread: reopened });
     }
     if (method === 'POST' && /\/reply$/.test(target)) {
       replyPosts += 1;
@@ -127,11 +162,21 @@ win.fetch = async (url, options) => {
         return errorResponse({ error: { code: 'thread_changed', message: '对话已被更新',
           details: { current_revision: 3, current_awaiting: 'human' } } }, 409);
       }
-      return jsonResponse({ success: true, thread: threads[A], message: {}, undo_token: null });
+      const repliedId = decodeURIComponent(target.split('/api/inbox/threads/')[1].split('/')[0]);
+      const replied = Object.assign({}, threads[repliedId], { awaiting: 'sela', revision: 3 });
+      threads[repliedId] = replied;
+      const summary = summaries.find((item) => item.id === repliedId);
+      if (summary) Object.assign(summary, { awaiting: 'sela', revision: 3 });
+      return jsonResponse({ success: true, thread: replied, message: {}, undo_token: null });
     }
     if (method === 'POST' && /\/close$/.test(target)) {
       closePosts += 1;
-      return jsonResponse({ success: true, thread: threads[A] });
+      const id = decodeURIComponent(target.split('/api/inbox/threads/')[1].split('/')[0]);
+      const summary = summaries.find((item) => item.id === id);
+      if (summary) Object.assign(summary, { status: 'closed', awaiting: 'none', closed_by: 'human', closed_summary: '用户关闭', closed_at: now() });
+      const closed = Object.assign({}, threads[id] || {}, { status: 'closed', awaiting: 'none', closed_by: 'human', closed_summary: '用户关闭', closed_at: now() });
+      threads[id] = closed;
+      return jsonResponse({ success: true, thread: closed });
     }
     if (target.indexOf('limit=1') !== -1) {
       return jsonResponse({ success: true, threads: summaries.slice(0, 1), next_cursor: null, counts });
@@ -139,7 +184,14 @@ win.fetch = async (url, options) => {
     if (target.indexOf('status=all') !== -1) {
       if (listMode === 'empty') return jsonResponse({ success: true, threads: [], next_cursor: null, counts: { awaiting_human: 0, awaiting_sela: 0, open: 0 } });
       if (listMode === 'error') return errorResponse({ error: { code: 'internal_error', message: '对话列表读取失败' } }, 400);
-      return jsonResponse({ success: true, threads: summaries, next_cursor: null, counts });
+      const qMatch = /[?&]q=([^&]*)/.exec(target);
+      let result = summaries;
+      if (qMatch) {
+        const q = decodeURIComponent(qMatch[1]).toLowerCase();
+        result = summaries.filter((item) => [item.title, item.closed_summary || '',
+          (item.last_message_preview && item.last_message_preview.text) || ''].join(' ').toLowerCase().includes(q));
+      }
+      return jsonResponse({ success: true, threads: result, next_cursor: listNextCursor, counts });
     }
     if (target.indexOf('/api/inbox/threads/') !== -1) {
       const id = decodeURIComponent(target.split('/api/inbox/threads/')[1].split('?')[0]);
@@ -192,10 +244,12 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   await win.selectDialogueThread(A);
   assert.equal(archivedGroup().dataset.open, 'false');
   assert.equal(list.querySelectorAll('[data-group="awaiting"] .dialogue-row').length, 2);
-  // 列表是一叠条子：标题、等了多久；有国家时第二行写国家（最后一句话不放在列表里）。
+  // 列表是一叠条子：标题、等了多久；第二行写最后一句话摘要（有国家时先写国家）。
   const alphaRow = list.querySelector('[data-group="awaiting"] .dialogue-row[data-dialogue-id="' + A + '"]');
   assert.ok(alphaRow && alphaRow.textContent.includes('Alpha 竞品排除'), list.textContent);
-  assert.equal(alphaRow.textContent.includes('Northwind 是不是已经排除了？'), false, '列表不显示最后一句话');
+  const alphaSub = alphaRow.querySelector('.dialogue-row-sub');
+  assert.ok(alphaSub && alphaSub.textContent.includes('该问题已超过等待时限（30 天）。'), '列表第二行应显示最后一句话摘要');
+  assert.equal(list.querySelector('[data-group="done"] > .dialogue-group-label .tnum'), null, '已归档分组不显示条数');
   assert.ok(doc.getElementById('dialogueOverview').textContent.includes('2'), doc.getElementById('dialogueOverview').textContent);
   assert.equal(doc.getElementById('dialogueNavCount').textContent, '2');
 
@@ -259,15 +313,21 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.ok(threadPane.querySelector('.dialogue-conflict').textContent.includes('有新消息，请先看'));
   assert.ok(threadPane.querySelector('.dialogue-composer-error').textContent.includes('有新消息，请先看'));
 
-  // 正常发送：提示「已收到」，并自动跳到下一条「等你」。
+  // 正常发送：提示「已收到」，留在原对话，右上角出现「下一条等你」。
   replyMode = 'success';
   doc.getElementById('dialogueReplyInput').value = '是，排除这家竞品';
   await win.submitDialogueReply({ preventDefault() {} });
   assert.ok(doc.getElementById('toastContainer').textContent.includes('已收到'), '应提示 已收到');
-  assert.equal(win.dialogueSelectedId, B, '发送后应自动跳到下一条等你对话');
-  assert.ok(doc.querySelector('.dialogue-row.is-selected[data-dialogue-id="' + B + '"]'));
-  assert.equal(threadPane.querySelectorAll('.dialogue-dossier').length, 0, '没有公司资料时不出卷宗栏');
+  assert.equal(win.dialogueSelectedId, A, '发送后应留在原对话');
+  assert.ok(doc.querySelector('.dialogue-row.is-selected[data-dialogue-id="' + A + '"]'));
   assert.equal(doc.getElementById('toastContainer').textContent.includes('已重新打开'), false, '普通发送不说重新打开');
+  const nextBtn = threadPane.querySelector('.dialogue-next-btn');
+  assert.ok(nextBtn && nextBtn.textContent.includes('下一条等你'), '发送后应出现下一条等你按钮');
+  await win.goToNextDialogueAwaiting();
+  await tick(20);
+  assert.equal(win.dialogueSelectedId, B, '点下一条等你应切到 B');
+  assert.equal(threadPane.querySelectorAll('.dialogue-dossier').length, 0, '没有公司资料时不出卷宗栏');
+  await win.selectDialogueThread(A);
 
   // 归档的对话：这一句走 /resume，发出去提示已重新打开，而不是另开一条。
   await win.selectDialogueThread(D);
@@ -279,15 +339,126 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.equal(replyPosts, replyBefore, '归档对话不应再走 /reply');
   assert.ok(doc.getElementById('toastContainer').textContent.includes('已重新打开'), '应提示 已重新打开');
 
-  // 键盘 J/K 在列表内切换。
-  win.dialogueKeydown({ key: 'k', target: doc.body, preventDefault() {}, defaultPrevented: false, metaKey: false, ctrlKey: false, altKey: false });
-  await tick(5);
-  assert.equal(win.dialogueSelectedId, A, 'K 应上移到前一条');
+  // 键盘 J/K 在列表内切换（顺序：等你 B → 处理中 A、C、D）。
+  await win.selectDialogueThread(B);
   win.dialogueKeydown({ key: 'j', target: doc.body, preventDefault() {}, defaultPrevented: false, metaKey: false, ctrlKey: false, altKey: false });
   await tick(5);
-  assert.equal(win.dialogueSelectedId, B, 'J 应下移到后一条');
+  assert.equal(win.dialogueSelectedId, A, 'J 应下移到后一条');
+  win.dialogueKeydown({ key: 'k', target: doc.body, preventDefault() {}, defaultPrevented: false, metaKey: false, ctrlKey: false, altKey: false });
+  await tick(5);
+  assert.equal(win.dialogueSelectedId, B, 'K 应上移到前一条');
 
-  // 关闭对话走确认流程（不在此检查里点“确认”按钮）。
+  // 归档不弹确认：留在原对话显示已归档，toast 给「撤销」；撤销走 /unarchive 放回「等你」。
+  await win.selectDialogueThread(B);
+  doc.getElementById('dialogueReplyInput').value = '这条先这样';
+  await win.closeDialogueThread();
+  assert.equal(closePosts >= 1, true, '归档应走 /close');
+  assert.equal(doc.getElementById('appDialogModal').classList.contains('show'), false, '归档不再弹确认框');
+  assert.equal(win.dialogueSelectedId, B, '归档后留在原对话');
+  assert.ok(threadPane.querySelector('.dialogue-closed-note'), '归档后应显示已归档');
+  assert.equal(win.dialogueThread.status, 'closed');
+  const undoBtn = doc.getElementById('toastContainer').querySelector('.toast-action, button');
+  assert.ok(doc.getElementById('toastContainer').textContent.includes('已归档'), '应提示已归档');
+  assert.ok(undoBtn, '归档提示应带撤销按钮');
+  assert.ok(undoBtn.textContent.includes('撤销'), '按钮应为撤销');
+  undoBtn.click();
+  await tick(30);
+  const restored = summaries.find((item) => item.id === B);
+  assert.equal(restored.status, 'open', '撤销后放回未归档');
+  assert.equal(restored.awaiting, 'human', '撤销后回到等你');
+  assert.ok(doc.getElementById('toastContainer').textContent.includes('已恢复'), '应提示已恢复');
+
+  // 草稿：没发出去的字切换对话再回来还在。
+  await win.selectDialogueThread(A);
+  const draftInput = doc.getElementById('dialogueReplyInput');
+  draftInput.value = '先写一半';
+  draftInput.dispatchEvent(new win.Event('input'));
+  await win.selectDialogueThread(C);
+  assert.equal(doc.getElementById('dialogueReplyInput').value, '', '切到别的对话不显示上一条草稿');
+  await win.selectDialogueThread(A);
+  assert.equal(doc.getElementById('dialogueReplyInput').value, '先写一半', '切回来草稿还在');
+  // 草稿不跟着发送走：清空后不留。
+  await win.selectDialogueThread(B);
+  assert.equal(doc.getElementById('dialogueReplyInput').value, '', '没有草稿的对话输入框为空');
+
+  // 搜索：能搜到已归档的对话；搜索中已归档分组展开，不显示「已归档」条数。
+  // 先把 Delta 放回归档状态（上面测过归档对话重新打开）。
+  Object.assign(summaries.find((item) => item.id === D), { status: 'closed', awaiting: 'none', closed_by: 'human', closed_summary: '用户关闭' });
+  Object.assign(threads[D], { status: 'closed', awaiting: 'none', closed_by: 'human', closed_summary: '用户关闭' });
+  win.dialogueSearchQuery = 'Delta';
+  await win.loadDialogue();
+  assert.ok(doc.getElementById('dialogueList').textContent.includes('Delta 已完成'), '搜索应能找回已归档对话');
+  assert.equal(doc.querySelector('#dialogueList [data-group="done"]').dataset.open, 'true', '搜索时已归档应展开');
+  assert.equal(doc.getElementById('dialogueList').querySelector('[data-group="done"] > .dialogue-group-label .tnum'), null, '已归档分组不显示条数');
+  // 搜不到时给出明确空态和「看全部对话」。
+  win.dialogueSearchQuery = '完全不存在的词';
+  await win.loadDialogue();
+  assert.ok(doc.getElementById('dialogueList').textContent.includes('没有匹配的对话'), doc.getElementById('dialogueList').textContent);
+  assert.ok(doc.getElementById('dialogueList').textContent.includes('看全部对话'), '空态应能清空搜索');
+  win.dialogueSearchQuery = '';
+  win.dialogueFilter = 'all';
+  await win.loadDialogue();
+
+  // 筛选按钮：只看「等你」时不显示处理中和已归档。
+  win.dialogueSetFilter('awaiting');
+  assert.ok(doc.getElementById('dialogueList').textContent.includes('Beta 联系方式'));
+  assert.equal(doc.getElementById('dialogueList').textContent.includes('Gamma 进度'), false, '只看等你不显示处理中');
+  assert.equal(doc.getElementById('dialogueList').textContent.includes('Delta 已完成'), false, '只看等你不显示已归档');
+  win.dialogueSetFilter('done');
+  assert.ok(doc.getElementById('dialogueList').textContent.includes('Delta 已完成'), '只看已归档');
+  assert.equal(doc.getElementById('dialogueList').textContent.includes('Beta 联系方式'), false);
+  win.dialogueSetFilter('all');
+
+  // 未读：已有基线后另一条回话（revision 变化），行上留未读记号，选中后消失。
+  await win.selectDialogueThread(A);
+  const betaSummary = summaries.find((item) => item.id === B);
+  betaSummary.revision = 9;
+  betaSummary.updated_at = now();
+  betaSummary.last_message_preview = { role: 'sela', text: '补充一句新的回话', created_at: now() };
+  await win.loadDialogue();
+  const betaRow = () => doc.querySelector('#dialogueList .dialogue-row[data-dialogue-id="' + B + '"]');
+  assert.ok(betaRow().classList.contains('is-unread'), '新回话的行应标未读');
+  assert.ok(betaRow().querySelector('.sr-only') && betaRow().textContent.includes('未读'), '未读应给读屏文字');
+  await win.selectDialogueThread(B);
+  assert.equal(betaRow().classList.contains('is-unread'), false, '打开后未读记号消失');
+
+  // 加载更多：有 next_cursor 时显示按钮，点后追加且不重复。
+  listNextCursor = 'cursor-2';
+  win.dialogueNextCursor = 'cursor-2';
+  const extraId = 'ffffffff-6666-4666-8666-666666666666';
+  const originalSummariesLength = summaries.length;
+  summaries.push({ id: extraId, subject: 'prospect:omega', title: 'Omega 新线索', status: 'open', awaiting: 'human',
+    revision: 1, opened_at: now(), updated_at: now(), closed_at: null, closed_by: null, closed_summary: null,
+    last_message_preview: { role: 'sela', text: '还有一条', created_at: now() } });
+  // 第一次列表请求返回前 N 条，否则会直接带上 Omega；用列表模式模拟下一页。
+  const pagingFetch = win.fetch;
+  let firstPageOnly = true;
+  win.fetch = async (url, options) => {
+    const target = String(url);
+    if (target.indexOf('/api/inbox/threads?status=all&limit=200') === 0 && !/[?&]cursor=/.test(target) && firstPageOnly) {
+      const body = await (await pagingFetch(url, options)).json();
+      body.threads = body.threads.filter((item) => item.id !== extraId);
+      body.next_cursor = 'cursor-2';
+      return jsonResponse(body);
+    }
+    if (target.indexOf('cursor=cursor-2') !== -1) {
+      const body = await (await pagingFetch(url, options)).json();
+      const onlyExtra = body.threads.filter((item) => item.id === extraId);
+      return jsonResponse(Object.assign({}, body, { threads: onlyExtra, next_cursor: null }));
+    }
+    return pagingFetch(url, options);
+  };
+  await win.loadDialogue();
+  assert.equal(doc.getElementById('dialogueListMore').hidden, false, '有下一页时应显示加载更多');
+  assert.equal(doc.getElementById('dialogueList').textContent.includes('Omega 新线索'), false);
+  await win.loadMoreDialogue();
+  assert.ok(doc.getElementById('dialogueList').textContent.includes('Omega 新线索'), '加载更多应追加下一页');
+  assert.equal(doc.getElementById('dialogueListMore').hidden, true, '没有下一页时隐藏加载更多');
+  win.fetch = pagingFetch;
+  summaries.length = originalSummariesLength;
+  listNextCursor = null;
+  win.dialogueNextCursor = null;
+  await win.loadDialogue();
 
   // 空列表显示明确空状态。
   listMode = 'empty';

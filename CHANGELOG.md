@@ -4,6 +4,12 @@
 - 修改：联系人卡片里的 WhatsApp 有值时改为链接，指向 `https://wa.me/<纯数字>`，在新标签页打开；号码会去掉空格、短横线、括号、点和其他非数字字符，并去掉开头的 `+` 或 `00`，清洗后是 7–15 位数字才生成链接，否则仍显示纯文本。电话字段是座机等情况不兜底转链接。只改联系人卡片展示，不改编辑表单、接口和数据。
 - 影响范围：改 `app/static/app.js` 的 `renderContacts` 和 `app/static/swiss-d.css` 一行链接样式，新增 `tests/test_contact_whatsapp.py`、`tests/support/contact_whatsapp_check.cjs`。已在真实浏览器核对客户页的联系人卡片。
 
+## 2026-12-17 — Inbox 对话：搜索、筛选、归档可撤销、未读提示和加载更多
+
+- 现象：对话页不流畅也不连续——归档后直接跳走、找不回之前的聊天记录、任务做完没有提醒、切换对话会丢没发出去的字、列表只有 200 条不能继续加载。
+- 修改：归档不再弹确认框，留在原对话显示「已归档」并给「撤销」，撤销走新增接口 `/api/inbox/threads/<id>/unarchive` 放回「等你」；已归档分组不显示条数，常驻可展开，并在搜索/筛选/选中时自动展开。对话列表新增搜索框（按标题、关闭说明、消息内容和公司名/客户名匹配）和「全部 / 等你 / 处理中 / 已归档」筛选，后端支持 `q` 搜索和 `cursor` 分页，列表底部提供「加载更多」。每行显示最后一句话摘要和国家/公司，切换对话、刷新和去「和 sela 说」都会保留未发送草稿和附件。后台发现新回话或助手归档时弹出提示（可点「查看」），对话行留未读记号，并可按浏览器通知权限开启桌面通知；回复后停留原对话，右上角给「下一条等你」。相关接口、前端渲染测试和真实浏览器对话验收脚本同步更新。
+- 影响范围：改 `inbox_dialogue.py`、`app.py`、`app/static/app.js`、`app/static/index.html`、`app/static/swiss-d.css`，更新 `tests/test_inbox_dialogue.py`、`tests/test_inbox_dialogue_routes.py`、`tests/support/dialogue_render_check.cjs`、`tools/dialogue_browser_acceptance.js`、`tools/repro_customer_dialogue_archive.cjs` 和 `docs/repro/customer-dialogue-archive/after/`。没有新增数据库迁移；不触碰 `/api/integrations/sela/*`、身份匹配与客户合并、登录/会话逻辑。
+
 ## 2026-12-17 — 新功能公告与教程
 
 - 现象：新功能上线后，同事不一定知道入口在哪、怎么用，只能靠口头说明；已经上线邮箱核验，但缺少集中的使用教程和更新记录。

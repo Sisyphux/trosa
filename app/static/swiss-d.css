@@ -944,3 +944,105 @@ html.motion-reduced #trosa #whatsNewModal .wn-demo-cursor{display:none}
   #trosa #whatsNewModal .wn-row{grid-template-columns:18px minmax(0,1fr) auto}
   #trosa #whatsNewModal .wn-reason{grid-column:2 / 4;grid-row:2}
 }
+
+
+/* ==========================================================================
+   对话页：搜索、筛选、更多、未读、摘要第二行、归档停留（2026-12-17）
+   --------------------------------------------------------------------------
+   全部追加在末尾，只作用于 #page-dialogue 里的对应元素；沿用 swiss token
+   （墨色 / 细线 / 2px 圆角），不改其它页面。
+   ========================================================================== */
+#trosa .dialogue-stats-act{gap:8px}
+#trosa .dialogue-note-btn[hidden],
+#trosa .dialogue-search-clear[hidden],
+#trosa .dialogue-list-more[hidden]{display:none !important}
+#trosa .dialogue-notify-btn.is-on{background:var(--dl-ink);color:var(--dl-paper)}
+#trosa #page-dialogue.dialogue-note-open .dialogue-notify-btn{background:var(--dl-paper);color:var(--dl-ink)}
+#trosa #page-dialogue.dialogue-note-open .dialogue-notify-btn.is-on{background:var(--dl-ink);color:var(--dl-paper)}
+
+/* 列表顶部的搜索 + 筛选：贴着列表，不占标题栏 */
+#trosa .dialogue-list-pane{padding-top:2px}
+#trosa .dialogue-list-tools{flex:none;display:flex;flex-direction:column;gap:10px;padding:10px 14px 8px 14px}
+#trosa .dialogue-search{position:relative;display:flex;align-items:center}
+#trosa .dialogue-search > .ui-icon{position:absolute;left:11px;width:15px;height:15px;color:var(--dl-ink-3);pointer-events:none}
+#trosa .dialogue-search input{
+  width:100%;height:36px;box-sizing:border-box;padding:0 34px 0 34px;margin:0;
+  border:1px solid var(--dl-hair);border-radius:var(--dl-r-sm);background:var(--dl-paper);
+  font:inherit;font-size:var(--dl-fs-body-s);color:var(--dl-ink);
+}
+#trosa .dialogue-search input::placeholder{color:var(--dl-ink-3)}
+#trosa .dialogue-search input:focus{outline:none;border-color:var(--dl-ink)}
+#trosa .dialogue-search input::-webkit-search-cancel-button,
+#trosa .dialogue-search input::-webkit-search-decoration{-webkit-appearance:none;appearance:none}
+#trosa .dialogue-search-clear{
+  position:absolute;right:2px;display:inline-flex;align-items:center;justify-content:center;
+  width:32px;height:32px;padding:0;border:0;background:none;color:var(--dl-ink-3);cursor:pointer;border-radius:var(--dl-r-sm);
+}
+#trosa .dialogue-search-clear:hover{color:var(--dl-ink);background:var(--dl-ink-wash)}
+#trosa .dialogue-search-clear .ui-icon{width:14px;height:14px}
+#trosa .dialogue-filters{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+#trosa .dialogue-filter-btn{
+  display:inline-flex;align-items:center;justify-content:center;min-height:30px;padding:0 10px;
+  border:1px solid transparent;border-radius:var(--dl-r-sm);background:none;cursor:pointer;
+  font:inherit;font-size:var(--dl-fs-caption);font-weight:600;color:var(--dl-ink-3);
+}
+#trosa .dialogue-filter-btn:hover{color:var(--dl-ink);background:var(--dl-ink-wash)}
+#trosa .dialogue-filter-btn.is-active{color:var(--dl-ink);border-color:var(--dl-ink);background:var(--dl-paper)}
+
+/* 列表底部的「加载更多」：放在列表滚动区之外，不参与行差量刷新 */
+#trosa .dialogue-list-more{flex:none;display:flex;justify-content:center;padding:8px 14px 12px}
+#trosa .dialogue-list-more button{
+  min-height:36px;padding:0 18px;border:1px solid var(--dl-hair);border-radius:var(--dl-r-sm);
+  background:var(--dl-paper);cursor:pointer;font:inherit;font-size:var(--dl-fs-body-s);font-weight:600;color:var(--dl-ink-2);
+}
+#trosa .dialogue-list-more button:hover:not(:disabled){color:var(--dl-ink);border-color:var(--dl-ink)}
+#trosa .dialogue-list-more button:disabled{color:var(--dl-ink-3);cursor:default}
+
+/* 未读：新回话还没点开，记号从实心墨块变成带点的圈 */
+#trosa .dialogue-row.is-unread .dialogue-row-mark{border-color:var(--dl-ink);box-shadow:0 0 0 3px var(--dl-ink-wash-2)}
+#trosa .dialogue-row.is-unread .dialogue-row-title{font-weight:700}
+/* 条子第二行现在放最后一句话，允许省掉国家，但保持单行 */
+#trosa .dialogue-row-sub{line-height:1.45}
+/* 已归档分组：不显示条数，只在搜索 / 筛选 / 选中时展开 */
+#trosa .dialogue-group-toggle:disabled{cursor:default;color:var(--dl-ink-3)}
+#trosa .dialogue-group-toggle:disabled:hover{color:var(--dl-ink-3)}
+#trosa .dialogue-group--archived .dialogue-group-label{gap:0}
+
+/* 归档后的说明：人自己归档时留的理由写在「已归档」下面 */
+#trosa .dialogue-closed-note .dialogue-msg-body{display:flex;flex-direction:column;gap:4px}
+#trosa .dialogue-closed-reason{color:var(--dl-ink-3);font-size:var(--dl-fs-caption)}
+
+/* 「下一条等你」：和归档按钮同一排，弱化处理，不抢标题 */
+#trosa .dialogue-thread-tools .dialogue-next-btn{color:var(--dl-ink);font-weight:600;padding:0 10px}
+#trosa .dialogue-thread-tools .dialogue-next-btn .ui-icon{width:13px;height:13px}
+@media (max-width:1100px){
+  #trosa .dialogue-thread-tools .dialogue-next-btn span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  #trosa .dialogue-thread-tools .dialogue-next-btn{min-width:36px;padding:0 8px}
+}
+
+/* 键盘焦点：新控件沿用同一套描边 */
+#trosa .dialogue-search input:focus-visible,
+#trosa .dialogue-search-clear:focus-visible,
+#trosa .dialogue-filter-btn:focus-visible,
+#trosa .dialogue-list-more button:focus-visible,
+#trosa .dialogue-next-btn:focus-visible,
+#trosa .dialogue-note-btn:focus-visible{outline:2px solid var(--dl-focus);outline-offset:2px}
+#trosa .dialogue-search input:focus-visible{outline-offset:0}
+
+/* 触控：筛选按钮和加载更多至少 44px */
+@media (pointer:coarse){
+  #trosa .dialogue-filter-btn{min-height:44px;padding:0 12px}
+  #trosa .dialogue-list-more button{min-height:44px}
+  #trosa .dialogue-search input{height:44px}
+  #trosa .dialogue-search-clear{width:40px;height:40px}
+  #trosa .dialogue-next-btn{min-height:44px}
+}
+@media (max-width:760px){
+  #trosa .dialogue-list-tools{padding:12px 12px 8px 12px}
+  #trosa .dialogue-list-more{padding:10px 12px 16px}
+  #trosa .dialogue-row.is-unread .dialogue-row-mark{box-shadow:none}
+}
+@media (prefers-reduced-motion:reduce){
+  #trosa :is(.dialogue-search-clear,.dialogue-filter-btn,.dialogue-list-more button){transition:none}
+}
+html.motion-reduced #trosa :is(.dialogue-search-clear,.dialogue-filter-btn,.dialogue-list-more button){transition:none}
