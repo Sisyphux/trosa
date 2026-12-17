@@ -35,7 +35,15 @@ if (await page.locator('#loginOverlay').isVisible()) {
 }
 await page.locator('#roomBrand').waitFor({ state: 'visible', timeout: 15000 });
 
+const dismissWhatsNewIfOpen = async () => {
+  const modal = page.locator('#whatsNewModal.show');
+  if (await modal.isVisible().catch(() => false)) {
+    await page.locator('#whatsNewDismissButton').click();
+    await modal.waitFor({ state: 'hidden', timeout: 10000 });
+  }
+};
 const openDialogue = async () => {
+  await dismissWhatsNewIfOpen();
   await page.locator('#roomBrand').click();
   await page.locator('#roomIndex').waitFor({ state: 'visible', timeout: 15000 });
   // 对话是 Inbox 的页签：导航里只有 Inbox，有等你回复的对话时它直接打开「对话」。
@@ -191,6 +199,8 @@ await page.unroute('**/api/inbox/threads**');
 // ---- 9. Responsive widths + mobile split ------------------------------------
 await page.reload({ waitUntil: 'domcontentloaded' });
 await page.locator('#roomBrand').waitFor({ state: 'visible', timeout: 15000 });
+await page.locator('#whatsNewModal.show').waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
+await dismissWhatsNewIfOpen();
 await openDialogue();
 const layouts = [];
 for (const width of [1280, 768, 390]) {

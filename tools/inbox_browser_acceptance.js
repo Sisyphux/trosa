@@ -16,7 +16,15 @@ if (await page.locator('#loginOverlay').isVisible()) {
 if (await page.locator('#loginUsers [data-user-id="hamid"]').count()) await page.locator('#loginUsers [data-user-id="hamid"]').click();
 }
 // There is no resident navigation: summon the index layer, exactly as a user does.
+const dismissWhatsNewIfOpen = async () => {
+  const modal = page.locator('#whatsNewModal.show');
+  if (await modal.isVisible().catch(() => false)) {
+    await page.locator('#whatsNewDismissButton').click();
+    await modal.waitFor({state: 'hidden', timeout: 10000});
+  }
+};
 const openIndex = async () => {
+  await dismissWhatsNewIfOpen();
   await page.locator('#roomBrand').click();
   await page.locator('#roomIndex').waitFor({state: 'visible', timeout: 15000});
 };
@@ -272,6 +280,8 @@ for (const spec of uploads) {
 // keyboard and empty-state checks run against fresh server state.
 await page.reload({waitUntil:'domcontentloaded'});
 await page.locator('#loginOverlay').waitFor({state:'hidden', timeout:15000}).catch(() => {});
+await page.locator('#whatsNewModal.show').waitFor({state:'visible', timeout:3000}).catch(() => {});
+await dismissWhatsNewIfOpen();
 await page.locator('#roomBrand').click();
 await page.locator('#roomIndex [data-page="inbox"]').first().click();
 await page.locator('#inboxTabOther').click();

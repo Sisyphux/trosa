@@ -36,7 +36,15 @@ function check(condition, message) {
 
 // There is no resident navigation: pages are reached through the summoned
 // index layer (brand click), exactly as a user does.
+async function dismissWhatsNewIfOpen() {
+  const modal = page.locator('#whatsNewModal.show');
+  if (await modal.isVisible().catch(() => false)) {
+    await page.locator('#whatsNewDismissButton').click();
+    await modal.waitFor({state: 'hidden', timeout: 10000});
+  }
+}
 async function gotoPage(name) {
+  await dismissWhatsNewIfOpen();
   await page.locator('#roomBrand').click();
   await page.locator('#roomIndex').waitFor({state: 'visible', timeout: 15000});
   await page.locator('#roomIndex [data-page="' + name + '"]').first().click();
@@ -123,6 +131,8 @@ await customerModal.getByRole('button', {name: '关闭'}).first().click();
 await customerModal.waitFor({state: 'hidden', timeout: 15000});
 await page.reload({waitUntil: 'domcontentloaded'});
 await page.locator('#loginOverlay').waitFor({state: 'hidden', timeout: 15000});
+await page.locator('#whatsNewModal.show').waitFor({state: 'visible', timeout: 3000}).catch(() => {});
+await dismissWhatsNewIfOpen();
 // Every page has its own address: refreshing the customer list stays on
 // /customers instead of falling back to Today.
 await page.locator('#page-customers.active').waitFor({state: 'visible', timeout: 15000});
