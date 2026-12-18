@@ -1382,14 +1382,121 @@ var _globalSearchPreviewTimer = null;
 var _globalSearchPreviewToken = 0;
 var _globalSearchPreviewController = null;
 
-function hideGlobalSearchPreview() {
+// ========== 全局搜索：最近访问的客户 / 最近搜过的词 ==========
+// 只存客户编号和搜索词，按登录用户名分开存在本机 localStorage；客户名和
+// 国家每次打开时从现有只读接口读取，不把客户资料留在本机存储里。
+var SEARCH_RECENT_CUSTOMER_LIMIT = 5;
+var SEARCH_RECENT_TERM_LIMIT = 5;
+var SEARCH_RECENT_TERM_MAX_LENGTH = 60;
+var _searchRecentItems = [];
+var _searchRecentActiveIndex = -1;
+var _searchRecentsToken = 0;
+var _searchRecentsController = null;
+var _searchRecentOpen = false;
+
+function searchRecentStorageKey() {
+  if (!currentUser) return '';
+  var uid = typeof currentUser === 'string' ? currentUser : (currentUser.username || currentUser.id || '');
+  uid = String(uid || '').trim();
+  return uid ? 'trosa.search-recent.v1:' + uid : '';
+}
+
+function normalizeRecentCustomerIds(list) {
+  var out = [];
+  (Array.isArray(list) ? list : []).forEach(function(item) {
+    var id = Number(item);
+    if (!isFinite(id) || id <= 0 || Math.floor(id) !== id) return;
+    if (out.indexOf(id) !== -1 || out.length >= SEARCH_RECENT_CUSTOMER_LIMIT) return;
+    out.push(id);
+  });
+  return out;
+}
+
+function normalizeRecentSearchTerms(list) {
+  var out = [];
+  (Array.isArray(list) ? list : []).forEach(function(item) {
+    var term = String(item == null ? '' : item).replace(/\s+/g, ' ').trim().slice(0, SEARCH_RECENT_TERM_MAX_LENGTH);
+    if (!term || out.length >= SEARCH_RECENT_TERM_LIMIT) return;
+    var lower = term.toLowerCase();
+    if (out.some(function(existing) { return existing.toLowerCase() === lower; })) return;
+    out.push(term);
+  });
+  return out;
+}
+
+function readSearchRecents() {
+  var key = searchRecentStorageKey();
+  if (!key) return { customers: [], terms: [] };
+  var raw = null;
+  try { raw = JSON.parse(localStorage.getItem(key) || 'null'); } catch (ignore) { raw = null; }
+  var data = raw && typeof raw === 'object' ? raw : {};
+  return {
+    customers: normalizeRecentCustomerIds(data.customers),
+    terms: normalizeRecentSearchTerms(data.terms)
+  };
+}
+
+function writeSearchRecents(data) {
+  var key = searchRecentStorageKey();
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify({
+      customers: normalizeRecentCustomerIds(data && data.customers),
+      terms: normalizeRecentSearchTerms(data && data.terms)
+    }));
+  } catch (ignore) {}
+}
+
+function rememberRecentCustomer(customerId) {
+  var id = Number(customerId);
+  if (!id || !searchRecentStorageKey()) return;
+  var data = readSearchRecents();
+  data.customers = normalizeRecentCustomerIds([id].concat(data.customers));
+  writeSearchRecents(data);
+}
+
+function rememberRecentSearchTerm(value) {
+  var term = String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, SEARCH_RECENT_TERM_MAX_LENGTH);
+  if (!term || !searchRecentStorageKey()) return;
+  var data = readSearchRecents();
+  data.terms = normalizeRecentSearchTerms([term].concat(data.terms));
+  writeSearchRecents(data);
+}
+
+function resetSearchRecentsState() {
+  _searchRecentsToken++;
+  if (_searchRecentsController) {
+    try { _searchRecentsController.abort(); } catch (ignore) {}
+  }
+  _searchRecentsController = null;
+  _searchRecentItems = [];
+  _searchRecentActiveIndex = -1;
+  _searchRecentOpen = false;
+}
+
+function clearGlobalSearchPreviewBox() {
   var preview = document.getElementById('globalSearchPreview');
   var input = document.getElementById('globalPageSearch');
-  if (preview) preview.classList.remove('show');
+  if (preview) {
+    preview.innerHTML = '';
+    preview.classList.remove('show', 'is-recents');
+  }
   if (input) {
     input.setAttribute('aria-expanded', 'false');
     input.removeAttribute('aria-activedescendant');
   }
+}
+
+function hideGlobalSearchPreview() {
+  clearTimeout(_globalSearchPreviewTimer);
+  _globalSearchPreviewTimer = null;
+  resetSearchRecentsState();
+  _globalSearchPreviewToken++;
+  if (_globalSearchPreviewController) {
+    try { _globalSearchPreviewController.abort(); } catch (ignore) {}
+  }
+  _globalSearchPreviewController = null;
+  clearGlobalSearchPreviewBox();
 }
 
 function escapeSearchRegExp(value) {
@@ -1544,6 +1651,7 @@ function renderGlobalSearchPreview(customers, total) {
     summary.textContent = '共 ' + _globalSearchTotal + ' 个客户 · 按回车查看全部';
     preview.appendChild(summary);
   }
+  preview.classList.remove('is-recents');
   preview.classList.add('show');
   input.setAttribute('aria-expanded', 'true');
   if (_globalSearchResults.length) input.setAttribute('aria-activedescendant', 'global-search-result-' + _globalSearchResults[0].id);
@@ -1563,14 +1671,202 @@ function setGlobalSearchActive(index) {
   });
 }
 
+function setSearchRecentActive(index) {
+  var count = _searchRecentItems.length;
+  if (!count) return;
+  _searchRecentActiveIndex = ((index % count) + count) % count;
+  var preview = document.getElementById('globalSearchPreview');
+  var input = document.getElementById('globalPageSearch');
+  if (!preview) return;
+  Array.prototype.forEach.call(preview.querySelectorAll('.global-search-recent-item'), function(item) {
+    var active = Number(item.dataset.recentIndex) === _searchRecentActiveIndex;
+    item.classList.toggle('is-active', active);
+    item.setAttribute('aria-selected', active ? 'true' : 'false');
+    if (active && input) input.setAttribute('aria-activedescendant', item.id);
+  });
+}
+
+function moveSearchRecentActive(delta) {
+  var count = _searchRecentItems.length;
+  if (!count) return;
+  if (_searchRecentActiveIndex < 0) setSearchRecentActive(delta > 0 ? 0 : count - 1);
+  else setSearchRecentActive(_searchRecentActiveIndex + delta);
+}
+
+function renderSearchRecents(data, rowsById, options) {
+  var preview = document.getElementById('globalSearchPreview');
+  var input = document.getElementById('globalPageSearch');
+  if (!preview || !input) return;
+  var previousActive = _searchRecentActiveIndex;
+  var items = [];
+  (data.customers || []).forEach(function(id) {
+    var row = rowsById ? rowsById[id] : null;
+    var shell = row ? null : readCustomerWorkspaceShell(id);
+    if (row) {
+      items.push({
+        type: 'customer', id: id,
+        title: row.company || '未命名客户', country: row.country || '', field: row.field || '', person: row.person || ''
+      });
+    } else if (shell) {
+      items.push({
+        type: 'customer', id: id,
+        title: shell.company || shell.name || ('客户 #' + id), country: shell.country || '', field: shell.field || '', person: ''
+      });
+    } else {
+      items.push({ type: 'customer', id: id, title: '客户 #' + id, country: '', field: '', person: '' });
+    }
+  });
+  (data.terms || []).forEach(function(term) { items.push({ type: 'term', term: term }); });
+  preview.innerHTML = '';
+  _searchRecentItems = items;
+  var keepActive = !!(options && options.keepActive) && previousActive >= 0 && previousActive < items.length;
+  _searchRecentActiveIndex = keepActive ? previousActive : 0;
+  _searchRecentOpen = items.length > 0;
+  if (!items.length) {
+    clearGlobalSearchPreviewBox();
+    return;
+  }
+  var appendOption = function(tag, id, index, className) {
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'global-search-result ' + className;
+    button.id = id;
+    button.dataset.recentIndex = String(index);
+    button.setAttribute('role', 'option');
+    button.setAttribute('aria-selected', 'false');
+    button.setAttribute('aria-posinset', String(index + 1));
+    button.setAttribute('aria-setsize', String(items.length));
+    button.addEventListener('mouseenter', function() { setSearchRecentActive(index); });
+    return button;
+  };
+  var titleIndex = 0;
+  var appendGroup = function(title, entries) {
+    if (!entries.length) return;
+    var group = document.createElement('div');
+    group.className = 'global-search-recent-group';
+    group.setAttribute('role', 'group');
+    var titleId = 'global-search-recent-title-' + (++titleIndex);
+    group.setAttribute('aria-labelledby', titleId);
+    var heading = document.createElement('div');
+    heading.className = 'global-search-recent-title';
+    heading.id = titleId;
+    heading.textContent = title;
+    group.appendChild(heading);
+    // entries are the same objects we pushed; index is found by identity.
+    entries.forEach(function(item) {
+      var index = items.indexOf(item);
+      if (item.type === 'customer') {
+        var button = appendOption('customer', 'global-search-recent-customer-' + item.id, index, 'global-search-recent-item');
+        var name = document.createElement('strong');
+        name.textContent = item.title;
+        button.appendChild(name);
+        var secondary = item.country ? countryDisplayName(item.country) : (item.field || '');
+        if (secondary) {
+          var meta = document.createElement('span');
+          meta.textContent = secondary;
+          if (item.country && secondary !== String(item.country).trim()) meta.title = item.country;
+          button.appendChild(meta);
+        }
+        var detail = [secondary === item.field ? '' : item.field, item.person].filter(Boolean).join(' · ');
+        if (detail) {
+          var small = document.createElement('small');
+          small.textContent = detail;
+          button.appendChild(small);
+        }
+        button.addEventListener('click', function() { openGlobalSearchResult(item.id); });
+        group.appendChild(button);
+      } else {
+        var termButton = appendOption('term', 'global-search-recent-term-' + index, index, 'global-search-recent-item global-search-recent-term');
+        var termText = document.createElement('strong');
+        termText.textContent = item.term;
+        termButton.appendChild(termText);
+        termButton.addEventListener('click', function() { runSearchRecentTerm(item.term); });
+        group.appendChild(termButton);
+      }
+    });
+    preview.appendChild(group);
+  };
+  appendGroup('最近访问的客户', items.filter(function(item) { return item.type === 'customer'; }));
+  appendGroup('最近搜过的词', items.filter(function(item) { return item.type === 'term'; }));
+  preview.classList.add('show', 'is-recents');
+  input.setAttribute('aria-expanded', 'true');
+  setSearchRecentActive(_searchRecentActiveIndex);
+}
+
+function searchRecentsQueryIsEmpty() {
+  var input = document.getElementById('globalPageSearch');
+  return !input || !input.value.trim();
+}
+
+async function loadSearchRecents() {
+  resetSearchRecentsState();
+  var token = _searchRecentsToken;
+  if (!searchRecentStorageKey() || !searchRecentsQueryIsEmpty()) {
+    clearGlobalSearchPreviewBox();
+    return;
+  }
+  var data = readSearchRecents();
+  if (!data.customers.length && !data.terms.length) {
+    clearGlobalSearchPreviewBox();
+    return;
+  }
+  if (!isRoomIndexOpen()) return;
+  var rowsById = {};
+  if (data.customers.length) {
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    _searchRecentsController = controller;
+    try {
+      var params = new URLSearchParams({ ids: data.customers.join(',') });
+      var payload = await api('/api/customers/ledger/rows?' + params.toString(), {
+        signal: controller ? controller.signal : undefined,
+        silentError: true,
+        retryAttempts: 1,
+        retryDelayMs: 150
+      });
+      if (token !== _searchRecentsToken) return;
+      if (payload === null) return;
+      ((payload && payload.rows) || []).forEach(function(row) {
+        var rowId = Number(row && row.id);
+        if (rowId) rowsById[rowId] = row;
+      });
+    } catch (error) {
+      if (token !== _searchRecentsToken || (error && error.name === 'AbortError')) return;
+    }
+  }
+  if (token !== _searchRecentsToken) return;
+  if (!searchRecentsQueryIsEmpty() || !isRoomIndexOpen()) return;
+  _searchRecentsController = null;
+  renderSearchRecents(data, rowsById, { keepActive: false });
+}
+
+function runSearchRecentTerm(term) {
+  var input = document.getElementById('globalPageSearch');
+  if (!input) return;
+  input.value = term;
+  var form = input.closest('.global-page-search');
+  if (form) form.classList.add('has-query');
+  submitGlobalPageSearch();
+}
+
+function activateSearchRecentItem(index) {
+  var item = _searchRecentItems[index];
+  if (!item) return;
+  if (item.type === 'customer') openGlobalSearchResult(item.id);
+  else runSearchRecentTerm(item.term);
+}
+
 async function loadGlobalSearchPreview(query) {
   var token = ++_globalSearchPreviewToken;
   if (_globalSearchPreviewController) _globalSearchPreviewController.abort();
   if (!query) {
     _globalSearchResults = [];
-    hideGlobalSearchPreview();
+    _globalSearchTotal = 0;
+    _globalSearchActiveIndex = 0;
+    _globalSearchPreviewController = null;
+    loadSearchRecents();
     return;
   }
+  resetSearchRecentsState();
   _globalSearchPreviewController = typeof AbortController === 'function' ? new AbortController() : null;
   try {
     var params = new URLSearchParams({ search: query, view: 'all', page: 1, per_page: 5, sort: 'updated_at', order: 'desc' });
@@ -1593,6 +1889,10 @@ function scheduleGlobalSearchPreview() {
   _globalSearchTotal = 0;
   _globalSearchActiveIndex = 0;
   clearTimeout(_globalSearchPreviewTimer);
+  if (query && _searchRecentOpen) {
+    resetSearchRecentsState();
+    clearGlobalSearchPreviewBox();
+  }
   // Half-typed IME syllables ("a si ta") are not a query yet; wait for compositionend.
   if (input && input.dataset.composing === '1') return;
   _globalSearchPreviewTimer = setTimeout(function() { loadGlobalSearchPreview(query); }, 180);
@@ -1634,6 +1934,7 @@ function openSearchMatchContext(customer) {
 
 function submitGlobalPageSearch(event) {
   if (event) event.preventDefault();
+  rememberRecentSearchTerm(getCustomerSearchQuery());
   var customerModal = document.getElementById('customerEditModal');
   if (customerModal && customerModal.classList.contains('show') && !customerModalIsDirty('customerEditModal')) {
     closeModal('customerEditModal');
@@ -1660,15 +1961,24 @@ function initGlobalPageTools() {
       if (form && !searchInput.value.trim()) form.classList.remove('has-query');
     });
     searchInput.addEventListener('keydown', function(event) {
+      if (event.isComposing || event.keyCode === 229) return;
+      var recentsShowing = _searchRecentOpen && !_globalSearchResults.length && !searchInput.value.trim();
       if (event.key === 'ArrowDown' && _globalSearchResults.length) {
         event.preventDefault();
         setGlobalSearchActive(_globalSearchActiveIndex + 1);
       } else if (event.key === 'ArrowUp' && _globalSearchResults.length) {
         event.preventDefault();
         setGlobalSearchActive(_globalSearchActiveIndex - 1);
+      } else if (event.key === 'ArrowDown' && recentsShowing && _searchRecentItems.length) {
+        event.preventDefault();
+        moveSearchRecentActive(1);
+      } else if (event.key === 'ArrowUp' && recentsShowing && _searchRecentItems.length) {
+        event.preventDefault();
+        moveSearchRecentActive(-1);
       } else if (event.key === 'Enter') {
         event.preventDefault();
-        submitGlobalPageSearch();
+        if (recentsShowing && _searchRecentActiveIndex >= 0) activateSearchRecentItem(_searchRecentActiveIndex);
+        else submitGlobalPageSearch();
       } else if (event.key === 'Escape') {
         hideGlobalSearchPreview();
       }
@@ -1676,7 +1986,11 @@ function initGlobalPageTools() {
   }
   document.addEventListener('click', function(event) {
     var form = document.querySelector('.global-page-search');
-    if (form && !form.contains(event.target)) hideGlobalSearchPreview();
+    if (!form || form.contains(event.target)) return;
+    // The two buttons that summon the index open the overlay in the same click;
+    // when that click bubbles here it must not clear what opening just showed.
+    if (event.target && event.target.closest && event.target.closest('#roomBrand, .room-key')) return;
+    hideGlobalSearchPreview();
   });
 }
 
@@ -2090,6 +2404,11 @@ function setRoomIndexOpen(isOpen, options) {
     _roomIndexReturnFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : brand;
     var input = document.getElementById('globalPageSearch');
     if (input) { input.focus(); input.select(); }
+    if (!input || !input.value.trim()) {
+      clearTimeout(_globalSearchPreviewTimer);
+      _globalSearchPreviewTimer = null;
+      loadGlobalSearchPreview('');
+    }
   } else {
     hideGlobalSearchPreview();
     var target = _roomIndexReturnFocus;
@@ -8080,6 +8399,7 @@ function ledgerInit() {
       event.preventDefault();
       // Searching for a name and pressing Enter opens the best match; with an empty box it just enters the list.
       if (!input.value.trim()) { scroll.focus({ preventScroll: true }); return; }
+      rememberRecentSearchTerm(input.value);
       searchNow().then(function() {
         if (ledgerEl('ledgerSearch').value.trim() === LD.query && ledgerEl('ledgerNotice').hidden && LD.state === 'ok' && LD.order.length) ledgerOpen(LD.order[0]);
       });
@@ -10044,6 +10364,7 @@ async function openEditModal(id, options) {
     if (requestToken !== _customerDetailLoadToken) return;
     if (!c || !c.id) throw new Error('客户资料为空');
     writeCustomerWorkspaceShell(c);
+    rememberRecentCustomer(c.id);
     // The name is the address; a link written with an id (or a name that has
     // since changed) settles on the customer's current name.
     replaceAppRoute(customerAddressUrl(c));
@@ -16616,6 +16937,7 @@ function resetUserScopedState() {
   _globalSearchResults = [];
   _globalSearchTotal = 0;
   _globalSearchActiveIndex = 0;
+  hideGlobalSearchPreview();
   _customerLoadToken++;
   _followTimelineCache = {};
   _followCache = {};

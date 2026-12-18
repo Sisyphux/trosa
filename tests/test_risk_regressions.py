@@ -4267,6 +4267,17 @@ class CustomerContextRaceRegressionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('customer search input regression: OK', result.stdout)
 
+    def test_global_search_recent_customers_and_terms_in_a_real_dom(self):
+        harness = ROOT / 'tests' / 'support' / 'global_search_recent_check.cjs'
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not available')
+        if not (ROOT / 'browser-extension' / 'node_modules' / 'jsdom').exists():
+            self.skipTest('jsdom is not installed (run npm install in browser-extension)')
+        result = subprocess.run([node, str(harness)], cwd=ROOT, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('global search recent regression: OK', result.stdout)
+
     def test_inbox_reply_box_ignores_enter_that_confirms_an_ime_candidate(self):
         harness = ROOT / 'tests' / 'support' / 'dialogue_reply_ime_check.cjs'
         node = shutil.which('node')

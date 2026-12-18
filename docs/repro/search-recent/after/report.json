@@ -1,0 +1,337 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18192",
+  "generatedAt": "2026-12-18T03:15:44.592Z",
+  "checks": [
+    {
+      "id": "empty-initial-state",
+      "title": "没有记录时全局搜索保持原来的初始状态（无空标题、无占位行、预览隐藏）",
+      "pass": true,
+      "detail": "{\"titles\":[],\"items\":[],\"shown\":false,\"html\":0,\"expanded\":\"false\",\"activeDescendant\":\"\",\"inputValue\":\"\",\"previewHeight\":0,\"viewport\":{\"width\":1440,\"height\":900},\"overflow\":false,\"open\":true,\"focused\":true,\"previewClass\":\"global-search-preview\"}"
+    },
+    {
+      "id": "open-viewed-customers",
+      "title": "从客户列表依次打开五位客户详情",
+      "pass": true,
+      "detail": "{\"ids\":{\"alpha\":1,\"beta\":2,\"gamma\":3,\"gone\":4,\"epsilon\":5},\"openResults\":{\"alpha\":true,\"beta\":true,\"gamma\":true,\"gone\":true,\"epsilon\":true}}"
+    },
+    {
+      "id": "records-viewed-customers",
+      "title": "打开过的客户按最近顺序记录，最多 5 位，且本地只存客户编号",
+      "pass": true,
+      "detail": "{\"customers\":[5,4,3,2,1],\"terms\":[]}"
+    },
+    {
+      "id": "recents-customers-list",
+      "title": "空输入时列出最近访问的客户：按最近访问排序，显示公司名和国家",
+      "pass": true,
+      "detail": "{\"titles\":[\"最近访问的客户\"],\"customers\":[{\"id\":\"global-search-recent-customer-5\",\"kind\":\"customer\",\"company\":\"Epsilon Studio mxsf1icx\",\"meta\":\"法国\",\"detail\":\"catalog · Epsilon Buyer mxsf1icx\",\"text\":\"Epsilon Studio mxsf1icx法国catalog · Epsilon Buyer mxsf1icx\",\"active\":true,\"height\":56,\"width\":618},{\"id\":\"global-search-recent-customer-4\",\"kind\":\"customer\",\"company\":\"Gone Plastics mxsf1icx\",\"meta\":\"波兰\",\"detail\":\"machining · Gone Buyer mxsf1icx\",\"text\":\"Gone Plastics mxsf1icx波兰machining · Gone Buyer mxsf1icx\",\"active\":false,\"height\":56,\"width\":618},{\"id\":\"global-search-recent-customer-3\",\"kind\":\"customer\",\"company\":\"Gamma Display mxsf1icx\",\"meta\":\"德国\",\"detail\":\"displays · Gamma Buyer mxsf1icx\",\"text\":\"Gamma Display mxsf1icx德国displays · Gamma Buyer mxsf1icx\",\"active\":false,\"height\":56,\"width\":618},{\"id\":\"global-search-recent-customer-2\",\"kind\":\"customer\",\"company\":\"Beta Signage mxsf1icx\",\"meta\":\"美国\",\"detail\":\"signage · Beta Buyer mxsf1icx\",\"text\":\"Beta Signage mxsf1icx美国signage · Beta Buyer mxsf1icx\",\"active\":false,\"height\":56,\"width\":618},{\"id\":\"global-search-recent-customer-1\",\"kind\":\"customer\",\"company\":\"Alpha Acrylic mxsf1icx\",\"meta\":\"瑞典\",\"detail\":\"acrylic sheet · Alpha Buyer mxsf1icx\",\"text\":\"Alpha Acrylic mxsf1icx瑞典acrylic sheet · Alpha Buyer mxsf1icx\",\"active\":false,\"height\":56,\"width\":618}]}"
+    },
+    {
+      "id": "recents-target-size",
+      "title": "最近记录的每一行是可点击按钮，高度不小于 36px，不溢出视口",
+      "pass": true,
+      "detail": "{\"heights\":[56,56,56,56,56],\"overflow\":false}"
+    },
+    {
+      "id": "recents-enter-opens",
+      "title": "空输入时按回车直接打开最近访问的客户",
+      "pass": true,
+      "detail": "{\"id\":5,\"indexHidden\":true,\"path\":\"/customers/Epsilon Buyer mxsf1icx\"}"
+    },
+    {
+      "id": "recents-arrow-enter",
+      "title": "方向键移动高亮，回车打开第二位最近客户",
+      "pass": true,
+      "detail": "{\"before\":\"global-search-recent-customer-5\",\"after\":\"global-search-recent-customer-4\",\"opened\":4}"
+    },
+    {
+      "id": "recents-click-opens",
+      "title": "点击最近访问的客户正常打开详情",
+      "pass": true,
+      "detail": "1"
+    },
+    {
+      "id": "typing-hides-recents",
+      "title": "开始输入后最近记录立即隐藏，仍显示原来的搜索结果区域",
+      "pass": true,
+      "detail": "{\"midTyping\":{\"html\":0,\"shown\":false},\"typedPreview\":{\"summary\":\"共 1 个客户 · 按回车查看全部\",\"results\":1,\"recents\":0}}"
+    },
+    {
+      "id": "global-submit-records-term",
+      "title": "全局搜索回车提交后记录搜索词并回到客户页",
+      "pass": true,
+      "detail": "{\"value\":\"acrylic\",\"stored\":\"{\\\"customers\\\":[1,4,5,3,2],\\\"terms\\\":[\\\"acrylic\\\"]}\",\"customersActive\":true}"
+    },
+    {
+      "id": "records-search-terms",
+      "title": "客户页搜索框回车搜索后也记录搜索词，不打开无关客户",
+      "pass": true,
+      "detail": "{\"stored\":\"{\\\"customers\\\":[1,4,5,3,2],\\\"terms\\\":[\\\"zzznomatch\\\",\\\"signage\\\",\\\"acrylic\\\"]}\",\"modalShown\":false}"
+    },
+    {
+      "id": "recents-terms-list",
+      "title": "空输入时列出最近搜过的词（新词在前，最多 5 个）",
+      "pass": true,
+      "detail": "{\"titles\":[\"最近访问的客户\",\"最近搜过的词\"],\"terms\":[\"zzznomatch\",\"signage\",\"acrylic\"]}"
+    },
+    {
+      "id": "recents-customers-capped",
+      "title": "最近访问的客户最多显示 5 位，最近打开的在最前",
+      "pass": true,
+      "detail": "[\"global-search-recent-customer-1\",\"global-search-recent-customer-4\",\"global-search-recent-customer-5\",\"global-search-recent-customer-3\",\"global-search-recent-customer-2\"]"
+    },
+    {
+      "id": "click-term-runs-search",
+      "title": "点击最近搜过的词，填入搜索框并在客户页执行搜索",
+      "pass": true,
+      "detail": "{\"globalValue\":\"signage\",\"ledgerValue\":\"signage\",\"customersActive\":true,\"stored\":\"{\\\"customers\\\":[1,4,5,3,2],\\\"terms\\\":[\\\"signage\\\",\\\"zzznomatch\\\",\\\"acrylic\\\"]}\"}"
+    },
+    {
+      "id": "enter-term-runs-search",
+      "title": "方向键选中最近搜过的词后回车，同样执行搜索",
+      "pass": true,
+      "detail": "{\"active\":\"global-search-recent-term-5\",\"afterTermEnter\":{\"globalValue\":\"signage\",\"ledgerValue\":\"signage\",\"customersActive\":true}}"
+    },
+    {
+      "id": "archived-customer-handled",
+      "title": "已归档客户仍留在最近列表，点击后走现有打开逻辑并提示失败，不新增记录",
+      "pass": true,
+      "detail": "{\"archiveGone\":200,\"archivedItem\":{\"id\":\"global-search-recent-customer-4\",\"kind\":\"customer\",\"company\":\"Gone Plastics mxsf1icx\",\"meta\":\"波兰\",\"detail\":\"machining\",\"text\":\"Gone Plastics mxsf1icx波兰machining\",\"active\":false,\"height\":56,\"width\":618},\"archivedState\":{\"indexHidden\":true,\"modalShown\":true,\"toast\":\"客户资料加载失败，可以点击“重新加载”重试\",\"stateTitle\":\"客户资料加载失败\",\"stored\":\"{\\\"customers\\\":[1,4,5,3,2],\\\"terms\\\":[\\\"signage\\\",\\\"zzznomatch\\\",\\\"acrylic\\\"]}\"}}"
+    },
+    {
+      "id": "account-switch-empty",
+      "title": "换账号后（amy）最近记录为空，保持原初始状态，不出现 hamid 的记录",
+      "pass": true,
+      "detail": "{\"amyIdentity\":{\"userId\":\"amy\",\"me\":true},\"amyEmpty\":{\"html\":0,\"shown\":false},\"amyStorage\":{\"keys\":[\"trosa.search-recent.v1:hamid\"],\"amy\":null,\"hamid\":\"{\\\"customers\\\":[1,4,5,3,2],\\\"terms\\\":[\\\"signage\\\",\\\"zzznomatch\\\",\\\"acrylic\\\"]}\"}}"
+    },
+    {
+      "id": "account-storage-isolated",
+      "title": "amy 自己的记录只写进 amy 的存储，hamid 的列表不变",
+      "pass": true,
+      "detail": "{\"amyAfter\":{\"amy\":\"{\\\"customers\\\":[],\\\"terms\\\":[\\\"amyterm\\\"]}\",\"hamid\":\"{\\\"customers\\\":[1,4,5,3,2],\\\"terms\\\":[\\\"signage\\\",\\\"zzznomatch\\\",\\\"acrylic\\\"]}\"},\"amyCustomer\":null}"
+    },
+    {
+      "id": "account-back-hamid",
+      "title": "切回 hamid 后仍看到自己的最近记录，没有混入 amy 的词",
+      "pass": true,
+      "detail": "[\"Alpha Acrylic mxsf1icx瑞典acrylic sheet · Alpha Buyer mxsf1icx\",\"Gone Plastics mxsf1icx波兰machining\",\"Epsilon Studio mxsf1icx法国catalog · Epsilon Buyer mxsf1icx\",\"Gamma Display mxsf1icx德国displays · Gamma Buyer mxsf1icx\",\"Beta Signage mxsf1icx美国signage · Beta Buyer mxsf1icx\",\"signage\",\"zzznomatch\",\"acrylic\"]"
+    }
+  ],
+  "measurements": {
+    "created": {
+      "tag": "mxsf1icx",
+      "ids": {
+        "alpha": 1,
+        "beta": 2,
+        "gamma": 3,
+        "gone": 4,
+        "epsilon": 5
+      }
+    },
+    "storedAfterViews": "{\"customers\":[5,4,3,2,1],\"terms\":[]}",
+    "recentsView": {
+      "titles": [
+        "最近访问的客户"
+      ],
+      "items": [
+        {
+          "id": "global-search-recent-customer-5",
+          "kind": "customer",
+          "company": "Epsilon Studio mxsf1icx",
+          "meta": "法国",
+          "detail": "catalog · Epsilon Buyer mxsf1icx",
+          "text": "Epsilon Studio mxsf1icx法国catalog · Epsilon Buyer mxsf1icx",
+          "active": true,
+          "height": 56,
+          "width": 618
+        },
+        {
+          "id": "global-search-recent-customer-4",
+          "kind": "customer",
+          "company": "Gone Plastics mxsf1icx",
+          "meta": "波兰",
+          "detail": "machining · Gone Buyer mxsf1icx",
+          "text": "Gone Plastics mxsf1icx波兰machining · Gone Buyer mxsf1icx",
+          "active": false,
+          "height": 56,
+          "width": 618
+        },
+        {
+          "id": "global-search-recent-customer-3",
+          "kind": "customer",
+          "company": "Gamma Display mxsf1icx",
+          "meta": "德国",
+          "detail": "displays · Gamma Buyer mxsf1icx",
+          "text": "Gamma Display mxsf1icx德国displays · Gamma Buyer mxsf1icx",
+          "active": false,
+          "height": 56,
+          "width": 618
+        },
+        {
+          "id": "global-search-recent-customer-2",
+          "kind": "customer",
+          "company": "Beta Signage mxsf1icx",
+          "meta": "美国",
+          "detail": "signage · Beta Buyer mxsf1icx",
+          "text": "Beta Signage mxsf1icx美国signage · Beta Buyer mxsf1icx",
+          "active": false,
+          "height": 56,
+          "width": 618
+        },
+        {
+          "id": "global-search-recent-customer-1",
+          "kind": "customer",
+          "company": "Alpha Acrylic mxsf1icx",
+          "meta": "瑞典",
+          "detail": "acrylic sheet · Alpha Buyer mxsf1icx",
+          "text": "Alpha Acrylic mxsf1icx瑞典acrylic sheet · Alpha Buyer mxsf1icx",
+          "active": false,
+          "height": 56,
+          "width": 618
+        }
+      ],
+      "shown": true,
+      "html": 1816,
+      "expanded": "true",
+      "activeDescendant": "global-search-recent-customer-5",
+      "inputValue": "",
+      "previewHeight": 312,
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "overflow": false
+    },
+    "storedAfterGlobalSubmit": "{\"customers\":[1,4,5,3,2],\"terms\":[\"acrylic\"]}",
+    "storedAfterLedger": "{\"customers\":[1,4,5,3,2],\"terms\":[\"zzznomatch\",\"signage\",\"acrylic\"]}",
+    "combinedView": {
+      "titles": [
+        "最近访问的客户",
+        "最近搜过的词"
+      ],
+      "items": [
+        {
+          "id": "global-search-recent-customer-1",
+          "kind": "customer",
+          "company": "Alpha Acrylic mxsf1icx",
+          "meta": "瑞典",
+          "detail": "acrylic sheet · Alpha Buyer mxsf1icx",
+          "text": "Alpha Acrylic mxsf1icx瑞典acrylic sheet · Alpha Buyer mxsf1icx",
+          "active": true,
+          "height": 56,
+          "width": 618
+        },
+        {
+          "id": "global-search-recent-customer-4",
+          "kind": "customer",
+          "company": "Gone Plastics mxsf1icx",
+          "meta": "波兰",
+          "detail": "machining · Gone Buyer mxsf1icx",
+          "text": "Gone Plastics mxsf1icx波兰machining · Gone Buyer mxsf1icx",
+          "active": false,
+          "height": 56,
+          "width": 618
+        },
+        {
+          "id": "global-search-recent-customer-5",
+          "kind": "customer",
+          "company": "Epsilon Studio mxsf1icx",
+          "meta": "法国",
+          "detail": "catalog · Epsilon Buyer mxsf1icx",
+          "text": "Epsilon Studio mxsf1icx法国catalog · Epsilon Buyer mxsf1icx",
+          "active": false,
+          "height": 56,
+          "width": 618
+        },
+        {
+          "id": "global-search-recent-customer-3",
+          "kind": "customer",
+          "company": "Gamma Display mxsf1icx",
+          "meta": "德国",
+          "detail": "displays · Gamma Buyer mxsf1icx",
+          "text": "Gamma Display mxsf1icx德国displays · Gamma Buyer mxsf1icx",
+          "active": false,
+          "height": 56,
+          "width": 618
+        },
+        {
+          "id": "global-search-recent-customer-2",
+          "kind": "customer",
+          "company": "Beta Signage mxsf1icx",
+          "meta": "美国",
+          "detail": "signage · Beta Buyer mxsf1icx",
+          "text": "Beta Signage mxsf1icx美国signage · Beta Buyer mxsf1icx",
+          "active": false,
+          "height": 56,
+          "width": 618
+        },
+        {
+          "id": "global-search-recent-term-5",
+          "kind": "term",
+          "company": "zzznomatch",
+          "meta": "",
+          "detail": "",
+          "text": "zzznomatch",
+          "active": false,
+          "height": 56,
+          "width": 618
+        },
+        {
+          "id": "global-search-recent-term-6",
+          "kind": "term",
+          "company": "signage",
+          "meta": "",
+          "detail": "",
+          "text": "signage",
+          "active": false,
+          "height": 56,
+          "width": 618
+        },
+        {
+          "id": "global-search-recent-term-7",
+          "kind": "term",
+          "company": "acrylic",
+          "meta": "",
+          "detail": "",
+          "text": "acrylic",
+          "active": false,
+          "height": 56,
+          "width": 618
+        }
+      ],
+      "shown": true,
+      "html": 2797,
+      "expanded": "true",
+      "activeDescendant": "global-search-recent-customer-1",
+      "inputValue": "",
+      "previewHeight": 514,
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "overflow": false
+    },
+    "storageAfterSwitch": {
+      "amy": "{\"customers\":[],\"terms\":[\"amyterm\"]}",
+      "hamid": "{\"customers\":[1,4,5,3,2],\"terms\":[\"signage\",\"zzznomatch\",\"acrylic\"]}"
+    }
+  },
+  "screenshots": [
+    "01-empty-initial-state.png",
+    "02-customer-alpha-open.png",
+    "03-recents-after-views.png",
+    "04-recent-customer-opened.png",
+    "05-recents-customers-and-terms.png",
+    "06-term-search-executed.png",
+    "07-archived-customer-click.png",
+    "08-amy-empty-state.png",
+    "09-hamid-back-recents.png"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [
+    "Failed to load resource: the server responded with a status of 404 (NOT FOUND)",
+    "Failed to load resource: the server responded with a status of 404 (NOT FOUND)"
+  ],
+  "browser": "chromium 153.0.8010.12"
+}

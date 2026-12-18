@@ -307,6 +307,8 @@ html { scroll-padding-top: 72px; scroll-padding-bottom: 76px; }
   visibility: visible !important;
 }
 #trosa .room-index .global-search-preview.global-search-preview.show { display: block !important; }
+/* Recent customers + terms together are taller than the typed-results cap; let the layer scroll instead of clipping the term group. */
+#trosa .room-index .global-search-preview.global-search-preview.is-recents { max-height: none; overflow-y: visible; }
 #trosa .room-index .global-search-result.global-search-result {
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) auto !important;
@@ -341,6 +343,23 @@ html { scroll-padding-top: 72px; scroll-padding-bottom: 76px; }
 }
 /* 搜不到时这句是要读的话，不是附注：用正文字号和阅读灰。 */
 #trosa .room-index .global-search-empty { font-size: .875rem; color: var(--dl-ink-3); }
+
+/* recent customers / recent searches, shown only while the query is empty */
+#trosa .room-index .global-search-recent-title {
+  padding: .9rem .6rem .35rem;
+  font-size: .66rem;
+  font-weight: 500;
+  color: var(--dl-mut);
+}
+#trosa .room-index .global-search-recent-group:first-child .global-search-recent-title { padding-top: .7rem; }
+#trosa .room-index .global-search-recent-item.global-search-recent-item { min-height: 40px; }
+#trosa .room-index .global-search-recent-term.global-search-recent-term {
+  grid-template-columns: minmax(0, 1fr) !important;
+  align-items: center !important;
+  padding-top: .6rem !important;
+  padding-bottom: .6rem !important;
+}
+#trosa .room-index .global-search-recent-term.global-search-recent-term strong { font-size: 1rem; color: var(--dl-ink-2); }
 
 /* pages: numbered serif rows; the light picks one and the rest step back */
 #trosa .room-index-nav { margin-top: clamp(1.6rem, 6vh, 3.4rem); }
