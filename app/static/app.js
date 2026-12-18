@@ -11034,7 +11034,9 @@ function phoneLinkNumber(value) {
   if (/\(\s*0\s*\)/.test(text)) return '';
   var digits = text.replace(/\D/g, '');
   if (digits.length < 7 || digits.length > 15) return '';
-  return '+' + digits;
+  // 没有国际区号、以 0 开头的国内格式（0438…、021…）无法确定国家，不硬转。
+  if (digits.charAt(0) === '0') return '';
+  return text.charAt(0) === '+' ? '+' + digits : digits;
 }
 
 // LinkedIn 字段只有是 http/https 链接（或像域名的值，补 https://）时才生成链接；
@@ -11045,7 +11047,11 @@ function linkedinLinkUrl(value) {
   var raw = text;
   if (/^www\./i.test(raw)) raw = 'https://' + raw;
   else if (!/^[a-z][a-z0-9+.-]*:/i.test(raw)) {
-    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+(?:[/?#].*)?$/i.test(raw)) return '';
+    // 裸域名：后缀至少两位小写字母，避免把 "John.Doe" 这类纯文本当成域名。
+    if (!/^(?:[a-z0-9-]+\.)+[a-z]{2,24}(?:[/?#]\S*)?$/i.test(raw)) return '';
+    var hostPart = raw.split(/[/?#]/)[0];
+    var tld = hostPart.slice(hostPart.lastIndexOf('.') + 1);
+    if (tld !== tld.toLowerCase()) return '';
     raw = 'https://' + raw;
   }
   if (!/^https?:\/\//i.test(raw)) return '';

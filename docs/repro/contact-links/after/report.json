@@ -1,0 +1,322 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18330",
+  "checks": [
+    {
+      "id": "phone-link-href",
+      "expect": "国际手机号生成 tel: 链接并保留加号",
+      "pass": true,
+      "detail": "{\"href\":\"tel:+15550132\",\"target\":null,\"rel\":null,\"text\":\"电话 +1 555 0132\"}"
+    },
+    {
+      "id": "phone-link-same-tab",
+      "expect": "tel 链接不带 target/rel，点一下走系统拨号",
+      "pass": true,
+      "detail": "{\"href\":\"tel:+15550132\",\"target\":null,\"rel\":null,\"text\":\"电话 +1 555 0132\"}"
+    },
+    {
+      "id": "phone-link-text",
+      "expect": "电话链接显示原文",
+      "pass": true,
+      "detail": "电话 +1 555 0132"
+    },
+    {
+      "id": "phone-parens",
+      "expect": "括号和短横线清洗成纯数字 tel: 链接",
+      "pass": true,
+      "detail": "{\"href\":\"tel:2156725232\",\"target\":null,\"rel\":null,\"text\":\"电话 (215) 672-5232\"}"
+    },
+    {
+      "id": "phone-plain-座机括号零",
+      "expect": "座机括号零 保持纯文本",
+      "pass": true,
+      "detail": "{\"phone\":null,\"channels\":\"电话 +44 (0)2476 641232复制\"}"
+    },
+    {
+      "id": "phone-plain-两个号码",
+      "expect": "两个号码 保持纯文本",
+      "pass": true,
+      "detail": "{\"phone\":null,\"channels\":\"电话 40798232 / 40749132复制\"}"
+    },
+    {
+      "id": "phone-plain-分机号",
+      "expect": "分机号 保持纯文本",
+      "pass": true,
+      "detail": "{\"phone\":null,\"channels\":\"电话 +1 555 032 ext. 203复制\"}"
+    },
+    {
+      "id": "linkedin-href",
+      "expect": "LinkedIn 链接保留 https 地址",
+      "pass": true,
+      "detail": "{\"href\":\"https://www.linkedin.com/in/alice/\",\"target\":\"_blank\",\"rel\":\"noopener noreferrer\",\"text\":\"https://www.linkedin.com/in/alice/\"}"
+    },
+    {
+      "id": "linkedin-new-tab",
+      "expect": "LinkedIn 新标签打开并带 noopener noreferrer",
+      "pass": true,
+      "detail": "{\"href\":\"https://www.linkedin.com/in/alice/\",\"target\":\"_blank\",\"rel\":\"noopener noreferrer\",\"text\":\"https://www.linkedin.com/in/alice/\"}"
+    },
+    {
+      "id": "linkedin-bare-domain",
+      "expect": "裸域名补 https:// 后成为链接",
+      "pass": true,
+      "detail": "{\"href\":\"https://linkedin.com/in/bob\",\"target\":\"_blank\",\"rel\":\"noopener noreferrer\",\"text\":\"linkedin.com/in/bob\"}"
+    },
+    {
+      "id": "linkedin-plain-text",
+      "expect": "不是链接的文字保持纯文本",
+      "pass": true,
+      "detail": "{\"linkedin\":null,\"channels\":\"找不到\"}"
+    },
+    {
+      "id": "linkedin-dangerous-plain",
+      "expect": "javascript: 不生成链接",
+      "pass": true,
+      "detail": "{\"linkedin\":null,\"channels\":\"javascript:alert(1)\"}"
+    },
+    {
+      "id": "whatsapp-stays-link",
+      "expect": "WhatsApp 仍是新标签 wa.me 链接",
+      "pass": true,
+      "detail": "{\"href\":\"https://wa.me/15550132\",\"target\":\"_blank\",\"rel\":\"noopener noreferrer\",\"text\":\"WhatsApp +1 555 0132\"}"
+    },
+    {
+      "id": "email-stays-mailto",
+      "expect": "邮箱主链接仍是 mailto",
+      "pass": true,
+      "detail": "{\"href\":\"mailto:alice.mxsct3zh@example.com\",\"target\":null,\"rel\":null,\"text\":\"alice.mxsct3zh@example.com\"}"
+    },
+    {
+      "id": "copy-button-count",
+      "expect": "邮箱、电话、WhatsApp 各有一个「复制」按钮",
+      "pass": true,
+      "detail": "[{\"label\":\"复制电话\",\"text\":\"复制\",\"value\":\"+1 555 0132\"},{\"label\":\"复制WhatsApp\",\"text\":\"复制\",\"value\":\"+1 555 0132\"},{\"label\":\"复制邮箱\",\"text\":\"复制\",\"value\":\"alice.mxsct3zh@example.com\"}]"
+    },
+    {
+      "id": "copy-email-clipboard",
+      "expect": "点邮箱「复制」写入剪贴板",
+      "pass": true,
+      "detail": "alice.mxsct3zh@example.com"
+    },
+    {
+      "id": "copy-email-toast",
+      "expect": "复制邮箱后 Toast 提示「已复制」",
+      "pass": true,
+      "detail": "{\"text\":\"已复制\",\"cls\":\"toast success\"}"
+    },
+    {
+      "id": "copy-email-stays",
+      "expect": "复制后页面没跳走，仍停在客户页",
+      "pass": true,
+      "detail": "http://127.0.0.1:18330/customers/Contact%20Links%20mxsct3zh"
+    },
+    {
+      "id": "copy-phone-clipboard",
+      "expect": "点电话「复制」写入剪贴板（原文）",
+      "pass": true,
+      "detail": "+1 555 0132"
+    },
+    {
+      "id": "copy-phone-toast",
+      "expect": "复制电话后 Toast 提示「已复制」",
+      "pass": true,
+      "detail": "{\"text\":\"已复制\",\"cls\":\"toast success\"}"
+    },
+    {
+      "id": "copy-whatsapp-clipboard",
+      "expect": "点 WhatsApp「复制」写入剪贴板（原文）",
+      "pass": true,
+      "detail": "+1 555 0132"
+    },
+    {
+      "id": "copy-whatsapp-toast",
+      "expect": "复制 WhatsApp 后 Toast 提示「已复制」",
+      "pass": true,
+      "detail": "{\"text\":\"已复制\",\"cls\":\"toast success\"}"
+    },
+    {
+      "id": "whatsapp-primary-opens",
+      "expect": "点 WhatsApp 主链接仍在新标签打开 wa.me 地址",
+      "pass": true,
+      "detail": "https://wa.me/15550132"
+    },
+    {
+      "id": "edit-form-unchanged",
+      "expect": "编辑表单仍是输入框，没有复制按钮或链接",
+      "pass": true,
+      "detail": "{\"inputs\":6,\"copy\":0,\"links\":0}"
+    },
+    {
+      "id": "mobile-no-overflow",
+      "expect": "375px 宽下联系人卡片不横向溢出",
+      "pass": true,
+      "detail": "{\"listScroll\":0,\"docScroll\":0,\"modal\":0}"
+    },
+    {
+      "id": "no-page-errors",
+      "expect": "页面没有脚本错误",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "screenshots": [
+    "01-contacts-card.png",
+    "02-copy-email-toast.png",
+    "03-copy-whatsapp-toast.png",
+    "04-contacts-mobile-375.png"
+  ],
+  "rows": [
+    {
+      "name": "国际手机",
+      "phone": {
+        "href": "tel:+15550132",
+        "target": null,
+        "rel": null,
+        "text": "电话 +1 555 0132"
+      },
+      "whatsapp": {
+        "href": "https://wa.me/15550132",
+        "target": "_blank",
+        "rel": "noopener noreferrer",
+        "text": "WhatsApp +1 555 0132"
+      },
+      "linkedin": {
+        "href": "https://www.linkedin.com/in/alice/",
+        "target": "_blank",
+        "rel": "noopener noreferrer",
+        "text": "https://www.linkedin.com/in/alice/"
+      },
+      "mailto": {
+        "href": "mailto:alice.mxsct3zh@example.com",
+        "target": null,
+        "rel": null,
+        "text": "alice.mxsct3zh@example.com"
+      },
+      "copy": [
+        {
+          "label": "复制电话",
+          "text": "复制",
+          "value": "+1 555 0132"
+        },
+        {
+          "label": "复制WhatsApp",
+          "text": "复制",
+          "value": "+1 555 0132"
+        },
+        {
+          "label": "复制邮箱",
+          "text": "复制",
+          "value": "alice.mxsct3zh@example.com"
+        }
+      ],
+      "channels": "电话 +1 555 0132复制 · WhatsApp +1 555 0132复制 · https://www.linkedin.com/in/alice/",
+      "channelsAnchors": 3
+    },
+    {
+      "name": "括号短横线",
+      "phone": {
+        "href": "tel:2156725232",
+        "target": null,
+        "rel": null,
+        "text": "电话 (215) 672-5232"
+      },
+      "whatsapp": null,
+      "linkedin": null,
+      "mailto": null,
+      "copy": [
+        {
+          "label": "复制电话",
+          "text": "复制",
+          "value": "(215) 672-5232"
+        }
+      ],
+      "channels": "电话 (215) 672-5232复制",
+      "channelsAnchors": 1
+    },
+    {
+      "name": "座机括号零",
+      "phone": null,
+      "whatsapp": null,
+      "linkedin": null,
+      "mailto": null,
+      "copy": [
+        {
+          "label": "复制电话",
+          "text": "复制",
+          "value": "+44 (0)2476 641232"
+        }
+      ],
+      "channels": "电话 +44 (0)2476 641232复制",
+      "channelsAnchors": 0
+    },
+    {
+      "name": "两个号码",
+      "phone": null,
+      "whatsapp": null,
+      "linkedin": null,
+      "mailto": null,
+      "copy": [
+        {
+          "label": "复制电话",
+          "text": "复制",
+          "value": "40798232 / 40749132"
+        }
+      ],
+      "channels": "电话 40798232 / 40749132复制",
+      "channelsAnchors": 0
+    },
+    {
+      "name": "分机号",
+      "phone": null,
+      "whatsapp": null,
+      "linkedin": null,
+      "mailto": null,
+      "copy": [
+        {
+          "label": "复制电话",
+          "text": "复制",
+          "value": "+1 555 032 ext. 203"
+        }
+      ],
+      "channels": "电话 +1 555 032 ext. 203复制",
+      "channelsAnchors": 0
+    },
+    {
+      "name": "裸域名领英",
+      "phone": null,
+      "whatsapp": null,
+      "linkedin": {
+        "href": "https://linkedin.com/in/bob",
+        "target": "_blank",
+        "rel": "noopener noreferrer",
+        "text": "linkedin.com/in/bob"
+      },
+      "mailto": null,
+      "copy": [],
+      "channels": "linkedin.com/in/bob",
+      "channelsAnchors": 1
+    },
+    {
+      "name": "普通文字领英",
+      "phone": null,
+      "whatsapp": null,
+      "linkedin": null,
+      "mailto": null,
+      "copy": [],
+      "channels": "找不到",
+      "channelsAnchors": 0
+    },
+    {
+      "name": "危险协议领英",
+      "phone": null,
+      "whatsapp": null,
+      "linkedin": null,
+      "mailto": null,
+      "copy": [],
+      "channels": "javascript:alert(1)",
+      "channelsAnchors": 0
+    }
+  ]
+}

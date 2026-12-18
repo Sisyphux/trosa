@@ -1,3 +1,9 @@
+## 2026-12-18 — 联系人卡片里的电话和 LinkedIn 可点，邮箱、电话、WhatsApp 可一键复制
+
+- 现象：客户详情的联系人卡片里，电话和 LinkedIn 还是纯文本，要打电话或打开领英资料得手动选中复制；邮箱、电话、WhatsApp 复制给别的应用也很麻烦。
+- 修改：联系人卡片里的电话清洗成 `tel:` 链接（保留开头 `+`、去掉空格短横线和括号，7–15 位数字才转；带 `(0)` 国内前缀、分机、多个号码、零开头国内号码、太短太长或带文字的保持纯文本，点一下走系统拨号）。LinkedIn 字段是 http/https 链接或裸域名时在新标签页打开并带 `rel="noopener noreferrer"`，其他文字和 `javascript:` 等协议保持纯文本。邮箱、电话、WhatsApp 旁边各加一个短「复制」按钮，点一下复制原值并 Toast 提示「已复制」，浏览器复制失败时弹出只读输入框让人手动复制；原有 `mailto:` / `wa.me` 主链接行为不变。只改联系人卡片展示，不改编辑表单、接口和数据。
+- 影响范围：改 `app/static/app.js` 的 `renderContacts`（新增 `phoneLinkNumber`、`linkedinLinkUrl`、`contactCopyButtonHtml`、`copyContactValue` 和联系人卡片复制按钮点击处理）、`app/static/swiss-d.css` 联系人卡片链接和复制按钮样式；新增 `tests/test_contact_links.py`、`tests/support/contact_links_check.cjs`、`tools/repro_contact_links.cjs` 和 `docs/repro/contact-links/after/`；同步更新 `tests/support/contact_whatsapp_check.cjs` 里受复制按钮影响的展示文案断言。已在真实浏览器核对客户页的联系人卡片。
+
 ## 2026-12-17 — 联系人卡片里的 WhatsApp 可直接打开聊天
 
 - 现象：客户详情联系人卡片里的 WhatsApp 只是一串纯文本，看到号码还要手动复制到 WhatsApp 里粘贴。现在点一下就能打开对应聊天。

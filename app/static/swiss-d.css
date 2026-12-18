@@ -850,7 +850,7 @@ html.motion-lite #trosa #customerEditModal .cw-nav .cw-nav-indicator{transition:
 #trosa #customerEditModal .cw-sm2 a.cw-contact-whatsapp:hover,
 #trosa #customerEditModal .cw-sm2 a.cw-contact-phone:hover,
 #trosa #customerEditModal .cw-sm2 a.cw-contact-linkedin:hover{color:var(--dl-ink);border-bottom-color:currentColor}
-#trosa #customerEditModal .cw-copy{display:inline-flex;align-items:center;min-height:24px;padding:0 .3rem;border:0;border-radius:3px;background:none;color:var(--dl-ink-3);font:inherit;font-size:.62em;letter-spacing:0;line-height:1;cursor:pointer;white-space:nowrap;transition:color .3s var(--room-ease),background .3s var(--room-ease)}
+#trosa #customerEditModal .cw-copy{display:inline-flex;align-items:center;min-height:22px;padding:0 .28rem;border:0;border-radius:3px;background:none;color:var(--dl-ink-3);font:inherit;font-size:10px;letter-spacing:0;line-height:1;cursor:pointer;white-space:nowrap;transition:color .3s var(--room-ease),background .3s var(--room-ease)}
 #trosa #customerEditModal .cw-copy:hover{color:var(--dl-ink);background:var(--dl-ink-wash)}
 #trosa #customerEditModal .cw-copy:focus-visible{outline:2px solid var(--dl-ink);outline-offset:1px}
 #trosa #customerEditModal .cw-pemail .cw-copy{margin-left:.35rem;vertical-align:middle}

@@ -72,7 +72,9 @@ for (const id of [1, 2, 3]) {
   assert.equal(link.getAttribute('rel'), 'noopener noreferrer', 'contact ' + id + ' rel');
 }
 assert.equal(linkOf(1).textContent, 'WhatsApp 62 812-3456-7890', 'display keeps the original value');
-assert.equal(row(1).querySelector('.cw-sm2').textContent, '电话 +1 555 0100 · WhatsApp 62 812-3456-7890', 'other channels stay visible');
+// 电话和 WhatsApp 后面各带一个「复制」小按钮，其余展示文字保持不变。
+assert.equal(row(1).querySelector('.cw-sm2').textContent, '电话 +1 555 0100复制 · WhatsApp 62 812-3456-7890复制', 'other channels stay visible');
+assert.equal(row(1).querySelectorAll('.cw-sm2 .cw-copy').length, 2, 'phone and WhatsApp each get one copy button');
 
 for (const id of [4, 5, 6]) {
   assert.equal(linkOf(id), null, 'contact ' + id + ' stays plain text');
