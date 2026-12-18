@@ -11023,6 +11023,68 @@ function whatsappLinkDigits(value) {
   return digits.length >= 7 && digits.length <= 15 ? digits : '';
 }
 
+// 电话号码清洗成 tel: 可用的号码：只接受单一号码，去掉允许的分隔符（空格、短横线、括号、点）；
+// 含分机、多个号码（/ , ;）或多余字母的一律返回空，保持纯文本。清洗后 7–15 位数字才生成链接。
+function phoneLinkNumber(value) {
+  var text = String(value || '').trim();
+  if (!text) return '';
+  if (!/^\+?[0-9\s().-]+$/.test(text)) return '';
+  if (/[().-]\s*$/.test(text)) return '';
+  // +44 (0)2476 641210 这类带国内长途前缀 (0) 的写法，直接拼成国际号码会拨不通。
+  if (/\(\s*0\s*\)/.test(text)) return '';
+  var digits = text.replace(/\D/g, '');
+  if (digits.length < 7 || digits.length > 15) return '';
+  return '+' + digits;
+}
+
+// LinkedIn 字段只有是 http/https 链接（或像域名的值，补 https://）时才生成链接；
+// javascript:、mailto: 等协议和普通文字都返回空，保持纯文本。
+function linkedinLinkUrl(value) {
+  var text = String(value || '').trim();
+  if (!text || /\s/.test(text)) return '';
+  var raw = text;
+  if (/^www\./i.test(raw)) raw = 'https://' + raw;
+  else if (!/^[a-z][a-z0-9+.-]*:/i.test(raw)) {
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+(?:[/?#].*)?$/i.test(raw)) return '';
+    raw = 'https://' + raw;
+  }
+  if (!/^https?:\/\//i.test(raw)) return '';
+  try {
+    var parsed = new URL(raw);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname || parsed.hostname.indexOf('.') === -1) return '';
+    return parsed.href;
+  } catch (error) {
+    return '';
+  }
+}
+
+function contactCopyButtonHtml(value, label) {
+  var text = String(value || '').trim();
+  if (!text) return '';
+  return '<button type="button" class="cw-copy" data-copy="' + escapeHtml(text) + '" aria-label="复制' + escapeHtml(label) + '" title="复制' + escapeHtml(label) + '">复制</button>';
+}
+
+function copyContactValue(button) {
+  var text = button && button.getAttribute ? button.getAttribute('data-copy') : '';
+  if (!text) return Promise.resolve(false);
+  return entryCopyText(text).then(function(copied) {
+    if (copied) {
+      showToast('已复制', 'success');
+      return true;
+    }
+    // 与 copyEmailsToClipboard 相同的降级：浏览器复制失败时给出只读输入框让人手动复制。
+    showAppPrompt({ title: '复制', message: '浏览器未能直接复制，请从下方复制。', label: '内容', value: text, readonly: true, submitLabel: '完成' });
+    return false;
+  });
+}
+
+document.addEventListener('click', function(event) {
+  var button = event.target && event.target.closest ? event.target.closest('#contactsList .cw-copy') : null;
+  if (!button) return;
+  event.preventDefault();
+  copyContactValue(button);
+});
+
 function renderContacts(contacts) {
   var el = document.getElementById('contactsList');
   if (!contacts || contacts.length === 0) {
@@ -11044,11 +11106,23 @@ function renderContacts(contacts) {
     var whatsappHtml = c.whatsapp
       ? (whatsappDigits
           ? '<a class="cw-contact-whatsapp" href="https://wa.me/' + whatsappDigits + '" target="_blank" rel="noopener noreferrer">' + escapeHtml('WhatsApp ' + c.whatsapp) + '</a>'
-          : escapeHtml('WhatsApp ' + c.whatsapp))
+          : escapeHtml('WhatsApp ' + c.whatsapp)) + contactCopyButtonHtml(c.whatsapp, 'WhatsApp')
       : '';
-    var channels = [c.phone ? escapeHtml('电话 ' + c.phone) : '', whatsappHtml, c.linkedin ? escapeHtml(c.linkedin) : ''].filter(Boolean).join(' · ');
+    var phoneNumber = phoneLinkNumber(c.phone);
+    var phoneHtml = c.phone
+      ? (phoneNumber
+          ? '<a class="cw-contact-phone" href="tel:' + escapeHtml(phoneNumber) + '">' + escapeHtml('电话 ' + c.phone) + '</a>'
+          : escapeHtml('电话 ' + c.phone)) + contactCopyButtonHtml(c.phone, '电话')
+      : '';
+    var linkedinUrl = linkedinLinkUrl(c.linkedin);
+    var linkedinHtml = c.linkedin
+      ? (linkedinUrl
+          ? '<a class="cw-contact-linkedin" href="' + escapeHtml(linkedinUrl) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(c.linkedin) + '</a>'
+          : escapeHtml(c.linkedin))
+      : '';
+    var channels = [phoneHtml, whatsappHtml, linkedinHtml].filter(Boolean).join(' · ');
     var emailBlock = c.email
-      ? '<div class="cw-pemail"><a href="mailto:' + escapeHtml(c.email) + '">' + escapeHtml(c.email) + '</a>' + contactEmailVerificationHtml(c) + '</div>'
+      ? '<div class="cw-pemail"><span class="cw-pemail-line"><a href="mailto:' + escapeHtml(c.email) + '">' + escapeHtml(c.email) + '</a>' + contactCopyButtonHtml(c.email, '邮箱') + '</span>' + contactEmailVerificationHtml(c) + '</div>'
       : '';
     html += '<div class="cw-prow lit-row' + (c.email ? ' has-email' : '') + '" data-contact-id="' + contactId + '" tabindex="0"><div class="cw-pmain"><b>' + displayName + '</b>' +
       (sub ? '<span class="cw-sm">' + sub + '</span>' : '') +
