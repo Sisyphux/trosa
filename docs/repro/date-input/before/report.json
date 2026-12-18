@@ -1,0 +1,128 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18232",
+  "generatedAt": "2026-12-18T03:23:51.282Z",
+  "checks": [
+    {
+      "id": "record-date-unfocused-chinese",
+      "title": "记录沟通：未聚焦时沟通日期显示中文年月日",
+      "pass": true,
+      "detail": "{\"value\":\"2026-12-18\",\"focused\":false,\"overlayText\":\"2026年12月18日\",\"overlayVisible\":true,\"overlayDisplay\":\"flex\",\"segments\":[],\"nativeTextInvisible\":false,\"nativeColor\":\"rgb(17, 17, 17)\",\"nativeFill\":\"rgb(17, 17, 17)\",\"wrapClass\":\"zh-date is-block\"}"
+    },
+    {
+      "id": "record-date-focused-still-chinese",
+      "title": "记录沟通：点进沟通日期后仍显示中文年月日，不出现 12/18/2026 或 mm/dd/yyyy",
+      "pass": false,
+      "detail": "{\"value\":\"2026-12-18\",\"focused\":true,\"overlayText\":\"2026年12月18日\",\"overlayVisible\":false,\"overlayDisplay\":\"none\",\"segments\":[],\"nativeTextInvisible\":false,\"nativeColor\":\"rgb(17, 17, 17)\",\"nativeFill\":\"rgb(17, 17, 17)\",\"wrapClass\":\"zh-date is-block is-editing\"}"
+    },
+    {
+      "id": "record-next-date-empty-placeholder",
+      "title": "记录沟通：下一步日期为空时显示「选择日期」，不是 mm/dd/yyyy",
+      "pass": true,
+      "detail": "{\"value\":\"\",\"focused\":false,\"overlayText\":\"选择日期\",\"overlayVisible\":true,\"overlayDisplay\":\"flex\",\"segments\":[],\"nativeTextInvisible\":false,\"nativeColor\":\"rgb(17, 17, 17)\",\"nativeFill\":\"rgb(17, 17, 17)\",\"wrapClass\":\"zh-date is-block is-empty\"}"
+    },
+    {
+      "id": "record-next-date-focused-chinese",
+      "title": "记录沟通：点进空的下一步日期后显示 年/月/日 占位，不出现 mm/dd/yyyy",
+      "pass": false,
+      "detail": "{\"value\":\"\",\"focused\":true,\"overlayText\":\"选择日期\",\"overlayVisible\":false,\"overlayDisplay\":\"none\",\"segments\":[],\"nativeTextInvisible\":false,\"nativeColor\":\"rgb(17, 17, 17)\",\"nativeFill\":\"rgb(17, 17, 17)\",\"wrapClass\":\"zh-date is-block is-empty is-editing\"}"
+    },
+    {
+      "id": "record-date-keyboard-edit",
+      "title": "记录沟通：键盘把沟通日期改成 2026-11-30，显示 2026年11月30日",
+      "pass": false,
+      "detail": "{\"value\":\"0006-02-02\",\"focused\":true,\"overlayText\":\"6年2月2日\",\"overlayVisible\":false,\"overlayDisplay\":\"none\",\"segments\":[],\"nativeTextInvisible\":false,\"nativeColor\":\"rgb(17, 17, 17)\",\"nativeFill\":\"rgb(17, 17, 17)\",\"wrapClass\":\"zh-date is-block is-editing\"}"
+    },
+    {
+      "id": "record-next-date-keyboard-edit",
+      "title": "记录沟通：键盘输入 20261225，显示 2026年12月25日",
+      "pass": false,
+      "detail": "{\"value\":\"61225-02-02\",\"focused\":true,\"overlayText\":\"选择日期\",\"overlayVisible\":false,\"overlayDisplay\":\"none\",\"segments\":[],\"nativeTextInvisible\":false,\"nativeColor\":\"rgb(17, 17, 17)\",\"nativeFill\":\"rgb(17, 17, 17)\",\"wrapClass\":\"zh-date is-block is-editing\"}"
+    },
+    {
+      "id": "record-next-date-notifies-form",
+      "title": "记录沟通：日期改动触发原有联动，保存按钮显示「保存并安排下一步」",
+      "pass": true,
+      "detail": "按钮：保存并安排下一步"
+    },
+    {
+      "id": "record-chip-updates-chinese-text",
+      "title": "记录沟通：点「15 天」后日期值为 15 天后，显示对应中文日期",
+      "pass": true,
+      "detail": "{\"value\":\"2027-01-02\",\"focused\":false,\"overlayText\":\"2027年1月2日\",\"overlayVisible\":true,\"overlayDisplay\":\"flex\",\"segments\":[],\"nativeTextInvisible\":false,\"nativeColor\":\"rgb(17, 17, 17)\",\"nativeFill\":\"rgb(17, 17, 17)\",\"wrapClass\":\"zh-date is-block\"}"
+    },
+    {
+      "id": "record-arrows-step-day",
+      "title": "记录沟通：聚焦日期后 ↑↓ 按天加减（25 → 26 → 25），中文同步",
+      "pass": false,
+      "detail": "{\"up\":{\"value\":\"2026-01-25\",\"focused\":true,\"overlayText\":\"2026年1月25日\",\"overlayVisible\":false,\"overlayDisplay\":\"none\",\"segments\":[],\"nativeTextInvisible\":false,\"nativeColor\":\"rgb(17, 17, 17)\",\"nativeFill\":\"rgb(17, 17, 17)\",\"wrapClass\":\"zh-date is-block is-editing\"},\"down\":{\"value\":\"2026-12-25\",\"focused\":true,\"overlayText\":\"2026年12月25日\",\"overlayVisible\":false,\"overlayDisplay\":\"none\",\"segments\":[],\"nativeTextInvisible\":false,\"nativeColor\":\"rgb(17, 17, 17)\",\"nativeFill\":\"rgb(17, 17, 17)\",\"wrapClass\":\"zh-date is-block is-editing\"}}"
+    },
+    {
+      "id": "record-native-picker-keeps-chinese",
+      "title": "记录沟通：日历选择器选中的日期仍是中文显示（2026年12月26日）",
+      "pass": false,
+      "detail": "{\"value\":\"2026-12-26\",\"focused\":true,\"overlayText\":\"2026年12月26日\",\"overlayVisible\":false,\"overlayDisplay\":\"none\",\"segments\":[],\"nativeTextInvisible\":false,\"nativeColor\":\"rgb(17, 17, 17)\",\"nativeFill\":\"rgb(17, 17, 17)\",\"wrapClass\":\"zh-date is-block is-editing\"}"
+    },
+    {
+      "id": "record-saved-follow-date",
+      "title": "记录沟通：保存后时间线的沟通日期是 2026-11-30",
+      "pass": false,
+      "detail": "{\"follow_date\":\"0006-02-02\",\"content\":\"电话沟通，确认规格与交期。\"}"
+    },
+    {
+      "id": "record-saved-next-follow-up",
+      "title": "记录沟通：保存后下一步待办日期是 2026-12-25",
+      "pass": true,
+      "detail": "{\"title\":\"发送报价单并确认交期\",\"remind_date\":\"2026-12-25\"}"
+    },
+    {
+      "id": "add-customer-date-focused-chinese",
+      "title": "添加客户：点进「下次跟进」后显示 年/月/日 占位，不出现 mm/dd/yyyy",
+      "pass": false,
+      "detail": "{\"value\":\"\",\"focused\":true,\"overlayText\":\"选择日期\",\"overlayVisible\":false,\"overlayDisplay\":\"none\",\"segments\":[],\"nativeTextInvisible\":false,\"nativeColor\":\"rgb(17, 17, 17)\",\"nativeFill\":\"rgb(17, 17, 17)\",\"wrapClass\":\"zh-date is-block is-empty is-editing\"}"
+    },
+    {
+      "id": "add-customer-date-keyboard-edit",
+      "title": "添加客户：键盘输入 20270115 后显示 2027年1月15日",
+      "pass": false,
+      "detail": "{\"value\":\"70115-02-02\",\"focused\":true,\"overlayText\":\"选择日期\",\"overlayVisible\":false,\"overlayDisplay\":\"none\",\"segments\":[],\"nativeTextInvisible\":false,\"nativeColor\":\"rgb(17, 17, 17)\",\"nativeFill\":\"rgb(17, 17, 17)\",\"wrapClass\":\"zh-date is-block is-editing\"}"
+    },
+    {
+      "id": "add-customer-save-completes",
+      "title": "添加客户：填好下次跟进后能保存",
+      "pass": false,
+      "detail": "弹层未关闭"
+    },
+    {
+      "id": "add-customer-saved-next-follow-up",
+      "title": "添加客户：保存后客户的下次跟进是 2027-01-15",
+      "pass": false,
+      "detail": "未找到刚添加的客户"
+    },
+    {
+      "id": "record-date-mobile-chinese",
+      "title": "记录沟通（390px 窄屏）：聚焦日期仍显示中文，页面没有横向滚动",
+      "pass": false,
+      "detail": "{\"value\":\"2026-12-18\",\"focused\":true,\"overlayText\":\"2026年12月18日\",\"overlayVisible\":false,\"overlayDisplay\":\"none\",\"segments\":[],\"nativeTextInvisible\":false,\"nativeColor\":\"rgb(17, 17, 17)\",\"nativeFill\":\"rgb(17, 17, 17)\",\"wrapClass\":\"zh-date is-block is-editing\",\"docWidth\":390,\"viewport\":390}"
+    },
+    {
+      "id": "no-page-errors",
+      "title": "整个流程没有脚本错误",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "screenshots": [
+    "01-record-dialog-unfocused-1440.png",
+    "02-record-dialog-focused-date-1440.png",
+    "03-record-dialog-focused-next-date-1440.png",
+    "04-record-dialog-filled-1440.png",
+    "05-after-record-save-1440.png",
+    "06-add-customer-focused-date-1440.png",
+    "07-add-customer-filled-date-1440.png",
+    "08-after-add-customer-save-1440.png",
+    "09-record-dialog-mobile-390.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12"
+}

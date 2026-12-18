@@ -5195,66 +5195,418 @@ function formatChineseDate(dateStr) {
 }
 
 // ---- 日期输入：中文日期表达 ------------------------------------------------
-// 原生 <input type=date> 按浏览器界面语言显示（英文界面是 11/30/2026 和
-// mm/dd/yyyy），lang 属性改变不了它。给每个日期输入盖一层中文日期文字；聚焦
-// 编辑时让出原生控件，值仍然是 ISO 字符串，读写逻辑不变。
+// 原生 <input type=date> 的显示语言跟随浏览器界面语言（英文界面显示
+// 12/18/2026、mm/dd/yyyy，日期选择器也是英文），lang 属性改不了它。这里保留
+// 原生输入框和它的 ISO 值（表单、校验、日期选择器都不变），只把原生文字设为
+// 透明，在上面盖一层始终可见的中文日期“2026年12月18日”；聚焦时也不会露出
+// 英文日期。键盘编辑按年 / 月 / 日分段：数字键替换当前段、←→ 换段、
+// ↑↓ 加减、Backspace / Delete 清除；右侧原生日历图标照旧打开日期选择器。
+var _zhDateParts = ['y', 'm', 'd'];
+var _zhDateNativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+var _zhDateFocusBound = false;
+
 function zhDateFieldText(value) {
   var match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return '选择日期';
   return Number(match[1]) + '年' + Number(match[2]) + '月' + Number(match[3]) + '日';
 }
 
-function syncZhDateField(input) {
-  var text = input && input._zhDateText;
+function zhDateDaysInMonth(year, month) {
+  var lengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (month === 2 && ((year % 4 === 0 && year % 100 !== 0) || year % 400 === 0)) return 29;
+  return lengths[month - 1] || 31;
+}
+
+function zhDatePartsFromIso(value) {
+  var match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  return { y: match[1], m: String(Number(match[2])), d: String(Number(match[3])) };
+}
+
+function zhDateIsoFromDraft(draft) {
+  if (!draft || !draft.y || !draft.m || !draft.d) return '';
+  var year = Number(draft.y);
+  var month = Number(draft.m);
+  var day = Number(draft.d);
+  if (!(year >= 1 && year <= 9999) || !(month >= 1 && month <= 12)) return '';
+  if (!(day >= 1 && day <= zhDateDaysInMonth(year, month))) return '';
+  return String(year).padStart(4, '0') + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+}
+
+function zhDateDraftFromValue(input, value) {
+  input._zhDateDraft = zhDatePartsFromIso(value) || { y: '', m: '', d: '' };
+  input._zhDateBuffer = '';
+  input._zhDateLastValue = value;
+}
+
+function renderZhDateField(input) {
+  var text = input._zhDateText;
   if (!text) return;
-  var value = input.value;
-  text.textContent = zhDateFieldText(value);
-  if (input._zhDateWrap) input._zhDateWrap.classList.toggle('is-empty', !value);
+  var wrap = input._zhDateWrap;
+  var draft = input._zhDateDraft || { y: '', m: '', d: '' };
+  var editing = !!input._zhDateEditing;
+  var hasParts = !!(draft.y || draft.m || draft.d);
+  if (wrap) wrap.classList.toggle('is-empty', !hasParts && !input._zhDateBuffer);
+  if (!editing && !hasParts) {
+    text.textContent = '选择日期';
+    return;
+  }
+  text.textContent = '';
+  var activeKey = editing ? _zhDateParts[input._zhDateActive] : '';
+  _zhDateParts.forEach(function(key) {
+    var seg = document.createElement('span');
+    seg.className = 'zh-date-seg';
+    seg.setAttribute('data-seg', key);
+    var value = key === activeKey && input._zhDateBuffer ? input._zhDateBuffer : draft[key];
+    if (value) seg.textContent = String(value);
+    else seg.classList.add('is-blank');
+    if (key === activeKey) seg.classList.add('is-active');
+    text.appendChild(seg);
+    var sep = document.createElement('span');
+    sep.className = 'zh-date-sep';
+    sep.textContent = key === 'y' ? '年' : key === 'm' ? '月' : '日';
+    text.appendChild(sep);
+  });
+}
+
+function syncZhDateField(input) {
+  if (!input || !input._zhDateText) return;
+  var value = _zhDateNativeValue.get.call(input);
+  if (input._zhDateEditing) {
+    // 编辑中只有在原生值被外部改掉（日期选择器、粘贴、脚本赋值）时才重读，
+    // 否则保留正在输入的分段和草稿。
+    if (value !== input._zhDateLastValue) {
+      zhDateDraftFromValue(input, value);
+      renderZhDateField(input);
+    }
+    return;
+  }
+  zhDateDraftFromValue(input, value);
+  renderZhDateField(input);
+}
+
+function zhDateSyncFromDraft(input) {
+  var iso = zhDateIsoFromDraft(input._zhDateDraft);
+  var changed = false;
+  if (input._zhDateLastValue !== iso) {
+    _zhDateNativeValue.set.call(input, iso);
+    input._zhDateLastValue = _zhDateNativeValue.get.call(input);
+    changed = true;
+  }
+  renderZhDateField(input);
+  if (changed) {
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+}
+
+function zhDateClampDraft(input) {
+  var draft = input._zhDateDraft;
+  if (!draft.y || !draft.m || !draft.d) return;
+  var maxDay = zhDateDaysInMonth(Number(draft.y), Number(draft.m));
+  if (Number(draft.d) > maxDay) draft.d = String(maxDay);
+}
+
+function zhDateCommitBuffer(input) {
+  var raw = input._zhDateBuffer || '';
+  if (!raw) return false;
+  var key = _zhDateParts[input._zhDateActive];
+  var draft = input._zhDateDraft;
+  input._zhDateBuffer = '';
+  var number = Number(raw);
+  var value = '';
+  if (key === 'y') {
+    if (raw.length === 4 && number >= 1) value = raw;
+  } else if (key === 'm') {
+    if (number >= 1 && number <= 12) value = String(number);
+    else if (number > 12) value = '12';
+  } else {
+    var maxDay = (draft.y && draft.m) ? zhDateDaysInMonth(Number(draft.y), Number(draft.m)) : 31;
+    if (number >= 1 && number <= maxDay) value = String(number);
+    else if (number > maxDay) value = String(maxDay);
+  }
+  if (!value) {
+    renderZhDateField(input);
+    return false;
+  }
+  draft[key] = value;
+  zhDateClampDraft(input);
+  zhDateSyncFromDraft(input);
+  return true;
+}
+
+function zhDateSetSegment(input, index) {
+  var next = Math.max(0, Math.min(2, index));
+  if (next !== input._zhDateActive && input._zhDateBuffer) zhDateCommitBuffer(input);
+  input._zhDateActive = next;
+  input._zhDateBuffer = '';
+  renderZhDateField(input);
+}
+
+function zhDateTypeDigit(input, digit) {
+  var key = _zhDateParts[input._zhDateActive];
+  var buffer = input._zhDateBuffer || '';
+  if (key === 'y') {
+    if (buffer.length >= 4) buffer = '';
+    buffer += digit;
+    input._zhDateBuffer = buffer;
+    if (buffer.length === 4) {
+      if (zhDateCommitBuffer(input)) zhDateSetSegment(input, 1);
+    } else {
+      renderZhDateField(input);
+    }
+    return;
+  }
+  if (buffer.length >= 2) buffer = '';
+  buffer += digit;
+  input._zhDateBuffer = buffer;
+  var number = Number(buffer);
+  if (key === 'm') {
+    if (buffer.length === 2 || number >= 2) {
+      if (zhDateCommitBuffer(input)) zhDateSetSegment(input, 2);
+    } else {
+      renderZhDateField(input);
+    }
+    return;
+  }
+  if (buffer.length === 2 || number >= 4) {
+    zhDateCommitBuffer(input);
+  } else {
+    renderZhDateField(input);
+  }
+}
+
+function zhDateBackspace(input) {
+  if (input._zhDateBuffer) {
+    input._zhDateBuffer = input._zhDateBuffer.slice(0, -1);
+    renderZhDateField(input);
+    return;
+  }
+  var key = _zhDateParts[input._zhDateActive];
+  if (input._zhDateDraft[key]) {
+    input._zhDateDraft[key] = '';
+    zhDateSyncFromDraft(input);
+    return;
+  }
+  if (input._zhDateActive > 0) {
+    input._zhDateActive -= 1;
+    renderZhDateField(input);
+  }
+}
+
+function zhDateDelete(input) {
+  var key = _zhDateParts[input._zhDateActive];
+  input._zhDateBuffer = '';
+  if (input._zhDateDraft[key]) {
+    input._zhDateDraft[key] = '';
+    zhDateSyncFromDraft(input);
+  } else {
+    renderZhDateField(input);
+  }
+}
+
+function zhDateAdjust(input, direction) {
+  zhDateCommitBuffer(input);
+  var draft = input._zhDateDraft;
+  if (!draft.y && !draft.m && !draft.d) {
+    var today = new Date();
+    input._zhDateDraft = { y: String(today.getFullYear()), m: String(today.getMonth() + 1), d: String(today.getDate()) };
+    zhDateSyncFromDraft(input);
+    return;
+  }
+  if (!zhDateIsoFromDraft(draft)) {
+    // 只填了部分分段时先用今天补齐空缺，再加减当前段。
+    var base = new Date();
+    input._zhDateDraft = {
+      y: draft.y || String(base.getFullYear()),
+      m: draft.m || String(base.getMonth() + 1),
+      d: draft.d || String(base.getDate())
+    };
+    draft = input._zhDateDraft;
+  }
+  var key = _zhDateParts[input._zhDateActive];
+  var year = Number(draft.y);
+  var month = Number(draft.m);
+  var day = Number(draft.d);
+  if (key === 'y') {
+    year += direction;
+    if (year < 1 || year > 9999) return;
+  } else if (key === 'm') {
+    month += direction;
+    if (month < 1) { month = 12; year -= 1; }
+    else if (month > 12) { month = 1; year += 1; }
+    if (year < 1 || year > 9999) return;
+  } else {
+    var date = new Date(2000, 0, 1, 12);
+    date.setFullYear(year, month - 1, day);
+    date.setDate(date.getDate() + direction);
+    year = date.getFullYear();
+    month = date.getMonth() + 1;
+    day = date.getDate();
+  }
+  var maxDay = zhDateDaysInMonth(year, month);
+  if (day > maxDay) day = maxDay;
+  input._zhDateDraft = { y: String(year).padStart(4, '0'), m: String(month), d: String(day) };
+  zhDateSyncFromDraft(input);
+}
+
+function zhDateDigitFromKey(key) {
+  if (!key || key.length !== 1) return '';
+  var code = key.charCodeAt(0);
+  if (code >= 48 && code <= 57) return key;
+  if (code >= 0xFF10 && code <= 0xFF19) return String.fromCharCode(code - 0xFF10 + 48);
+  return '';
+}
+
+function zhDateIsoFromText(text) {
+  var match = String(text || '').trim().match(/^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?$/);
+  if (!match) return '';
+  return zhDateIsoFromDraft({ y: match[1], m: String(Number(match[2])), d: String(Number(match[3])) });
+}
+
+function zhDateSegmentAt(input, clientX) {
+  var text = input._zhDateText;
+  var segs = text ? text.querySelectorAll('.zh-date-seg') : [];
+  if (!segs.length) return input._zhDateActive;
+  var firstBlank = -1;
+  var best = input._zhDateActive;
+  var bestDist = Infinity;
+  var lastRight = null;
+  Array.prototype.forEach.call(segs, function(seg, index) {
+    if (firstBlank < 0 && seg.classList.contains('is-blank')) firstBlank = index;
+    var rect = seg.getBoundingClientRect();
+    if (!rect || (!rect.width && !rect.height)) return;
+    lastRight = rect.right;
+    var dist = clientX < rect.left ? rect.left - clientX : clientX > rect.right ? clientX - rect.right : 0;
+    if (dist < bestDist) { bestDist = dist; best = index; }
+  });
+  // 点在文字右边（空白区域或日历图标附近）：有空缺段先补空缺，否则不换段。
+  if (lastRight !== null && clientX > lastRight + 4) {
+    return firstBlank >= 0 ? firstBlank : input._zhDateActive;
+  }
+  return best;
+}
+
+function bindZhDateInput(input) {
+  input._zhDateBound = true;
+  var wrap = document.createElement('span');
+  wrap.className = 'zh-date' + (input.classList.contains('form-control') ? ' is-block' : '');
+  input.parentNode.insertBefore(wrap, input);
+  wrap.appendChild(input);
+  var text = document.createElement('span');
+  text.className = 'zh-date-text';
+  text.setAttribute('aria-hidden', 'true');
+  wrap.appendChild(text);
+  input._zhDateWrap = wrap;
+  input._zhDateText = text;
+  input._zhDateDraft = { y: '', m: '', d: '' };
+  input._zhDateBuffer = '';
+  input._zhDateActive = 0;
+  input._zhDateEditing = false;
+  input._zhDateLastValue = _zhDateNativeValue.get.call(input);
+  // Programmatic writes (`input.value = iso`) do not fire events; keep the
+  // Chinese text in step without polling.
+  try {
+    Object.defineProperty(input, 'value', {
+      configurable: true,
+      enumerable: true,
+      get: function() { return _zhDateNativeValue.get.call(this); },
+      set: function(value) { _zhDateNativeValue.set.call(this, value); syncZhDateField(this); }
+    });
+  } catch (error) {}
+  input.addEventListener('input', function() { syncZhDateField(input); });
+  input.addEventListener('change', function() { syncZhDateField(input); });
+  input.addEventListener('focus', function() {
+    input._zhDateEditing = true;
+    var value = _zhDateNativeValue.get.call(input);
+    zhDateDraftFromValue(input, value);
+    input._zhDateActive = value ? 2 : 0;
+    wrap.classList.add('is-editing');
+    renderZhDateField(input);
+  });
+  input.addEventListener('blur', function() {
+    if (!input._zhDateEditing) return;
+    zhDateCommitBuffer(input);
+    input._zhDateEditing = false;
+    input._zhDateBuffer = '';
+    wrap.classList.remove('is-editing');
+    syncZhDateField(input);
+  });
+  input.addEventListener('click', function(event) {
+    if (input.disabled || input.readOnly || !input._zhDateEditing) return;
+    if (!event.detail) return;
+    var index = zhDateSegmentAt(input, event.clientX);
+    if (index !== input._zhDateActive) zhDateSetSegment(input, index);
+  });
+  input.addEventListener('keydown', function(event) {
+    if (input.disabled || input.readOnly) return;
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    var key = event.key;
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      event.preventDefault();
+      zhDateSetSegment(input, input._zhDateActive + (key === 'ArrowLeft' ? -1 : 1));
+      return;
+    }
+    if (key === 'ArrowUp' || key === 'ArrowDown') {
+      event.preventDefault();
+      zhDateAdjust(input, key === 'ArrowUp' ? 1 : -1);
+      return;
+    }
+    if (key === 'Backspace') {
+      event.preventDefault();
+      zhDateBackspace(input);
+      return;
+    }
+    if (key === 'Delete') {
+      event.preventDefault();
+      zhDateDelete(input);
+      return;
+    }
+    var digit = zhDateDigitFromKey(key);
+    if (digit) {
+      event.preventDefault();
+      zhDateTypeDigit(input, digit);
+      return;
+    }
+    // 其它可打印字符交给我们的分段逻辑吞掉，避免原生控件在透明文字后面
+    // 悄悄改值。
+    if (key && key.length === 1 && key !== ' ') event.preventDefault();
+  });
+  input.addEventListener('paste', function(event) {
+    if (input.disabled || input.readOnly) return;
+    var clipboard = event.clipboardData || window.clipboardData;
+    if (!clipboard) return;
+    var iso = zhDateIsoFromText(clipboard.getData('text'));
+    if (!iso) return;
+    event.preventDefault();
+    input._zhDateDraft = zhDatePartsFromIso(iso);
+    input._zhDateBuffer = '';
+    zhDateSyncFromDraft(input);
+  });
+  renderZhDateField(input);
+  var computed = window.getComputedStyle(input);
+  text.style.fontFamily = computed.fontFamily;
+  text.style.fontSize = computed.fontSize;
+  text.style.fontWeight = computed.fontWeight;
+  text.style.lineHeight = computed.lineHeight;
+  text.style.letterSpacing = computed.letterSpacing;
+  text.style.paddingLeft = computed.paddingLeft || '10px';
 }
 
 function syncAllZhDateFields() {
-  Array.prototype.slice.call(document.querySelectorAll('input[type="date"]')).forEach(syncZhDateField);
+  Array.prototype.slice.call(document.querySelectorAll('input[type="date"]')).forEach(function(input) {
+    if (!input._zhDateBound) bindZhDateInput(input);
+    syncZhDateField(input);
+  });
 }
 
 function initZhDateFields() {
-  var nativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-  Array.prototype.slice.call(document.querySelectorAll('input[type="date"]')).forEach(function(input) {
-    if (input._zhDateBound) return;
-    input._zhDateBound = true;
-    var wrap = document.createElement('span');
-    wrap.className = 'zh-date' + (input.classList.contains('form-control') ? ' is-block' : '');
-    input.parentNode.insertBefore(wrap, input);
-    wrap.appendChild(input);
-    var text = document.createElement('span');
-    text.className = 'zh-date-text';
-    text.setAttribute('aria-hidden', 'true');
-    wrap.appendChild(text);
-    input._zhDateWrap = wrap;
-    input._zhDateText = text;
-    // Programmatic writes (`input.value = iso`) do not fire events; keep the
-    // Chinese text in step without polling.
-    try {
-      Object.defineProperty(input, 'value', {
-        configurable: true,
-        enumerable: true,
-        get: function() { return nativeValue.get.call(this); },
-        set: function(value) { nativeValue.set.call(this, value); syncZhDateField(this); }
-      });
-    } catch (error) {}
-    input.addEventListener('input', function() { syncZhDateField(input); });
-    input.addEventListener('change', function() { syncZhDateField(input); });
-    input.addEventListener('focus', function() { wrap.classList.add('is-editing'); });
-    input.addEventListener('blur', function() { wrap.classList.remove('is-editing'); syncZhDateField(input); });
-    syncZhDateField(input);
-    var computed = window.getComputedStyle(input);
-    text.style.fontFamily = computed.fontFamily;
-    text.style.fontSize = computed.fontSize;
-    text.style.fontWeight = computed.fontWeight;
-    text.style.lineHeight = computed.lineHeight;
-    text.style.letterSpacing = computed.letterSpacing;
-    text.style.paddingLeft = computed.paddingLeft || '10px';
-  });
-  document.addEventListener('focusin', syncAllZhDateFields, true);
+  if (!_zhDateFocusBound) {
+    document.addEventListener('focusin', syncAllZhDateFields, true);
+    _zhDateFocusBound = true;
+  }
+  syncAllZhDateFields();
 }
 
 // Inbox 其他事项的日期：同年写“10月21日”，跨年才带年份（完整日期留在悬停提示里）。
@@ -18115,6 +18467,7 @@ function renderDialogueThread() {
   }
   if (!dialogueThread) { pane.innerHTML = loadLoadingHtml('正在打开对话…'); return; }
   pane.innerHTML = renderDialogueThreadHtml();
+  syncAllZhDateFields();
   fitDialogueWorkspace();
   growDialogueReply();
   // 打开就停在要你回答的那一句（没有就停在最新一句）。

@@ -4137,6 +4137,32 @@ class ModalValidationRegressionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('modal validation regression: OK', result.stdout)
 
+    def test_chinese_date_input_flow_in_a_real_dom(self):
+        harness = ROOT / 'tests' / 'support' / 'date_input_check.cjs'
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not available')
+        if not (ROOT / 'browser-extension' / 'node_modules' / 'jsdom').exists():
+            self.skipTest('jsdom is not installed (run npm install in browser-extension)')
+        result = subprocess.run(
+            [node, str(harness)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('date input regression: OK', result.stdout)
+
+    def test_chinese_date_overlay_stays_visible_while_editing(self):
+        css = (ROOT / 'app' / 'static' / 'swiss-d.css').read_text(encoding='utf-8')
+        block = css[css.index('/* 日期输入：'):]
+        block = block[:block.index('}', block.index('.zh-date.is-editing .zh-date-seg.is-active')) + 1]
+        self.assertIn('.zh-date > input[type="date"]', block)
+        self.assertIn('-webkit-text-fill-color:transparent', block)
+        self.assertNotIn('.zh-date.is-editing .zh-date-text{display:none', block)
+        self.assertIn('.zh-date.is-editing .zh-date-seg.is-active', block)
+
     def test_date_chips_meet_the_target_floor(self):
         self.assertIn('#trosa .modal .next-date-choices button', self.css)
         # 36px default, 44px on touch, both in the new section-10 block.

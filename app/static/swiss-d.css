@@ -592,14 +592,20 @@ html.motion-reduced #trosa .dialogue-mark.is-erasing{opacity:0}
 /* 设置分区跳转后给吸顶标题留出位置 */
 #trosa .settings-sections .card{scroll-margin-top:96px}
 
-/* 日期输入：中文日期盖层，聚焦编辑时让出原生控件 */
+/* 日期输入：原生 date 控件只留日历图标和日期选择器，文字始终由中文盖层显示；
+   聚焦时也不露出原生的 mm/dd/yyyy。编辑中的年月日分段由脚本高亮当前段。 */
 .zh-date{position:relative;display:inline-block;max-width:100%}
 .zh-date.is-block{display:block;width:100%}
+.zh-date > input[type="date"]{color:transparent !important;-webkit-text-fill-color:transparent !important;caret-color:transparent !important}
 .zh-date-text{position:absolute;left:1px;top:1px;right:26px;bottom:1px;display:flex;align-items:center;
   overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:none;
   background:var(--dl-paper,#fff);color:var(--dl-ink,#111);border-radius:1px}
 .zh-date.is-empty:not(.is-editing) .zh-date-text{color:var(--dl-ink-3,#595959)}
-.zh-date.is-editing .zh-date-text{display:none}
+.zh-date.is-editing .zh-date-seg{display:inline-block}
+.zh-date.is-editing .zh-date-seg.is-blank{min-width:.9em;text-align:center;color:var(--dl-ink-3,#595959)}
+.zh-date.is-editing .zh-date-seg.is-blank::before{content:"–"}
+.zh-date.is-editing .zh-date-seg.is-active{background:var(--dl-ink-wash-2,rgba(17,17,17,.08));
+  box-shadow:inset 0 -2px 0 var(--dl-ink,#111);color:var(--dl-ink,#111)}
 
 /* Customer dialogue: the existing Inbox surface, with confirmation kept on the paper. */
 #trosa #customerAiInboxButton[hidden]{display:none}
