@@ -17977,7 +17977,13 @@ function dialogueClearDraft(key) {
   var entry = dialogueDrafts[key];
   if (entry) dialogueReleaseAttachments(entry.attachments);
   delete dialogueDrafts[key];
-  if (dialogueCurrentDraftKey() === key) { dialogueDraft = ''; dialogueAttachments = []; }
+  if (dialogueCurrentDraftKey() === key) {
+    dialogueDraft = '';
+    dialogueAttachments = [];
+    // 文本框本身也要清掉：否则刷新对话/切换时 captureDialogueDraftFromInput 又会把旧字读回来。
+    var input = document.getElementById('dialogueReplyInput');
+    if (input) input.value = '';
+  }
 }
 
 // 文本框里的字可能还没经过 oninput（例如脚本直接赋值）：切换前先收进当前草稿。
@@ -19922,10 +19928,11 @@ async function submitDialogueNote() {
     return false;
   }
   dialogueSending = false;
+  // 先清草稿并复位输入框：下面 loadDialogue() 会在「和 sela 说」模式下重绘，旧字不能被读回来再显示。
+  dialogueClearDraft('note');
   dialogueNoteMode = false;
   var notePage = document.getElementById('page-dialogue');
   if (notePage) notePage.classList.remove('dialogue-note-open');
-  dialogueClearDraft('note');
   showToast('已发给 sela', 'success');
   var created = data && data.thread && data.thread.id;
   await loadDialogue();

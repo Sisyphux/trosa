@@ -1,0 +1,65 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18197",
+  "generatedAt": "2026-12-18T05:33:18.295Z",
+  "checks": [
+    {
+      "id": "thread-created",
+      "title": "建好两条测试对话",
+      "pass": true,
+      "detail": "thread=e65f1a53-5dee-4e86-a652-6425c83e63dc other=20c8dec9-21a6-47eb-a403-0a28b6d6d1e9"
+    },
+    {
+      "id": "cleared-after-send",
+      "title": "发送后输入框立刻清空",
+      "pass": true,
+      "detail": "\"\""
+    },
+    {
+      "id": "still-cleared-after-refresh",
+      "title": "回话刷新完成后输入框仍为空（不显示上一条）",
+      "pass": true,
+      "detail": "\"\""
+    },
+    {
+      "id": "second-reply-clear",
+      "title": "连续发第二条后输入框为空",
+      "pass": true,
+      "detail": "\"\""
+    },
+    {
+      "id": "no-draft-left-after-switch",
+      "title": "切回原对话不显示已发出的文字",
+      "pass": true,
+      "detail": "\"\""
+    },
+    {
+      "id": "draft-not-shown-on-other-thread",
+      "title": "切到别的对话不显示这条的草稿",
+      "pass": true,
+      "detail": "\"\""
+    },
+    {
+      "id": "draft-restored",
+      "title": "没发出去的草稿切回来还在",
+      "pass": true,
+      "detail": "\"先写一半的话\""
+    },
+    {
+      "id": "note-mode-cleared",
+      "title": "「和 sela 说」发出去后输入框清空",
+      "pass": true,
+      "detail": "\"\""
+    }
+  ],
+  "screenshots": [
+    "01-after-reply.png",
+    "02-after-second-reply.png",
+    "03-after-switch.png",
+    "04-draft-restored.png",
+    "05-after-note.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "exitCode": 0
+}

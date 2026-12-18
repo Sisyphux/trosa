@@ -1,0 +1,65 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18198",
+  "generatedAt": "2026-12-18T05:32:06.289Z",
+  "checks": [
+    {
+      "id": "thread-created",
+      "title": "建好两条测试对话",
+      "pass": true,
+      "detail": "thread=007f50cc-d488-4caa-862d-90ac54dad2fb other=4f7368fc-33fe-488f-be80-7330d3f25427"
+    },
+    {
+      "id": "cleared-after-send",
+      "title": "发送后输入框立刻清空",
+      "pass": false,
+      "detail": "\"他回信了，说目前没有印尼物流渠道，我们还是简单回复一下。我们中国也是工厂，而且是主体，如果他们习惯在中国采购的话，我们也可以提供报价。\""
+    },
+    {
+      "id": "still-cleared-after-refresh",
+      "title": "回话刷新完成后输入框仍为空（不显示上一条）",
+      "pass": false,
+      "detail": "\"他回信了，说目前没有印尼物流渠道，我们还是简单回复一下。我们中国也是工厂，而且是主体，如果他们习惯在中国采购的话，我们也可以提供报价。\""
+    },
+    {
+      "id": "second-reply-clear",
+      "title": "连续发第二条后输入框为空",
+      "pass": false,
+      "detail": "\"那就按中国工厂的口径回复，报 FOB 价格并问他常用规格。\""
+    },
+    {
+      "id": "no-draft-left-after-switch",
+      "title": "切回原对话不显示已发出的文字",
+      "pass": false,
+      "detail": "\"那就按中国工厂的口径回复，报 FOB 价格并问他常用规格。\""
+    },
+    {
+      "id": "draft-not-shown-on-other-thread",
+      "title": "切到别的对话不显示这条的草稿",
+      "pass": true,
+      "detail": "\"\""
+    },
+    {
+      "id": "draft-restored",
+      "title": "没发出去的草稿切回来还在",
+      "pass": true,
+      "detail": "\"先写一半的话\""
+    },
+    {
+      "id": "note-mode-cleared",
+      "title": "「和 sela 说」发出去后输入框清空",
+      "pass": true,
+      "detail": "\"\""
+    }
+  ],
+  "screenshots": [
+    "01-after-reply.png",
+    "02-after-second-reply.png",
+    "03-after-switch.png",
+    "04-draft-restored.png",
+    "05-after-note.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "exitCode": 20
+}

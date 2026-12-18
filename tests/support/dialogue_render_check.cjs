@@ -169,6 +169,19 @@ win.fetch = async (url, options) => {
       if (summary) Object.assign(summary, { awaiting: 'sela', revision: 3 });
       return jsonResponse({ success: true, thread: replied, message: {}, undo_token: null });
     }
+    if (method === 'POST' && /^\/api\/inbox\/threads$/.test(target)) {
+      // 「和 sela 说」新开一条对话：建好后列表里能打开它。
+      const noteId = 'eeeeeeee-5555-4555-8555-555555555555';
+      const payload = JSON.parse((options && options.body) || '{}');
+      const note = { id: noteId, subject: 'note:m5', title: '和 sela 说', status: 'open', awaiting: 'sela', revision: 1,
+        opened_at: now(), updated_at: now(), closed_at: null, closed_by: null, closed_summary: null,
+        last_message_preview: { role: 'human', text: payload.text || '', created_at: now() },
+        messages: [{ id: 'm9', thread_id: noteId, seq: 1, role: 'human', text: payload.text || '',
+          suggested_replies: [], refs: [], hints: null, attachments: [], created_at: now() }] };
+      threads[noteId] = note;
+      if (!summaries.some((item) => item.id === noteId)) summaries.push(note);
+      return jsonResponse({ success: true, thread: note });
+    }
     if (method === 'POST' && /\/close$/.test(target)) {
       closePosts += 1;
       const id = decodeURIComponent(target.split('/api/inbox/threads/')[1].split('/')[0]);
@@ -313,11 +326,12 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.ok(threadPane.querySelector('.dialogue-conflict').textContent.includes('有新消息，请先看'));
   assert.ok(threadPane.querySelector('.dialogue-composer-error').textContent.includes('有新消息，请先看'));
 
-  // 正常发送：提示「已收到」，留在原对话，右上角出现「下一条等你」。
+  // 正常发送：提示「已收到」，留在原对话，右上角出现「下一条等你」；输入框立刻清空，不能再读回旧字。
   replyMode = 'success';
   doc.getElementById('dialogueReplyInput').value = '是，排除这家竞品';
   await win.submitDialogueReply({ preventDefault() {} });
   assert.ok(doc.getElementById('toastContainer').textContent.includes('已收到'), '应提示 已收到');
+  assert.equal(doc.getElementById('dialogueReplyInput').value, '', '发送后输入框应立刻清空，不保留上一条');
   assert.equal(win.dialogueSelectedId, A, '发送后应留在原对话');
   assert.ok(doc.querySelector('.dialogue-row.is-selected[data-dialogue-id="' + A + '"]'));
   assert.equal(doc.getElementById('toastContainer').textContent.includes('已重新打开'), false, '普通发送不说重新打开');
@@ -338,6 +352,18 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.equal(resumePosts, resumeBefore + 1, '归档对话的发送应走 /resume');
   assert.equal(replyPosts, replyBefore, '归档对话不应再走 /reply');
   assert.ok(doc.getElementById('toastContainer').textContent.includes('已重新打开'), '应提示 已重新打开');
+  assert.equal(doc.getElementById('dialogueReplyInput').value, '', '归档对话发出去后输入框也应清空');
+
+  // 「和 sela 说」发出去后输入框也清空，旧字不能落进随后打开的那条对话。
+  await win.selectDialogueThread(A);
+  win.startDialogueNote();
+  const noteInput = doc.getElementById('dialogueReplyInput');
+  noteInput.value = '记一句：今天和 Carlos 通了电话';
+  noteInput.dispatchEvent(new win.Event('input'));
+  await win.submitDialogueReply({ preventDefault() {} });
+  assert.equal(doc.getElementById('dialogueReplyInput').value, '', '「和 sela 说」发出去后输入框应清空');
+  await win.selectDialogueThread(A);
+  assert.equal(doc.getElementById('dialogueReplyInput').value, '', '旧字不应留在旁边的对话草稿里');
 
   // 键盘 J/K 在列表内切换（顺序：等你 B → 处理中 A、C、D）。
   await win.selectDialogueThread(B);

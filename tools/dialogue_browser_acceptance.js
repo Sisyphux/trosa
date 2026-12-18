@@ -114,6 +114,13 @@ await page.locator('#dialogueReplyInput').press('Enter');                 // ope
 await toast('已收到').first().waitFor({ timeout: 15000 });
 // 发出去后留在这条对话里看「处理中」，不再自动跳走。
 await page.waitForFunction((id) => window.dialogueSelectedId === id, threads['dialogue-01'], { timeout: 15000 });
+await page.waitForFunction(() => {
+  const button = document.querySelector('#dialogueComposer button[type="submit"]');
+  return button && !button.disabled;
+}, null, { timeout: 15000 });
+// 发出去后输入框立刻清空，不能再显示上一条。
+const clearedAfterReply = await page.evaluate(() => document.getElementById('dialogueReplyInput').value);
+if (clearedAfterReply !== '') throw new Error('reply box kept the sent text after send: ' + JSON.stringify(clearedAfterReply));
 if (await groupCount('awaiting') !== 3) throw new Error('reply did not move the thread out of 等你: ' + await groupCount('awaiting'));
 await page.waitForFunction(() => (document.getElementById('dialogueNavCount') || {}).textContent === '3', null, { timeout: 15000 });
 const nextButton = page.locator('#dialogueThreadPane .dialogue-next-btn');
