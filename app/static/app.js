@@ -2168,7 +2168,39 @@ document.addEventListener('keydown', function(e) {
 // list: it only moves the viewport and marks the section you are reading, so it
 // can never change a stored preference or submit a form on its own.
 var _settingsSectionScrollBound = false;
-var _settingsNavLockUntil = 0;
+var _settingsPinnedSection = '';
+var _settingsPinnedArrived = false;
+
+function settingsSectionParkOffset(section) {
+  // scrollIntoView stops where scroll-padding-top (visual-v5.css) plus the
+  // card's scroll-margin-top (swiss-d.css) meet.
+  var style = window.getComputedStyle ? window.getComputedStyle(section) : null;
+  var pad = style ? parseFloat(style.getPropertyValue('scroll-padding-top')) : NaN;
+  if (!(pad >= 0)) {
+    var rootStyle = window.getComputedStyle ? window.getComputedStyle(document.documentElement) : null;
+    pad = rootStyle ? parseFloat(rootStyle.getPropertyValue('scroll-padding-top')) : NaN;
+  }
+  var margin = style ? parseFloat(style.scrollMarginTop) : NaN;
+  return (isFinite(pad) ? pad : 72) + (isFinite(margin) ? margin : 96);
+}
+
+function isSettingsSectionVisible(section) {
+  if (!section || section.hidden) return false;
+  if (section.style.display === 'none' || section.classList.contains('module-hidden')) return false;
+  var style = window.getComputedStyle ? window.getComputedStyle(section) : null;
+  return !style || style.display !== 'none';
+}
+
+function visibleSettingsSections() {
+  return Array.prototype.slice.call(document.querySelectorAll('#page-settings [data-settings-section]')).filter(isSettingsSectionVisible);
+}
+
+function settingsSectionScrollTarget(section) {
+  var scrollY = window.scrollY || window.pageYOffset || 0;
+  var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  var top = section.getBoundingClientRect().top + scrollY - settingsSectionParkOffset(section);
+  return Math.min(Math.max(top, 0), maxScroll);
+}
 
 function setActiveSettingsSection(id) {
   document.querySelectorAll('#page-settings .settings-nav-item').forEach(function(button) {
@@ -2182,47 +2214,64 @@ function scrollToSettingsSection(id) {
   // The nav key is data-settings-target; the matching card carries the same key
   // in data-settings-section, whatever its element id happens to be.
   var target = document.querySelector('#page-settings [data-settings-section="' + id + '"]');
-  if (!target) return;
+  if (!isSettingsSectionVisible(target)) return;
+  // Remember the entry the reader chose: the last few sections all stop at the
+  // bottom of the page and cannot be told apart by scroll position alone. The
+  // pin is only honoured once the page has reached the target and is dropped
+  // as soon as the reader scrolls away, so the highlight still follows them.
+  _settingsPinnedSection = id;
+  _settingsPinnedArrived = false;
   setActiveSettingsSection(id);
-  // Keep the clicked entry highlighted while its smooth scroll is running;
-  // otherwise the scroll handler would pick whatever passes the header first.
-  _settingsNavLockUntil = Date.now() + 1400;
-  var reduceMotion = typeof isMotionLite === 'function' && isMotionLite();
+  var reduceMotion = (typeof isMotionLite === 'function' && isMotionLite()) || _motionReduced;
   if (target.scrollIntoView) target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
 }
 
+function pickActiveSettingsSection() {
+  // Only cards actually shown count: a hidden card (团队成员 for non-admins,
+  // or an optional module switched off) reports a zero rectangle at the top.
+  var sections = visibleSettingsSections();
+  if (!sections.length) return;
+  var scrollY = window.scrollY || window.pageYOffset || 0;
+  var current = sections[0].dataset.settingsSection;
+  var currentTarget = -Infinity;
+  var pinnedSection = null;
+  sections.forEach(function(section) {
+    var key = section.dataset.settingsSection;
+    // The active entry is the last section whose parked position the page has
+    // reached; this follows the scroll instead of guessing from the click. The
+    // last cards all stop at the bottom of the page (same target), so the first
+    // of them is the one that tops the viewport and owns a tie.
+    var target = settingsSectionScrollTarget(section);
+    if (target <= scrollY + 1 && target > currentTarget) {
+      current = key;
+      currentTarget = target;
+    }
+    if (_settingsPinnedSection === key) pinnedSection = section;
+  });
+  if (pinnedSection) {
+    var arrived = Math.abs(scrollY - settingsSectionScrollTarget(pinnedSection)) <= 2;
+    if (arrived) _settingsPinnedArrived = true;
+    else if (_settingsPinnedArrived) { _settingsPinnedSection = ''; pinnedSection = null; }
+  }
+  setActiveSettingsSection(pinnedSection ? _settingsPinnedSection : current);
+}
+
 function initSettingsSectionNav() {
-  var sections = Array.prototype.slice.call(document.querySelectorAll('#page-settings [data-settings-section]'));
+  var sections = document.querySelectorAll('#page-settings [data-settings-section]');
   if (!sections.length) return;
   // A hidden card (for example 团队成员 for non-admins) gets no dead nav entry.
   document.querySelectorAll('#page-settings .settings-nav-item').forEach(function(button) {
     var key = button.dataset.settingsTarget;
     var section = document.querySelector('#page-settings [data-settings-section="' + key + '"]');
-    button.hidden = !section || section.hidden || section.style.display === 'none';
+    button.hidden = !isSettingsSectionVisible(section);
   });
-  var pickActive = function() {
-    if (Date.now() < _settingsNavLockUntil) return;
-    // 200px clears the sticky workbench header and the 96px scroll margin, so
-    // the highlight matches the section actually parked under the header.
-    var offset = 200;
-    var current = sections[0].dataset.settingsSection;
-    sections.forEach(function(section) {
-      if (section.getBoundingClientRect().top - offset <= 0) current = section.dataset.settingsSection;
-    });
-    // The last sections cannot always reach the top; at the bottom of the page
-    // the last one is what the reader is looking at.
-    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) {
-      current = sections[sections.length - 1].dataset.settingsSection;
-    }
-    setActiveSettingsSection(current);
-  };
-  pickActive();
+  if (currentPage === 'settings') pickActiveSettingsSection();
   if (_settingsSectionScrollBound) return;
   _settingsSectionScrollBound = true;
   window.addEventListener('scroll', function() {
     if (currentPage !== 'settings') return;
-    if (window.requestAnimationFrame) window.requestAnimationFrame(pickActive);
-    else pickActive();
+    if (window.requestAnimationFrame) window.requestAnimationFrame(pickActiveSettingsSection);
+    else pickActiveSettingsSection();
   }, { passive: true });
 }
 
@@ -6983,6 +7032,9 @@ function applyUserPreferences() {
   applyCustomerColumnVisibility();
   applyFontSize(userPreferences.font_size);
   applyInterfacePerformance(configuredInterfacePerformanceMode());
+  // Switching an optional module off hides its settings card; refresh the nav
+  // so the entry disappears with it instead of staying as a dead link.
+  if (typeof initSettingsSectionNav === 'function') initSettingsSectionNav();
 }
 
 function performanceModeHelpText(mode) {

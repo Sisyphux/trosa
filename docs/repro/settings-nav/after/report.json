@@ -1,0 +1,272 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18241",
+  "generatedAt": "2026-12-18T02:57:24.337Z",
+  "checks": [
+    {
+      "id": "nine-nav-entries",
+      "title": "管理员看到 9 个导航入口且都有对应分区",
+      "pass": true,
+      "detail": "[{\"key\":\"personal\",\"hidden\":false},{\"key\":\"whats-new\",\"hidden\":false},{\"key\":\"ai\",\"hidden\":false},{\"key\":\"team\",\"hidden\":false},{\"key\":\"gmail\",\"hidden\":false},{\"key\":\"excel\",\"hidden\":false},{\"key\":\"server\",\"hidden\":false},{\"key\":\"health\",\"hidden\":false},{\"key\":\"system\",\"hidden\":false}]"
+    },
+    {
+      "id": "click-parks-section-and-highlights",
+      "title": "逐个点击 9 个入口：都滚到对应分区且高亮对应项",
+      "pass": true,
+      "detail": "[{\"key\":\"personal\",\"top\":168,\"area\":732,\"active\":\"personal\"},{\"key\":\"whats-new\",\"top\":168,\"area\":138,\"active\":\"whats-new\"},{\"key\":\"ai\",\"top\":168,\"area\":436,\"active\":\"ai\"},{\"key\":\"team\",\"top\":168,\"area\":307,\"active\":\"team\"},{\"key\":\"gmail\",\"top\":168,\"area\":117,\"active\":\"gmail\"},{\"key\":\"excel\",\"top\":168,\"area\":168,\"active\":\"excel\"},{\"key\":\"server\",\"top\":246,\"area\":91,\"active\":\"server\"},{\"key\":\"health\",\"top\":376,\"area\":186,\"active\":\"health\"},{\"key\":\"system\",\"top\":599,\"area\":192,\"active\":\"system\"}]"
+    },
+    {
+      "id": "scroll-highlight-follows",
+      "title": "手动滚动时高亮跟随所在分区，不靠点击",
+      "pass": true,
+      "detail": "[{\"label\":\"top\",\"scrollY\":0,\"active\":\"whats-new\",\"activeHidden\":false,\"maxScroll\":2241},{\"label\":\"scroll:ai\",\"scrollY\":1188,\"active\":\"ai\",\"activeHidden\":false,\"maxScroll\":2241},{\"label\":\"scroll:team\",\"scrollY\":1662,\"active\":\"team\",\"activeHidden\":false,\"maxScroll\":2241},{\"label\":\"scroll:gmail\",\"scrollY\":2007,\"active\":\"gmail\",\"activeHidden\":false,\"maxScroll\":2241},{\"label\":\"scroll:excel\",\"scrollY\":2162,\"active\":\"excel\",\"activeHidden\":false,\"maxScroll\":2241},{\"label\":\"scroll:bottom\",\"scrollY\":2241,\"active\":\"server\",\"activeHidden\":false,\"maxScroll\":2241}]"
+    },
+    {
+      "id": "bottom-sections-keep-highlight",
+      "title": "页面已到底时点服务器 / 系统健康 / 系统信息，高亮分别停在被点项",
+      "pass": true,
+      "detail": "[{\"key\":\"server\",\"y\":2241,\"top\":246,\"active\":\"server\",\"afterWheel\":\"server\"},{\"key\":\"health\",\"y\":2241,\"top\":376,\"active\":\"health\",\"afterWheel\":\"health\"},{\"key\":\"system\",\"y\":2241,\"top\":599,\"active\":\"system\",\"afterWheel\":\"system\"}]"
+    },
+    {
+      "id": "module-off-drops-nav-entry",
+      "title": "关闭「导入 Excel」模块后，导航里的「导入与恢复」和卡片一起隐藏",
+      "pass": true,
+      "detail": "{\"buttonHidden\":true,\"sectionHidden\":true}"
+    },
+    {
+      "id": "module-on-restores-nav-entry",
+      "title": "重新打开模块后「导入与恢复」入口恢复",
+      "pass": true,
+      "detail": "{\"buttonHidden\":false}"
+    },
+    {
+      "id": "reduced-motion-jumps",
+      "title": "减少动效时点击直接跳到目标，不做平滑动画",
+      "pass": true,
+      "detail": "{\"scrollY\":2241,\"active\":\"system\",\"activeHidden\":false,\"maxScroll\":2241}"
+    },
+    {
+      "id": "member-no-hidden-highlight",
+      "title": "普通成员不显示「团队成员」入口，高亮始终落在可见入口上",
+      "pass": true,
+      "detail": "{\"memberNav\":{\"teamHidden\":true},\"start\":{\"scrollY\":0,\"active\":\"whats-new\",\"activeHidden\":false,\"maxScroll\":1645},\"afterClick\":{\"scrollY\":251,\"active\":\"personal\",\"activeHidden\":false,\"maxScroll\":1645},\"afterWheel\":{\"scrollY\":131,\"active\":\"whats-new\",\"activeHidden\":false,\"maxScroll\":1645},\"afterGmailWheel\":{\"scrollY\":1243,\"active\":\"ai\",\"activeHidden\":false,\"maxScroll\":1645}}"
+    }
+  ],
+  "measurements": {
+    "clicks": [
+      {
+        "key": "personal",
+        "shown": true,
+        "buttonHidden": false,
+        "top": 168,
+        "visibleArea": 732,
+        "scrollY": 251,
+        "active": "personal",
+        "activeHidden": false
+      },
+      {
+        "key": "whats-new",
+        "shown": true,
+        "buttonHidden": false,
+        "top": 168,
+        "visibleArea": 138,
+        "scrollY": 75,
+        "active": "whats-new",
+        "activeHidden": false
+      },
+      {
+        "key": "ai",
+        "shown": true,
+        "buttonHidden": false,
+        "top": 168,
+        "visibleArea": 436,
+        "scrollY": 1140,
+        "active": "ai",
+        "activeHidden": false
+      },
+      {
+        "key": "team",
+        "shown": true,
+        "buttonHidden": false,
+        "top": 168,
+        "visibleArea": 307,
+        "scrollY": 1614,
+        "active": "team",
+        "activeHidden": false
+      },
+      {
+        "key": "gmail",
+        "shown": true,
+        "buttonHidden": false,
+        "top": 168,
+        "visibleArea": 117,
+        "scrollY": 1959,
+        "active": "gmail",
+        "activeHidden": false
+      },
+      {
+        "key": "excel",
+        "shown": true,
+        "buttonHidden": false,
+        "top": 168,
+        "visibleArea": 168,
+        "scrollY": 2114,
+        "active": "excel",
+        "activeHidden": false
+      },
+      {
+        "key": "server",
+        "shown": true,
+        "buttonHidden": false,
+        "top": 246,
+        "visibleArea": 91,
+        "scrollY": 2241,
+        "active": "server",
+        "activeHidden": false
+      },
+      {
+        "key": "health",
+        "shown": true,
+        "buttonHidden": false,
+        "top": 376,
+        "visibleArea": 186,
+        "scrollY": 2241,
+        "active": "health",
+        "activeHidden": false
+      },
+      {
+        "key": "system",
+        "shown": true,
+        "buttonHidden": false,
+        "top": 599,
+        "visibleArea": 192,
+        "scrollY": 2241,
+        "active": "system",
+        "activeHidden": false
+      }
+    ],
+    "scrollSteps": [
+      {
+        "label": "top",
+        "scrollY": 0,
+        "active": "whats-new",
+        "activeHidden": false,
+        "maxScroll": 2241
+      },
+      {
+        "label": "scroll:ai",
+        "scrollY": 1188,
+        "active": "ai",
+        "activeHidden": false,
+        "maxScroll": 2241
+      },
+      {
+        "label": "scroll:team",
+        "scrollY": 1662,
+        "active": "team",
+        "activeHidden": false,
+        "maxScroll": 2241
+      },
+      {
+        "label": "scroll:gmail",
+        "scrollY": 2007,
+        "active": "gmail",
+        "activeHidden": false,
+        "maxScroll": 2241
+      },
+      {
+        "label": "scroll:excel",
+        "scrollY": 2162,
+        "active": "excel",
+        "activeHidden": false,
+        "maxScroll": 2241
+      },
+      {
+        "label": "scroll:bottom",
+        "scrollY": 2241,
+        "active": "server",
+        "activeHidden": false,
+        "maxScroll": 2241
+      }
+    ],
+    "bottom": [
+      {
+        "key": "server",
+        "atBottom": true,
+        "shown": true,
+        "buttonHidden": false,
+        "top": 246,
+        "visibleArea": 91,
+        "scrollY": 2241,
+        "active": "server",
+        "activeHidden": false,
+        "afterWheelActive": "server"
+      },
+      {
+        "key": "health",
+        "atBottom": true,
+        "shown": true,
+        "buttonHidden": false,
+        "top": 376,
+        "visibleArea": 186,
+        "scrollY": 2241,
+        "active": "health",
+        "activeHidden": false,
+        "afterWheelActive": "health"
+      },
+      {
+        "key": "system",
+        "atBottom": true,
+        "shown": true,
+        "buttonHidden": false,
+        "top": 599,
+        "visibleArea": 192,
+        "scrollY": 2241,
+        "active": "system",
+        "activeHidden": false,
+        "afterWheelActive": "system"
+      }
+    ],
+    "toggle": {
+      "buttonHidden": true,
+      "sectionHidden": true
+    },
+    "member": {
+      "memberNav": {
+        "teamHidden": true
+      },
+      "start": {
+        "scrollY": 0,
+        "active": "whats-new",
+        "activeHidden": false,
+        "maxScroll": 1645
+      },
+      "afterClick": {
+        "scrollY": 251,
+        "active": "personal",
+        "activeHidden": false,
+        "maxScroll": 1645
+      },
+      "afterWheel": {
+        "scrollY": 131,
+        "active": "whats-new",
+        "activeHidden": false,
+        "maxScroll": 1645
+      },
+      "afterGmailWheel": {
+        "scrollY": 1243,
+        "active": "ai",
+        "activeHidden": false,
+        "maxScroll": 1645
+      }
+    }
+  },
+  "screenshots": [
+    "01-desktop-ai.png",
+    "02-desktop-bottom-health.png",
+    "03-member-personal.png"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "browser": "chromium 153.0.8010.12"
+}

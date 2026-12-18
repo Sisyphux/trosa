@@ -4489,6 +4489,33 @@ class ActionFeedbackRegressionTest(unittest.TestCase):
         self.assertIn('let selectedNewPool = new Set();', javascript)
 
 
+class SettingsNavRegressionTest(unittest.TestCase):
+    """设置页左侧导航：跳转、滚动高亮跟随、底部三项各自高亮、模块开关与隐藏分区。"""
+
+    def test_settings_nav_in_a_real_dom(self):
+        harness = ROOT / 'tests' / 'support' / 'settings_nav_check.cjs'
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not available')
+        if not (ROOT / 'browser-extension' / 'node_modules' / 'jsdom').exists():
+            self.skipTest('jsdom is not installed (run npm install in browser-extension)')
+        result = subprocess.run(
+            [node, str(harness)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('settings nav check: OK', result.stdout)
+
+    def test_settings_nav_shell_has_all_nine_entries(self):
+        html = (ROOT / 'app' / 'static' / 'index.html').read_text(encoding='utf-8')
+        for key in ('personal', 'whats-new', 'ai', 'team', 'gmail', 'excel', 'server', 'health', 'system'):
+            self.assertIn(f'data-settings-target="{key}"', html)
+            self.assertIn(f'data-settings-section="{key}"', html)
+
+
 class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
     """密码登录必须和访问码共用失败预算；抓网页不得访问内网。"""
 
