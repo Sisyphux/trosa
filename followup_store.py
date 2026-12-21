@@ -312,7 +312,7 @@ def describe(conn, rows):
                     f"JOIN identity.users u ON u.id = a.owner_user_id "
                     f"WHERE u.legacy_user_id = trosa.compat_current_user() "
                     f"AND m.account_id IN ({_in_clause(accounts)}) "
-                    f"AND m.reply_status = 'replied' AND COALESCE(m.reply_content, '') <> '' "
+                    f"AND lower(coalesce(m.reply_status, '')) = 'replied' AND COALESCE(m.reply_content, '') <> '' "
                     f"AND lower(coalesce(m.legacy_payload->>'is_deleted', '0')) NOT IN ('1', 'true') "
                     f"ORDER BY m.reply_at DESC NULLS LAST, m.created_at DESC", accounts):
                 r = dict(r)
@@ -334,7 +334,7 @@ def describe(conn, rows):
         if accounts:
             for r in conn.execute(
                     f"SELECT customer_id, reply_content, reply_date FROM outreach_emails "
-                    f"WHERE customer_id IN ({_in_clause(accounts)}) AND reply_status = 'replied' "
+                    f"WHERE customer_id IN ({_in_clause(accounts)}) AND lower(coalesce(reply_status, '')) = 'replied' "
                     f"AND COALESCE(reply_content, '') <> '' ORDER BY reply_date DESC, id DESC", accounts):
                 r = dict(r)
                 day = str(r['reply_date'] or '')[:10]

@@ -143,6 +143,51 @@ class FollowupStorePostgresTest(unittest.TestCase):
         self.assertEqual(second['inserted'], 0)
         self.assertEqual(rows, 1)
 
+    def test_describe_reads_the_customers_reply_kept_on_the_outreach(self):
+        import uuid
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        import db
+        import followup_store as store
+        import trosa_domain
+
+        day = datetime.now(ZoneInfo('Asia/Shanghai')).date().isoformat()
+        db.set_db_user('hamid')
+        conn = db.get_db()
+        try:
+            customer_id = trosa_domain.create_customer(conn, values={
+                'name': 'Reply Demo', 'company': 'Reply Demo ' + uuid.uuid4().hex[:8],
+                'country': 'US', 'website': ''})
+            account = conn.execute(
+                'SELECT account_id FROM trosa.account_legacy_refs '
+                'WHERE legacy_user_id=%s AND legacy_customer_id=%s',
+                ('hamid', customer_id)).fetchone()
+            self.assertIsNotNone(account, 'create_customer must register the account')
+            event_id = conn.execute(
+                "INSERT INTO trosa.timeline_events (id, account_id, event_type, direction, content, occurred_at) "
+                "VALUES (gen_random_uuid(), ?, '客户回复', 'inbound', '客户回复了邮件：Re: Acrylic', "
+                "trosa.compat_time(?)) RETURNING id",
+                (str(account[0]), day)).fetchone()[0]
+            conn.execute(
+                "INSERT INTO trosa.outreach_messages (id, account_id, subject, reply_status, reply_content, reply_at) "
+                "VALUES (gen_random_uuid(), ?, 'Acrylic', 'replied', ?, trosa.compat_time(?))",
+                (str(account[0]),
+                 'Dear Sir,\nWe have received your email and forwarded it.\n\n'
+                 'On Mon, Oct 26, 2026 Sales wrote:\n> quotation?', day))
+            row = {'id': 'x', 'account_id': str(account[0]), 'evidence_event_id': str(event_id),
+                   'reason': '客户 0 天前来信，之后还没有回复', 'suggestion_date': day, 'snooze_until': None}
+            item = store.describe(conn, [row])[0]
+            self.assertIn('We have received your email', item['last_reply']['text'])
+            self.assertNotIn('quotation?', item['last_reply']['text'])
+            conn.execute(
+                "UPDATE trosa.outreach_messages SET reply_status='bounced' WHERE account_id=?",
+                (str(account[0]),))
+            self.assertIsNone(store.describe(conn, [row])[0]['last_reply'])
+            conn.rollback()
+        finally:
+            conn.close()
+
 
 if __name__ == '__main__':
     unittest.main()
