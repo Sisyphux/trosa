@@ -16,6 +16,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 
 import db
+import communication_text
 
 ORG_ID = '859a998d-1b48-589b-8035-34dc65c01440'
 STATUSES = ('new', 'handled', 'dismissed', 'snoozed', 'expired', 'voided')
@@ -270,18 +271,26 @@ def _in_clause(values):
     return ', '.join(['?'] * len(values))
 
 
+def _reply_excerpt(value):
+    """Opening of the customer's message, without quoted history or signature."""
+    return _excerpt(communication_text.strip_quoted_email_text(value))
+
+
 def describe(conn, rows):
     """Add what the page shows: the customer's name and number, and where it last left off.
 
     ``last_said`` is a short excerpt of the timeline record the reason hangs on,
     so the member can recall the conversation without opening anything.
+    ``last_reply`` is the opening of the customer's own message when the same
+    day's outreach record kept its body (Sela replies leave only a one-line
+    fact in the timeline), so a machine receipt reads as one at a glance.
     """
     rows = list(rows)
     if not rows:
         return []
     accounts = sorted({r['account_id'] for r in rows})
     events = sorted({r['evidence_event_id'] for r in rows if r['evidence_event_id']})
-    customers, said = {}, {}
+    customers, said, replies = {}, {}, {}
     if is_postgres():
         for r in conn.execute(
                 f"SELECT id, account_id, COALESCE(NULLIF(company, ''), name) AS name FROM trosa.customer_records "
@@ -290,10 +299,25 @@ def describe(conn, rows):
             customers[str(r['account_id'])] = (r['id'], r['name'])
         if events:
             for r in conn.execute(
-                    f'SELECT id, content, result, occurred_at FROM trosa.timeline_events '
-                    f'WHERE id IN ({_in_clause(events)})', events):
+                    f'SELECT id, content, result, occurred_at, trosa.compat_local_date(occurred_at) AS local_date '
+                    f'FROM trosa.timeline_events WHERE id IN ({_in_clause(events)})', events):
                 r = dict(r)
-                said[str(r['id'])] = (_iso(r['occurred_at'])[:10], _excerpt(r['content'], r['result']))
+                said[str(r['id'])] = (_iso(r['occurred_at'])[:10], _excerpt(r['content'], r['result']),
+                                      str(r['local_date'] or '')[:10])
+        if accounts:
+            for r in conn.execute(
+                    f"SELECT m.account_id, m.reply_content, trosa.compat_local_date(m.reply_at) AS reply_date "
+                    f"FROM trosa.outreach_messages m "
+                    f"JOIN trosa.accounts a ON a.id = m.account_id "
+                    f"JOIN identity.users u ON u.id = a.owner_user_id "
+                    f"WHERE u.legacy_user_id = trosa.compat_current_user() "
+                    f"AND m.account_id IN ({_in_clause(accounts)}) "
+                    f"AND m.reply_status = 'replied' AND COALESCE(m.reply_content, '') <> '' "
+                    f"AND lower(coalesce(m.legacy_payload->>'is_deleted', '0')) NOT IN ('1', 'true') "
+                    f"ORDER BY m.reply_at DESC NULLS LAST, m.created_at DESC", accounts):
+                r = dict(r)
+                day = str(r['reply_date'] or '')[:10]
+                replies.setdefault(str(r['account_id']), {}).setdefault(day, r['reply_content'])
     else:
         for r in conn.execute(
                 f"SELECT id, COALESCE(NULLIF(company, ''), name) AS name FROM customers WHERE (is_deleted=0 OR is_deleted IS NULL) "
@@ -305,18 +329,35 @@ def describe(conn, rows):
                     f'SELECT id, content, result, follow_date FROM follow_up_logs '
                     f'WHERE id IN ({_in_clause(events)})', events):
                 r = dict(r)
-                said[str(r['id'])] = (str(r['follow_date'])[:10], _excerpt(r['content'], r['result']))
+                day = str(r['follow_date'])[:10]
+                said[str(r['id'])] = (day, _excerpt(r['content'], r['result']), day)
+        if accounts:
+            for r in conn.execute(
+                    f"SELECT customer_id, reply_content, reply_date FROM outreach_emails "
+                    f"WHERE customer_id IN ({_in_clause(accounts)}) AND reply_status = 'replied' "
+                    f"AND COALESCE(reply_content, '') <> '' ORDER BY reply_date DESC, id DESC", accounts):
+                r = dict(r)
+                day = str(r['reply_date'] or '')[:10]
+                replies.setdefault(str(r['customer_id']), {}).setdefault(day, r['reply_content'])
     out = []
     for row in rows:
         customer = customers.get(row['account_id'])
         if customer is None:
             continue  # customer archived or removed since the scan
         last = said.get(row['evidence_event_id'] or '')
+        reply = None
+        if last and last[2]:
+            body = replies.get(row['account_id'], {}).get(last[2])
+            if body:
+                text = _reply_excerpt(body)
+                if text:
+                    reply = {'date': last[2], 'text': text}
         out.append({
             'id': row['id'], 'customer_id': customer[0], 'customer_name': customer[1],
             'reason': row['reason'], 'suggestion_date': row['suggestion_date'],
             'snooze_until': row['snooze_until'],
             'last_said': {'date': last[0], 'text': last[1]} if last else None,
+            'last_reply': reply,
         })
     return out
 

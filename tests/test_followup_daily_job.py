@@ -167,6 +167,19 @@ class MorningNoteCase(JobBase):
     def run_day(self, day=TODAY):
         return job.run_daily(['hamid'], lambda u: True, today=day, loader=lambda *_: self.payload)
 
+    def add_reply(self, content, day=TODAY - timedelta(days=4), fact='客户回复了邮件：Re: Acrylic sheet'):
+        """The customer's reply as Sela recorded it: a timeline fact plus the body on the outreach."""
+        when = day.isoformat()
+        if fact is not None:
+            self.conn.execute(
+                "INSERT INTO follow_up_logs (id, customer_id, content, follow_date, result, direction) "
+                "VALUES (1, 1, ?, ?, '', 'inbound')", (fact, when))
+            self.payload = data(dict(inbound(1, '1', 4), event_id='1'), accounts=('1',))
+        self.conn.execute(
+            "INSERT INTO outreach_emails (customer_id, subject, content, sent_date, reply_status, reply_content, reply_date) "
+            "VALUES (1, 'Acrylic sheet', 'Quotation', ?, 'replied', ?, ?)", (when, content, when))
+        self.conn.commit()
+
     def test_names_the_customer_and_the_reason_once(self):
         out = self.run_day()
         self.assertEqual(out[0]['noted'], 1)
@@ -175,6 +188,40 @@ class MorningNoteCase(JobBase):
         self.assertEqual(rows[0]['subject'], 'followup:' + TODAY.isoformat())
         self.assertIn('乙公司', rows[0]['text'])
         self.assertIn('没有回复', rows[0]['text'])
+        self.assertNotIn('客户写', rows[0]['text'])
+
+    def test_shows_the_customers_own_words_so_a_receipt_is_obvious(self):
+        self.add_reply(
+            'Dear Sir,\nWe have received your email and forwarded it to the right department.\n\n'
+            'On Mon, Oct 26, 2026 at 10:00 AM Sales <sales@example.com> wrote:\n'
+            '> Could you quote 100 sheets of cast acrylic?')
+        self.run_day()
+        text = self.threads()[0]['text']
+        self.assertIn('客户写：「Dear Sir, We have received your email and forwarded it to the right department.', text)
+        self.assertNotIn('quote 100 sheets', text)
+
+    def test_no_quote_when_the_reply_body_is_from_another_day(self):
+        # The timeline says the customer wrote on the evidence day; the kept body is an older reply.
+        self.add_reply('We have received your email.')
+        self.conn.execute("UPDATE outreach_emails SET reply_date=?", ((TODAY - timedelta(days=30)).isoformat(),))
+        self.conn.commit()
+        self.run_day()
+        self.assertNotIn('客户写', self.threads()[0]['text'])
+
+    def test_shows_the_quote_when_the_record_carries_no_readable_body(self):
+        # A hand-written record may leave the event's content empty; the day alone decides.
+        self.add_reply('Thanks, we will review the quotation.', fact='')
+        self.run_day()
+        self.assertIn('客户写：「Thanks, we will review the quotation.」', self.threads()[0]['text'])
+
+    def test_a_bounced_or_empty_outreach_shows_no_quote(self):
+        self.add_reply('')
+        self.conn.execute("UPDATE outreach_emails SET reply_status='bounced'")
+        self.conn.commit()
+        self.run_day()
+        text = self.threads()[0]['text']
+        self.assertIn('乙公司', text)
+        self.assertNotIn('客户写', text)
 
     def test_running_twice_does_not_say_it_twice(self):
         self.run_day()

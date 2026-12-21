@@ -135,7 +135,12 @@ def morning_note(conn, member, today):
     items = store.describe(conn, rows)
     if not items:
         return 0
-    lines = ['\u00b7 %s\uff1a%s' % (i['customer_name'], i['reason']) for i in items]
+    lines = []
+    for item in items:
+        lines.append('\u00b7 %s\uff1a%s' % (item['customer_name'], item['reason']))
+        reply = item.get('last_reply')
+        if reply and reply.get('text'):
+            lines.append('\u5ba2\u6237\u5199\uff1a\u300c%s\u300d' % reply['text'])
     dialogue.create_thread(
         conn, idempotency_key='followup:%s:%s' % (member, day),
         payload={'subject': 'followup:' + day, 'title': '今天可能该联系的客户',
