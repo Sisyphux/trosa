@@ -740,6 +740,31 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
         self.assertEqual(undo.status_code, 200, undo.get_data(as_text=True))
         self.assertFalse(any(item['email'] == 'ana@contoso.example' for item in self.contacts_of()))
 
+    def test_contact_card_saves_when_the_writer_returns_datetime_fields(self):
+        # PostgreSQL contact rows carry datetime objects; the dialogue audit
+        # column stores plain JSON, so the card must still save and replay.
+        from unittest import mock
+        thread_id = self.open_thread()['thread']['id']
+        message = self.ai_reply(thread_id)
+        suggestion = self.suggest(
+            thread_id, message['id'], 'contact',
+            {'name': 'Gabriel Quero', 'title': 'CEO / Owner, Grupo Quero',
+             'linkedin': 'https://www.linkedin.com/in/gabriel-quero'}, 'contact-pg-time')
+        real_snapshot = self.module._snapshot_entity
+
+        def snapshot_with_datetime(conn, table, entity_id):
+            snapshot = real_snapshot(conn, table, entity_id)
+            if table == 'contacts' and isinstance(snapshot, dict):
+                snapshot = {**snapshot, 'created_at': datetime.datetime(2026, 12, 22, 14, 50, 22)}
+            return snapshot
+
+        with mock.patch.object(self.module, '_snapshot_entity', side_effect=snapshot_with_datetime):
+            confirmed = self.decide(thread_id, suggestion['id'], key='contact-pg-time')
+        self.assertEqual(confirmed.status_code, 200, confirmed.get_data(as_text=True))
+        saved = next(item for item in self.contacts_of()
+                     if item.get('linkedin') == 'https://www.linkedin.com/in/gabriel-quero')
+        self.assertEqual(saved['name'], 'Gabriel Quero')
+
     def test_contact_card_needs_a_name_and_a_channel(self):
         thread_id = self.open_thread()['thread']['id']
         message = self.ai_reply(thread_id)

@@ -9814,6 +9814,17 @@ def _customer_profile_card_payload(payload):
     return data
 
 
+def _customer_card_result(result):
+    """Make a card write result safe for the audit JSON column.
+
+    SQLite snapshots are all strings, but PostgreSQL contact rows carry datetime
+    values that plain ``json.dumps`` cannot encode (the dialogue audit replays
+    through ``json.dumps`` without ``default``).  Converting here keeps the
+    first response and the stored audit replay identical.
+    """
+    return json.loads(json.dumps(result, ensure_ascii=False, default=str))
+
+
 def _update_customer_card_contact(customer_id, contact_id, data, before_commit):
     """Update one existing contact after confirming it belongs to this customer.
 
@@ -10010,7 +10021,8 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
                     db_conn, suggestion_id, before,
                     _snapshot_entity(db_conn, 'inbox_customer_suggestions', suggestion_id),
                     result.get('undo_token'))
-                body = {'success': True, 'suggestion': after, 'result': result,
+                body = {'success': True, 'suggestion': after,
+                        'result': _customer_card_result(result),
                         'undo_token': result.get('undo_token')}
                 _dialogue.set_customer_audit_after(
                     db_conn, thread_id=thread_id, operation=operation,
@@ -10035,7 +10047,8 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
             finally:
                 read_conn.close()
             return jsonify({'success': True, 'suggestion': confirmed,
-                            'result': result, 'undo_token': result.get('undo_token')})
+                            'result': _customer_card_result(result),
+                            'undo_token': result.get('undo_token')})
 
         if suggestion['type'] == 'task':
             title = str(final_payload.get('title') or '').strip()
