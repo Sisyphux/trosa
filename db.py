@@ -1122,6 +1122,10 @@ CUSTOMER_LEVEL_VALUES = (
 
 # 业务阶段的六档口径：空值表示未联系或还没标，不能批量写成「未联系」。
 BUSINESS_STAGE_VALUES = ('', '回复过', '寄过样品', '报过价', '成交', '流失')
+# Suggestion types a customer dialogue may propose.  Kept here as well as in
+# ``inbox_dialogue`` so the SQLite CHECK and the SQL table definition cannot drift
+# apart: the table rebuild below reads this list.
+CUSTOMER_SUGGESTION_TYPE_VALUES = ('memory', 'communication', 'task', 'contact', 'profile')
 
 USER_TABLE_SQL = [
     # 客户表
@@ -1853,7 +1857,7 @@ USER_TABLE_SQL = [
         thread_id TEXT NOT NULL,
         customer_id INTEGER NOT NULL,
         source_message_id TEXT NOT NULL,
-        type TEXT NOT NULL CHECK(type IN ('memory', 'communication', 'task')),
+        type TEXT NOT NULL CHECK(type IN ('memory', 'communication', 'task', 'contact', 'profile')),
         payload TEXT NOT NULL DEFAULT '{}',
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'confirmed', 'ignored')),
         idempotency_key TEXT NOT NULL,
@@ -2235,6 +2239,71 @@ def _migrate_customer_level_constraint(cursor):
         cursor.execute('PRAGMA foreign_keys=' + ('1' if foreign_keys_enabled else '0'))
 
 
+def _rebuild_sqlite_check(cursor, table, column, allowed_values, create_sql, fallback):
+    """Rebuild one SQLite table so its ``CHECK(column IN (...))`` matches the code.
+
+    SQLite cannot alter a CHECK in place, so the table is recreated from the
+    current DDL and every row is copied. A value outside the new list becomes
+    ``fallback`` instead of aborting the whole copy. Columns that existed before
+    but are gone from the new DDL are dropped, exactly like a forward migration.
+    """
+    table_row = cursor.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    if not table_row:
+        return
+    if _sqlite_check_values(table_row[0] or '', column) == set(allowed_values):
+        return
+    connection = cursor.connection
+    connection.commit()
+    foreign_keys_enabled = bool(cursor.execute('PRAGMA foreign_keys').fetchone()[0])
+    index_rows = cursor.execute(
+        "SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL",
+        (table,),
+    ).fetchall()
+    old_columns = [row[1] for row in cursor.execute('PRAGMA table_info(' + table + ')').fetchall()]
+    temporary = table + '__new'
+    cursor.execute('PRAGMA foreign_keys=OFF')
+    connection.execute('BEGIN IMMEDIATE')
+    try:
+        cursor.execute('DROP TABLE IF EXISTS ' + temporary)
+        cursor.execute(create_sql.replace(
+            'CREATE TABLE IF NOT EXISTS ' + table, 'CREATE TABLE ' + temporary, 1))
+        new_columns = [row[1] for row in cursor.execute('PRAGMA table_info(' + temporary + ')').fetchall()]
+        columns = [name for name in old_columns if name in new_columns]
+        quoted_columns = ', '.join('"' + name.replace('"', '""') + '"' for name in columns)
+        allowed_sql = ', '.join("'" + value.replace("'", "''") + "'" for value in allowed_values)
+        select_columns = [
+            'CASE WHEN "' + column + '" IN (' + allowed_sql + ') THEN "' + column
+            + '" ELSE ' + "'" + str(fallback).replace("'", "''") + "'" + ' END'
+            if name == column else '"' + name.replace('"', '""') + '"'
+            for name in columns
+        ]
+        cursor.execute('INSERT INTO ' + temporary + ' (' + quoted_columns + ') SELECT '
+                       + ', '.join(select_columns) + ' FROM ' + table)
+        for index_name, _index_sql in index_rows:
+            cursor.execute('DROP INDEX "' + index_name.replace('"', '""') + '"')
+        cursor.execute('DROP TABLE ' + table)
+        cursor.execute('ALTER TABLE ' + temporary + ' RENAME TO ' + table)
+        for _index_name, index_sql in index_rows:
+            cursor.execute(index_sql)
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.execute('PRAGMA foreign_keys=' + ('1' if foreign_keys_enabled else '0'))
+
+
+def _migrate_customer_suggestion_type_constraint(cursor):
+    """Keep the SQLite suggestion-type CHECK in step with ``CUSTOMER_SUGGESTION_TYPES``."""
+    create_sql = next((sql for sql in USER_TABLE_SQL if 'inbox_customer_suggestions (' in sql), '')
+    if not create_sql:
+        return
+    _rebuild_sqlite_check(cursor, 'inbox_customer_suggestions', 'type',
+                          CUSTOMER_SUGGESTION_TYPE_VALUES, create_sql, 'memory')
+
+
 def _backfill_customer_timezones_sqlite(cursor):
     """Infer a default timezone once for existing SQLite customers.
 
@@ -2369,6 +2438,7 @@ def init_user_tables(user):
         c.execute("UPDATE operation_logs SET user_id=? WHERE COALESCE(user_id, '')=''", (user,))
 
         _migrate_customer_level_constraint(c)
+        _migrate_customer_suggestion_type_constraint(c)
 
         # Retire the old, mutually-maintained customer state model without
         # rewriting communication or task facts.  Only terminal commercial

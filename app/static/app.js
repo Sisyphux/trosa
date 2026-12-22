@@ -2949,6 +2949,15 @@ function api(url, options) {
 var _sessionExpiryHandled = false;
 var _loginReturnUrl = '';
 
+// 错误体有两种写法：{"error": "一句话"} 和对话接口的 {"error": {"code","message"}}。
+// 直接拿后者去构造 Error 会显示成 [object Object]，这里统一取能给人看的那句话。
+function apiErrorText(body, fallback) {
+  var raw = body && body.error;
+  if (typeof raw === 'string' && raw) return raw;
+  if (raw && typeof raw === 'object') return raw.message || raw.code || fallback;
+  return fallback;
+}
+
 function apiUnauthorizedError(message, url, method, kind) {
   var error = new Error(message);
   error.kind = kind || 'http';
@@ -3022,11 +3031,11 @@ async function apiOnce(url, options) {
           }
           // 登录表单自己处理密码错误：它需要在表单里显示原因，不能被全局提示打断。
           if (isAuthRoute) return null;
-          throw apiUnauthorizedError((authPayload && authPayload.error) || ('HTTP 401 ' + url.split('?')[0]), url, method);
+          throw apiUnauthorizedError(apiErrorText(authPayload, 'HTTP 401 ' + url.split('?')[0]), url, method);
         }
         if (!resp.ok) {
           var err = await resp.json().catch(function() { return {}; });
-          var requestError = new Error(err.error || ('HTTP ' + resp.status + ' ' + url.split('?')[0]));
+          var requestError = new Error(apiErrorText(err, 'HTTP ' + resp.status + ' ' + url.split('?')[0]));
           requestError.kind = 'http';
           requestError.status = resp.status;
           requestError.url = url;
@@ -19535,7 +19544,7 @@ function dialogueDraftCardHtml(message) {
 
 function renderDialogueMessageHtml(message, index, messages, focus) {
   var role = String(message.role || 'system');
-  var who = role === 'human' ? '你' : (role === 'system' ? '系统' : '助手');
+  var who = role === 'human' ? '你' : (role === 'system' ? '系统' : 'Scout');
   var refs = renderDialogueRefsHtml(message.refs);
   var attachments = renderDialogueAttachmentsHtml(message.attachments);
   var draftHtml = isCustomerDialogueThread(dialogueThread) ? dialogueDraftCardHtml(message) : '';
@@ -19674,6 +19683,9 @@ function renderDialogueSuggestionsHtml(suggestions) {
           '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(item.id) + '\')">忽略</button></div>' +
       '</div>';
     }
+    if (item.type === 'contact' || item.type === 'profile') {
+      return renderDialogueRecordCardHtml(item, payload);
+    }
     return '<div class="dialogue-suggest-card" data-suggestion-id="' + escapeHtml(item.id) + '">' +
       '<b>创建待办</b>' +
       '<label>动作<input data-task-title="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.title || '') + '"></label>' +
@@ -19683,6 +19695,59 @@ function renderDialogueSuggestionsHtml(suggestions) {
     '</div>';
   }).join('');
   return html;
+}
+
+// 联系人 / 客户资料卡片：字段直接摆出来可改，确认后才写进客户档案，撤销入口在提示条上。
+function dialogueRecordFieldHtml(id, field, label, value, opts) {
+  opts = opts || {};
+  var attr = ' data-record-' + field + '="' + escapeHtml(id) + '"';
+  var inner = opts.multiline
+    ? '<textarea rows="' + (opts.rows || 3) + '"' + attr + ' aria-label="' + escapeHtml(label) + '">' + escapeHtml(value || '') + '</textarea>'
+    : '<input' + attr + ' value="' + escapeHtml(value || '') + '" aria-label="' + escapeHtml(label) + '">';
+  return '<label' + (opts.full ? ' class="is-full"' : '') + '>' + escapeHtml(label) + inner + '</label>';
+}
+
+function renderDialogueRecordCardHtml(item, payload) {
+  var id = item.id;
+  var isContact = item.type === 'contact';
+  var editing = isContact && payload.contact_id != null && payload.contact_id !== '';
+  var title = isContact ? (editing ? '更新联系人' : '新联系人') : '客户资料';
+  var fields = isContact
+    ? dialogueRecordFieldHtml(id, 'name', '姓名', payload.name) +
+      dialogueRecordFieldHtml(id, 'title', '职位', payload.title) +
+      dialogueRecordFieldHtml(id, 'email', '邮箱', payload.email) +
+      dialogueRecordFieldHtml(id, 'phone', '电话', payload.phone) +
+      dialogueRecordFieldHtml(id, 'whatsapp', 'WhatsApp', payload.whatsapp) +
+      dialogueRecordFieldHtml(id, 'linkedin', 'LinkedIn', payload.linkedin)
+    : dialogueRecordFieldHtml(id, 'company', '公司', payload.company) +
+      dialogueRecordFieldHtml(id, 'country', '国家', payload.country) +
+      dialogueRecordFieldHtml(id, 'website', '网站', payload.website) +
+      dialogueRecordFieldHtml(id, 'field', '领域', payload.field) +
+      dialogueRecordFieldHtml(id, 'industry', '行业', payload.industry) +
+      dialogueRecordFieldHtml(id, 'company_size', '规模', payload.company_size) +
+      '<label class="is-full">' + '简介' +
+        '<textarea rows="4" data-record-profile="' + escapeHtml(id) + '" aria-label="简介">' + escapeHtml(payload.profile || '') + '</textarea></label>';
+  var note = String(payload.note || '').trim();
+  return '<div class="dialogue-suggest-card dialogue-suggest-card--record" data-suggestion-id="' + escapeHtml(id) + '">' +
+    '<b>' + escapeHtml(title) + '</b>' +
+    (note ? '<p class="dialogue-record-note">' + escapeHtml(note) + '</p>' : '') +
+    '<div class="dialogue-suggest-fields dialogue-record-fields">' + fields + '</div>' +
+    '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(id) + '\', \'' + item.type + '\')">' +
+      (isContact ? (editing ? '更新联系人' : '保存联系人') : '保存资料') + '</button>' +
+      '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(id) + '\')">忽略</button></div>' +
+  '</div>';
+}
+
+function dialogueRecordPayload(id, type) {
+  var names = type === 'contact'
+    ? ['name', 'title', 'email', 'phone', 'whatsapp', 'linkedin']
+    : ['company', 'country', 'website', 'field', 'industry', 'company_size', 'profile'];
+  var data = {};
+  names.forEach(function(field) {
+    var el = document.querySelector('[data-record-' + field + '="' + id + '"]');
+    data[field] = el ? String(el.value || '').trim() : '';
+  });
+  return data;
 }
 
 function dialogueSuggestionPayload(id, type) {
@@ -19701,6 +19766,7 @@ function dialogueSuggestionPayload(id, type) {
       due_date: (document.querySelector('[data-task-date="' + id + '"]') || {}).value || ''
     };
   }
+  if (type === 'contact' || type === 'profile') return dialogueRecordPayload(id, type);
   return { content: (document.querySelector('[data-memory-content="' + id + '"]') || {}).value || '' };
 }
 
@@ -19732,8 +19798,15 @@ async function confirmDialogueSuggestion(id, type) {
     await reloadDialogueThread();
   } catch (error) {
     showToast((error && error.message) || '保存失败，内容已保留', 'error');
-    if (button) { button.disabled = false; button.textContent = type === 'task' ? '创建待办' : '保存记录'; }
+    if (button) { button.disabled = false; button.textContent = dialogueSuggestionButtonLabel(type); }
   }
+}
+
+function dialogueSuggestionButtonLabel(type) {
+  if (type === 'task') return '创建待办';
+  if (type === 'contact') return '保存联系人';
+  if (type === 'profile') return '保存资料';
+  return '保存记录';
 }
 
 async function confirmDialogueMemoryBatch() {
@@ -19890,7 +19963,7 @@ function dialogueNoteHtml() {
     '<header class="dialogue-thread-head">' +
       '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回对话列表">← 列表</button>' +
       '<div class="dialogue-thread-titles">' +
-        '<div class="dialogue-thread-title">和 sela 说</div>' +
+        '<div class="dialogue-thread-title">和 Scout 说</div>' +
         '<div class="dialogue-thread-sub"><span>说一句或贴张截图；认出是哪家，我就去办</span></div>' +
       '</div>' +
     '</header>' +
@@ -19901,7 +19974,7 @@ function dialogueNoteHtml() {
       '</label>' +
     '</div>' +
     dialogueComposerFormHtml({
-      label: '对 sela 说', rows: 3, submitLabel: '发送',
+      label: '对 Scout 说', rows: 3, submitLabel: '发送',
       placeholder: '例如：今天和 Carlos 通了电话，他要 3mm 透明板报价，下周二前给他；或者：今天就给 Polymershapes 的 Terri 发一封'
     }) +
   '</article>';
@@ -19933,7 +20006,9 @@ async function submitDialogueNote() {
   dialogueNoteMode = false;
   var notePage = document.getElementById('page-dialogue');
   if (notePage) notePage.classList.remove('dialogue-note-open');
-  showToast('已发给 sela', 'success');
+  dialogueDraft = '';
+  dialogueAttachments = [];
+  showToast('已发给 Scout', 'success');
   var created = data && data.thread && data.thread.id;
   await loadDialogue();
   if (created) await selectDialogueThread(created, { keepList: true });

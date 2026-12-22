@@ -135,6 +135,60 @@ class IsolatedDatabaseTest(unittest.TestCase):
         finally:
             conn.close()
 
+    @unittest.skipIf(db.postgres_mode(), 'SQLite-only: covers the table rebuild of the suggestion CHECK')
+    def test_old_sqlite_suggestion_type_check_is_rebuilt_and_keeps_rows(self):
+        create_sql = next(sql for sql in db.USER_TABLE_SQL
+                          if 'inbox_customer_suggestions (' in sql)
+        old_sql = create_sql.replace(
+            "CHECK(type IN ('memory', 'communication', 'task', 'contact', 'profile'))",
+            "CHECK(type IN ('memory', 'communication', 'task'))")
+        conn = db.get_db()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(old_sql)
+            cursor.execute(db.USER_TABLE_SQL[next(
+                index for index, sql in enumerate(db.USER_TABLE_SQL)
+                if 'inbox_customer_suggestions_thread_key_idx' in sql)])
+            conn.commit()
+            db._migrate_customer_suggestion_type_constraint(cursor)
+            table_sql = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='inbox_customer_suggestions'"
+            ).fetchone()[0]
+            self.assertEqual(db._sqlite_check_values(table_sql, 'type'),
+                             set(db.CUSTOMER_SUGGESTION_TYPE_VALUES))
+            indexes = {row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='inbox_customer_suggestions'"
+            ).fetchall()}
+            self.assertIn('inbox_customer_suggestions_thread_key_idx', indexes)
+        finally:
+            conn.close()
+
+    @unittest.skipIf(db.postgres_mode(), 'SQLite-only: the CHECK rebuild is a SQLite table operation')
+    def test_suggestion_type_rebuild_drops_unknown_rows_to_memory(self):
+        create_sql = next(sql for sql in db.USER_TABLE_SQL
+                          if 'inbox_customer_suggestions (' in sql)
+        legacy_sql = create_sql.replace(
+            "CHECK(type IN ('memory', 'communication', 'task', 'contact', 'profile'))",
+            "CHECK(type IN ('memory', 'communication', 'task', 'outreach'))")
+        conn = db.get_db()
+        try:
+            cursor = conn.cursor()
+            cursor.execute('PRAGMA foreign_keys=OFF')
+            cursor.execute(legacy_sql)
+            conn.execute(
+                '''INSERT INTO inbox_customer_suggestions
+                       (id, organization_id, legacy_user_id, thread_id, customer_id,
+                        source_message_id, type, payload, idempotency_key)
+                   VALUES ('s1', 'a', 'hamid', 't1', 1, 'm1', 'outreach', '{}', 'k1'),
+                          ('s2', 'a', 'hamid', 't1', 1, 'm1', 'task', '{}', 'k2')''')
+            conn.commit()
+            db._migrate_customer_suggestion_type_constraint(cursor)
+            rows = dict(conn.execute(
+                'SELECT id, type FROM inbox_customer_suggestions').fetchall())
+            self.assertEqual(rows, {'s1': 'memory', 's2': 'task'})
+        finally:
+            conn.close()
+
     def test_demo_data_requires_explicit_switch(self):
         pg_isolation.fresh_database()
         db.init_all_dbs()

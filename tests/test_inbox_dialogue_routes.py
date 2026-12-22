@@ -701,6 +701,87 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
         tasks = self.human.get(f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
         self.assertTrue(any(item['title'] == '确认样品规格' for item in tasks))
 
+    def contacts_of(self, customer_id=None):
+        customer_id = customer_id or self.customer_id
+        return self.human.get(f'/api/customers/{customer_id}/contacts').get_json()
+
+    def test_contact_card_creates_updates_and_undoes_a_contact(self):
+        thread_id = self.open_thread()['thread']['id']
+        message = self.ai_reply(thread_id, '找到了采购负责人')
+        suggestion = self.suggest(
+            thread_id, message['id'], 'contact',
+            {'name': 'Ana Rojas', 'title': '采购经理', 'email': 'ana@contoso.example',
+             'note': '官网团队页找到'}, 'contact-1')
+        confirmed = self.decide(thread_id, suggestion['id'], key='contact-ok')
+        self.assertEqual(confirmed.status_code, 200, confirmed.get_data(as_text=True))
+        body = confirmed.get_json()
+        contacts = self.contacts_of()
+        saved = next(item for item in contacts if item['email'] == 'ana@contoso.example')
+        self.assertEqual(saved['name'], 'Ana Rojas')
+        self.assertEqual(saved['title'], '采购经理')
+        self.assertTrue(body['undo_token'])
+
+        editing = self.suggest(
+            thread_id, message['id'], 'contact',
+            {'contact_id': saved['id'], 'title': '采购总监'}, 'contact-2')
+        updated = self.decide(thread_id, editing['id'], key='contact-edit')
+        self.assertEqual(updated.status_code, 200, updated.get_data(as_text=True))
+        again = next(item for item in self.contacts_of() if item['id'] == saved['id'])
+        self.assertEqual(again['title'], '采购总监')
+        undo_edit = self.human.post(f'/api/undo/{updated.get_json()["undo_token"]}')
+        self.assertEqual(undo_edit.status_code, 200, undo_edit.get_data(as_text=True))
+        back = next(item for item in self.contacts_of() if item['id'] == saved['id'])
+        self.assertEqual(back['title'], '采购经理')
+
+        undo = self.human.post(f'/api/undo/{body["undo_token"]}')
+        self.assertEqual(undo.status_code, 200, undo.get_data(as_text=True))
+        self.assertFalse(any(item['email'] == 'ana@contoso.example' for item in self.contacts_of()))
+
+    def test_contact_card_needs_a_name_and_a_channel(self):
+        thread_id = self.open_thread()['thread']['id']
+        message = self.ai_reply(thread_id)
+        nameless = self.suggest(thread_id, message['id'], 'contact',
+                                {'title': '采购'}, 'contact-bad-1')
+        self.assertEqual(self.decide(thread_id, nameless['id'], key='contact-bad-1').status_code, 400)
+        unreachable = self.suggest(thread_id, message['id'], 'contact',
+                                   {'name': 'Ana Rojas'}, 'contact-bad-2')
+        self.assertEqual(self.decide(thread_id, unreachable['id'], key='contact-bad-2').status_code, 400)
+
+    def test_contact_card_cannot_edit_another_customers_contact(self):
+        other_id = self.create_customer('Globex Demo')
+        foreign = self.human.post(f'/api/customers/{other_id}/contacts', json={
+            'name': 'Someone Else', 'email': 'someone@globex.example'})
+        self.assertEqual(foreign.status_code, 201, foreign.get_data(as_text=True))
+        foreign_id = foreign.get_json()['contact']['id']
+        thread_id = self.open_thread()['thread']['id']
+        message = self.ai_reply(thread_id)
+        suggestion = self.suggest(
+            thread_id, message['id'], 'contact',
+            {'contact_id': foreign_id, 'title': '采购总监'}, 'contact-foreign')
+        denied = self.decide(thread_id, suggestion['id'], key='contact-foreign')
+        self.assertEqual(denied.status_code, 409, denied.get_data(as_text=True))
+        untouched = next(item for item in self.contacts_of(other_id) if item['id'] == foreign_id)
+        self.assertNotEqual(untouched['title'], '采购总监')
+        pending = self.human.get(f'/api/inbox/customer-threads/{thread_id}/suggestions').get_json()['suggestions']
+        self.assertEqual(next(item for item in pending if item['id'] == suggestion['id'])['status'], 'pending')
+
+    def test_profile_card_updates_the_customer_and_undoes(self):
+        thread_id = self.open_thread()['thread']['id']
+        message = self.ai_reply(thread_id)
+        suggestion = self.suggest(
+            thread_id, message['id'], 'profile',
+            {'industry': '卫浴分销', 'company_size': '50-200', 'profile': '总部在洛杉矶，做浴室柜分销'},
+            'profile-1')
+        confirmed = self.decide(thread_id, suggestion['id'], key='profile-ok')
+        self.assertEqual(confirmed.status_code, 200, confirmed.get_data(as_text=True))
+        customer = self.human.get(f'/api/customers/{self.customer_id}').get_json()
+        self.assertEqual(customer['industry'], '卫浴分销')
+        self.assertIn('洛杉矶', customer['profile'])
+        undo = self.human.post(f'/api/undo/{confirmed.get_json()["undo_token"]}')
+        self.assertEqual(undo.status_code, 200, undo.get_data(as_text=True))
+        customer = self.human.get(f'/api/customers/{self.customer_id}').get_json()
+        self.assertEqual(customer.get('industry'), '')
+
     def test_outbound_targets_and_reply_recording_are_scoped_idempotent_and_undoable(self):
         thread_id = self.open_thread()['thread']['id']
         contact = self.human.post(f'/api/customers/{self.customer_id}/contacts', json={

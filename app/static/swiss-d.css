@@ -623,6 +623,9 @@ html.motion-reduced #trosa .dialogue-mark.is-erasing{opacity:0}
 #trosa .dialogue-suggest-card label{display:block;font-size:12px;color:var(--dl-ink-3);margin-top:8px}
 #trosa .dialogue-suggest-card input{display:block;width:100%;min-height:36px;margin-top:4px;border:1px solid var(--dl-hair-strong);border-radius:2px;background:var(--dl-paper);color:var(--dl-ink);font:inherit;padding:6px 8px}
 #trosa .dialogue-suggest-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,.8fr);gap:10px}
+#trosa .dialogue-record-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+#trosa .dialogue-record-fields .is-full{grid-column:1 / -1}
+#trosa .dialogue-record-note{font-size:12px;line-height:1.6;color:var(--dl-ink-3);margin:0 0 4px}
 #trosa .dialogue-suggest-check{display:flex !important;align-items:center;gap:7px;min-height:36px}
 #trosa .dialogue-suggest-actions,#trosa .dialogue-memory-actions{display:flex;align-items:center;gap:12px;margin-top:10px}
 #trosa .dialogue-link-btn{min-height:36px;padding:0 4px;border:0;background:none;color:var(--dl-ink-3);font:inherit;text-decoration:underline;text-decoration-color:var(--dl-hair-strong);text-underline-offset:.25em;cursor:pointer}
@@ -668,7 +671,7 @@ html.motion-reduced #trosa .dialogue-mark.is-erasing{opacity:0}
   #trosa .dialogue-link-btn,#trosa .dialogue-suggest-card .btn,#trosa .dialogue-memory-new .btn{min-height:44px}
 }
 @media (max-width:760px){
-  #trosa .dialogue-suggest-fields{grid-template-columns:1fr}
+  #trosa .dialogue-suggest-fields,#trosa .dialogue-record-fields{grid-template-columns:1fr}
   #trosa .dialogue-memory-row,#trosa .dialogue-memory-new{grid-template-columns:1fr}
   #trosa .dialogue-memory-actions{flex-direction:row;align-items:center;gap:14px}
   #trosa .dialogue-memory-new .btn{width:100%}

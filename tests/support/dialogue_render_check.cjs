@@ -545,6 +545,33 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
     '客户固定对话也应提供「归档」按钮');
   assert.ok(customerPane.querySelector('.dialogue-thread-tools .dialogue-close-btn').closest('.dialogue-thread-tools').textContent.includes('归档'),
     customerPane.querySelector('.dialogue-thread-tools').textContent);
+
+  // 联系人和客户资料卡片：字段可改，按钮是保存到客户档案；不用点开就能看懂是谁、怎么联系。
+  const recordCards = win.renderDialogueSuggestionsHtml([
+    { id: 'sg-contact', type: 'contact', status: 'pending', source_message_id: 'm7',
+      payload: { name: 'Ana Rojas', title: '采购经理', email: 'ana@contoso.example', note: '官网团队页找到' } },
+    { id: 'sg-profile', type: 'profile', status: 'pending', source_message_id: 'm7',
+      payload: { company: 'Contoso', industry: '卫浴分销', profile: '洛杉矶的浴室柜分销商' } }]);
+  const cardHost = doc.createElement('div');
+  cardHost.innerHTML = recordCards;
+  const contactCard = cardHost.querySelector('[data-suggestion-id="sg-contact"]');
+  assert.ok(contactCard, '联系人卡片应渲染');
+  assert.ok(contactCard.textContent.includes('新联系人'), contactCard.textContent);
+  assert.equal(contactCard.querySelector('[data-record-name="sg-contact"]').value, 'Ana Rojas');
+  assert.equal(contactCard.querySelector('[data-record-email="sg-contact"]').value, 'ana@contoso.example');
+  assert.ok(contactCard.textContent.includes('官网团队页找到'), '卡片应写清信息怎么来的');
+  assert.ok(contactCard.querySelector('.btn-primary').textContent.includes('保存联系人'));
+  const profileCard = cardHost.querySelector('[data-suggestion-id="sg-profile"]');
+  assert.ok(profileCard, '客户资料卡片应渲染');
+  assert.ok(profileCard.textContent.includes('客户资料'));
+  assert.equal(profileCard.querySelector('[data-record-industry="sg-profile"]').value, '卫浴分销');
+  assert.equal(profileCard.querySelector('[data-record-profile="sg-profile"]').value, '洛杉矶的浴室柜分销商');
+
+  // 错误体是 {"error": {"code","message"}} 时提示里要出现那句话，不能是 [object Object]。
+  assert.equal(win.apiErrorText({ error: { code: 'suggestion_already_consumed', message: '建议已经被处理' } }),
+    '建议已经被处理');
+  assert.equal(win.apiErrorText({ error: '邮箱已属于客户' }), '邮箱已属于客户');
+  assert.equal(win.apiErrorText({}, 'HTTP 500'), 'HTTP 500');
   win.fetch = originalFetch;
 
   process.stdout.write('dialogue render regression: OK\n', () => process.exit(0));

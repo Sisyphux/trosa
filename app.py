@@ -9775,6 +9775,57 @@ def _append_suggestion_to_undo(conn, suggestion_id, before, after, undo_token):
         _undo_action_update(conn, undo_token, entities=entities)
 
 
+_CUSTOMER_CONTACT_CARD_FIELDS = ('name', 'title', 'email', 'phone', 'whatsapp', 'linkedin',
+                                 'preferred_channel', 'contact_type')
+_CUSTOMER_PROFILE_CARD_FIELDS = ('company', 'country', 'website', 'field', 'industry',
+                                 'company_size', 'annual_revenue', 'profile')
+
+
+def _customer_contact_card_payload(payload, *, existing=False):
+    """Collect the contact fields a Scout card proposed, keeping only non-empty values.
+
+    A new card needs a person's name and at least one way to reach them; an
+    edit card may carry just the fields that changed.
+    """
+    data = {key: str(payload.get(key) or '').strip() for key in _CUSTOMER_CONTACT_CARD_FIELDS}
+    data = {key: value for key, value in data.items() if value}
+    if existing:
+        if not data:
+            raise CrmWriteError('联系人卡片没有可更新的内容')
+        return data
+    if not data.get('name'):
+        raise CrmWriteError('联系人至少要填写姓名')
+    if not any(data.get(key) for key in ('email', 'phone', 'whatsapp', 'linkedin')):
+        raise CrmWriteError('联系人至少要有一个邮箱、电话、WhatsApp 或 LinkedIn')
+    return data
+
+
+def _customer_profile_card_payload(payload):
+    """Collect the company profile fields a Scout card proposed."""
+    data = {key: str(payload.get(key) or '').strip() for key in _CUSTOMER_PROFILE_CARD_FIELDS}
+    data = {key: value for key, value in data.items() if value}
+    if not data:
+        raise CrmWriteError('客户资料卡片没有可写入的内容')
+    return data
+
+
+def _update_customer_card_contact(customer_id, contact_id, data, before_commit):
+    """Update one existing contact after confirming it belongs to this customer.
+
+    A card carries a contact id only when the person is already on record, so a
+    stale or forged id must not let a confirmation edit another customer's
+    contact.  The check rides in the update's own transaction: it runs right
+    before commit, so a mismatch rolls the update back.
+    """
+    def guard_then_confirm(db_conn, cursor, result):
+        owned = any(int(item.get('id') or 0) == int(contact_id)
+                    for item in _customer_contacts(db_conn, customer_id))
+        if not owned:
+            raise CrmWriteError('联系人不在这个客户名下', 409)
+        before_commit(db_conn, cursor, result)
+    return update_customer_contact(contact_id, data, before_commit=guard_then_confirm)
+
+
 def _customer_audit_replay_active(conn, *, thread_id, customer_id, operation,
                                   idempotency_key, request_hash):
     replay = _dialogue.customer_audit_replay(
@@ -9912,6 +9963,53 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
                     db_conn, thread_id=thread_id, operation=operation,
                     idempotency_key=key, after=body)
             result = record_customer_communication(customer_id, data, before_commit=before_commit)
+            read_conn = get_db()
+            try:
+                confirmed = _dialogue.get_customer_suggestion(
+                    read_conn, thread_id=thread_id, customer_id=customer_id,
+                    suggestion_id=suggestion_id)
+            finally:
+                read_conn.close()
+            return jsonify({'success': True, 'suggestion': confirmed,
+                            'result': result, 'undo_token': result.get('undo_token')})
+
+        if suggestion['type'] in ('contact', 'profile'):
+            # Scout found a person or a company fact.  The card writes it only
+            # after the human confirms, through the same reversible CRM writer
+            # the agent gateway uses; the suggestion row and the write share one
+            # undo token, so undoing the card removes the record too.
+            def before_commit_card(db_conn, cursor, result):
+                before = _dialogue.get_customer_suggestion(
+                    db_conn, thread_id=thread_id, customer_id=customer_id,
+                    suggestion_id=suggestion_id, for_update=True)
+                if not before or before['status'] != 'pending':
+                    raise _dialogue.DialogueError('suggestion_already_consumed', '建议已经被处理', 409)
+                after = _dialogue.mark_customer_suggestion(
+                    db_conn, thread_id=thread_id, customer_id=customer_id,
+                    suggestion_id=suggestion_id, status='confirmed', actor=actor,
+                    idempotency_key=key, request_hash=request_hash, before=before)
+                _append_suggestion_to_undo(
+                    db_conn, suggestion_id, before,
+                    _snapshot_entity(db_conn, 'inbox_customer_suggestions', suggestion_id),
+                    result.get('undo_token'))
+                body = {'success': True, 'suggestion': after, 'result': result,
+                        'undo_token': result.get('undo_token')}
+                _dialogue.set_customer_audit_after(
+                    db_conn, thread_id=thread_id, operation=operation,
+                    idempotency_key=key, after=body)
+            if suggestion['type'] == 'contact':
+                contact_id = final_payload.get('contact_id')
+                if contact_id not in (None, ''):
+                    data = _customer_contact_card_payload(final_payload, existing=True)
+                    result = _update_customer_card_contact(
+                        customer_id, _normalize_positive_id(contact_id, '联系人'), data,
+                        before_commit_card)
+                else:
+                    data = _customer_contact_card_payload(final_payload)
+                    result = create_customer_contact(customer_id, data, before_commit=before_commit_card)
+            else:
+                data = _customer_profile_card_payload(final_payload)
+                result = update_customer_profile(customer_id, data, before_commit=before_commit_card)
             read_conn = get_db()
             try:
                 confirmed = _dialogue.get_customer_suggestion(
