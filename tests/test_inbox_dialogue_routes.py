@@ -719,19 +719,22 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
         saved = next(item for item in contacts if item['email'] == 'ana@contoso.example')
         self.assertEqual(saved['name'], 'Ana Rojas')
         self.assertEqual(saved['title'], '采购经理')
+        self.assertEqual(saved['notes'], '来源：官网团队页找到')
         self.assertTrue(body['undo_token'])
 
         editing = self.suggest(
             thread_id, message['id'], 'contact',
-            {'contact_id': saved['id'], 'title': '采购总监'}, 'contact-2')
+            {'contact_id': saved['id'], 'title': '采购总监', 'note': '更新时看到他在领英'}, 'contact-2')
         updated = self.decide(thread_id, editing['id'], key='contact-edit')
         self.assertEqual(updated.status_code, 200, updated.get_data(as_text=True))
         again = next(item for item in self.contacts_of() if item['id'] == saved['id'])
         self.assertEqual(again['title'], '采购总监')
+        self.assertEqual(again['notes'], '来源：官网团队页找到\n更新时看到他在领英')
         undo_edit = self.human.post(f'/api/undo/{updated.get_json()["undo_token"]}')
         self.assertEqual(undo_edit.status_code, 200, undo_edit.get_data(as_text=True))
         back = next(item for item in self.contacts_of() if item['id'] == saved['id'])
         self.assertEqual(back['title'], '采购经理')
+        self.assertEqual(back['notes'], '来源：官网团队页找到')
 
         undo = self.human.post(f'/api/undo/{body["undo_token"]}')
         self.assertEqual(undo.status_code, 200, undo.get_data(as_text=True))

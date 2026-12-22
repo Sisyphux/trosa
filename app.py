@@ -9789,6 +9789,11 @@ def _customer_contact_card_payload(payload, *, existing=False):
     """
     data = {key: str(payload.get(key) or '').strip() for key in _CUSTOMER_CONTACT_CARD_FIELDS}
     data = {key: value for key, value in data.items() if value}
+    # 卡片上的 note 写的是这个人是怎样找到的（例如「官网团队页」「推断的邮箱」）。
+    # 它跟着联系人一起存进备注，免得推断出来的邮箱和核实过的邮箱在库里长得一样。
+    note = str(payload.get('note') or '').strip()
+    if note:
+        data['notes'] = note if existing else ('来源：' + note)
     if existing:
         if not data:
             raise CrmWriteError('联系人卡片没有可更新的内容')
@@ -9817,6 +9822,19 @@ def _update_customer_card_contact(customer_id, contact_id, data, before_commit):
     contact.  The check rides in the update's own transaction: it runs right
     before commit, so a mismatch rolls the update back.
     """
+    # 更新卡不覆盖原有备注：新来源接在旧备注后面，撤销这次更新时整行一起回滚。
+    # 读旧备注要在写入前做，update_customer_contact 进事务时已经把字段拷走了。
+    if data.get('notes'):
+        read_conn = get_db()
+        try:
+            owned = next((item for item in _customer_contacts(read_conn, customer_id)
+                          if int(item.get('id') or 0) == int(contact_id)), None)
+        finally:
+            read_conn.close()
+        if owned:
+            previous = str(owned.get('notes') or '').strip()
+            data['notes'] = (previous + '\n' if previous else '') + data['notes']
+
     def guard_then_confirm(db_conn, cursor, result):
         owned = any(int(item.get('id') or 0) == int(contact_id)
                     for item in _customer_contacts(db_conn, customer_id))

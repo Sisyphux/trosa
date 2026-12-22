@@ -27,5 +27,5 @@
       "maxLength": 200
     }
   },
-  "description": "Confirmation edits are allowed. Communication requires sent_at and actual sent evidence; task requires title and due_date."
+  "description": "Confirmation edits are allowed. Communication requires sent_at and actual sent evidence; task requires title and due_date; a contact needs a name and one reachable channel when it creates a contact, and its note is stored as the contact notes."
 }
