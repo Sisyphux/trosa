@@ -17,7 +17,8 @@ The upstream repository is **sela** (source checkout at `/Users/luoxin/Workspace
 
 2026-10-05
 
-2026-12-22 待同步：新增 contact / profile 建议类型，schema 副本等 Sela 源更新后再复制。
+2026-12-22：同步 contact / profile 建议类型（customer-suggestion-create-request、
+customer-suggestion-create-response、customer-suggestion-decision-response 三份）。
 
 ## Sync rule
 

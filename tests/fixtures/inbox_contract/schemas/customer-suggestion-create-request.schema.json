@@ -30,7 +30,9 @@
             "enum": [
               "memory",
               "communication",
-              "task"
+              "task",
+              "contact",
+              "profile"
             ]
           },
           "payload": {
