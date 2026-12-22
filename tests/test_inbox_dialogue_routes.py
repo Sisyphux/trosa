@@ -750,6 +750,20 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
                                    {'name': 'Ana Rojas'}, 'contact-bad-2')
         self.assertEqual(self.decide(thread_id, unreachable['id'], key='contact-bad-2').status_code, 400)
 
+    def test_contact_card_treats_blank_contact_id_as_new_and_rejects_a_bad_id(self):
+        thread_id = self.open_thread()['thread']['id']
+        message = self.ai_reply(thread_id)
+        blank_id = self.suggest(
+            thread_id, message['id'], 'contact',
+            {'contact_id': '  ', 'name': 'Luis Prado', 'email': 'luis@contoso.example'}, 'contact-blank')
+        created = self.decide(thread_id, blank_id['id'], key='contact-blank')
+        self.assertEqual(created.status_code, 200, created.get_data(as_text=True))
+        self.assertTrue(any(item['email'] == 'luis@contoso.example' for item in self.contacts_of()))
+        bad_id = self.suggest(thread_id, message['id'], 'contact',
+                              {'contact_id': 'abc', 'title': '采购'}, 'contact-bad-id')
+        rejected = self.decide(thread_id, bad_id['id'], key='contact-bad-id')
+        self.assertEqual(rejected.status_code, 400, rejected.get_data(as_text=True))
+
     def test_contact_card_cannot_edit_another_customers_contact(self):
         other_id = self.create_customer('Globex Demo')
         foreign = self.human.post(f'/api/customers/{other_id}/contacts', json={

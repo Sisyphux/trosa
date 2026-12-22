@@ -10016,12 +10016,11 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
                     db_conn, thread_id=thread_id, operation=operation,
                     idempotency_key=key, after=body)
             if suggestion['type'] == 'contact':
-                contact_id = final_payload.get('contact_id')
-                if contact_id not in (None, ''):
+                contact_id = _normalize_positive_id(final_payload.get('contact_id'), '联系人')
+                if contact_id is not None:
                     data = _customer_contact_card_payload(final_payload, existing=True)
                     result = _update_customer_card_contact(
-                        customer_id, _normalize_positive_id(contact_id, '联系人'), data,
-                        before_commit_card)
+                        customer_id, contact_id, data, before_commit_card)
                 else:
                     data = _customer_contact_card_payload(final_payload)
                     result = create_customer_contact(customer_id, data, before_commit=before_commit_card)
