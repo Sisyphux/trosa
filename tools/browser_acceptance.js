@@ -36,6 +36,8 @@ function check(condition, message) {
 
 // There is no resident navigation: pages are reached through the summoned
 // index layer (brand click), exactly as a user does.
+// 新功能公告由 /api/whats-new 在登录后异步拉起，可能正好落在第一次点击之后：
+// 点不到操作台时先把它关掉再点，而不是等满 30 秒超时。
 async function dismissWhatsNewIfOpen() {
   const modal = page.locator('#whatsNewModal.show');
   if (await modal.isVisible().catch(() => false)) {
@@ -43,9 +45,19 @@ async function dismissWhatsNewIfOpen() {
     await modal.waitFor({state: 'hidden', timeout: 10000});
   }
 }
+async function clickRoomBrand() {
+  for (let attempt = 1; ; attempt += 1) {
+    await dismissWhatsNewIfOpen();
+    try {
+      await page.locator('#roomBrand').click({timeout: 5000});
+      return;
+    } catch (error) {
+      if (attempt >= 3) throw error;
+    }
+  }
+}
 async function gotoPage(name) {
-  await dismissWhatsNewIfOpen();
-  await page.locator('#roomBrand').click();
+  await clickRoomBrand();
   await page.locator('#roomIndex').waitFor({state: 'visible', timeout: 15000});
   await page.locator('#roomIndex [data-page="' + name + '"]').first().click();
   // Inbox 有「对话」「其他事项」两个页签；本验收走的是「其他事项」（客户来信等条目）。

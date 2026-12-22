@@ -23,9 +23,20 @@ const dismissWhatsNewIfOpen = async () => {
     await modal.waitFor({state: 'hidden', timeout: 10000});
   }
 };
+// 公告可能正好在第一次点击之后才弹出：点不到操作台就先关掉再点。
+const clickRoomBrand = async () => {
+  for (let attempt = 1; ; attempt += 1) {
+    await dismissWhatsNewIfOpen();
+    try {
+      await page.locator('#roomBrand').click({timeout: 5000});
+      return;
+    } catch (error) {
+      if (attempt >= 3) throw error;
+    }
+  }
+};
 const openIndex = async () => {
-  await dismissWhatsNewIfOpen();
-  await page.locator('#roomBrand').click();
+  await clickRoomBrand();
   await page.locator('#roomIndex').waitFor({state: 'visible', timeout: 15000});
 };
 await openIndex();
@@ -281,8 +292,7 @@ for (const spec of uploads) {
 await page.reload({waitUntil:'domcontentloaded'});
 await page.locator('#loginOverlay').waitFor({state:'hidden', timeout:15000}).catch(() => {});
 await page.locator('#whatsNewModal.show').waitFor({state:'visible', timeout:3000}).catch(() => {});
-await dismissWhatsNewIfOpen();
-await page.locator('#roomBrand').click();
+await clickRoomBrand();
 await page.locator('#roomIndex [data-page="inbox"]').first().click();
 await page.locator('#inboxTabOther').click();
 await page.locator('#page-inbox.active').waitFor({timeout:15000});
