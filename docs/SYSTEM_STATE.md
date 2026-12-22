@@ -116,7 +116,7 @@ gateway 11、reminders 9、inbox 8、agent 8）+ 4 非API（`/`、favicon、invi
 
 - Trosa 是账本和决策台，外部 Agent 是工作台：查资料、写草稿、做分析在 Agent 里做，需要留下、以后还要算数的结果写回 Trosa。Trosa 不保存 Agent 自己的客户或待办。
 - 两种写入要分开：**成员本人指令下的外部 Agent 写入**直接落库，和成员自己在界面上点一样，走可撤销的网关动作（`crm:write`），带 `action_id`；**没人发话、后台自己跑的 AI 或 Agent**（Sela、沟通整理、每日跟进建议、定时任务）只做预填、去重、摘要、草稿和候选，不直接改客户、联系人和待办。
-- 客户详情 AI 对话是 Inbox 的固定 `customer:<id>` thread，不是独立聊天产品。Sela 运行器和 Trosa 服务端以 `customer_restricted` 双重限制：只读当前客户上下文、回复、公开搜索、提交候选和滚动摘要；拒绝发信、关闭、直接 CRM 写和自动建待办。这条约束只针对后台自动跑的 AI，不约束成员指令下的外部 Agent。
+- 客户详情 AI 对话是 Inbox 的固定 `customer:<id>` thread，不是独立聊天产品。Sela 运行器和 Trosa 服务端以 `customer_restricted` 双重限制：只读当前客户上下文、回复、公开搜索、提交候选和滚动摘要；拒绝发信、关闭、直接 CRM 写和自动建待办。这条约束只针对后台自动跑的 AI，不约束成员指令下的外部 Agent。候选（建议卡）现有五种类型：memory / communication / task / contact / profile；其中 contact 和 profile 确认后分别走 `create_customer_contact`、`update_customer_contact`、`update_customer_profile`，与建议状态在同一事务里写、共用一个 undo token。迁移 0150 是 `trosa.inbox_customer_suggestions` 这张表 type 取值限制的唯一变更。
 - 对外发信、向客户承诺价格和交期不由 Agent 做；删除类高风险动作一律拒绝。
 - 无足够信息时进 Inbox：Inbox 是不回答就无法继续的问题队列，每条要写清哪件事被卡住、要你回答什么、回答后怎么继续；不管来源是客户、Sela 还是外部 Agent，都进同一个 Inbox、走同一个回答入口。
 - 技术对应：成员指令下的写入落 `audit.agent_actions`（带 action_id、幂等、可撤销）；后台 AI 的候选落 `audit.agent_proposals`；外部同步靠 `integration_receipts` 幂等；Agent 经受限业务 API 访问，不直连 PG/SQLite/文件/Shell。

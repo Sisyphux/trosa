@@ -17,6 +17,8 @@ The upstream repository is **sela** (source checkout at `/Users/luoxin/Workspace
 
 2026-10-05
 
+2026-12-22 待同步：新增 contact / profile 建议类型，schema 副本等 Sela 源更新后再复制。
+
 ## Sync rule
 
 - **Do not edit** the `schemas/`, `examples/` or `validator.py` files here as
