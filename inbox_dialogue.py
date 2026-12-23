@@ -642,6 +642,21 @@ def _thread_row(conn, thread_id, *, for_update=False):
     return _row_dict(row)
 
 
+def _lock_subject(conn, subject):
+    """Serialize opening/reopening threads that share one subject (PostgreSQL).
+
+    Callers take the row lock first when they have a thread row, so every path
+    that opens or reopens by subject uses the same lock order.  This closes the
+    race between reply confirmation, resume, unarchive and Sela's new thread
+    create against ``inbox_threads_open_subject_idx``.
+    """
+    if subject and is_postgres():
+        conn.execute(
+            'SELECT pg_advisory_xact_lock(hashtext(?))',
+            [f'inbox_reopen:{ORG_ID}:{scope_user()}:{subject}'],
+        )
+
+
 def _lock_thread(conn, thread_id):
     if not _is_uuid(thread_id):
         return None
@@ -898,6 +913,8 @@ def create_thread(conn, *, payload, idempotency_key=None, actor='sela'):
     if reply_notice:
         hash_payload['customer_reply_notice'] = True
     request_hash = _hash(hash_payload)
+    if subject:
+        _lock_subject(conn, subject)
     replay = _receipt_replay(conn, 'create', idempotency_key, request_hash)
     if replay is not None:
         return replay
@@ -1135,15 +1152,7 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
     if reopen_after_confirm:
         subject = row.get('subject')
         if subject:
-            if is_postgres():
-                # Serialize reopens of different archived threads that share a
-                # subject: each locks its own row above, so without a
-                # subject-scoped advisory lock both could see "no open thread"
-                # and the unique index would turn one commit into a 500.
-                conn.execute(
-                    'SELECT pg_advisory_xact_lock(hashtext(?))',
-                    [f'inbox_reopen:{ORG_ID}:{scope_user()}:{subject}'],
-                )
+            _lock_subject(conn, subject)
             open_row = _find_open_thread_by_subject(conn, subject)
             if open_row and str(open_row['id']) != str(thread_id):
                 raise DialogueError('subject_open', '这家已经有一条没归档的对话，去那条接着说',
@@ -1190,10 +1199,10 @@ def resume_thread(conn, *, thread_id, payload, idempotency_key=None, actor='',
     attachment_ids = _attachment_ids(payload.get('attachment_ids'))
     request_hash = _hash({'op': 'resume', 'thread_id': thread_id, 'text': text,
                           'seen_revision': seen, 'attachment_ids': attachment_ids})
+    row = _thread_row(conn, thread_id, for_update=is_postgres())
     replay = _receipt_replay(conn, 'resume', idempotency_key, request_hash)
     if replay is not None:
         return replay
-    row = _thread_row(conn, thread_id)
     if not row:
         raise DialogueError('not_found', '对话不存在', 404)
     if seen != int(row['revision']):
@@ -1209,6 +1218,7 @@ def resume_thread(conn, *, thread_id, payload, idempotency_key=None, actor='',
         # that is already open instead of failing on the unique index.
         subject = row.get('subject')
         if subject:
+            _lock_subject(conn, subject)
             open_row = _find_open_thread_by_subject(conn, subject)
             if open_row and str(open_row['id']) != str(thread_id):
                 raise DialogueError('subject_open', '这家已经有一条没归档的对话，去那条接着说',
@@ -1479,10 +1489,10 @@ def unarchive_thread(conn, *, thread_id, payload, idempotency_key=None, actor=''
     """
     seen = _seen_revision(payload.get('seen_revision'), required=False)
     request_hash = _hash({'op': 'unarchive', 'thread_id': thread_id, 'seen_revision': seen})
+    row = _thread_row(conn, thread_id, for_update=is_postgres())
     replay = _receipt_replay(conn, 'unarchive', idempotency_key, request_hash)
     if replay is not None:
         return replay
-    row = _thread_row(conn, thread_id)
     if not row:
         raise DialogueError('not_found', '对话不存在', 404)
     reopened = False
@@ -1494,6 +1504,7 @@ def unarchive_thread(conn, *, thread_id, payload, idempotency_key=None, actor=''
             })
         subject = row.get('subject')
         if subject:
+            _lock_subject(conn, subject)
             open_row = _find_open_thread_by_subject(conn, subject)
             if open_row and str(open_row['id']) != str(thread_id):
                 raise DialogueError('subject_open', '这家已经有一条没归档的对话，去那条接着说',
