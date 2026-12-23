@@ -1077,7 +1077,8 @@ Hamid
             '/api/integrations/sela/threads',
             json={'title': title or 'Contoso Demo：客户回信了',
                   'text': text or self.REPLY_DRAFT_TEXT,
-                  'subject': f'prospect:{source_id}'},
+                  'subject': f'prospect:{source_id}',
+                  'awaiting': 'sela', 'customer_reply_notice': True},
             headers=self.service_headers)
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         return response.get_json()['thread']

@@ -51,6 +51,15 @@
             "text": { "type": "string", "maxLength": 500 },
             "created_at": { "type": "string", "format": "date-time" }
           }
+        },
+        "customer_dialogue": {
+          "type": "boolean",
+          "description": "True only on a mapped Sela 「客户回信了」 prospect thread (contract §3B.7); omitted otherwise."
+        },
+        "customer_id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Trosa customer id of a mapped customer-reply thread, present with customer_dialogue=true."
         }
       }
     }

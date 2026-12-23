@@ -19608,6 +19608,12 @@ async function confirmDialogueDraftCard(draftId) {
       dialogueConflictNote = true;
       await reloadDialogueThread();
     }
+    if (error && error.error && error.error.code === 'subject_open') {
+      var openId = error.error.details && error.error.details.thread_id;
+      showToast('这家已经有一条没归档的对话，去那条接着说', 'warning');
+      if (openId && openId !== dialogueThread.id) await selectDialogueThread(openId);
+      return;
+    }
     showToast((error && error.message) || '确认发送失败', 'error');
   }
 }

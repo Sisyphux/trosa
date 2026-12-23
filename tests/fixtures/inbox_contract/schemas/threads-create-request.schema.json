@@ -56,6 +56,10 @@
       ],
       "description": "Defaults to human. A thread may not be created already finished."
     },
+    "customer_reply_notice": {
+      "type": "boolean",
+      "description": "Set only by sela's reply-handoff sync when it opens a mapped customer-reply thread and wakes the Inbox agent (awaiting=sela) without a draft card. Ordinary agent writes never set it."
+    },
     "idempotency_key": {
       "type": "string",
       "minLength": 1,

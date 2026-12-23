@@ -44,6 +44,10 @@
       ],
       "description": "Defaults to human: sela normally posts and then waits for the human. Using sela makes the thread immediately available again to the inbox runner."
     },
+    "customer_reply_notice": {
+      "type": "boolean",
+      "description": "Set only by sela's reply-handoff sync when a new customer reply arrives on an open mapped customer-reply thread and awaits the Inbox agent (awaiting=sela), with no draft hints. Ordinary agent writes never set it."
+    },
     "seen_revision": {
       "type": "integer",
       "minimum": 0,

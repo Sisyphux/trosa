@@ -517,6 +517,21 @@ def _awaiting(value):
     return value
 
 
+def _reply_notice_flag(payload):
+    """Sela's reply-handoff notice marker (contract v2.1).
+
+    It is sent only by Sela's own reply sync when it wakes the Inbox agent on
+    a mapped customer-reply thread.  The agent's thread-post path never
+    forwards it, so an agent reply cannot use it to skip the human.
+    """
+    value = payload.get('customer_reply_notice')
+    if value is None or value is False:
+        return False
+    if value is not True:
+        raise DialogueError('invalid_request', 'customer_reply_notice 无效')
+    return True
+
+
 def _seen_revision(value, *, required=False):
     if value is None:
         if required:
@@ -594,7 +609,7 @@ def _summary_dict(conn, row):
             'text': (last['text'] or '')[:500],
             'created_at': _ts_val(last.get('created_at')),
         }
-    return {
+    out = {
         'id': str(data['id']),
         'subject': data.get('subject'),
         'title': data['title'],
@@ -608,20 +623,22 @@ def _summary_dict(conn, row):
         'closed_summary': data.get('closed_summary'),
         'last_message_preview': preview,
     }
+    out.update(customer_dialogue_fields(conn, data))
+    return out
 
 
 # ---------------------------------------------------------------------------
 # Low-level storage
 # ---------------------------------------------------------------------------
 
-def _thread_row(conn, thread_id):
+def _thread_row(conn, thread_id, *, for_update=False):
     if not _is_uuid(thread_id):
         return None  # a malformed id names no thread (never reaches the uuid column)
     where, params = _scope()
-    row = conn.execute(
-        f'SELECT * FROM {_t("inbox_threads")} WHERE id=? AND {where}',
-        [thread_id] + params,
-    ).fetchone()
+    sql = f'SELECT * FROM {_t("inbox_threads")} WHERE id=? AND {where}'
+    if for_update and is_postgres():
+        sql += ' FOR UPDATE'
+    row = conn.execute(sql, [thread_id] + params).fetchone()
     return _row_dict(row)
 
 
@@ -865,8 +882,12 @@ def create_thread(conn, *, payload, idempotency_key=None, actor='sela'):
         customer_reply_customer_id(conn, subject, title) is not None)
     hints = _draft_hints(payload.get('hints'), customer_thread=is_customer_subject(subject) or customer_thread)
     awaiting = _awaiting(payload.get('awaiting')) or 'human'
+    reply_notice = _reply_notice_flag(payload)
     if customer_thread and awaiting != 'human':
-        raise DialogueError('customer_restricted', '客户对话的 AI 回复必须等待人确认', 409)
+        # Only Sela's own reply-handoff notice may wake the Inbox agent; an
+        # agent reply (a draft card or plain text) must wait for the human.
+        if not (reply_notice and awaiting == 'sela' and hints is None):
+            raise DialogueError('customer_restricted', '客户对话的 AI 回复必须等待人确认', 409)
     hash_payload = {
         'op': 'create', 'subject': subject, 'title': title, 'text': text,
         'suggested_replies': suggested, 'refs': refs, 'attachments': attachments,
@@ -874,6 +895,8 @@ def create_thread(conn, *, payload, idempotency_key=None, actor='sela'):
     }
     if hints is not None:
         hash_payload['hints'] = hints
+    if reply_notice:
+        hash_payload['customer_reply_notice'] = True
     request_hash = _hash(hash_payload)
     replay = _receipt_replay(conn, 'create', idempotency_key, request_hash)
     if replay is not None:
@@ -917,6 +940,7 @@ def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sel
     awaiting = _awaiting(payload.get('awaiting'))
     seen = _seen_revision(payload.get('seen_revision'))
     hints = _hints(payload.get('hints'))
+    reply_notice = _reply_notice_flag(payload)
     hash_payload = {
         'op': 'append', 'thread_id': thread_id, 'text': text,
         'suggested_replies': suggested, 'refs': refs, 'attachments': attachments,
@@ -924,6 +948,8 @@ def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sel
     }
     if hints is not None:
         hash_payload['hints'] = hints
+    if reply_notice:
+        hash_payload['customer_reply_notice'] = True
     request_hash = _hash(hash_payload)
     replay = _receipt_replay(conn, 'append', idempotency_key, request_hash)
     if replay is not None:
@@ -940,9 +966,17 @@ def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sel
         hints = _draft_hints(hints, customer_thread=True)
     if customer_thread:
         if role != 'system':
-            if awaiting not in (None, 'human'):
-                raise DialogueError('customer_restricted', '客户对话的 AI 回复必须等待人确认', 409)
-            awaiting = 'human'
+            reply_thread = (not is_customer_subject(row.get('subject'))
+                            and customer_reply_customer_id(
+                                conn, row.get('subject'), row.get('title')) is not None)
+            if awaiting == 'sela' and reply_notice and reply_thread and role == 'sela' and hints is None:
+                # Sela's reply-handoff notice: wake the Inbox agent to draft a
+                # reply; it is not an agent reply and carries no draft card.
+                pass
+            else:
+                if awaiting not in (None, 'human'):
+                    raise DialogueError('customer_restricted', '客户对话的 AI 回复必须等待人确认', 409)
+                awaiting = 'human'
     if seen is not None and seen != int(row['revision']):
         raise DialogueError('thread_changed', '对话已被更新', 409, {
             'current_revision': int(row['revision']),
@@ -1048,10 +1082,14 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
     if draft is not None:
         hash_payload['draft'] = draft
     request_hash = _hash(hash_payload)
+    # PostgreSQL row locks at this point: two draft confirmations on the same
+    # (or same-subject) archived thread must serialize so revision, seq and the
+    # one-open-thread-per-subject index stay correct.  Lock before the receipt
+    # replay so a concurrent retry with the same key sees the winner's receipt.
+    row = _thread_row(conn, thread_id, for_update=is_postgres())
     replay = _receipt_replay(conn, 'reply', idempotency_key, request_hash)
     if replay is not None:
         return replay
-    row = _thread_row(conn, thread_id)
     if not row:
         raise DialogueError('not_found', '对话不存在', 404)
     customer_dialogue = is_customer_dialogue(conn, row)
@@ -1097,6 +1135,15 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
     if reopen_after_confirm:
         subject = row.get('subject')
         if subject:
+            if is_postgres():
+                # Serialize reopens of different archived threads that share a
+                # subject: each locks its own row above, so without a
+                # subject-scoped advisory lock both could see "no open thread"
+                # and the unique index would turn one commit into a 500.
+                conn.execute(
+                    'SELECT pg_advisory_xact_lock(hashtext(?))',
+                    [f'inbox_reopen:{ORG_ID}:{scope_user()}:{subject}'],
+                )
             open_row = _find_open_thread_by_subject(conn, subject)
             if open_row and str(open_row['id']) != str(thread_id):
                 raise DialogueError('subject_open', '这家已经有一条没归档的对话，去那条接着说',

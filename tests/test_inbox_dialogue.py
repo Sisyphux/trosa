@@ -765,8 +765,11 @@ Hamid
 
     def reply_thread(self, source_id='trosa-customer-561', title='Canada Plastic & Belting Inc：客户回信了',
                      text=None, **extra):
+        # Mirrors Sela reply_inbox.deliver_one's real payload: a notice wakes
+        # the Inbox agent with awaiting=sela and customer_reply_notice=true.
         payload = {'subject': f'prospect:{source_id}', 'title': title,
-                   'text': self.DRAFT_TEXT if text is None else text}
+                   'text': self.DRAFT_TEXT if text is None else text,
+                   'awaiting': 'sela', 'customer_reply_notice': True}
         payload.update(extra)
         return self.create(**payload)
 
@@ -807,12 +810,21 @@ Hamid
                                              customer_id=self.customer_id + 1)
         self.assert_error(ctx, 'not_found')
 
+        listed = [item for item in dialogue.list_threads(
+            self.conn, status='all')['threads'] if item['id'] == thread['id']][0]
+        self.assertTrue(listed['customer_dialogue'])
+        self.assertEqual(listed['customer_id'], self.customer_id)
+
     def test_fixed_customer_and_ordinary_prospect_threads_keep_shape(self):
         fixed = dialogue.open_customer_thread(
             self.conn, customer_id=self.customer_id, title='Contoso')['thread']
         self.assertNotIn('customer_dialogue', fixed)
         self.assertNotIn('customer_id', fixed)
         self.assertEqual(fixed['messages'], [])
+        fixed_summary = [item for item in dialogue.list_threads(
+            self.conn, status='all')['threads'] if item['id'] == fixed['id']][0]
+        self.assertNotIn('customer_dialogue', fixed_summary)
+        self.assertNotIn('customer_id', fixed_summary)
 
         plain = self.reply_thread(title='Canada Plastic & Belting Inc：有新回复')
         self.assertNotIn('customer_dialogue', plain['thread'])
@@ -878,6 +890,38 @@ Hamid
         self.assertEqual(len(dialogue.list_customer_drafts(
             self.conn, thread_id=thread_id, customer_id=self.customer_id)), 1)
 
+        # A new customer-reply notice may wake the agent again with awaiting=sela.
+        notice = dialogue.append_message(
+            self.conn, thread_id=thread_id,
+            payload={'text': '客户又回信了', 'awaiting': 'sela',
+                     'customer_reply_notice': True})
+        self.assertEqual(notice['thread']['awaiting'], 'sela')
+        # A notice-shaped write carrying a draft card is still an agent reply.
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.append_message(
+                self.conn, thread_id=thread_id,
+                payload={'text': self.DRAFT_TEXT, 'awaiting': 'sela',
+                         'customer_reply_notice': True,
+                         'hints': {'draft': {
+                             'to': 'buyer@canadaplastic.example', 'subject': 'Re: Acrylic',
+                             'body': 'Hello.', 'attachments': [], 'summary': '回复。'}}})
+        self.assert_error(ctx, 'customer_restricted')
+        # A fixed customer:<id> dialogue never accepts the notice escape hatch.
+        fixed = dialogue.open_customer_thread(
+            self.conn, customer_id=self.customer_id, title='Contoso')['thread']
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.append_message(
+                self.conn, thread_id=fixed['id'],
+                payload={'text': '伪装通知', 'awaiting': 'sela',
+                         'customer_reply_notice': True})
+        self.assert_error(ctx, 'customer_restricted')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.append_message(
+                self.conn, thread_id=thread_id,
+                payload={'text': '坏标记', 'awaiting': 'sela',
+                         'customer_reply_notice': 'yes'})
+        self.assert_error(ctx, 'invalid_request')
+
         cur = self.conn.execute(
             "INSERT INTO customers (name, company, country) VALUES ('Second', 'Second Co', '美国')")
         self.conn.execute(
@@ -886,8 +930,16 @@ Hamid
         self.conn.commit()
         with self.assertRaises(dialogue.DialogueError) as ctx:
             self.reply_thread(source_id='second-mapped', title='Second：客户回信了', text='普通文本',
-                              awaiting='sela')
+                              awaiting='sela', customer_reply_notice=False)
         self.assert_error(ctx, 'customer_restricted')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            self.reply_thread(source_id='second-mapped', title='Second：客户回信了', text='普通文本',
+                              awaiting='sela', customer_reply_notice='yes')
+        self.assert_error(ctx, 'invalid_request')
+        noticed = self.reply_thread(source_id='second-mapped', title='Second：客户回信了',
+                                    text='客户回信了，通知 Inbox 助手起草。')
+        self.assertTrue(noticed['thread']['customer_dialogue'])
+        self.assertEqual(noticed['thread']['awaiting'], 'sela')
 
     def test_legacy_draft_synthesis_rules(self):
         thread_id = self.reply_thread(text='先看这条说明。')['thread']['id']
