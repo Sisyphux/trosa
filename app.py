@@ -9576,7 +9576,9 @@ def _customer_ai_hamid_only():
 
 def _customer_ai_thread(conn, thread_id):
     row = _dialogue.require_customer_thread(conn, thread_id)
-    customer_id = _dialogue.customer_id_from_subject(row.get('subject'))
+    customer_id = _dialogue.thread_customer_id(conn, row)
+    if customer_id is None:
+        raise _dialogue.DialogueError('not_found', '客户对话不存在', 404)
     customer = _customer_record(conn, customer_id)
     if not customer:
         raise _dialogue.DialogueError('not_found', '客户不存在', 404)

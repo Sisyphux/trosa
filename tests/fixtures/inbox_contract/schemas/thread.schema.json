@@ -94,6 +94,15 @@
       ],
       "minimum": 1,
       "description": "Read-only compatibility id of the legacy inbox item (the integer exposed by legacy_row_refs); null for threads created natively. Removed when legacy routes are retired."
+    },
+    "customer_dialogue": {
+      "type": "boolean",
+      "description": "True only on a Sela 「客户回信了」 prospect thread that maps to a live Trosa customer; readers treat it as a customer dialogue (contract §3B.7). Omitted on customer:<id> and ordinary prospect threads."
+    },
+    "customer_id": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Trosa customer id of the mapped customer-reply thread; present together with customer_dialogue=true (contract §3B.7)."
     }
   }
 }

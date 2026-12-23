@@ -20,6 +20,8 @@ The upstream repository is **sela** (source checkout at `/Users/luoxin/Workspace
 2026-12-22：同步 contact / profile 建议类型（customer-suggestion-create-request、
 customer-suggestion-create-response、customer-suggestion-decision-response 三份）。
 
+2026-12-24：同步 thread.schema.json 新增可选字段 `customer_dialogue` / `customer_id`（契约 v2.1 客户回信线程）。
+
 ## Sync rule
 
 - **Do not edit** the `schemas/`, `examples/` or `validator.py` files here as

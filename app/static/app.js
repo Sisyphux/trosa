@@ -18183,12 +18183,16 @@ function dialogueSubjectText(subject) {
 }
 
 function isCustomerDialogueThread(thread) {
-  return !!(thread && /^customer:[1-9][0-9]*$/.test(String(thread.subject || '')));
+  if (!thread) return false;
+  if (/^customer:[1-9][0-9]*$/.test(String(thread.subject || ''))) return true;
+  return thread.customer_dialogue === true && /^[1-9][0-9]*$/.test(String(thread.customer_id || ''));
 }
 
 function dialogueCustomerIdFromSubject(thread) {
-  var match = isCustomerDialogueThread(thread) && /^customer:([1-9][0-9]*)$/.exec(String(thread.subject || ''));
-  return match ? match[1] : null;
+  if (!isCustomerDialogueThread(thread)) return null;
+  var match = /^customer:([1-9][0-9]*)$/.exec(String(thread.subject || ''));
+  if (match) return match[1];
+  return /^[1-9][0-9]*$/.test(String(thread.customer_id || '')) ? String(thread.customer_id) : null;
 }
 
 async function loadDialogueCustomerState(thread, requestToken) {

@@ -737,3 +737,294 @@ class CustomerAiDialogueTest(DialogueTestCase):
         with self.assertRaises(dialogue.DialogueError) as ctx:
             dialogue.require_customer_thread(self.conn, thread_id)
         self.assertEqual(ctx.exception.code, 'not_found')
+
+
+class CustomerReplyThreadDialogueTest(DialogueTestCase):
+    DRAFT_TEXT = """收件人：buyer@canadaplastic.example
+主题：Re: Acrylic sheets inquiry
+正文：
+Hello Ana,
+
+Thanks for your reply. Our cast acrylic sheets are 100% virgin material.
+
+Best regards,
+Hamid
+附件：无
+意思：回复客户：浇铸亚克力板 100% 新料，可提供规格。"""
+
+    def setUp(self):
+        super().setUp()
+        cur = self.conn.execute(
+            "INSERT INTO customers (name, company, country) VALUES (?, ?, ?)",
+            ('Canada Plastic & Belting', 'Canada Plastic & Belting Inc', '加拿大'))
+        self.customer_id = cur.lastrowid
+        self.conn.execute(
+            "INSERT INTO agent_prospect_profiles (legacy_user_id, source, source_id, customer_id) "
+            "VALUES ('hamid', 'sela', 'trosa-customer-561', ?)", (self.customer_id,))
+        self.conn.commit()
+
+    def reply_thread(self, source_id='trosa-customer-561', title='Canada Plastic & Belting Inc：客户回信了',
+                     text=None, **extra):
+        payload = {'subject': f'prospect:{source_id}', 'title': title,
+                   'text': self.DRAFT_TEXT if text is None else text}
+        payload.update(extra)
+        return self.create(**payload)
+
+    def test_mapped_reply_thread_is_customer_dialogue_and_synthesises_legacy_draft(self):
+        created = self.reply_thread()
+        thread = created['thread']
+        self.assertTrue(thread['customer_dialogue'])
+        self.assertEqual(thread['customer_id'], self.customer_id)
+        message = thread['messages'][0]
+        draft = message['hints']['draft']
+        self.assertEqual(draft['draft_id'], message['id'])
+        self.assertEqual(draft['to'], 'buyer@canadaplastic.example')
+        self.assertEqual(draft['subject'], 'Re: Acrylic sheets inquiry')
+        self.assertIn('100% virgin material', draft['body'])
+        self.assertEqual(draft['attachments'], [])
+        self.assertEqual(draft['summary'], '回复客户：浇铸亚克力板 100% 新料，可提供规格。')
+        raw = self.conn.execute('SELECT hints FROM inbox_messages WHERE id=?', (message['id'],)).fetchone()
+        self.assertIn(raw[0], (None, '', 'null'))
+
+        fetched = dialogue.get_thread(self.conn, thread_id=thread['id'])['thread']
+        self.assertTrue(fetched['customer_dialogue'])
+        self.assertEqual(fetched['customer_id'], self.customer_id)
+        self.assertEqual(fetched['messages'][0]['hints']['draft']['draft_id'], message['id'])
+
+        cards = dialogue.list_customer_drafts(self.conn, thread_id=thread['id'],
+                                              customer_id=self.customer_id)
+        self.assertEqual(len(cards), 1)
+        self.assertEqual(cards[0]['draft_id'], message['id'])
+        self.assertEqual(cards[0]['status'], 'draft')
+        self.assertEqual(cards[0]['to'], 'buyer@canadaplastic.example')
+
+        row = dialogue.customer_thread_row(self.conn, thread['id'])
+        self.assertEqual(str(row['id']), thread['id'])
+        self.assertIsNone(dialogue.customer_thread_row(self.conn, thread['id'],
+                                                       customer_id=self.customer_id + 1))
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.require_customer_thread(self.conn, thread['id'],
+                                             customer_id=self.customer_id + 1)
+        self.assert_error(ctx, 'not_found')
+
+    def test_fixed_customer_and_ordinary_prospect_threads_keep_shape(self):
+        fixed = dialogue.open_customer_thread(
+            self.conn, customer_id=self.customer_id, title='Contoso')['thread']
+        self.assertNotIn('customer_dialogue', fixed)
+        self.assertNotIn('customer_id', fixed)
+        self.assertEqual(fixed['messages'], [])
+
+        plain = self.reply_thread(title='Canada Plastic & Belting Inc：有新回复')
+        self.assertNotIn('customer_dialogue', plain['thread'])
+        self.assertNotIn('customer_id', plain['thread'])
+        self.assertIsNone(plain['thread']['messages'][0]['hints'])
+
+        unmapped = self.reply_thread(source_id='not-mapped', title='Unknown Co：客户回信了')
+        self.assertNotIn('customer_dialogue', unmapped['thread'])
+        self.assertNotIn('customer_id', unmapped['thread'])
+        self.assertIsNone(unmapped['thread']['messages'][0]['hints'])
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.append_message(
+                self.conn, thread_id=unmapped['thread']['id'],
+                payload={'text': '草稿', 'hints': {'draft': {
+                    'to': 'buyer@unknown.example', 'subject': 'Re', 'body': 'Hello',
+                    'attachments': [], 'summary': '回复。'}}})
+        self.assert_error(ctx, 'invalid_request')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.list_customer_drafts(self.conn, thread_id=unmapped['thread']['id'])
+        self.assert_error(ctx, 'not_found')
+
+        self.conn.execute('UPDATE customers SET is_deleted=1, deleted_at=? WHERE id=?',
+                          ('2026-12-24 00:00:00', self.customer_id))
+        deleted = dialogue.get_thread(self.conn, thread_id=self.reply_thread(
+            source_id='trosa-customer-561', title='Canada Plastic & Belting Inc：客户回信了 2')['thread']['id'])
+        self.assertNotIn('customer_dialogue', deleted['thread'])
+        self.assertIsNone(deleted['thread']['messages'][0]['hints'])
+
+    def test_reply_thread_restricts_ai_writes_and_accepts_draft_hints(self):
+        thread_id = self.reply_thread(text='客户回信了，先说明一下。')['thread']['id']
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.append_message(self.conn, thread_id=thread_id,
+                                    payload={'text': '我先关掉', 'awaiting': 'sela'})
+        self.assert_error(ctx, 'customer_restricted')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.close_thread(self.conn, thread_id=thread_id,
+                                  payload={'summary': '完成'})
+        self.assert_error(ctx, 'customer_restricted')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.record_fact(self.conn, thread_id=thread_id, fact='note', arguments={},
+                                 source_message_id=thread_id, handler=None)
+        self.assert_error(ctx, 'customer_restricted')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.irreversible_action(
+                self.conn, thread_id=thread_id, action='merge_identity', arguments={},
+                proposal_message_id=str(__import__('uuid').uuid4()),
+                confirmed_by_message_id=str(__import__('uuid').uuid4()), handler=None)
+        self.assert_error(ctx, 'customer_restricted')
+
+        body = dialogue.append_message(
+            self.conn, thread_id=thread_id,
+            payload={'text': self.DRAFT_TEXT, 'seen_revision': 1,
+                     'hints': {'draft': {
+                         'to': 'buyer@canadaplastic.example', 'subject': 'Re: Acrylic sheets inquiry',
+                         'body': 'Hello Ana, our cast acrylic sheets are 100% virgin material.',
+                         'attachments': [], 'summary': '回复客户我们提供 100% 新料板。'}}})
+        self.assertEqual(body['thread']['awaiting'], 'human')
+        message = body['thread']['messages'][-1]
+        self.assertEqual(message['role'], 'sela')
+        draft = message['hints']['draft']
+        self.assertEqual(draft['draft_id'], message['id'])
+        self.assertTrue(draft['subject'].startswith('Re: '))
+        self.assertEqual(len(dialogue.list_customer_drafts(
+            self.conn, thread_id=thread_id, customer_id=self.customer_id)), 1)
+
+        cur = self.conn.execute(
+            "INSERT INTO customers (name, company, country) VALUES ('Second', 'Second Co', '美国')")
+        self.conn.execute(
+            "INSERT INTO agent_prospect_profiles (legacy_user_id, source, source_id, customer_id) "
+            "VALUES ('hamid', 'sela', 'second-mapped', ?)", (cur.lastrowid,))
+        self.conn.commit()
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            self.reply_thread(source_id='second-mapped', title='Second：客户回信了', text='普通文本',
+                              awaiting='sela')
+        self.assert_error(ctx, 'customer_restricted')
+
+    def test_legacy_draft_synthesis_rules(self):
+        thread_id = self.reply_thread(text='先看这条说明。')['thread']['id']
+        # Incomplete / invalid plain text never becomes a card.
+        for text in [
+            '收件人：buyer@example.com\n主题：Re\n正文：Hello\n附件：无',
+            '收件人：采购部\n主题：Re\n正文：Hello\n附件：无\n意思：回复。',
+            '收件人：buyer@example.com\n主题：Re\n正文：Hello\n附件：无\n意思：',
+            '收件人：buyer@example.com\n主题：Re\n正文：\n附件：无\n意思：回复。',
+        ]:
+            appended = dialogue.append_message(self.conn, thread_id=thread_id,
+                                               payload={'text': text})['thread']['messages'][-1]
+            self.assertIsNone(appended['hints'], text)
+        # Attachments and code fences follow the same parsing rules as sela.
+        with_attachments = dialogue.append_message(
+            self.conn, thread_id=thread_id,
+            payload={'text': '```\n收件人：buyer@example.com\n主题：Re: Price\n正文：\n'
+                             'Hello Ana,\n附件：catalog.pdf、price list.pdf\n意思：发目录。\n```'})['thread']['messages'][-1]
+        draft = with_attachments['hints']['draft']
+        self.assertEqual(draft['attachments'], ['catalog.pdf', 'price list.pdf'])
+        self.assertEqual(draft['body'], 'Hello Ana,')
+        # Existing draft hints win over the text.
+        explicit = dialogue.append_message(
+            self.conn, thread_id=thread_id,
+            payload={'text': self.DRAFT_TEXT,
+                     'hints': {'draft': {
+                         'to': 'other@example.com', 'subject': '已有的卡片', 'body': 'Hello.',
+                         'attachments': [], 'summary': '已有的摘要。'}}})['thread']['messages'][-1]
+        self.assertEqual(explicit['hints']['draft']['to'], 'other@example.com')
+        self.assertEqual(explicit['hints']['draft']['subject'], '已有的卡片')
+        # Human messages are never turned into sela draft cards.
+        human = dialogue.reply_human(self.conn, thread_id=thread_id,
+                                     payload={'text': self.DRAFT_TEXT, 'seen_revision': 7})
+        self.assertIsNone(human['message']['hints'])
+
+    def test_closed_reply_thread_draft_confirmation_reopens_and_guards(self):
+        created = self.reply_thread()
+        thread_id = created['thread']['id']
+        first_id = created['thread']['messages'][0]['id']
+        second = dialogue.append_message(
+            self.conn, thread_id=thread_id,
+            payload={'text': self.DRAFT_TEXT.replace('Best regards,', 'Kind regards,'),
+                     'seen_revision': 1})['thread']['messages'][-1]
+        second_id = second['id']
+        dialogue.user_close(self.conn, thread_id=thread_id,
+                            payload={'seen_revision': 2, 'note': '稍后'}, actor='hamid')
+        closed = dialogue.get_thread(self.conn, thread_id=thread_id)['thread']
+        self.assertEqual(closed['status'], 'closed')
+        self.assertEqual(len(dialogue.list_customer_drafts(
+            self.conn, thread_id=thread_id, customer_id=self.customer_id)), 2)
+
+        parsed = second['hints']['draft']
+        base_draft = {'to': parsed['to'], 'subject': parsed['subject'],
+                      'body': parsed['body'], 'attachments': parsed['attachments']}
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.reply_human(self.conn, thread_id=thread_id,
+                                 payload={'text': '发送', 'seen_revision': 2,
+                                          'draft': {'draft_id': first_id, **base_draft}}, actor='hamid')
+        self.assert_error(ctx, 'draft_not_latest')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.reply_human(self.conn, thread_id=thread_id,
+                                 payload={'text': '发送', 'seen_revision': 1,
+                                          'draft': {'draft_id': second_id, **base_draft}}, actor='hamid')
+        self.assert_error(ctx, 'thread_changed')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.reply_human(self.conn, thread_id=thread_id,
+                                 payload={'text': '发送', 'seen_revision': 2,
+                                          'draft': {'draft_id': '00000000-0000-4000-8000-000000000000',
+                                                    **base_draft}}, actor='hamid')
+        self.assert_error(ctx, 'draft_not_found')
+
+        body = dialogue.reply_human(
+            self.conn, thread_id=thread_id,
+            payload={'text': '发送这封邮件：Re: Acrylic sheets inquiry', 'seen_revision': 2,
+                     'draft': {'draft_id': second_id, **base_draft}}, actor='hamid')
+        thread = body['thread']
+        self.assertEqual(thread['status'], 'open')
+        self.assertEqual(thread['awaiting'], 'sela')
+        self.assertIsNone(thread['closed_at'])
+        self.assertIsNone(thread['closed_by'])
+        self.assertIsNone(thread['closed_summary'])
+        self.assertEqual(len(thread['messages']), 3)
+        confirmation = thread['messages'][-1]['hints']['draft_confirmation']
+        self.assertEqual(confirmation['draft_id'], second_id)
+        self.assertEqual(confirmation['changed'], [])
+        drafts = dialogue.list_customer_drafts(self.conn, thread_id=thread_id,
+                                               customer_id=self.customer_id)
+        self.assertEqual({item['draft_id']: item['status'] for item in drafts},
+                         {first_id: 'draft', second_id: 'confirmed'})
+
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.reply_human(
+                self.conn, thread_id=thread_id,
+                payload={'text': '再发一次', 'seen_revision': 3,
+                         'draft': {'draft_id': second_id, **base_draft}}, actor='hamid')
+        self.assert_error(ctx, 'draft_already_confirmed')
+
+        # Confirming a draft in a closed thread fails when the same subject is open elsewhere.
+        cur = self.conn.execute(
+            "INSERT INTO customers (name, company, country) VALUES ('Third', 'Third Co', '美国')")
+        self.conn.execute(
+            "INSERT INTO agent_prospect_profiles (legacy_user_id, source, source_id, customer_id) "
+            "VALUES ('hamid', 'sela', 'subject-open', ?)", (cur.lastrowid,))
+        self.conn.commit()
+        closed_one = self.reply_thread(source_id='subject-open', title='Third Co：客户回信了')
+        dialogue.user_close(self.conn, thread_id=closed_one['thread']['id'],
+                            payload={'seen_revision': 1, 'note': '先放着'}, actor='hamid')
+        reopened_elsewhere = self.reply_thread(source_id='subject-open', title='Third Co：客户回信了（新）')
+        self.assertNotEqual(reopened_elsewhere['thread']['id'], closed_one['thread']['id'])
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.reply_human(self.conn, thread_id=closed_one['thread']['id'],
+                                 payload={'text': '发送', 'seen_revision': 1,
+                                          'draft': {'draft_id': closed_one['thread']['messages'][0]['id'],
+                                                    **base_draft}}, actor='hamid')
+        self.assert_error(ctx, 'subject_open')
+        self.assertEqual(ctx.exception.details['thread_id'], reopened_elsewhere['thread']['id'])
+        # Ordinary closed threads still refuse replies and draft confirmations.
+        plain = self.create(subject='prospect:ordinary-closed', title='普通通知',
+                            text=self.DRAFT_TEXT)['thread']
+        dialogue.close_thread(self.conn, thread_id=plain['id'],
+                              payload={'summary': '完成'})
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.reply_human(self.conn, thread_id=plain['id'],
+                                 payload={'text': '发送', 'seen_revision': 1,
+                                          'draft': {'draft_id': plain['messages'][0]['id'],
+                                                    **base_draft}}, actor='hamid')
+        self.assert_error(ctx, 'thread_closed')
+
+    def test_resume_reply_thread_does_not_insert_closing_summary(self):
+        thread = self.reply_thread(text='先看这条说明。')['thread']
+        dialogue.user_close(self.conn, thread_id=thread['id'],
+                            payload={'seen_revision': 1, 'note': '稍后再说'}, actor='hamid')
+        resumed = dialogue.resume_thread(
+            self.conn, thread_id=thread['id'],
+            payload={'text': '继续', 'seen_revision': 1}, actor='hamid')
+        self.assertTrue(resumed['reopened'])
+        self.assertEqual([item['role'] for item in resumed['thread']['messages']],
+                         ['sela', 'human'])
+        self.assertEqual(resumed['thread']['status'], 'open')
+        self.assertEqual(resumed['thread']['awaiting'], 'sela')

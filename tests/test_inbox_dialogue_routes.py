@@ -1047,6 +1047,151 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
         drafts = self.human.get(f'/api/inbox/customer-threads/{thread_id}/drafts').get_json()['drafts']
         self.assertEqual([item['status'] for item in drafts], ['draft', 'confirmed'])
 
+    REPLY_DRAFT_TEXT = """收件人：buyer@contoso.example
+主题：Re: Acrylic sheets inquiry
+正文：
+Hello Ana,
+
+Thanks for your reply. Our cast acrylic sheets are 100% virgin material.
+
+Best regards,
+Hamid
+附件：无
+意思：回复客户：浇铸亚克力板 100% 新料，可提供规格。"""
+
+    def service_reply_thread(self, source_id='reply-561', title=None, text=None,
+                             customer_id=None):
+        previous_user = db.get_current_user()
+        db.set_db_user('hamid')
+        conn = db.get_db()
+        try:
+            conn.execute(
+                "INSERT INTO agent_prospect_profiles "
+                "(legacy_user_id, source, source_id, customer_id) VALUES ('hamid', 'sela', ?, ?)",
+                (source_id, customer_id or self.customer_id))
+            conn.commit()
+        finally:
+            conn.close()
+            db.set_db_user(previous_user)
+        response = self.service.post(
+            '/api/integrations/sela/threads',
+            json={'title': title or 'Contoso Demo：客户回信了',
+                  'text': text or self.REPLY_DRAFT_TEXT,
+                  'subject': f'prospect:{source_id}'},
+            headers=self.service_headers)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        return response.get_json()['thread']
+
+    def test_customer_reply_thread_markers_drafts_and_closed_reopen(self):
+        thread = self.service_reply_thread()
+        thread_id = thread['id']
+        first_message = thread['messages'][0]
+        self.assertTrue(thread['customer_dialogue'])
+        self.assertEqual(thread['customer_id'], self.customer_id)
+        draft = first_message['hints']['draft']
+        self.assertEqual(draft['draft_id'], first_message['id'])
+        self.assertEqual(draft['to'], 'buyer@contoso.example')
+        self.assertEqual(draft['attachments'], [])
+
+        detail = self.human.get(f'/api/inbox/threads/{thread_id}')
+        self.assertEqual(detail.status_code, 200, detail.get_data(as_text=True))
+        self.assertTrue(detail.get_json()['thread']['customer_dialogue'])
+        self.assertEqual(detail.get_json()['thread']['customer_id'], self.customer_id)
+
+        state = self.human.get(f'/api/inbox/customer-threads/{thread_id}/drafts')
+        self.assertEqual(state.status_code, 200, state.get_data(as_text=True))
+        drafts = state.get_json()['drafts']
+        self.assertEqual(len(drafts), 1)
+        self.assertEqual(drafts[0]['draft_id'], first_message['id'])
+        self.assertEqual(drafts[0]['status'], 'draft')
+
+        context = self.service.get(
+            f'/api/integrations/sela/customer-threads/{thread_id}/context',
+            headers=self.service_headers)
+        self.assertEqual(context.status_code, 200, context.get_data(as_text=True))
+        self.assertEqual(context.get_json()['mode'], 'customer_restricted')
+        self.assertEqual(context.get_json()['customer']['id'], self.customer_id)
+
+        closed = self.human.post(f'/api/inbox/threads/{thread_id}/close',
+                                 json={'seen_revision': 1, 'note': '稍后'})
+        self.assertEqual(closed.status_code, 200, closed.get_data(as_text=True))
+        self.assertEqual(closed.get_json()['thread']['status'], 'closed')
+
+        reply = self.human.post(f'/api/inbox/threads/{thread_id}/reply', json={
+            'text': '发送这封邮件：Re: Acrylic sheets inquiry',
+            'seen_revision': 1,
+            'draft': {
+                'draft_id': first_message['id'],
+                'to': draft['to'], 'subject': draft['subject'],
+                'body': draft['body'], 'attachments': [],
+            },
+            'idempotency_key': 'reply-thread-confirm-1',
+        })
+        self.assertEqual(reply.status_code, 200, reply.get_data(as_text=True))
+        body = reply.get_json()
+        self.assertEqual(body['thread']['status'], 'open')
+        self.assertEqual(body['thread']['awaiting'], 'sela')
+        self.assertIsNone(body['thread']['closed_summary'])
+        confirmation = body['message']['hints']['draft_confirmation']
+        self.assertEqual(confirmation['draft_id'], first_message['id'])
+        self.assertEqual(confirmation['changed'], [])
+        drafts = self.human.get(
+            f'/api/inbox/customer-threads/{thread_id}/drafts').get_json()['drafts']
+        self.assertEqual(drafts[0]['status'], 'confirmed')
+        self.assertTrue(drafts[0]['follow_up']['due_date'])
+
+        appended = self.service.post(
+            f'/api/integrations/sela/threads/{thread_id}/messages',
+            json={'text': self.REPLY_DRAFT_TEXT, 'seen_revision': 2,
+                  'hints': {'draft': {
+                      'to': 'buyer@contoso.example', 'subject': 'Re: Acrylic sheets inquiry',
+                      'body': 'Hello Ana, our cast acrylic sheets are 100% virgin material.',
+                      'attachments': [], 'summary': '回复客户我们提供 100% 新料板。'}}},
+            headers=self.service_headers)
+        self.assertEqual(appended.status_code, 200, appended.get_data(as_text=True))
+        new_message = appended.get_json()['thread']['messages'][-1]
+        self.assertEqual(new_message['hints']['draft']['draft_id'], new_message['id'])
+        self.assertEqual(appended.get_json()['thread']['awaiting'], 'human')
+
+        for path, payload in [
+            (f'/api/integrations/sela/threads/{thread_id}/close', {'summary': '完成'}),
+            (f'/api/integrations/sela/threads/{thread_id}/facts',
+             {'fact': 'note', 'arguments': {'text': 'x'}, 'source_message_id': new_message['id']}),
+            (f'/api/customers/{self.customer_id}/follow_history',
+             {'thread_id': thread_id, 'activity_content': 'x'}),
+        ]:
+            response = self.service.post(path, json=payload, headers=self.service_headers)
+            self.assertEqual(response.status_code, 409, (path, response.get_data(as_text=True)))
+            self.assertEqual(response.get_json()['error']['code'], 'customer_restricted')
+        rejected = self.service.post(
+            f'/api/integrations/sela/threads/{thread_id}/messages',
+            json={'text': '我先关掉', 'seen_revision': 3, 'awaiting': 'sela'},
+            headers=self.service_headers)
+        self.assertEqual(rejected.status_code, 409, rejected.get_data(as_text=True))
+        self.assertEqual(rejected.get_json()['error']['code'], 'customer_restricted')
+
+    def test_unmapped_reply_thread_stays_ordinary(self):
+        response = self.service.post(
+            '/api/integrations/sela/threads',
+            json={'title': 'Nobody Co：客户回信了', 'text': self.REPLY_DRAFT_TEXT,
+                  'subject': 'prospect:unmapped-reply'},
+            headers=self.service_headers)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        thread = response.get_json()['thread']
+        self.assertNotIn('customer_dialogue', thread)
+        self.assertNotIn('customer_id', thread)
+        self.assertIsNone(thread['messages'][0]['hints'])
+        drafts = self.human.get(
+            f'/api/inbox/customer-threads/{thread["id"]}/drafts')
+        self.assertEqual(drafts.status_code, 404, drafts.get_data(as_text=True))
+        reply = self.human.post(f'/api/inbox/threads/{thread["id"]}/reply', json={
+            'text': '发送', 'seen_revision': 1,
+            'draft': {'draft_id': thread['messages'][0]['id'], 'to': 'buyer@contoso.example',
+                      'subject': 'Re', 'body': 'Hello', 'attachments': []},
+        })
+        self.assertEqual(reply.status_code, 400, reply.get_data(as_text=True))
+        self.assertEqual(reply.get_json()['error']['code'], 'invalid_request')
+
     def test_summary_monotonic_and_exa_failure_degrades(self):
         from unittest.mock import patch
         thread_id = self.open_thread()['thread']['id']

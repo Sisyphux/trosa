@@ -410,6 +410,91 @@ def draft_changes(original, final):
     return changed
 
 
+# Older Sela messages in customer-reply threads wrote a complete 5-line draft
+# as plain text (Sela ``lean_rules.parse_draft``).  Readers synthesise the card
+# annotation from that text in memory; the stored message is never rewritten.
+_DRAFT_LABELS = ('收件人', '主题', '正文', '附件', '意思')
+_DRAFT_LABEL_RE = re.compile(r'^\s*(收件人|主题|正文|附件|意思)\s*[：:]\s*(.*)$')
+_DRAFT_ATTACHMENT_SPLIT_RE = re.compile(r'[\n,，、;；]+')
+_DRAFT_NO_ATTACHMENTS = {'', '无', '没有', 'none', 'no', 'n/a', '-', '—', '–',
+                         '（无）', '(无)', '[]'}
+_DRAFT_EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+
+
+def _parse_draft_text(text):
+    fields = {}
+    current = ''
+    buffer = []
+
+    def flush():
+        if current:
+            fields[current] = '\n'.join(buffer).strip()
+
+    for line in str(text or '').splitlines():
+        if line.strip().startswith('```'):
+            continue
+        match = _DRAFT_LABEL_RE.match(line)
+        if match:
+            flush()
+            current = match.group(1)
+            buffer = [match.group(2)]
+        elif current:
+            buffer.append(line)
+    flush()
+    if not all(label in fields for label in _DRAFT_LABELS):
+        return None
+    return fields
+
+
+def _draft_attachment_names(value):
+    text = str(value or '').strip()
+    if (text.casefold() in _DRAFT_NO_ATTACHMENTS
+            or text.strip('（）()[]【】 ').casefold() in _DRAFT_NO_ATTACHMENTS):
+        return []
+    return [item for item in (part.strip() for part in _DRAFT_ATTACHMENT_SPLIT_RE.split(text))
+            if item and item.casefold() not in _DRAFT_NO_ATTACHMENTS]
+
+
+def _legacy_draft_hints(text):
+    """Draft-card hints parsed from a pre-card customer reply message, or None."""
+    fields = _parse_draft_text(text)
+    if fields is None:
+        return None
+    draft = {
+        'to': fields['收件人'].strip(),
+        'subject': fields['主题'].strip(),
+        'body': fields['正文'].strip(),
+        'attachments': _draft_attachment_names(fields['附件']),
+        'summary': fields['意思'].strip(),
+    }
+    if not draft['summary'] or not _DRAFT_EMAIL_RE.match(draft['to']):
+        return None
+    try:
+        clean = _draft_fields(draft)
+    except DialogueError:
+        return None
+    if not clean.get('summary'):
+        return None
+    return {'draft': clean}
+
+
+def _with_legacy_draft(message):
+    if message.get('role') != 'sela':
+        return message
+    hints = _load(message.get('hints'), None)
+    if isinstance(hints, dict) and isinstance(hints.get('draft'), dict):
+        return message
+    legacy = _legacy_draft_hints(message.get('text'))
+    if legacy is None:
+        return message
+    draft = dict(legacy['draft'])
+    if _is_uuid(message.get('id')):
+        draft['draft_id'] = str(message['id'])
+    merged = dict(hints) if isinstance(hints, dict) else {}
+    merged['draft'] = draft
+    return {**message, 'hints': merged}
+
+
 def _attachment_ids(value):
     if value is None:
         return []
@@ -477,7 +562,7 @@ def _msg_dict(row):
 
 def _thread_dict(conn, row):
     data = _row_dict(row)
-    messages = _messages(conn, str(data['id']))
+    messages = _messages(conn, str(data['id']), row=data)
     out = {
         'id': str(data['id']),
         'subject': data.get('subject'),
@@ -495,6 +580,7 @@ def _thread_dict(conn, row):
     legacy = _legacy_id_for_thread(conn, str(data['id']))
     if legacy is not None:
         out['legacy_id'] = int(legacy)
+    out.update(customer_dialogue_fields(conn, data))
     return out
 
 
@@ -567,12 +653,19 @@ def _message_row(conn, message_id):
     return _row_dict(row)
 
 
-def _messages(conn, thread_id):
+def _messages(conn, thread_id, row=None):
     rows = conn.execute(
         f'SELECT * FROM {_t("inbox_messages")} WHERE thread_id=? ORDER BY seq ASC',
         [thread_id],
     ).fetchall()
-    return [_row_dict(row) for row in rows]
+    messages = [_row_dict(row) for row in rows]
+    if row is None:
+        row = _thread_row(conn, thread_id)
+    if not row or is_customer_subject(row.get('subject')):
+        return messages
+    if customer_reply_customer_id(conn, row.get('subject'), row.get('title')) is None:
+        return messages
+    return [_with_legacy_draft(message) for message in messages]
 
 
 def _last_message(conn, thread_id):
@@ -768,8 +861,12 @@ def create_thread(conn, *, payload, idempotency_key=None, actor='sela'):
     suggested = _suggested(payload.get('suggested_replies'))
     refs = _refs(payload.get('refs'))
     attachments = _attachments(payload.get('attachments'))
-    hints = _draft_hints(payload.get('hints'), customer_thread=is_customer_subject(subject))
+    customer_thread = is_customer_reply_thread(subject, title) and (
+        customer_reply_customer_id(conn, subject, title) is not None)
+    hints = _draft_hints(payload.get('hints'), customer_thread=is_customer_subject(subject) or customer_thread)
     awaiting = _awaiting(payload.get('awaiting')) or 'human'
+    if customer_thread and awaiting != 'human':
+        raise DialogueError('customer_restricted', '客户对话的 AI 回复必须等待人确认', 409)
     hash_payload = {
         'op': 'create', 'subject': subject, 'title': title, 'text': text,
         'suggested_replies': suggested, 'refs': refs, 'attachments': attachments,
@@ -836,7 +933,7 @@ def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sel
         raise DialogueError('not_found', '对话不存在', 404)
     if row['status'] == 'closed':
         raise DialogueError('thread_closed', '对话已关闭', 409)
-    customer_thread = is_customer_subject(row.get('subject'))
+    customer_thread = is_customer_dialogue(conn, row)
     if hints is not None and 'draft' in hints:
         if not customer_thread or role != 'sela':
             raise DialogueError('invalid_request', '草稿卡片只用于客户对话的 AI 消息')
@@ -881,7 +978,7 @@ def close_thread(conn, *, thread_id, payload, idempotency_key=None, closed_by='s
     row = _thread_row(conn, thread_id)
     if not row:
         raise DialogueError('not_found', '对话不存在', 404)
-    if is_customer_subject(row.get('subject')) and closed_by != 'human':
+    if is_customer_dialogue(conn, row) and closed_by != 'human':
         raise DialogueError('customer_restricted', 'AI 不能关闭客户对话', 409)
     if row['status'] != 'closed':
         if seen is not None and seen != int(row['revision']):
@@ -957,8 +1054,14 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
     row = _thread_row(conn, thread_id)
     if not row:
         raise DialogueError('not_found', '对话不存在', 404)
+    customer_dialogue = is_customer_dialogue(conn, row)
+    reopen_after_confirm = False
     if row['status'] == 'closed':
-        raise DialogueError('thread_closed', '对话已关闭', 409)
+        if draft is None or not customer_dialogue:
+            raise DialogueError('thread_closed', '对话已关闭', 409)
+        # A draft card in an archived customer dialogue stays actionable: the
+        # person's click reopens the thread so sela can send the reply.
+        reopen_after_confirm = True
     if seen != int(row['revision']):
         raise DialogueError('thread_changed', '对话已被更新', 409, {
             'current_revision': int(row['revision']),
@@ -966,9 +1069,9 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
         })
     hints = None
     if draft is not None:
-        if not is_customer_subject(row.get('subject')):
+        if not customer_dialogue:
             raise DialogueError('invalid_request', '只有客户对话可以确认邮件草稿')
-        ordered = _messages(conn, thread_id)
+        ordered = _messages(conn, thread_id, row=row)
         cards = _draft_cards(ordered)
         card = cards.get(draft['draft_id'])
         latest = _latest_draft_card(ordered)
@@ -991,6 +1094,18 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
         }}
     seq = _next_seq(conn, thread_id)
     now = _now()
+    if reopen_after_confirm:
+        subject = row.get('subject')
+        if subject:
+            open_row = _find_open_thread_by_subject(conn, subject)
+            if open_row and str(open_row['id']) != str(thread_id):
+                raise DialogueError('subject_open', '这家已经有一条没归档的对话，去那条接着说',
+                                    409, {'thread_id': str(open_row['id'])})
+        conn.execute(
+            f'UPDATE {_t("inbox_threads")} SET status=\'open\', awaiting=\'sela\', '
+            'closed_at=NULL, closed_by=NULL, closed_summary=NULL, updated_at=? WHERE id=?',
+            (now, thread_id),
+        )
     attachments = []
     if attachment_ids and attachment_lookup is not None:
         attachments = attachment_lookup(conn, attachment_ids) or []
@@ -1054,7 +1169,7 @@ def resume_thread(conn, *, thread_id, payload, idempotency_key=None, actor='',
         # Keep sela's closing line in the transcript before the fields are cleared.
         summary = (row.get('closed_summary') or '').strip()
         last = _last_message(conn, thread_id)
-        if (not is_customer_subject(subject) and summary
+        if (not is_customer_dialogue(conn, row) and summary
                 and not (last and last.get('role') == 'sela'
                          and (last.get('text') or '').strip() == summary)):
             _insert_message(conn, thread_id=thread_id, seq=seq, role='sela', text=summary,
@@ -1621,7 +1736,7 @@ def irreversible_action(conn, *, thread_id, action, arguments,
     locked = _lock_thread(conn, thread_id)
     if not locked:
         raise DialogueError('not_found', '对话不存在', 404)
-    if is_customer_subject(locked.get('subject')):
+    if is_customer_dialogue(conn, locked):
         raise DialogueError('customer_restricted', '客户对话不允许直接执行业务动作', 409)
     proposal = _message_row(conn, proposal_message_id)
     if (not proposal or str(proposal['thread_id']) != str(thread_id)
@@ -1691,7 +1806,7 @@ def record_fact(conn, *, thread_id, fact, arguments, source_message_id, handler,
     locked = _lock_thread(conn, thread_id)
     if not locked:
         raise DialogueError('not_found', '对话不存在', 404)
-    if is_customer_subject(locked.get('subject')):
+    if is_customer_dialogue(conn, locked):
         raise DialogueError('customer_restricted', '客户对话不允许直接改写客户资料', 409)
     source = _message_row(conn, source_message_id)
     if not source or str(source['thread_id']) != str(thread_id) or source['role'] != 'human':
@@ -1733,6 +1848,8 @@ def record_fact(conn, *, thread_id, fact, arguments, source_message_id, handler,
 
 CUSTOMER_SUBJECT_RE = re.compile(r'^customer:([1-9][0-9]*)$')
 CUSTOMER_SUGGESTION_TYPES = ('memory', 'communication', 'task', 'contact', 'profile')
+CUSTOMER_REPLY_TITLE_SUFFIX = '客户回信了'
+PROSPECT_SUBJECT_RE = re.compile(r'^prospect:([A-Za-z0-9_-]{1,128})$')
 
 
 def is_customer_subject(subject):
@@ -1748,12 +1865,101 @@ def customer_id_from_subject(subject):
     return int(match.group(1)) if match else None
 
 
+def _prospect_source_id(subject):
+    match = PROSPECT_SUBJECT_RE.fullmatch(str(subject or ''))
+    return match.group(1) if match else None
+
+
+def _existing_customer_id(conn, customer_id):
+    try:
+        customer_id = int(customer_id)
+    except (TypeError, ValueError):
+        return None
+    if customer_id < 1:
+        return None
+    if is_postgres():
+        row = conn.execute(
+            'SELECT id FROM trosa.customer_records WHERE id=? AND deleted_at IS NULL',
+            [customer_id],
+        ).fetchone()
+    else:
+        row = conn.execute(
+            'SELECT id FROM customers WHERE id=? AND (is_deleted=0 OR is_deleted IS NULL)',
+            [customer_id],
+        ).fetchone()
+    return customer_id if row is not None else None
+
+
+def is_customer_reply_thread(subject, title):
+    """A Sela "客户回信了" notification thread that maps to one Trosa customer (v2.1)."""
+    return (_prospect_source_id(subject) is not None
+            and str(title or '').strip().endswith(CUSTOMER_REPLY_TITLE_SUFFIX))
+
+
+def customer_reply_customer_id(conn, subject, title):
+    """The live Trosa customer of a mapped Sela customer-reply thread, or None."""
+    source_id = _prospect_source_id(subject)
+    if source_id is None or not str(title or '').strip().endswith(CUSTOMER_REPLY_TITLE_SUFFIX):
+        return None
+    if is_postgres():
+        row = conn.execute(
+            "SELECT customer_id FROM trosa.agent_prospect_profiles "
+            "WHERE organization_id=trosa.compat_org_id() "
+            "AND legacy_user_id=trosa.compat_current_user() "
+            "AND source='sela' AND source_id=? LIMIT 1",
+            [source_id],
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT customer_id FROM agent_prospect_profiles "
+            "WHERE legacy_user_id=? AND source='sela' AND source_id=? LIMIT 1",
+            [scope_user(), source_id],
+        ).fetchone()
+    data = _row_dict(row)
+    if not data:
+        return None
+    return _existing_customer_id(conn, data.get('customer_id'))
+
+
+def thread_customer_id(conn, row):
+    """Customer id a dialogue belongs to (fixed customer:<id> or mapped reply thread)."""
+    if not row:
+        return None
+    fixed = customer_id_from_subject(row.get('subject'))
+    if fixed is not None:
+        return fixed
+    return customer_reply_customer_id(conn, row.get('subject'), row.get('title'))
+
+
+def is_customer_dialogue(conn, row):
+    """True for the permanent customer dialogue and mapped customer-reply threads."""
+    if not row:
+        return False
+    if is_customer_subject(row.get('subject')):
+        return True
+    return customer_reply_customer_id(conn, row.get('subject'), row.get('title')) is not None
+
+
+def customer_dialogue_fields(conn, row):
+    """``customer_dialogue``/``customer_id`` annotations for a mapped reply thread.
+
+    Fixed ``customer:<id>`` threads keep their old shape; only Sela reply
+    threads that map to a live Trosa customer carry these two fields.
+    """
+    if not row or is_customer_subject(row.get('subject')):
+        return {}
+    reply_customer = customer_reply_customer_id(conn, row.get('subject'), row.get('title'))
+    if reply_customer is None:
+        return {}
+    return {'customer_dialogue': True, 'customer_id': int(reply_customer)}
+
+
 def customer_thread_row(conn, thread_id, *, customer_id=None, for_update=False):
     row = _thread_row(conn, thread_id)
-    subject_customer = customer_id_from_subject((row or {}).get('subject'))
-    if not row or subject_customer is None:
+    resolved = thread_customer_id(conn, row)
+    if not row or resolved is None:
         return None
-    if customer_id is not None and subject_customer != int(customer_id):
+    if customer_id is not None and resolved != int(customer_id):
         return None
     if for_update and is_postgres():
         where, params = _scope()
@@ -1762,7 +1968,10 @@ def customer_thread_row(conn, thread_id, *, customer_id=None, for_update=False):
             [thread_id] + params,
         ).fetchone()
         row = _row_dict(locked)
-        if not row or customer_id_from_subject(row.get('subject')) != subject_customer:
+        locked_customer = thread_customer_id(conn, row)
+        if not row or locked_customer is None:
+            return None
+        if customer_id is not None and locked_customer != int(customer_id):
             return None
     return row
 
@@ -2205,7 +2414,7 @@ def list_customer_drafts(conn, *, thread_id, customer_id=None):
     """Draft cards in a customer thread with confirmation and sent state."""
     require_customer_thread(conn, thread_id, customer_id=customer_id)
     row = _thread_row(conn, thread_id)
-    messages = _messages(conn, thread_id)
+    messages = _messages(conn, thread_id, row=row)
     cards = _draft_cards(messages)
     confirmations = {}
     for message in sorted(messages, key=lambda item: int(item.get('seq') or 0)):
