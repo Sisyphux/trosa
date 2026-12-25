@@ -261,6 +261,31 @@ function stubApi(overrides) {
   await wait(280);
   assert.equal(typedState.searchCalls.length, 1, 'typed query still searches');
   assert.equal(preview.querySelector('.global-search-empty') !== null, true, 'existing empty-search message unchanged');
+  assert.equal(preview.querySelector('.global-search-error'), null, 'empty result is not an error');
+
+  // A failed preview request must stay distinct from an empty result.
+  stubApi((url) => {
+    if (url.indexOf('/api/customers?') === 0 && url.indexOf('boom-query') >= 0) {
+      throw new Error('boom');
+    }
+    return null;
+  });
+  input.value = 'boom-query';
+  inputEvent();
+  await wait(280);
+  const failureNode = preview.querySelector('.global-search-error');
+  assert.ok(failureNode, 'failed search shows an error state');
+  assert.equal(failureNode.getAttribute('role'), 'alert');
+  assert.equal(failureNode.dataset.state, 'error');
+  assert.equal(failureNode.dataset.stateKind, 'service');
+  assert.equal(failureNode.textContent.indexOf('没有找到匹配客户'), -1, 'failure must not read as no matches');
+  assert.ok(failureNode.textContent.indexOf('搜索') >= 0 && failureNode.textContent.indexOf('重试') >= 0,
+    'failure explains what happened and what to do');
+  assert.equal(visible(), true);
+  assert.equal(input.getAttribute('aria-expanded'), 'true');
+  assert.equal(input.getAttribute('aria-activedescendant'), null);
+
+  stubApi();
   input.value = '';
   inputEvent();
   await wait(280);

@@ -343,6 +343,8 @@ html { scroll-padding-top: 72px; scroll-padding-bottom: 76px; }
 }
 /* 搜不到时这句是要读的话，不是附注：用正文字号和阅读灰。 */
 #trosa .room-index .global-search-empty { font-size: .875rem; color: var(--dl-ink-3); }
+/* 搜索失败与“没有找到”分开：用已有的错误文字色，不新增视觉组件。 */
+#trosa .room-index .global-search-empty.global-search-error { color: var(--dl-danger-ink); }
 
 /* recent customers / recent searches, shown only while the query is empty */
 #trosa .room-index .global-search-recent-title {

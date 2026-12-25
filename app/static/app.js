@@ -1871,13 +1871,47 @@ async function loadGlobalSearchPreview(query) {
   try {
     var params = new URLSearchParams({ search: query, view: 'all', page: 1, per_page: 5, sort: 'updated_at', order: 'desc' });
     var data = await api('/api/customers?' + params.toString(), {
-      signal: _globalSearchPreviewController ? _globalSearchPreviewController.signal : undefined
+      signal: _globalSearchPreviewController ? _globalSearchPreviewController.signal : undefined,
+      silentError: true
     });
     if (token !== _globalSearchPreviewToken) return;
+    if (data === null) throw loadAuthError();
     renderGlobalSearchPreview((data && data.customers) || [], data && data.total);
   } catch (error) {
-    if (token === _globalSearchPreviewToken && (!error || error.name !== 'AbortError')) renderGlobalSearchPreview([]);
+    if (token === _globalSearchPreviewToken && (!error || error.name !== 'AbortError')) renderGlobalSearchFailure(error);
   }
+}
+
+// A failed preview search is not an empty result; keep the failure distinct from
+// "没有找到匹配客户" and say what happened.
+function renderGlobalSearchFailure(error) {
+  var preview = document.getElementById('globalSearchPreview');
+  var input = document.getElementById('globalPageSearch');
+  if (!preview || !input) return;
+  var kind = loadFailureKind(error);
+  var messages = {
+    auth: '登录已过期，请重新登录后再搜索',
+    permission: '当前账号没有权限搜索客户',
+    network: '网络连不上，搜索没有完成。请检查网络后重试',
+    parse: '搜索结果没有读出来，请重试',
+    service: '搜索暂时没有完成，请稍后重试'
+  };
+  preview.innerHTML = '';
+  _globalSearchResults = [];
+  _globalSearchTotal = 0;
+  _globalSearchActiveIndex = 0;
+  _customerSearchResultById = {};
+  var box = document.createElement('div');
+  box.className = 'global-search-empty global-search-error';
+  box.setAttribute('role', 'alert');
+  box.dataset.state = 'error';
+  box.dataset.stateKind = kind;
+  box.textContent = messages[kind] || messages.service;
+  preview.appendChild(box);
+  preview.classList.remove('is-recents');
+  preview.classList.add('show');
+  input.setAttribute('aria-expanded', 'true');
+  input.removeAttribute('aria-activedescendant');
 }
 
 function scheduleGlobalSearchPreview() {
@@ -8416,8 +8450,17 @@ function ledgerInit() {
     } else if (event.key === 'Enter') {
       event.preventDefault();
       // Searching for a name and pressing Enter opens the best match; with an empty box it just enters the list.
-      if (!input.value.trim()) { scroll.focus({ preventScroll: true }); return; }
+      var query = input.value.trim();
+      if (!query) { scroll.focus({ preventScroll: true }); return; }
       rememberRecentSearchTerm(input.value);
+      clearTimeout(timer);
+      var global = ledgerEl('globalPageSearch');
+      if (global) global.value = input.value;
+      // The list already answers this exact query: open the best match without searching again.
+      if (LD.query === query && LD.state === 'ok' && !LD.refreshing && ledgerEl('ledgerNotice').hidden && LD.order.length) {
+        ledgerOpen(LD.order[0]);
+        return;
+      }
       searchNow().then(function() {
         if (ledgerEl('ledgerSearch').value.trim() === LD.query && ledgerEl('ledgerNotice').hidden && LD.state === 'ok' && LD.order.length) ledgerOpen(LD.order[0]);
       });

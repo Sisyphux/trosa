@@ -90,15 +90,27 @@ win.eval(script);
   assert.deepEqual(opened(), []);
 
   // Enter with a query opens the top (most relevant) customer.
+  const searchesBeforeEnter = searches().length;
   key({ key: 'Enter' });
   await wait(30);
   assert.deepEqual(opened(), [901], 'Enter opens the best match');
+  assert.equal(searches().length, searchesBeforeEnter,
+    'results already shown for this query: Enter must open without searching again');
+
+  // A different query still searches once and then opens the best match.
+  input.value = 'fresh query';
+  key({ key: 'Enter' });
+  await wait(30);
+  assert.deepEqual(searches(), ['阿斯塔', 'ocean', 'fresh query'], 'a new query is searched');
+  assert.deepEqual(opened(), [901, 901], 'after the new search Enter opens the best match');
 
   // Enter with an empty box only enters the list.
   input.value = '';
+  const searchesBeforeEmpty = searches().length;
   key({ key: 'Enter' });
   await wait(30);
-  assert.deepEqual(opened(), [901]);
+  assert.deepEqual(opened(), [901, 901]);
+  assert.equal(searches().length, searchesBeforeEmpty, 'empty box does not search');
 
   // Highlighting: lone letters are noise when the query has real words.
   assert.equal(win.highlightSearchText('Delta Silver GmbH', 'a si ta'),
