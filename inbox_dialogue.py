@@ -1446,18 +1446,8 @@ def get_thread(conn, *, thread_id):
     return {'success': True, 'thread': _thread_dict(conn, row)}
 
 
-def _exclude_clause(exclude_subjects):
-    subjects = [str(item) for item in (exclude_subjects or ())][:1000]
-    if not subjects:
-        return '', []
-    return ' AND subject NOT IN (' + ','.join('?' * len(subjects)) + ')', subjects
-
-
-def _counts(conn, exclude_subjects=None):
+def _counts(conn):
     where, params = _scope()
-    clause, extra_params = _exclude_clause(exclude_subjects)
-    where += clause
-    params = params + extra_params
 
     def count(extra):
         row = conn.execute(
@@ -1535,8 +1525,8 @@ def unarchive_thread(conn, *, thread_id, payload, idempotency_key=None, actor=''
 
 
 def list_threads(conn, *, awaiting=None, status='open', subject=None,
-                 updated_after=None, limit=50, cursor=None, exclude_subjects=None,
-                 q=None, extra_subjects=None):
+                 updated_after=None, limit=50, cursor=None,
+                 q=None, extra_subjects=None, prioritize_open=False):
     if awaiting not in (None, 'human', 'sela', 'none'):
         raise DialogueError('invalid_request', 'awaiting 无效')
     if status not in ('open', 'closed', 'all'):
@@ -1547,9 +1537,6 @@ def list_threads(conn, *, awaiting=None, status='open', subject=None,
         raise DialogueError('invalid_request', 'limit 无效')
     limit = max(1, min(limit, 200))
     where, params = _scope('th')
-    clause, extra_params = _exclude_clause(exclude_subjects)
-    where += clause
-    params = params + extra_params
     if status in ('open', 'closed'):
         where += ' AND status=?'
         params.append(status)
@@ -1587,7 +1574,16 @@ def list_threads(conn, *, awaiting=None, status='open', subject=None,
                          ','.join('?' * len(subject_hits)) + '))')
             params.extend(subject_hits)
         where += ' AND ' + condition
-    order = 'ASC' if awaiting == 'sela' else 'DESC'
+    if awaiting == 'sela':
+        order_sql = 'th.updated_at ASC, th.id ASC'
+    elif prioritize_open:
+        order_sql = (
+            "CASE WHEN th.status='open' AND th.awaiting='human' THEN 0 "
+            "WHEN th.status='open' THEN 1 ELSE 2 END, "
+            'th.updated_at DESC, th.id DESC'
+        )
+    else:
+        order_sql = 'th.updated_at DESC, th.id DESC'
     offset = 0
     if cursor:
         try:
@@ -1596,7 +1592,7 @@ def list_threads(conn, *, awaiting=None, status='open', subject=None,
             raise DialogueError('invalid_request', 'cursor 无效')
     rows = conn.execute(
         f'SELECT th.* FROM {_t("inbox_threads")} th WHERE {where} '
-        f'ORDER BY th.updated_at {order}, th.id {order} LIMIT ? OFFSET ?',
+        f'ORDER BY {order_sql} LIMIT ? OFFSET ?',
         params + [limit + 1, offset],
     ).fetchall()
     rows = [_row_dict(row) for row in rows]
@@ -1610,7 +1606,7 @@ def list_threads(conn, *, awaiting=None, status='open', subject=None,
         'success': True,
         'threads': [_summary_dict(conn, row) for row in rows],
         'next_cursor': next_cursor,
-        'counts': _counts(conn, exclude_subjects),
+        'counts': _counts(conn),
     }
 
 

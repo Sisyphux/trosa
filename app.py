@@ -10899,11 +10899,22 @@ def _dialogue_subject_customer(conn, subject):
     return _dialogue_customer_row(conn, int(customer_id))
 
 
+def _dialogue_customer_display_row(conn, customer_id):
+    """Customer row for Inbox list display, including archived customers."""
+    relation = 'trosa.customer_records' if postgres_mode() else 'customers'
+    row = conn.execute(
+        f'SELECT * FROM {relation} WHERE id=?',
+        (int(customer_id),),
+    ).fetchone()
+    return dict(row) if row else None
+
+
 def _dialogue_open_prospect_customers(conn):
     """``{subject: customer row or None}`` for open ``prospect:<id>`` conversations.
 
-    ``None`` means the prospect's customer was archived or removed; those
-    conversations have nothing left to open, so the human Inbox hides them.
+    Display-only: used for the company/country on each list row. Archived
+    customers stay included because their open conversation still waits for
+    the human and must remain in the list and counts until it is closed.
     """
     where, params = _dialogue._scope()
     rows = conn.execute(
@@ -10923,9 +10934,8 @@ def _dialogue_open_prospect_customers(conn):
             continue
         customer = _sela_profile_customer(conn, int(customer_id))
         customer = dict(customer) if customer else None
-        if (not customer or customer.get('is_deleted')
-                or customer.get('deleted_at')):
-            customer = None
+        if not customer:
+            customer = _dialogue_customer_display_row(conn, int(customer_id))
         customers[subject] = customer
     return customers
 
@@ -10990,9 +11000,9 @@ def inbox_threads_list():
             updated_after=request.args.get('updated_after'),
             limit=request.args.get('limit') or 50,
             cursor=request.args.get('cursor'),
-            exclude_subjects=[subject for subject, customer in customers.items() if customer is None],
             q=query,
             extra_subjects=search_subjects,
+            prioritize_open=True,
         )
         _dialogue.attach_progress(conn, body.get('threads') or [])
         # Display-only: the list shows each company's name and country (the sela body is untouched).

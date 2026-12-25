@@ -13,6 +13,7 @@ import re
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -212,27 +213,79 @@ class InboxDialogueRoutesTest(unittest.TestCase):
             for name, value in original.items():
                 setattr(self.module, name, value)
 
-    def test_human_list_hides_threads_of_archived_prospect_customer(self):
-        thread_id = self._create_thread()
+    def test_human_list_keeps_reply_of_archived_prospect_customer(self):
         human = self.module.app.test_client()
         human.post('/api/auth/login', json={'user': 'hamid'})
-        original = (self.module._sela_profile_by_source, self.module._sela_profile_customer)
-        try:
-            self.module._sela_profile_by_source = lambda conn, source_id: (
-                {'customer_id': 4321} if source_id == 'route' else None)
-            self.module._sela_profile_customer = lambda conn, cid: {'id': cid, 'is_deleted': 0, 'country': '巴西'}
-            shown = human.get('/api/inbox/threads').get_json()
-            sela_list = self.service.get('/api/integrations/sela/threads', headers=self.service_headers).get_json()
-            self.module._sela_profile_customer = lambda conn, cid: None
-            hidden = human.get('/api/inbox/threads').get_json()
-        finally:
-            self.module._sela_profile_by_source, self.module._sela_profile_customer = original
-        self.assertIn(thread_id, [t['id'] for t in shown['threads']])
-        # The human list table shows the company's country; the sela list body is untouched.
-        self.assertEqual(next(t for t in shown['threads'] if t['id'] == thread_id)['country'], '巴西')
-        self.assertNotIn('country', next(t for t in sela_list['threads'] if t['id'] == thread_id))
-        self.assertNotIn(thread_id, [t['id'] for t in hidden['threads']])
-        self.assertEqual(hidden['counts']['open'], shown['counts']['open'] - 1)
+        conn = self.module.get_db()
+        conn.execute(
+            "INSERT INTO customers (name, company, country) VALUES ('Ana', 'Trofeos Trofi', '阿根廷')")
+        customer_id = conn.execute(
+            "SELECT id FROM customers WHERE company='Trofeos Trofi'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO agent_prospect_profiles (legacy_user_id, source, source_id, customer_id) "
+            "VALUES ('hamid', 'sela', 'archived-reply', ?)", (customer_id,))
+        conn.execute("UPDATE customers SET is_deleted=1 WHERE id=?", (customer_id,))
+        conn.commit()
+        conn.close()
+
+        thread_id = self._create_thread(subject='prospect:archived-reply')
+        orphan_id = self._create_thread(subject='prospect:missing-customer')
+        body = human.get('/api/inbox/threads?status=open').get_json()
+        sela_list = self.service.get(
+            '/api/integrations/sela/threads?status=open',
+            headers=self.service_headers).get_json()
+
+        ids = [t['id'] for t in body['threads']]
+        self.assertIn(thread_id, ids)
+        self.assertIn(orphan_id, ids)
+        row = next(t for t in body['threads'] if t['id'] == thread_id)
+        self.assertEqual(row['company'], 'Trofeos Trofi')
+        self.assertEqual(row['country'], '阿根廷')
+        self.assertEqual(body['counts']['awaiting_human'], 2)
+        self.assertEqual(body['counts']['open'], 2)
+        self.assertEqual(body['counts'], sela_list['counts'])
+
+    def test_human_list_first_page_includes_old_open_thread(self):
+        human = self.module.app.test_client()
+        human.post('/api/auth/login', json={'user': 'hamid'})
+        conn = self.module.get_db()
+        conn.execute(
+            "INSERT INTO customers (name, company, country) VALUES ('Ana', 'Old Waiting', '巴西')")
+        customer_id = conn.execute(
+            "SELECT id FROM customers WHERE company='Old Waiting'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO agent_prospect_profiles (legacy_user_id, source, source_id, customer_id) "
+            "VALUES ('hamid', 'sela', 'old-waiting', ?)", (customer_id,))
+        conn.commit()
+        conn.close()
+
+        old_id = self._create_thread(subject='prospect:old-waiting')
+        conn = self.module.get_db()
+        conn.execute(
+            "UPDATE inbox_threads SET updated_at='2026-11-13T09:37:50Z' WHERE id=?",
+            (old_id,))
+        conn.executemany(
+            "INSERT INTO inbox_threads (id, organization_id, legacy_user_id, subject, title, "
+            "status, awaiting, revision, opened_at, updated_at, closed_at, closed_by) "
+            "VALUES (?, ?, 'hamid', ?, ?, 'closed', 'none', 1, ?, ?, ?, 'human')",
+            [
+                (str(uuid.uuid4()), '859a998d-1b48-589b-8035-34dc65c01440',
+                 f'prospect:closed-{index}', f'归档 {index}',
+                 '2026-12-01T00:00:00Z', f'2026-12-20T00:00:{index % 60:02d}Z',
+                 f'2026-12-20T00:01:{index % 60:02d}Z')
+                for index in range(205)
+            ],
+        )
+        conn.commit()
+        conn.close()
+        body = human.get('/api/inbox/threads?status=all&limit=200').get_json()
+        ids = [t['id'] for t in body['threads']]
+        self.assertEqual(len(ids), 200)
+        self.assertEqual(ids[0], old_id)
+        self.assertNotIn(old_id, ids[1:])
+        self.assertEqual(body['counts']['awaiting_human'], 1)
+        self.assertEqual(body['counts']['open'], 1)
+        self.assertIsNotNone(body['next_cursor'])
 
     def test_human_close_requires_login(self):
         thread_id = self._create_thread()
