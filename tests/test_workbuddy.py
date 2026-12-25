@@ -89,6 +89,7 @@ class WorkBuddyModuleTests(unittest.TestCase):
         os.environ['WORKBUDDY_GATEWAY_CONFIG'] = str(self.config_path)
         os.environ['WORKBUDDY_MEMBERS_FILE'] = str(self.members_path)
         self.gateway = FakeGateway()
+        workbuddy._pending_logins.clear()
         self.patch = mock.patch.object(workbuddy, '_gateway_request', side_effect=self.gateway)
         self.patch.start()
 
@@ -161,16 +162,45 @@ class WorkBuddyModuleTests(unittest.TestCase):
         self.assertEqual(workbuddy.model_route('amy')['model'], 'global:deepseek-v4.1-flash')
 
         self.bind('kelley', 'uid_kelley', 'cn')
+        # Both realms start on the free model; DeepSeek is an explicit choice.
+        self.assertEqual(workbuddy.model_route('kelley')['model'], 'cn:hy4flash-free')
+        self.assertEqual(sorted(workbuddy.REALM_MODELS['cn']),
+                         ['deepseek-v4.1-flash', 'hy4flash-free'])
+        chosen = workbuddy.set_model('kelley', 'deepseek-v4.1-flash')
+        self.assertEqual(chosen['status']['selected_model'], 'deepseek-v4.1-flash')
         self.assertEqual(workbuddy.model_route('kelley')['model'], 'cn:deepseek-v4.1-flash')
-        with self.assertRaises(workbuddy.WorkBuddyError) as ctx:
-            workbuddy.set_model('kelley', 'hy4flash-free')
-        self.assertEqual(ctx.exception.code, 'model_unavailable')
+        self.assertEqual(workbuddy.set_model('kelley', 'hy4flash-free')['status']['selected_model'],
+                         'hy4flash-free')
 
         self.bind('amy', 'uid_amy_new', 'global')
         self.assertEqual(workbuddy.model_route('amy')['model'], 'global:deepseek-v4.1-flash')
         paths = [(method, path) for method, path, _payload in self.gateway.calls if 'uid_amy/' in path or path.endswith('/uid_amy/remove')]
         self.assertTrue(any('uid_amy/groups' in path for _method, path in paths))
         self.assertTrue(any(path == '/panel/api/accounts/uid_amy/remove' for _method, path in paths))
+
+    def test_group_and_key_names_do_not_collide_for_similar_usernames(self):
+        usernames = ['amy', 'amy.', '张三', '李四', 'alexandertheking', 'alexanderthegreat']
+        for index, username in enumerate(usernames):
+            self.bind(username, f'uid_case_{index}', 'global')
+        names = [workbuddy._group_name(name) for name in usernames]
+        self.assertEqual(len(set(names)), len(usernames))
+        for name in names:
+            self.assertRegex(name, r'^trosa-[0-9a-f]{12}$')
+        groups = [group['name'] for group in self.gateway.groups]
+        self.assertEqual(len(set(groups)), len(usernames))
+        key_names = [key['name'] for key in self.gateway.keys.values()]
+        self.assertEqual(len(set(key_names)), len(usernames))
+
+    def test_login_poll_state_is_bound_to_the_member_who_started_it(self):
+        start = workbuddy.login_start('amy', 'global')
+        self.gateway.poll_result = {'done': True, 'uid': 'uid_hijack', 'realm': 'global'}
+        with self.assertRaises(workbuddy.WorkBuddyError) as ctx:
+            workbuddy.login_poll('kelley', start['state'])
+        self.assertEqual(ctx.exception.code, 'invalid_request')
+        self.assertEqual(workbuddy._load_members(), {})
+        # The legitimate member can still finish the same login.
+        polled = workbuddy.login_poll('amy', start['state'])
+        self.assertTrue(polled['status']['linked'])
 
     def test_status_when_gateway_not_configured_is_safe(self):
         self.config_path.unlink()
@@ -275,6 +305,12 @@ class WorkBuddyRouteTests(unittest.TestCase):
         rows = {item['id']: item for item in listing.get_json()['threads']}
         self.assertEqual(rows[amy_thread['id']].get('owner'), 'amy')
         self.assertEqual(rows[hamid_thread['id']].get('owner'), 'hamid')
+        members = self.service.get('/api/integrations/sela/customer-threads?status=open&members_only=1',
+                                   headers=self.service_headers)
+        self.assertEqual(members.status_code, 200, members.get_data(as_text=True))
+        member_rows = members.get_json()['threads']
+        self.assertEqual([item['id'] for item in member_rows], [amy_thread['id']])
+        self.assertEqual(member_rows[0]['owner'], 'amy')
         # Generic Sela thread read/write resolves the thread owner, not Hamid.
         read = self.service.get(f"/api/integrations/sela/threads/{amy_thread['id']}",
                                 headers=self.service_headers)
@@ -345,6 +381,7 @@ class WorkBuddyRouteTests(unittest.TestCase):
     def test_member_session_cannot_call_sela_internal_customer_thread_routes(self):
         amy_thread = self._open_thread(self.amy, self.amy_customer)
         thread_id = amy_thread['id']
+        compact = thread_id.replace('-', '')
         denied = [
             ('GET', f'/api/integrations/sela/customer-threads/{thread_id}/context'),
             ('POST', f'/api/integrations/sela/customer-threads/{thread_id}/suggestions'),
@@ -355,6 +392,9 @@ class WorkBuddyRouteTests(unittest.TestCase):
             ('GET', f'/api/integrations/sela/customer-threads/{thread_id}/attachments/nope'),
             ('POST', f'/api/integrations/sela/threads/{thread_id}/messages'),
             ('GET', f'/api/integrations/sela/threads/{thread_id}'),
+            ('POST', f'/api/integrations/sela/threads/{compact}/messages'),
+            ('POST', f'/api/integrations/sela/customer-threads/{compact}/outbound-replies'),
+            ('POST', '/api/integrations/sela/threads'),
         ]
         for method, path in denied:
             response = self.amy.open(path, method=method, json={})
@@ -363,6 +403,10 @@ class WorkBuddyRouteTests(unittest.TestCase):
             f'/api/integrations/sela/customer-threads/{thread_id}/context',
             headers=self.service_headers)
         self.assertEqual(context.status_code, 200, context.get_data(as_text=True))
+        # Non-JSON body must be a clean 400, not an uncaught 500.
+        for path in ('/api/workbuddy/login/start', '/api/workbuddy/model'):
+            response = self.amy.post(path, data='not-json', content_type='text/plain')
+            self.assertEqual(response.status_code, 400, f'{path}: {response.get_data(as_text=True)}')
 
 
 if __name__ == '__main__':

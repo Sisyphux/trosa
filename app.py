@@ -512,12 +512,22 @@ def _integration_token_matches(record):
     )
 
 
-_SELA_CUSTOMER_THREAD_PATH_RE = re.compile(
-    r'^/api/integrations/sela/customer-threads/'
-    r'([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?:/|$)')
-_SELA_THREAD_PATH_RE = re.compile(
-    r'^/api/integrations/sela/threads/'
-    r'([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?:/|$)')
+def _sela_path_thread_id(path):
+    """The canonical thread UUID named by a Sela internal path, if any.
+
+    Accepts every UUID spelling PostgreSQL accepts (with or without hyphens,
+    upper/lower case) so a member session cannot sidestep route guards by
+    sending a non-canonical form.
+    """
+    parts = str(path or '').split('/')
+    if len(parts) < 6 or parts[1:4] != ['api', 'integrations', 'sela']:
+        return ''
+    if parts[4] not in ('threads', 'customer-threads'):
+        return ''
+    try:
+        return str(UUID(parts[5]))
+    except (ValueError, AttributeError, TypeError):
+        return ''
 
 
 def _sela_service_request_owner():
@@ -528,12 +538,10 @@ def _sela_service_request_owner():
     thread switch the request to the thread's own member; the caller cannot
     supply a username.  Anything unknown stays on the Hamid default.
     """
-    path = request.path
-    match = (_SELA_CUSTOMER_THREAD_PATH_RE.match(path)
-             or _SELA_THREAD_PATH_RE.match(path))
-    if not match:
+    thread_id = _sela_path_thread_id(request.path)
+    if not thread_id:
         return ''
-    info = _dialogue.thread_owner_info(match.group(1))
+    info = _dialogue.thread_owner_info(thread_id)
     if not info:
         return ''
     owner = str(info.get('owner') or '')
@@ -999,16 +1007,19 @@ def before_request():
         set_db_user(None)
         g.current_user = ''
 
-    # Sela's internal customer-thread routes are for the non-interactive Sela
+    # Sela's internal thread routes are for the non-interactive Sela
     # credential (or Hamid's local tooling session).  A colleague's browser
-    # session must use the /api/inbox/customer-threads/* routes and must not
-    # impersonate Sela to inject AI messages, "sent" replies or summaries into
-    # her own customer dialogue.
+    # session must use the /api/inbox/* routes and must not impersonate Sela
+    # to inject AI messages, "sent" replies, summaries or attachment references
+    # into a dialogue (any UUID spelling, or creating threads).
     if (user in USERS and user != 'hamid'
             and not getattr(g, 'sela_service', False)
-            and not getattr(g, 'gateway_principal', None)
-            and request.path.startswith('/api/integrations/sela/')):
-        if _sela_service_request_owner():
+            and not getattr(g, 'gateway_principal', None)):
+        path = request.path
+        if (path == '/api/integrations/sela/threads'
+                or path.startswith('/api/integrations/sela/threads/')
+                or path == '/api/integrations/sela/customer-threads'
+                or path.startswith('/api/integrations/sela/customer-threads/')):
             return jsonify({'error': {'code': 'not_found', 'message': '接口不存在'}}), 404
 
     # A customer dialogue is a restricted execution scope, not merely a prompt
@@ -9631,10 +9642,12 @@ def workbuddy_status():
 @app.route('/api/workbuddy/login/start', methods=['POST'])
 @login_required
 def workbuddy_login_start():
-    payload = _dialogue_json_body()
     try:
+        payload = _dialogue_json_body()
         return jsonify(_workbuddy.login_start(
             g.current_user, payload.get('realm') if isinstance(payload, dict) else None))
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
     except _workbuddy.WorkBuddyError as error:
         return jsonify(error.body()), error.status
 
@@ -9651,10 +9664,12 @@ def workbuddy_login_poll():
 @app.route('/api/workbuddy/model', methods=['POST'])
 @login_required
 def workbuddy_model_select():
-    payload = _dialogue_json_body()
     try:
+        payload = _dialogue_json_body()
         return jsonify(_workbuddy.set_model(
             g.current_user, payload.get('model') if isinstance(payload, dict) else None))
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
     except _workbuddy.WorkBuddyError as error:
         return jsonify(error.body()), error.status
 
@@ -9790,6 +9805,7 @@ def sela_customer_threads_list():
             awaiting=request.args.get('awaiting'),
             status=request.args.get('status') or 'open',
             limit=request.args.get('limit') or 200,
+            members_only=str(request.args.get('members_only') or '').lower() in ('1', 'true', 'yes'),
         )
         return jsonify(body)
     except _dialogue.DialogueError as error:
@@ -10857,8 +10873,9 @@ def _dialogue_attachment_file(thread_id, file_object_id):
             return None, (jsonify({'error': '附件不存在'}), 404)
         row = conn.execute(
             '''SELECT storage_key, original_name, mime_type FROM core.file_objects
-                WHERE id=? AND organization_id=trosa.compat_org_id() AND deleted_at IS NULL''',
-            (file_object_id,),
+                WHERE id=? AND organization_id=trosa.compat_org_id() AND deleted_at IS NULL
+                  AND uploaded_by=?''',
+            (file_object_id, str(get_current_user() or '')),
         ).fetchone()
     except _dialogue.DialogueError as error:
         return None, _dialogue_error_response(error)

@@ -240,7 +240,7 @@ async function runScenario(browser, options, outDir, report) {
     check('amy-sees-login-gate', 'amy 首次打开客户对话看到 WorkBuddy 登录入口，没有输入框',
       gate.title === '登录 WorkBuddy' && gate.buttons.length === 2 && gate.composer === 0 &&
       gate.buttons[0].includes('国际版') && gate.buttons[0].includes('免费 Hy4 Flash') &&
-      gate.buttons[1].includes('国内版') && gate.buttons[1].includes('DeepSeek 积分'),
+      gate.buttons[1].includes('国内版') && gate.buttons[1].includes('免费 Hy4 Flash'),
       JSON.stringify(gate));
     await shot(amy.page, '01-amy-login-gate.png');
 

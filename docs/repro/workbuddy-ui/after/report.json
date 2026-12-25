@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18195",
-  "generatedAt": "2026-12-25T14:39:02.994Z",
+  "generatedAt": "2026-12-25T15:15:47.744Z",
   "checks": [
     {
       "id": "isolated-service-token-ready",
@@ -25,7 +25,7 @@
       "id": "amy-sees-login-gate",
       "title": "amy 首次打开客户对话看到 WorkBuddy 登录入口，没有输入框",
       "pass": true,
-      "detail": "{\"title\":\"登录 WorkBuddy\",\"buttons\":[\"国际版 · 免费 Hy4 Flash\",\"国内版 · DeepSeek 积分\"],\"composer\":0}"
+      "detail": "{\"title\":\"登录 WorkBuddy\",\"buttons\":[\"国际版 · 免费 Hy4 Flash\",\"国内版 · 免费 Hy4 Flash\"],\"composer\":0}"
     },
     {
       "id": "amy-login-opens-authorize-page",
@@ -132,12 +132,9 @@
     "05-amy-mobile.png",
     "06-hamid-existing-route.png"
   ],
-  "pageErrors": [
-    "Transition was skipped. New ViewTransition started",
-    "Transition was skipped. New ViewTransition started"
-  ],
+  "pageErrors": [],
   "browser": "chromium 153.0.8010.12",
   "amyCustomerId": 1,
-  "amyThreadId": "68fe94d1-1dc8-428f-8265-cd098cc43cb4",
+  "amyThreadId": "856bbf20-e70c-4424-b50c-d6f02a54ff6a",
   "exitCode": 0
 }

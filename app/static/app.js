@@ -19634,7 +19634,7 @@ function dialogueWorkbuddyGateHtml() {
     '<div class="dialogue-wb-gate-title">登录 WorkBuddy</div>' +
     '<div class="dialogue-wb-gate-actions">' +
       '<button type="button" class="btn btn-sm btn-primary" onclick="startDialogueWorkbuddyLogin(\'global\')"' + (login.busy ? ' disabled' : '') + '>国际版 · 免费 Hy4 Flash</button>' +
-      '<button type="button" class="btn btn-sm" onclick="startDialogueWorkbuddyLogin(\'cn\')"' + (login.busy ? ' disabled' : '') + '>国内版 · DeepSeek 积分</button>' +
+      '<button type="button" class="btn btn-sm" onclick="startDialogueWorkbuddyLogin(\'cn\')"' + (login.busy ? ' disabled' : '') + '>国内版 · 免费 Hy4 Flash</button>' +
     '</div>';
   if (login.busy && login.url) {
     html += '<div class="dialogue-wb-gate-status"><span>等待完成授权…</span>' +

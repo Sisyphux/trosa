@@ -2011,6 +2011,7 @@ def thread_owner_info(thread_id):
     """
     if not _is_uuid(thread_id):
         return None
+    thread_id = str(uuid.UUID(str(thread_id)))
     if is_postgres():
         conn = db.get_db()
         try:
@@ -2067,12 +2068,14 @@ def service_member_ids():
     return [user for user in ids if user in db.USERS]
 
 
-def list_customer_threads_service(*, awaiting=None, status='open', limit=200):
+def list_customer_threads_service(*, awaiting=None, status='open', limit=200, members_only=False):
     """List customer-dialogue threads across all active members for Sela.
 
     Ordinary automation threads stay Hamid-only; each customer thread is read
     under its owner's own scope and tagged with ``owner`` so Sela can route the
-    run without inventing a member identity.
+    run without inventing a member identity.  ``members_only`` filters out Hamid
+    before the limit is applied, so a paused default line's backlog can never
+    hide a colleague's thread beyond the limit.
     """
     try:
         limit = int(limit)
@@ -2087,6 +2090,8 @@ def list_customer_threads_service(*, awaiting=None, status='open', limit=200):
     out = []
     try:
         for user in service_member_ids():
+            if members_only and user == 'hamid':
+                continue
             db.set_db_user(user)
             try:
                 conn = db.get_db()

@@ -11,10 +11,12 @@ for one run.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -37,18 +39,20 @@ MODEL_DEFS = {
 }
 REALM_MODELS = {
     'global': ['hy4flash-free', 'deepseek-v4.1-flash'],
-    'cn': ['deepseek-v4.1-flash'],
+    'cn': ['hy4flash-free', 'deepseek-v4.1-flash'],
 }
 DEFAULT_MODEL = {
     'global': 'hy4flash-free',
-    'cn': 'deepseek-v4.1-flash',
+    'cn': 'hy4flash-free',
 }
 REALM_LABELS = {'global': '国际版', 'cn': '国内版'}
 KEY_MODELS = ['hy4flash-free', 'deepseek-v4.1-flash']
 KEY_TARGETS = ['workbuddy:cn', 'workbuddy:global']
 UID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+LOGIN_STATE_TTL_SECONDS = 15 * 60
 
 _lock = threading.Lock()
+_pending_logins = {}
 
 
 class WorkBuddyError(Exception):
@@ -249,14 +253,21 @@ def login_start(username, realm):
     state = str(result.get('state') or '').strip()
     if not url or not state:
         raise WorkBuddyError('gateway_error', 'WorkBuddy 登录地址获取失败', 502)
+    now = time.monotonic()
+    with _lock:
+        for key, (_user, expiry) in list(_pending_logins.items()):
+            if expiry <= now:
+                _pending_logins.pop(key, None)
+        _pending_logins[state] = (username, now + LOGIN_STATE_TTL_SECONDS)
     return {'success': True, 'url': url, 'state': state, 'realm': realm}
 
 
 def _group_name(username):
-    base = 'trosa-' + re.sub(r'[^A-Za-z0-9_-]', '', str(username or ''))[:12]
-    if len(base) > 20:
-        base = base[:20]
-    return base
+    # Hash the exact username: sanitising/truncating display names collided for
+    # Chinese names, punctuation and shared prefixes, which would put two members
+    # on the same gateway group and key (shared quota).
+    digest = hashlib.sha256(str(username or '').encode('utf-8')).hexdigest()[:12]
+    return 'trosa-' + digest
 
 
 def _key_input(username, group_id):
@@ -338,12 +349,20 @@ def _bind_account(username, login_result):
                     'account_in_use',
                     '这个 WorkBuddy 账号已绑定给其他成员，请用自己的账号登录', 409)
         group_id = _ensure_group(username)
+        previous = users.get(username) if isinstance(users.get(username), dict) else {}
+        old_uid = str(previous.get('uid') or '')
+        if old_uid and old_uid != uid:
+            # Remove the previous WorkBuddy account from this member's group
+            # before saving the new binding: otherwise it could still receive
+            # requests and spend its quota.  A failure leaves the old binding
+            # intact so the member can retry.
+            _gateway_request(
+                'POST', '/panel/api/accounts/' + urllib.parse.quote(old_uid, safe='') + '/groups',
+                {'groups': []}, timeout=10.0)
         _gateway_request(
             'POST', '/panel/api/accounts/' + urllib.parse.quote(uid, safe='') + '/groups',
             {'groups': [group_id]}, timeout=20.0)
         key_id, secret = _ensure_key(username, group_id)
-        previous = users.get(username) if isinstance(users.get(username), dict) else {}
-        old_uid = str(previous.get('uid') or '')
         previous_model = str(previous.get('selected_model') or '')
         selected = previous_model if previous_model in REALM_MODELS[realm] else DEFAULT_MODEL[realm]
         binding = {
@@ -364,14 +383,8 @@ def _bind_account(username, login_result):
         users[username] = binding
         _save_members(users)
         if old_uid and old_uid != uid:
-            # Drop the previous WorkBuddy account from this server, so the
-            # member's new binding cannot fall back to an older account's quota.
-            try:
-                _gateway_request(
-                    'POST', '/panel/api/accounts/' + urllib.parse.quote(old_uid, safe='') + '/groups',
-                    {'groups': []}, timeout=10.0)
-            except WorkBuddyError:
-                pass
+            # The old account is already out of the member's group; removing the
+            # account record from the gateway is best-effort cleanup.
             try:
                 _gateway_request(
                     'POST', '/panel/api/accounts/' + urllib.parse.quote(old_uid, safe='') + '/remove',
@@ -385,10 +398,20 @@ def login_poll(username, state):
     state = str(state or '').strip()
     if not state:
         raise WorkBuddyError('invalid_request', '缺少登录状态，请重新登录')
+    now = time.monotonic()
+    with _lock:
+        pending = _pending_logins.get(state)
+        if not pending or pending[1] <= now or pending[0] != username:
+            raise WorkBuddyError('invalid_request', '登录状态已失效或不属于当前账号，请重新点击登录')
     result = _gateway_request(
         'GET', '/panel/api/login/poll?state=' + urllib.parse.quote(state, safe=''), timeout=20.0)
     if not result.get('done'):
         return {'success': True, 'done': False, 'message': result.get('message') or '等待完成授权'}
+    with _lock:
+        pending = _pending_logins.get(state)
+        if not pending or pending[1] <= time.monotonic() or pending[0] != username:
+            raise WorkBuddyError('invalid_request', '登录状态已失效或不属于当前账号，请重新点击登录')
+        _pending_logins.pop(state, None)
     _bind_account(username, result)
     return {'success': True, 'done': True, 'status': member_status(username)}
 
