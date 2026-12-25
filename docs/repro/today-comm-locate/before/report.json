@@ -1,0 +1,84 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18194",
+  "generatedAt": "2026-12-25T12:08:43.610Z",
+  "checks": [
+    {
+      "id": "opens-customer-detail",
+      "title": "点沟通记录能打开客户详情",
+      "pass": true,
+      "detail": "详情弹层：已打开；地址：/customers/Ana"
+    },
+    {
+      "id": "target-record-loaded-in-view",
+      "title": "详情里已加载并显示被点的那条沟通记录（含更早一条，需在可见范围内）",
+      "pass": false,
+      "detail": "分区：editTabOutreach；已渲染 3 条（follow-6、follow-5、follow-4）；目标 follow-1：未渲染"
+    },
+    {
+      "id": "target-record-highlighted",
+      "title": "被点的那条沟通记录有定位高亮",
+      "pass": false,
+      "detail": "目标行未渲染，无法高亮"
+    },
+    {
+      "id": "returns-to-today",
+      "title": "关闭客户详情后回到今天页，地址回到 /today",
+      "pass": false,
+      "detail": "弹层：已关闭；当前页：客户列表；地址：/customers"
+    },
+    {
+      "id": "keeps-selected-customer",
+      "title": "回到今天页后仍选中原来那位客户",
+      "pass": false,
+      "detail": "今天页可见：否；焦点客户 1；选中行客户 1（期望 1）"
+    },
+    {
+      "id": "restores-scroll-position",
+      "title": "回到今天页后恢复原来的滚动位置",
+      "pass": false,
+      "detail": "打开前滚动 360px（页面最大可滚 804px）；回来后 0px，今天页可见：否"
+    }
+  ],
+  "screenshots": [
+    "01-today-selected-scrolled.png",
+    "02-customer-detail-1440.png",
+    "03-target-record-state.png",
+    "04-after-close.png"
+  ],
+  "pageErrors": [],
+  "measurements": {
+    "customer_id": 1,
+    "target_record_id": 1,
+    "target_key": "follow-1",
+    "pre_scroll": 360,
+    "max_scroll": 804,
+    "located": {
+      "modalOpen": true,
+      "section": "editTabOutreach",
+      "rowCount": 3,
+      "rowKeys": [
+        "follow-6",
+        "follow-5",
+        "follow-4"
+      ],
+      "exists": false,
+      "text": "",
+      "lit": false,
+      "inView": false,
+      "scroller": "modal",
+      "scrollTop": 0,
+      "path": "/customers/Ana"
+    },
+    "after": {
+      "modalOpen": false,
+      "path": "/customers",
+      "dashboardActive": false,
+      "customersActive": true,
+      "selectedCustomerId": 1,
+      "focusCustomerId": 1,
+      "scrollY": 0
+    }
+  },
+  "browser": "chromium 153.0.8010.12"
+}

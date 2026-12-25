@@ -2313,6 +2313,10 @@ function syncCalendarRoute() {
 }
 
 function closeCustomerRouteToList() {
+  if (customerWorkspaceReturnsToday()) {
+    replaceAppRoute('/today');
+    return;
+  }
   var target = _customersListRoute || '/customers';
   replaceAppRoute(target);
 }
@@ -6637,7 +6641,7 @@ function buildTodayTaskRow(r, index, selected) {
           '<span class="today-task-index">' + (index + 1) + '</span>' +
           '<input type="checkbox" class="table-checkbox today-task-checkbox" data-id="' + customerId + '" onclick="event.stopPropagation()" onchange="updateTodaySelection()"' + (isMultiSelected ? ' checked' : '') + ' aria-label="选择 ' + escapeHtml(name) + '">' +
         '</span>' +
-        '<span class="tide-name"><button type="button" title="' + escapeHtml(name) + '" onclick="event.stopPropagation();openEditModal(' + customerId + ')">' + escapeHtml(name) + '</button></span>' +
+        '<span class="tide-name"><button type="button" title="' + escapeHtml(name) + '" onclick="event.stopPropagation();openEditModal(' + customerId + ',{returnTo:\'dashboard\'})">' + escapeHtml(name) + '</button></span>' +
         (overdueLabel ? '<span class="tide-overdue">' + statusGlyph('alert', overdueLabel, overdueDays + ' 天') + '</span>' : '') +
       '</div>' +
       '<div class="tide-c1-bot"><span class="tide-action">' + escapeHtml(action) + '</span></div>' +
@@ -7059,7 +7063,7 @@ function renderTodayFocus(r) {
   // way to record that it happened. Everything else is a quiet secondary action.
   el.innerHTML = '<div class="room-acts">' +
       '<button type="button" class="room-act primary" onclick="openTodayCommunicationConfirm()" title="确认记录后，这条待办会一并完成，也可以顺手安排下一步">记录沟通</button>' +
-      '<button type="button" class="room-act" onclick="openEditModal(' + Number(r.customer_id) + ')">查看客户</button>' +
+      '<button type="button" class="room-act" onclick="openEditModal(' + Number(r.customer_id) + ',{returnTo:\'dashboard\'})">查看客户</button>' +
       (website ? '<a class="room-act" href="' + escapeHtml(website) + '" target="_blank" rel="noopener">访问网站</a>' : '') +
     '</div>' +
     (contact ? '<p class="room-hint">联系人：' + escapeHtml(contact) + '</p>' : '');
@@ -7152,12 +7156,17 @@ function todayFactMotionKey(item) {
   return customerTimelineKey(item);
 }
 
+function openTodayFactRecord(button, customerId) {
+  var key = button && button.dataset ? (button.dataset.commKey || button.dataset.motionKey || '') : '';
+  openEditModal(Number(customerId), { returnTo: 'dashboard', locateKey: key });
+}
+
 function todayFactRowHtml(item, customerId) {
   var text = richPlainText(communicationDisplayText(item.content || item.subject || '', item.activity_type, item.direction), 150);
   var result = richPlainText(item.result || item.reply_content || '', 60);
   if (looksLikeRawMessageText(item.result || item.reply_content || '')) result = '';
   var kind = item.activity_type ? communicationTypeLabel(item.activity_type) : (item.type === 'outreach' ? '开发邮件' : '沟通');
-  return '<button type="button" class="room-row lit-row" onclick="openEditModal(' + Number(customerId) + ')">' +
+  return '<button type="button" class="room-row lit-row" data-comm-key="' + escapeHtml(todayFactMotionKey(item)) + '" onclick="openTodayFactRecord(this,' + Number(customerId) + ')">' +
     '<span class="room-dt tnum">' + escapeHtml(todayFactDate(item.date || item.follow_date || item.sent_date)) + '</span>' +
     '<span class="room-row-copy"><span class="room-tx">' + escapeHtml(text || '（无正文）') + '</span>' +
     '<span class="room-rs">' + escapeHtml(kind) + (result ? ' · 结果 — ' + escapeHtml(result) : '') + '</span></span></button>';
@@ -7458,7 +7467,7 @@ async function loadWeeklyFollowList(prefetchedData) {
       html += '<div class="dash-wl-item">';
       html += '<div class="dash-wl-icon ' + iconClass + '">' + icon + '</div>';
       html += '<div class="dash-wl-info">';
-      html += '<div class="dash-wl-cust"><a href="javascript:void(0)" onclick="openEditModal(' + item.customer_id + ')">' + escapeHtml(item.customer) + '</a></div>';
+      html += '<div class="dash-wl-cust"><a href="javascript:void(0)" onclick="openEditModal(' + item.customer_id + ',{returnTo:\'dashboard\',locateKey:\'' + escapeHtml(customerTimelineKey({ type: item.type, id: item.id })) + '\'})">' + escapeHtml(item.customer) + '</a></div>';
       html += '<div class="dash-wl-text" title="' + escapeHtml(item.content) + '">' + (item.type === 'follow' ? renderRichText(item.meta || item.content) : escapeHtml(item.meta || item.content)) + '</div>';
       html += '<div class="dash-wl-date">' + formatDate(item.date) + '</div>';
       html += '</div>';
@@ -9911,6 +9920,8 @@ var _customerTimelineLoading = false;
 var _customerSectionLoads = {};
 var _customerWorkspaceCache = {};
 var _customerWorkspaceCacheTtl = 15000;
+// 从今天页打开客户详情时记住返回位置：关闭后回到今天页原来的选中客户和滚动。
+var _customerWorkspaceReturn = null;
 
 // ---- 客户工作区 scope ----
 // “哪个客户的工作区正开着”用 generation 表达：openEditModal 每次装载（新开或
@@ -10162,6 +10173,49 @@ function restoreCustomerSection(customerId) {
   if (saved && saved !== 'editTabOutreach' && CUSTOMER_TAB_IDS.indexOf(saved) >= 0) switchCustomerSection(saved, { instant: true });
 }
 
+// 从今天页打开的客户详情：关闭时回今天，并把被点的那条沟通记录滚进视野、点亮。
+function customerWorkspaceReturnsToday() {
+  return !!(_customerWorkspaceReturn && _customerWorkspaceReturn.page === 'dashboard');
+}
+
+function syncCustomerWorkspaceBrand() {
+  var brand = document.querySelector('#customerEditModal .cw-brand');
+  if (!brand) return;
+  var label = customerWorkspaceReturnsToday() ? '返回今天' : '返回客户列表';
+  brand.textContent = label;
+  brand.title = label;
+}
+
+function locateCustomerTimelineRecord(key) {
+  if (!key) return false;
+  var modal = document.getElementById('customerEditModal');
+  var list = document.getElementById('outreachList');
+  var row = list && list.querySelector('.cw-row[data-motion-key="' + key + '"]');
+  if (!modal || !row) return false;
+  if (modal.dataset.section !== 'editTabOutreach') {
+    showCustomerSection('editTabOutreach');
+    rememberCustomerSection('editTabOutreach');
+  }
+  Array.prototype.forEach.call(list.querySelectorAll('.cw-row.is-lit'), function(node) {
+    if (node !== row) node.classList.remove('is-lit');
+  });
+  row.classList.add('is-lit');
+  var body = row.closest('.cw-pbody');
+  var scroller = null;
+  if (body && body.clientHeight > 0 && body.scrollHeight > body.clientHeight + 1) scroller = body;
+  else if (modal.clientHeight > 0 && modal.scrollHeight > modal.clientHeight + 1) scroller = modal;
+  if (scroller) {
+    var rowBox = row.getBoundingClientRect();
+    var box = scroller.getBoundingClientRect();
+    var target = rowBox.top - box.top + scroller.scrollTop - Math.max(0, (scroller.clientHeight - rowBox.height) / 2);
+    scroller.scrollTop = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, target));
+  } else if (typeof row.scrollIntoView === 'function') {
+    row.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }
+  if (typeof row.focus === 'function') row.focus({ preventScroll: true });
+  return true;
+}
+
 function customerDraftStorageKey(customerId) {
   var uid = customerStateUid();
   if (!uid || !customerId) return '';
@@ -10282,8 +10336,21 @@ async function openEditModal(id, options) {
   id = Number(id);
   if (!id) return;
   options = options || {};
+  var locateKey = String(options.locateKey || '');
   var modal = document.getElementById('customerEditModal');
   if (!modal) return;
+  var workspaceAlreadyOpen = modal.classList.contains('show');
+  if (!workspaceAlreadyOpen) {
+    // Today keeps its own page underneath the workspace so closing lands back on
+    // the same selected customer, scroll position and page contents.
+    if (!options.fromRoute && options.returnTo === 'dashboard') {
+      _customerWorkspaceReturn = { page: 'dashboard' };
+      saveAppScrollNow();
+    } else {
+      _customerWorkspaceReturn = null;
+    }
+    syncCustomerWorkspaceBrand();
+  }
   _editingContactId = null;
   _editingContactOriginal = null;
   if (_customerDetailLoadingId === id && modal.classList.contains('is-loading') && !modal.classList.contains('is-error')) return;
@@ -10296,7 +10363,7 @@ async function openEditModal(id, options) {
     var cachedAddressShell = readCustomerWorkspaceShell(id);
     pushAppRoute(cachedAddressShell && cachedAddressShell.name
       ? customerAddressUrl(cachedAddressShell) : '/customers/' + id);
-    if (currentPage !== 'customers') switchPage('customers', { fromRoute: true });
+    if (!customerWorkspaceReturnsToday() && currentPage !== 'customers') switchPage('customers', { fromRoute: true });
   }
 
   var requestToken = ++_customerDetailLoadToken;
@@ -10347,6 +10414,30 @@ async function openEditModal(id, options) {
       useCachedWorkspace ? Promise.resolve(cachedWorkspace.summary) : api('/api/customers/' + id + '/summary', requestOptions),
       useCachedWorkspace ? Promise.resolve(cachedWorkspace.timeline) : api('/api/customers/' + id + '/timeline?page=1&per_page=' + _customerTimelinePerPage, requestOptions)
     ]);
+    if (locateKey) {
+      // The clicked record can be older than the workspace's first page (which
+      // holds 3 records by default). Widen the first page until it is included,
+      // using the same steps as refreshCustomerTimeline's ensureKey.
+      var locatedItems = normalizeCustomerTimelineItems((parts[1] && parts[1].items) || []);
+      var locatePagination = parts[1] && parts[1].pagination;
+      var locatePerPage = Number(locatePagination && locatePagination.per_page) || _customerTimelinePerPage;
+      var locateFound = locatedItems.some(function(item) { return customerTimelineKey(item) === locateKey; });
+      var locateSteps = [10, 20, 50];
+      for (var locateStep = 0; !locateFound && locatePagination && locatePagination.has_next && locateStep < locateSteps.length; locateStep++) {
+        var nextPerPage = locateSteps[locateStep];
+        if (nextPerPage <= locatePerPage) continue;
+        parts[1] = await api('/api/customers/' + id + '/timeline?page=1&per_page=' + nextPerPage, requestOptions);
+        if (requestToken !== _customerDetailLoadToken) return;
+        locatePagination = parts[1] && parts[1].pagination;
+        locatePerPage = Number(locatePagination && locatePagination.per_page) || nextPerPage;
+        locatedItems = normalizeCustomerTimelineItems((parts[1] && parts[1].items) || []);
+        locateFound = locatedItems.some(function(item) { return customerTimelineKey(item) === locateKey; });
+      }
+      if (locateFound && useCachedWorkspace && _customerWorkspaceCache[id]) {
+        _customerWorkspaceCache[id].timeline = parts[1];
+        _customerWorkspaceCache[id].savedAt = Date.now();
+      }
+    }
     if (!useCachedWorkspace) _customerWorkspaceCache[id] = { savedAt: Date.now(), summary: parts[0], timeline: parts[1] };
     var c = parts[0] || {};
     var timelineItems = normalizeCustomerTimelineItems((parts[1] && parts[1].items) || []);
@@ -10408,12 +10499,17 @@ async function openEditModal(id, options) {
     _customerSectionLoads = {};
     renderCustomerTimelineMore(c.timeline_pagination);
     showCustomerSection('editTabOutreach');
-    restoreCustomerSection(c.id);
+    if (!locateKey) restoreCustomerSection(c.id);
 
     // 基础资料到达后立即显示详情；文件、联系人和待办等次级区块按需加载。
     setCustomerWorkspaceState('ready');
     markModalClean('customerEditModal');
     if (window.refreshDaylightRest) window.refreshDaylightRest(true);
+    if (locateKey) {
+      window.requestAnimationFrame(function() {
+        if (requestToken === _customerDetailLoadToken) locateCustomerTimelineRecord(locateKey);
+      });
+    }
   } catch(e) {
     if (requestToken !== _customerDetailLoadToken || ((e && e.name === 'AbortError') && !detailTimedOut)) return;
     var detailErrorMessage = '网络或本地服务响应较慢。请点击“重新加载”再试一次。';
@@ -16043,6 +16139,8 @@ function closeModal(id, force) {
   }
   if (id === 'customerEditModal') {
     if (!_applyingPopState) closeCustomerRouteToList();
+    _customerWorkspaceReturn = null;
+    syncCustomerWorkspaceBrand();
     _customerDetailLoadToken++;
     _customerDetailLoadingId = null;
     // Closing the workspace ends every in-flight echo that captured its scope.
@@ -16935,6 +17033,7 @@ function resetUserScopedState() {
   _customerDetailLoadingId = null;
   _customerDetailCache = null;
   _customerWorkspaceCache = {};
+  _customerWorkspaceReturn = null;
   _customerSectionLoads = {};
   _customerTimelinePage = 1;
   _customerTimelinePerPage = 3;

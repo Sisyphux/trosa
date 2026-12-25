@@ -1,0 +1,87 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18195",
+  "generatedAt": "2026-12-25T12:16:50.392Z",
+  "checks": [
+    {
+      "id": "opens-customer-detail",
+      "title": "点沟通记录能打开客户详情",
+      "pass": true,
+      "detail": "详情弹层：已打开；地址：/customers/Ana"
+    },
+    {
+      "id": "target-record-loaded-in-view",
+      "title": "详情里已加载并显示被点的那条沟通记录（含更早一条，需在可见范围内）",
+      "pass": true,
+      "detail": "分区：editTabOutreach；已渲染 6 条（follow-6、follow-5、follow-4、follow-3、follow-2、follow-1）；目标 follow-1：在可见范围"
+    },
+    {
+      "id": "target-record-highlighted",
+      "title": "被点的那条沟通记录有定位高亮",
+      "pass": true,
+      "detail": "目标行已高亮"
+    },
+    {
+      "id": "returns-to-today",
+      "title": "关闭客户详情后回到今天页，地址回到 /today",
+      "pass": true,
+      "detail": "弹层：已关闭；当前页：今天；地址：/today"
+    },
+    {
+      "id": "keeps-selected-customer",
+      "title": "回到今天页后仍选中原来那位客户",
+      "pass": true,
+      "detail": "今天页可见：是；焦点客户 1；选中行客户 1（期望 1）"
+    },
+    {
+      "id": "restores-scroll-position",
+      "title": "回到今天页后恢复原来的滚动位置",
+      "pass": true,
+      "detail": "打开前滚动 360px（页面最大可滚 804px）；回来后 360px，今天页可见：是"
+    }
+  ],
+  "screenshots": [
+    "01-today-selected-scrolled.png",
+    "02-customer-detail-1440.png",
+    "03-target-record-state.png",
+    "04-after-close.png"
+  ],
+  "pageErrors": [],
+  "measurements": {
+    "customer_id": 1,
+    "target_record_id": 1,
+    "target_key": "follow-1",
+    "pre_scroll": 360,
+    "max_scroll": 804,
+    "located": {
+      "modalOpen": true,
+      "section": "editTabOutreach",
+      "rowCount": 6,
+      "rowKeys": [
+        "follow-6",
+        "follow-5",
+        "follow-4",
+        "follow-3",
+        "follow-2",
+        "follow-1"
+      ],
+      "exists": true,
+      "text": "12/13定位复现1798201011262 最早一条：确认样品颜色和数量其他跟进 · 我方发出编辑·加入周报·删除",
+      "lit": true,
+      "inView": true,
+      "scroller": "cw-pbody",
+      "scrollTop": 56,
+      "path": "/customers/Ana"
+    },
+    "after": {
+      "modalOpen": false,
+      "path": "/today",
+      "dashboardActive": true,
+      "customersActive": false,
+      "selectedCustomerId": 1,
+      "focusCustomerId": 1,
+      "scrollY": 360
+    }
+  },
+  "browser": "chromium 153.0.8010.12"
+}
