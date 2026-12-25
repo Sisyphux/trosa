@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18195",
-  "generatedAt": "2026-12-25T15:15:47.744Z",
+  "generatedAt": "2026-12-25T15:22:02.779Z",
   "checks": [
     {
       "id": "isolated-service-token-ready",
@@ -132,9 +132,12 @@
     "05-amy-mobile.png",
     "06-hamid-existing-route.png"
   ],
-  "pageErrors": [],
+  "pageErrors": [
+    "Transition was skipped. New ViewTransition started",
+    "Transition was skipped. New ViewTransition started"
+  ],
   "browser": "chromium 153.0.8010.12",
   "amyCustomerId": 1,
-  "amyThreadId": "856bbf20-e70c-4424-b50c-d6f02a54ff6a",
+  "amyThreadId": "9cebc565-9edb-458b-95c6-dc4e6aefedd6",
   "exitCode": 0
 }
