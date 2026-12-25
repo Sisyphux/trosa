@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18195",
-  "generatedAt": "2026-12-25T14:19:10.234Z",
+  "generatedAt": "2026-12-25T14:39:02.994Z",
   "checks": [
     {
       "id": "isolated-service-token-ready",
@@ -138,6 +138,6 @@
   ],
   "browser": "chromium 153.0.8010.12",
   "amyCustomerId": 1,
-  "amyThreadId": "d1b4a684-7c0a-4e81-b0cb-2fd7641d4b04",
+  "amyThreadId": "68fe94d1-1dc8-428f-8265-cd098cc43cb4",
   "exitCode": 0
 }
