@@ -4524,6 +4524,27 @@ class LoadFailureStateRegressionTest(unittest.TestCase):
         self.assertIn('load failure state regression: OK', result.stdout)
 
 
+class TodayTodosFirstRegressionTest(unittest.TestCase):
+    """今天页待办先到先显示，不被统计 / 周报 / 日志 / 未来 14 天阻塞。"""
+
+    def test_today_todos_render_before_other_panels(self):
+        harness = ROOT / 'tests' / 'support' / 'today_todos_first_check.cjs'
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not available')
+        if not (ROOT / 'browser-extension' / 'node_modules' / 'jsdom').exists():
+            self.skipTest('jsdom is not installed (run npm install in browser-extension)')
+        result = subprocess.run(
+            [node, str(harness)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('today todos first regression: OK', result.stdout)
+
+
 class ActionFeedbackRegressionTest(unittest.TestCase):
     """用户操作实时反馈：统一全局状态位 + 高频写操作乐观更新/失败回滚。"""
 

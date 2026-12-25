@@ -6445,20 +6445,40 @@ async function loadDashboard() {
   clearError();
 
   // Keep each panel independent. A failed optional section must not turn the
-  // whole workbench into a misleading “没有待办” state. The two reminder reads
-  // are settled separately so a failed “未来 14 天” never blanks the table.
-  var requests = await Promise.allSettled([
-    api('/api/stats'),
-    Promise.allSettled([api('/api/reminders/today'), api('/api/reminders/upcoming')]),
-    api('/api/logs?limit=8'),
-    api('/api/my-weekly-logs')
-  ]);
+  // whole workbench into a misleading “没有待办” state. Each request paints as
+  // soon as it settles, so a slow stats/weekly/logs read never holds today's
+  // todo list back; the two reminder reads still decide the 14-day schedule
+  // together so a failed “未来 14 天” never blanks the table.
+  var statsRequest = api('/api/stats');
+  var todayRequest = api('/api/reminders/today');
+  var upcomingRequest = api('/api/reminders/upcoming');
+  var logsRequest = api('/api/logs?limit=8');
+  var weeklyRequest = api('/api/my-weekly-logs');
+  var todaySettled = false;
+  var todaySucceeded = false;
+  var upcomingSettled = false;
+  var upcomingResult = null;
+  var todayFailed = false;
+
   // A slower earlier read must not repaint today's stats/reminders over a newer
   // one (e.g. completing a task then returning to Today).
-  if (loadToken !== _dashboardLoadToken) return;
-  var statsResult = requests[0];
-  if (statsResult.status === 'fulfilled') {
-    var stats = statsResult.value || {};
+  var isStale = function() { return loadToken !== _dashboardLoadToken; };
+  var renderTodayScheduleIfReady = function() {
+    if (isStale() || !todaySettled || !upcomingSettled) return;
+    if (upcomingResult && upcomingResult.ok) {
+      clearTodayUpcomingError();
+      renderTodaySchedule((dashboardReminders || []).concat(upcomingResult.value));
+    } else {
+      renderTodayUpcomingError();
+    }
+    // The empty-day line (“下一件：…”) reads _tideUpcomingCache, so refresh it
+    // once the upcoming read has settled too.
+    if (todaySucceeded && !(dashboardReminders || []).length) renderTodayTasks(dashboardReminders);
+  };
+
+  var statsDone = statsRequest.then(function(stats) {
+    if (isStale()) return;
+    stats = stats || {};
     var followingEl = document.getElementById('statFollowing');
     if (followingEl) followingEl.textContent = stats.pending || 0;
     document.getElementById('dashDate').textContent = formatChineseToday();
@@ -6476,47 +6496,65 @@ async function loadDashboard() {
       if (!distHtml) distHtml = '<div class="empty-state"><p>暂无数据</p></div>';
       distEl.innerHTML = distHtml;
     }
-  } else {
+  }, function() {
+    if (isStale() || todayFailed) return;
     showError('今天统计暂时无法加载，客户数据没有被清空。');
-  }
+  });
 
-  var reminderResult = requests[1];
-  var todayRes = reminderResult.status === 'fulfilled' ? reminderResult.value[0] : { status: 'rejected' };
-  var upRes = reminderResult.status === 'fulfilled' ? reminderResult.value[1] : { status: 'rejected' };
-  var upcoming = upRes.status === 'fulfilled' ? (upRes.value || []) : [];
-  _tideUpcomingCache = upcoming;
-  if (todayRes.status === 'fulfilled') {
-    dashboardReminders = todayRes.value || [];
+  var todayDone = todayRequest.then(function(reminders) {
+    if (isStale()) return;
+    dashboardReminders = reminders || [];
     _todayRendered = true;
+    todaySucceeded = true;
     clearTodayStale();
     renderTodayTasks(dashboardReminders);
-  } else if (_todayRendered) {
-    // Keep what is already on screen; say that the refresh failed instead of
-    // painting an empty day.
-    renderTodayStale();
-  } else {
-    dashboardReminders = [];
-    renderTodayError();
-    showError('今日跟进暂时无法加载；待办没有被标记完成，客户数据也没有被清空。');
-  }
-  if (upRes.status === 'fulfilled') {
-    clearTodayUpcomingError();
-    renderTodaySchedule((dashboardReminders || []).concat(upcoming));
-  } else {
-    renderTodayUpcomingError();
-  }
+    todaySettled = true;
+    renderTodayScheduleIfReady();
+  }, function() {
+    if (isStale()) return;
+    todaySettled = true;
+    if (_todayRendered) {
+      // Keep what is already on screen; say that the refresh failed instead of
+      // painting an empty day.
+      renderTodayStale();
+    } else {
+      todayFailed = true;
+      dashboardReminders = [];
+      renderTodayError();
+      showError('今日跟进暂时无法加载；待办没有被标记完成，客户数据也没有被清空。');
+    }
+    renderTodayScheduleIfReady();
+  });
 
-  var logsResult = requests[2];
-  if (logsResult.status === 'fulfilled') {
-    var logs = logsResult.value || [];
+  var upcomingDone = upcomingRequest.then(function(upcoming) {
+    if (isStale()) return;
+    _tideUpcomingCache = upcoming || [];
+    upcomingResult = { ok: true, value: _tideUpcomingCache };
+    upcomingSettled = true;
+    renderTodayScheduleIfReady();
+  }, function() {
+    if (isStale()) return;
+    _tideUpcomingCache = [];
+    upcomingResult = { ok: false, value: [] };
+    upcomingSettled = true;
+    renderTodayScheduleIfReady();
+  });
+
+  var logsDone = logsRequest.then(function(logs) {
+    if (isStale()) return;
+    logs = logs || [];
     var actEl = document.getElementById('recentActivity');
     if (actEl) actEl.innerHTML = logs.length ? logs.map(function(l) {
       return '<div class="log-item"><span class="log-time">' + escapeHtml(l.created_at || '') + '</span><span class="log-action">' + escapeHtml(l.action || '') + '</span><span class="log-detail">' + renderRichText(l.details || '') + '</span></div>';
     }).join('') : '<div class="empty-state"><p>暂无最近动态</p></div>';
-  }
+  }, function() {});
 
-  var weeklyResult = requests[3];
-  if (weeklyResult.status === 'fulfilled') loadWeeklyFollowList(weeklyResult.value || []);
+  var weeklyDone = weeklyRequest.then(function(data) {
+    if (isStale()) return;
+    loadWeeklyFollowList(data || []);
+  }, function() {});
+
+  await Promise.allSettled([statsDone, todayDone, upcomingDone, logsDone, weeklyDone]);
 }
 
 function renderTodayError() {

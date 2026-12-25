@@ -1,0 +1,62 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18193",
+  "generatedAt": "2026-12-25T11:59:53.784Z",
+  "checks": [
+    {
+      "id": "slow-requests-held",
+      "title": "场景前提：统计 / 未来 14 天 / 日志 / 周报请求仍在等待返回",
+      "pass": true,
+      "detail": "等待中的请求：/api/logs, /api/my-weekly-logs, /api/reminders/upcoming, /api/stats"
+    },
+    {
+      "id": "todo-visible-while-others-pending",
+      "title": "待办接口已返回时，待办立刻显示，不等统计 / 周报 / 日志 / 未来 14 天",
+      "pass": false,
+      "detail": "今日待办返回后 1.4s 检查：rowCount=0 包含客户=false 仍是加载中=true 错误块=false 空日=false；区域文字：正在加载今日跟进…"
+    },
+    {
+      "id": "todo-still-visible-after-others-return",
+      "title": "其他请求返回后待办仍在，未来 14 天也正常渲染",
+      "pass": true,
+      "detail": "rowCount=1 scheduleDays=14 错误块=false 空日=false"
+    },
+    {
+      "id": "todo-visible-when-others-fail",
+      "title": "统计 / 日志 / 周报 / 未来 14 天失败时，待办照常显示",
+      "pass": true,
+      "detail": "rowCount=1 包含客户=true 错误块=false 空日=false"
+    },
+    {
+      "id": "other-failures-not-shown-as-empty",
+      "title": "其他分区失败显示错误块，不把失败当成没有数据",
+      "pass": true,
+      "detail": "统计错误块=true（今天统计暂时无法加载，客户数据没有被清空。）；未来 14 天错误块=true"
+    },
+    {
+      "id": "todo-failure-not-empty",
+      "title": "待办自己加载失败时显示错误块，不显示成“今天已经处理完了”",
+      "pass": true,
+      "detail": "错误块=true 空日=false rowCount=0；区域文字：今天的待办没有加载出来这可能是网络或服务问题，不是「今天没有待办」。待办没有被标记完成，客户数据也没有被清空。"
+    },
+    {
+      "id": "no-page-errors",
+      "title": "全程没有页面脚本错误",
+      "pass": true,
+      "detail": "无"
+    }
+  ],
+  "screenshots": [
+    "01-todo-while-others-pending.png",
+    "02-after-slow-panels-return.png",
+    "03-todo-visible-when-others-fail.png",
+    "04-todo-failure-not-empty.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "seed": {
+    "company": "Repro Todos First 1798199994483",
+    "customerId": 1,
+    "taskId": 1
+  }
+}
