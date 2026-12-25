@@ -17175,6 +17175,15 @@ function resetUserScopedState() {
   dialogueSeen = null;
   dialogueReadMap = null;
   dialogueReadScope = null;
+  stopDialogueWorkbuddyPoll();
+  dialogueWorkbuddyLoginToken++;
+  dialogueWorkbuddyStatusToken++;
+  dialogueWorkbuddyStatus = null;
+  dialogueWorkbuddyStatusUser = '';
+  dialogueWorkbuddyStatusLoading = false;
+  dialogueWorkbuddyStatusError = null;
+  dialogueWorkbuddyLogin = { realm: '', url: '', state: '', busy: false, error: '' };
+  dialogueWorkbuddyPollStarted = 0;
   var searchInput = document.getElementById('dialogueSearchInput');
   if (searchInput) searchInput.value = '';
   var searchClear = document.getElementById('dialogueSearchClear');
@@ -18100,6 +18109,7 @@ var dialogueWorkbuddyStatusLoading = false;
 var dialogueWorkbuddyStatusError = null;
 var dialogueWorkbuddyStatusToken = 0;
 var dialogueWorkbuddyLogin = { realm: '', url: '', state: '', busy: false, error: '' };
+var dialogueWorkbuddyLoginToken = 0;
 var dialogueWorkbuddyPollTimer = null;
 var dialogueWorkbuddyPollStarted = 0;
 // 「和 sela 说」：人自己开一条新对话（还没有 thread），右栏显示空白输入框。
@@ -19495,12 +19505,14 @@ function stopDialogueWorkbuddyPoll() {
 function scheduleDialogueWorkbuddyPoll(delay) {
   stopDialogueWorkbuddyPoll();
   var state = dialogueWorkbuddyLogin.state;
+  var loginToken = dialogueWorkbuddyLoginToken;
   if (!state || !dialogueWorkbuddyLogin.busy) return;
-  dialogueWorkbuddyPollTimer = setTimeout(function() { pollDialogueWorkbuddyLogin(state); }, delay || 2000);
+  dialogueWorkbuddyPollTimer = setTimeout(function() { pollDialogueWorkbuddyLogin(state, loginToken); }, delay || 2000);
 }
 
-async function pollDialogueWorkbuddyLogin(state) {
+async function pollDialogueWorkbuddyLogin(state, loginToken) {
   dialogueWorkbuddyPollTimer = null;
+  if (loginToken !== dialogueWorkbuddyLoginToken) return;
   if (!dialogueWorkbuddyLogin.busy || dialogueWorkbuddyLogin.state !== state) return;
   if (Date.now() - dialogueWorkbuddyPollStarted > 15 * 60 * 1000) {
     dialogueWorkbuddyLogin.busy = false;
@@ -19512,6 +19524,7 @@ async function pollDialogueWorkbuddyLogin(state) {
   }
   try {
     var data = await api('/api/workbuddy/login/poll?state=' + encodeURIComponent(state));
+    if (loginToken !== dialogueWorkbuddyLoginToken) return;
     if (!dialogueWorkbuddyLogin.busy || dialogueWorkbuddyLogin.state !== state) return;
     if (data && data.done) {
       stopDialogueWorkbuddyPoll();
@@ -19528,6 +19541,7 @@ async function pollDialogueWorkbuddyLogin(state) {
     }
     scheduleDialogueWorkbuddyPoll(2000);
   } catch (error) {
+    if (loginToken !== dialogueWorkbuddyLoginToken) return;
     if (!dialogueWorkbuddyLogin.busy || dialogueWorkbuddyLogin.state !== state) return;
     dialogueWorkbuddyLogin.busy = false;
     dialogueWorkbuddyLogin.error = (error && error.message) || '等待授权结果失败，请重新登录';
@@ -19538,6 +19552,7 @@ async function pollDialogueWorkbuddyLogin(state) {
 async function startDialogueWorkbuddyLogin(realm) {
   if (dialogueWorkbuddyLogin.busy) return;
   stopDialogueWorkbuddyPoll();
+  var loginToken = ++dialogueWorkbuddyLoginToken;
   var chosen = realm === 'global' ? 'global' : 'cn';
   dialogueWorkbuddyLogin = { realm: chosen, url: '', state: '', busy: true, error: '' };
   rerenderAfterWorkbuddyChange();
@@ -19545,6 +19560,7 @@ async function startDialogueWorkbuddyLogin(realm) {
     var started = await api('/api/workbuddy/login/start', {
       method: 'POST', body: JSON.stringify({ realm: chosen })
     });
+    if (loginToken !== dialogueWorkbuddyLoginToken) return;
     if (!started || !started.url || !started.state) throw new Error('WorkBuddy 登录地址获取失败');
     dialogueWorkbuddyLogin.url = started.url;
     dialogueWorkbuddyLogin.state = started.state;
@@ -19556,6 +19572,7 @@ async function startDialogueWorkbuddyLogin(realm) {
     if (popup) { try { popup.opener = null; } catch (ignore) {} }
     scheduleDialogueWorkbuddyPoll(2000);
   } catch (error) {
+    if (loginToken !== dialogueWorkbuddyLoginToken) return;
     dialogueWorkbuddyLogin.busy = false;
     dialogueWorkbuddyLogin.error = (error && error.message) || 'WorkBuddy 登录启动失败，请稍后重试';
     rerenderAfterWorkbuddyChange();
@@ -19564,18 +19581,21 @@ async function startDialogueWorkbuddyLogin(realm) {
 
 async function changeDialogueWorkbuddyModel(model) {
   if (!model || !currentUser || !currentUser.id) return;
+  var user = currentUser.id;
   try {
     var data = await api('/api/workbuddy/model', {
       method: 'POST', body: JSON.stringify({ model: model })
     });
+    if (!currentUser || currentUser.id !== user) return;
     if (data && data.status && data.status.success) {
       dialogueWorkbuddyStatus = data.status;
-      dialogueWorkbuddyStatusUser = currentUser.id;
+      dialogueWorkbuddyStatusUser = user;
     } else {
       throw new Error(apiErrorText(data, '模型切换失败'));
     }
     rerenderAfterWorkbuddyChange();
   } catch (error) {
+    if (!currentUser || currentUser.id !== user) return;
     showToast((error && error.message) || '模型切换失败', 'error');
     rerenderAfterWorkbuddyChange();
   }

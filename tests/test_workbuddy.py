@@ -342,6 +342,28 @@ class WorkBuddyRouteTests(unittest.TestCase):
         self.assertEqual(model.status_code, 400)
         self.assertEqual(model.get_json()['error']['code'], 'not_linked')
 
+    def test_member_session_cannot_call_sela_internal_customer_thread_routes(self):
+        amy_thread = self._open_thread(self.amy, self.amy_customer)
+        thread_id = amy_thread['id']
+        denied = [
+            ('GET', f'/api/integrations/sela/customer-threads/{thread_id}/context'),
+            ('POST', f'/api/integrations/sela/customer-threads/{thread_id}/suggestions'),
+            ('GET', f'/api/integrations/sela/customer-threads/{thread_id}/outbound-targets'),
+            ('POST', f'/api/integrations/sela/customer-threads/{thread_id}/outbound-replies'),
+            ('POST', f'/api/integrations/sela/customer-threads/{thread_id}/summary'),
+            ('POST', f'/api/integrations/sela/customer-threads/{thread_id}/public-search'),
+            ('GET', f'/api/integrations/sela/customer-threads/{thread_id}/attachments/nope'),
+            ('POST', f'/api/integrations/sela/threads/{thread_id}/messages'),
+            ('GET', f'/api/integrations/sela/threads/{thread_id}'),
+        ]
+        for method, path in denied:
+            response = self.amy.open(path, method=method, json={})
+            self.assertEqual(response.status_code, 404, f'{method} {path}: {response.get_data(as_text=True)}')
+        context = self.service.get(
+            f'/api/integrations/sela/customer-threads/{thread_id}/context',
+            headers=self.service_headers)
+        self.assertEqual(context.status_code, 200, context.get_data(as_text=True))
+
 
 if __name__ == '__main__':
     unittest.main()

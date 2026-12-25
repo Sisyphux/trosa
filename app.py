@@ -999,6 +999,18 @@ def before_request():
         set_db_user(None)
         g.current_user = ''
 
+    # Sela's internal customer-thread routes are for the non-interactive Sela
+    # credential (or Hamid's local tooling session).  A colleague's browser
+    # session must use the /api/inbox/customer-threads/* routes and must not
+    # impersonate Sela to inject AI messages, "sent" replies or summaries into
+    # her own customer dialogue.
+    if (user in USERS and user != 'hamid'
+            and not getattr(g, 'sela_service', False)
+            and not getattr(g, 'gateway_principal', None)
+            and request.path.startswith('/api/integrations/sela/')):
+        if _sela_service_request_owner():
+            return jsonify({'error': {'code': 'not_found', 'message': '接口不存在'}}), 404
+
     # A customer dialogue is a restricted execution scope, not merely a prompt
     # instruction.  Any Sela service write that names its thread (directly or
     # through a source message) is refused unless it is one of the explicit
