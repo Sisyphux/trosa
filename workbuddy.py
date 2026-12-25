@@ -1,0 +1,471 @@
+"""Per-member WorkBuddy gateway binding for customer AI dialogues.
+
+Each Trosa member (other than Hamid, who keeps the existing plugboard route)
+authorizes their own WorkBuddy account through the local standalone gateway.
+The gateway isolates accounts with one group and one client key per member;
+this module is the only place that stores the member→key binding.  Secrets
+never leave the server: the browser only sees the linked nickname, realm and
+model choices, while Sela's service route receives the short-lived HTTP config
+for one run.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+import db
+
+MODEL_DEFS = {
+    'hy4flash-free': {
+        'id': 'hy4flash-free',
+        'label': '混元 Hy4 Flash',
+        'note': '免费',
+        'credits': 'x0.00',
+    },
+    'deepseek-v4.1-flash': {
+        'id': 'deepseek-v4.1-flash',
+        'label': 'DeepSeek V4.1 Flash',
+        'note': '消耗积分',
+    },
+}
+REALM_MODELS = {
+    'global': ['hy4flash-free', 'deepseek-v4.1-flash'],
+    'cn': ['deepseek-v4.1-flash'],
+}
+DEFAULT_MODEL = {
+    'global': 'hy4flash-free',
+    'cn': 'deepseek-v4.1-flash',
+}
+REALM_LABELS = {'global': '国际版', 'cn': '国内版'}
+KEY_MODELS = ['hy4flash-free', 'deepseek-v4.1-flash']
+KEY_TARGETS = ['workbuddy:cn', 'workbuddy:global']
+UID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+
+_lock = threading.Lock()
+
+
+class WorkBuddyError(Exception):
+    def __init__(self, code, message, status=400):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status = status
+
+    def body(self):
+        return {'success': False, 'error': {'code': self.code, 'message': self.message}}
+
+
+def _data_dir():
+    return os.environ.get('CRM_DB_PATH') or db.DB_DIR
+
+
+def gateway_config_path():
+    return os.environ.get('WORKBUDDY_GATEWAY_CONFIG') or os.path.join(
+        _data_dir(), 'workbuddy-gateway.json')
+
+
+def members_path():
+    return os.environ.get('WORKBUDDY_MEMBERS_FILE') or os.path.join(
+        _data_dir(), 'workbuddy-members.json')
+
+
+def _gateway_config():
+    try:
+        with open(gateway_config_path(), 'r', encoding='utf-8') as handle:
+            config = json.load(handle)
+    except (OSError, ValueError):
+        config = {}
+    url = str((config or {}).get('url') or '').strip().rstrip('/')
+    key = str((config or {}).get('admin_key') or '').strip()
+    if not url or not key:
+        raise WorkBuddyError('not_configured', '服务器尚未配置 WorkBuddy 网关', 503)
+    return {'url': url, 'admin_key': key}
+
+
+def _gateway_request(method, path, payload=None, timeout=20.0):
+    config = _gateway_config()
+    data = None
+    headers = {
+        'Authorization': 'Bearer ' + config['admin_key'],
+        'Accept': 'application/json',
+    }
+    if payload is not None:
+        data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        headers['Content-Type'] = 'application/json'
+    request = urllib.request.Request(
+        config['url'] + path, data=data, method=method, headers=headers)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            raw = response.read().decode('utf-8', 'replace')
+    except urllib.error.HTTPError as error:
+        raw = error.read().decode('utf-8', 'replace')
+        message = ''
+        try:
+            body = json.loads(raw)
+            if isinstance(body, dict):
+                err = body.get('error')
+                message = err.get('message') if isinstance(err, dict) else (err or body.get('message') or '')
+        except ValueError:
+            pass
+        raise WorkBuddyError(
+            'gateway_error', str(message or f'WorkBuddy 网关返回 {error.code}'), 502)
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise WorkBuddyError('gateway_unavailable', 'WorkBuddy 网关暂时不可用，请稍后重试', 502)
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        raise WorkBuddyError('gateway_error', 'WorkBuddy 网关返回了无法识别的内容', 502)
+    if not isinstance(body, dict):
+        raise WorkBuddyError('gateway_error', 'WorkBuddy 网关返回了无法识别的内容', 502)
+    return body
+
+
+def _now_iso():
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _load_members():
+    try:
+        with open(members_path(), 'r', encoding='utf-8') as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        data = {}
+    users = data.get('users') if isinstance(data, dict) else None
+    return dict(users) if isinstance(users, dict) else {}
+
+
+def _save_members(users):
+    path = members_path()
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    temporary = path + '.tmp'
+    raw = json.dumps({'users': users}, ensure_ascii=False, indent=2).encode('utf-8')
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, raw)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(temporary, path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _model_options(realm):
+    options = []
+    for model_id in REALM_MODELS.get(realm, []):
+        definition = MODEL_DEFS[model_id]
+        options.append({
+            'id': model_id,
+            'label': definition['label'],
+            'note': definition['note'],
+        })
+    return options
+
+
+def _safe_binding(username):
+    users = _load_members()
+    binding = users.get(username)
+    return dict(binding) if isinstance(binding, dict) else None
+
+
+def _public_status(username, binding, configured=True, gateway_ok=True, message=''):
+    if not binding:
+        return {
+            'success': True,
+            'configured': configured,
+            'gateway_ok': gateway_ok,
+            'username': username,
+            'legacy_route': username == 'hamid',
+            'linked': False,
+            'message': message,
+            'models': [],
+            'selected_model': None,
+        }
+    realm = binding.get('realm') if binding.get('realm') in REALM_MODELS else 'cn'
+    selected = binding.get('selected_model')
+    if selected not in REALM_MODELS[realm]:
+        selected = DEFAULT_MODEL[realm]
+    return {
+        'success': True,
+        'configured': configured,
+        'gateway_ok': gateway_ok,
+        'username': username,
+        'legacy_route': username == 'hamid',
+        'linked': True,
+        'uid': binding.get('uid'),
+        'nickname': binding.get('nickname') or '',
+        'realm': realm,
+        'realm_label': REALM_LABELS.get(realm, ''),
+        'models': _model_options(realm),
+        'selected_model': selected,
+        'credits': binding.get('credits'),
+        'credits_total': binding.get('credits_total'),
+        'linked_at': binding.get('linked_at'),
+        'message': message,
+    }
+
+
+def member_status(username):
+    """Safe view for the browser: no key, no WorkBuddy credentials."""
+    try:
+        config = _gateway_config()
+    except WorkBuddyError as error:
+        binding = _safe_binding(username)
+        return _public_status(username, binding, configured=False, gateway_ok=False,
+                              message=error.message)
+    binding = _safe_binding(username)
+    gateway_ok = True
+    if binding and binding.get('uid'):
+        try:
+            overview = _gateway_request('GET', '/panel/api/overview', timeout=3.0)
+            for account in overview.get('accounts') or []:
+                if str(account.get('uid') or '') == str(binding.get('uid')):
+                    if account.get('credits') is not None:
+                        binding['credits'] = account.get('credits')
+                    if account.get('credits_total') is not None:
+                        binding['credits_total'] = account.get('credits_total')
+                    break
+        except WorkBuddyError:
+            gateway_ok = False
+    return _public_status(username, binding, configured=bool(config), gateway_ok=gateway_ok)
+
+
+def login_start(username, realm):
+    realm = 'global' if str(realm or '').strip().lower() == 'global' else 'cn'
+    result = _gateway_request('POST', '/panel/api/login/start', {'realm': realm}, timeout=20.0)
+    url = str(result.get('url') or '').strip()
+    state = str(result.get('state') or '').strip()
+    if not url or not state:
+        raise WorkBuddyError('gateway_error', 'WorkBuddy 登录地址获取失败', 502)
+    return {'success': True, 'url': url, 'state': state, 'realm': realm}
+
+
+def _group_name(username):
+    base = 'trosa-' + re.sub(r'[^A-Za-z0-9_-]', '', str(username or ''))[:12]
+    if len(base) > 20:
+        base = base[:20]
+    return base
+
+
+def _key_input(username, group_id):
+    return {
+        'name': _group_name(username),
+        'note': 'Trosa 成员 ' + str(username),
+        'enabled': True,
+        'daily_limit': {},
+        'total_limit': {},
+        'models': list(KEY_MODELS),
+        'groups': [group_id],
+        'allowed_targets': list(KEY_TARGETS),
+        'default_target': '',
+    }
+
+
+def _ensure_group(username):
+    name = _group_name(username)
+    groups = (_gateway_request('GET', '/panel/api/groups').get('groups') or [])
+    for group in groups:
+        if group.get('name') == name:
+            return str(group.get('id'))
+    created = _gateway_request('POST', '/panel/api/groups', {
+        'name': name,
+        'note': 'Trosa member ' + str(username),
+    })
+    group = created.get('group') or {}
+    group_id = str(group.get('id') or '')
+    if not group_id:
+        raise WorkBuddyError('gateway_error', 'WorkBuddy 分组创建失败', 502)
+    return group_id
+
+
+def _ensure_key(username, group_id):
+    expected = _key_input(username, group_id)
+    keys = (_gateway_request('GET', '/panel/api/keys').get('keys') or [])
+    existing = None
+    for key in keys:
+        if key.get('name') == expected['name']:
+            existing = key
+            break
+    if existing:
+        same = (
+            existing.get('enabled') is True
+            and list(existing.get('models') or []) == expected['models']
+            and list(existing.get('groups') or []) == [group_id]
+            and set(existing.get('allowed_targets') or []) == set(KEY_TARGETS)
+            and str(existing.get('secret') or '')
+        )
+        if same:
+            return str(existing['id']), str(existing['secret'])
+        updated = _gateway_request(
+            'POST', '/panel/api/keys/' + urllib.parse.quote(str(existing['id']), safe=''),
+            expected, timeout=20.0)
+        key = updated.get('key') or {}
+        secret = str(key.get('secret') or existing.get('secret') or '')
+        if not key.get('id') or not secret:
+            raise WorkBuddyError('gateway_error', 'WorkBuddy 密钥更新失败', 502)
+        return str(key['id']), secret
+    created = _gateway_request('POST', '/panel/api/keys', expected, timeout=20.0)
+    key = created.get('key') or {}
+    key_id = str(key.get('id') or '')
+    secret = str(key.get('secret') or '')
+    if not key_id or not secret:
+        raise WorkBuddyError('gateway_error', 'WorkBuddy 密钥创建失败', 502)
+    return key_id, secret
+
+
+def _bind_account(username, login_result):
+    uid = str(login_result.get('uid') or '')
+    if not UID_RE.fullmatch(uid):
+        raise WorkBuddyError('gateway_error', 'WorkBuddy 返回的账号标识无效', 502)
+    realm = 'global' if str(login_result.get('realm') or '').strip().lower() == 'global' else 'cn'
+    with _lock:
+        users = _load_members()
+        for other, binding in users.items():
+            if other != username and isinstance(binding, dict) and str(binding.get('uid') or '') == uid:
+                raise WorkBuddyError(
+                    'account_in_use',
+                    '这个 WorkBuddy 账号已绑定给其他成员，请用自己的账号登录', 409)
+        group_id = _ensure_group(username)
+        _gateway_request(
+            'POST', '/panel/api/accounts/' + urllib.parse.quote(uid, safe='') + '/groups',
+            {'groups': [group_id]}, timeout=20.0)
+        key_id, secret = _ensure_key(username, group_id)
+        previous = users.get(username) if isinstance(users.get(username), dict) else {}
+        old_uid = str(previous.get('uid') or '')
+        previous_model = str(previous.get('selected_model') or '')
+        selected = previous_model if previous_model in REALM_MODELS[realm] else DEFAULT_MODEL[realm]
+        binding = {
+            'username': username,
+            'uid': uid,
+            'nickname': str(login_result.get('nickname') or ''),
+            'realm': realm,
+            'group_id': group_id,
+            'key_id': key_id,
+            'api_key': secret,
+            'selected_model': selected,
+            'available_models': list(REALM_MODELS[realm]),
+            'credits': login_result.get('credits'),
+            'credits_total': login_result.get('credits_total'),
+            'linked_at': previous.get('linked_at') if old_uid == uid and previous.get('linked_at') else _now_iso(),
+            'updated_at': _now_iso(),
+        }
+        users[username] = binding
+        _save_members(users)
+        if old_uid and old_uid != uid:
+            # Drop the previous WorkBuddy account from this server, so the
+            # member's new binding cannot fall back to an older account's quota.
+            try:
+                _gateway_request(
+                    'POST', '/panel/api/accounts/' + urllib.parse.quote(old_uid, safe='') + '/groups',
+                    {'groups': []}, timeout=10.0)
+            except WorkBuddyError:
+                pass
+            try:
+                _gateway_request(
+                    'POST', '/panel/api/accounts/' + urllib.parse.quote(old_uid, safe='') + '/remove',
+                    {}, timeout=10.0)
+            except WorkBuddyError:
+                pass
+    return binding
+
+
+def login_poll(username, state):
+    state = str(state or '').strip()
+    if not state:
+        raise WorkBuddyError('invalid_request', '缺少登录状态，请重新登录')
+    result = _gateway_request(
+        'GET', '/panel/api/login/poll?state=' + urllib.parse.quote(state, safe=''), timeout=20.0)
+    if not result.get('done'):
+        return {'success': True, 'done': False, 'message': result.get('message') or '等待完成授权'}
+    _bind_account(username, result)
+    return {'success': True, 'done': True, 'status': member_status(username)}
+
+
+def set_model(username, model_id):
+    model_id = str(model_id or '').strip()
+    if model_id not in MODEL_DEFS:
+        raise WorkBuddyError('invalid_request', '不支持的模型')
+    with _lock:
+        users = _load_members()
+        binding = users.get(username)
+        if not isinstance(binding, dict):
+            raise WorkBuddyError('not_linked', '请先登录 WorkBuddy', 400)
+        realm = binding.get('realm') if binding.get('realm') in REALM_MODELS else 'cn'
+        if model_id not in REALM_MODELS[realm]:
+            raise WorkBuddyError('model_unavailable', '当前 WorkBuddy 账号不能使用这个模型', 400)
+        binding['selected_model'] = model_id
+        binding['updated_at'] = _now_iso()
+        users[username] = binding
+        _save_members(users)
+    return {'success': True, 'status': member_status(username)}
+
+
+def model_route(username):
+    """Route for Sela's Inbox runner, scoped to the thread owner."""
+    if username == 'hamid':
+        return {
+            'success': True,
+            'mode': 'default',
+            'owner': username,
+            'can_send_email': True,
+            'label': '现有 AI 线路',
+        }
+    binding = _safe_binding(username)
+    if not binding:
+        return {
+            'success': False,
+            'mode': 'workbuddy',
+            'owner': username,
+            'can_send_email': False,
+            'code': 'workbuddy_not_linked',
+            'message': '该成员尚未登录 WorkBuddy',
+        }
+    try:
+        config = _gateway_config()
+    except WorkBuddyError as error:
+        return {
+            'success': False,
+            'mode': 'workbuddy',
+            'owner': username,
+            'can_send_email': False,
+            'code': error.code,
+            'message': error.message,
+        }
+    realm = binding.get('realm') if binding.get('realm') in REALM_MODELS else 'cn'
+    selected = binding.get('selected_model')
+    if selected not in REALM_MODELS[realm]:
+        selected = DEFAULT_MODEL[realm]
+    secret = str(binding.get('api_key') or '')
+    if not secret:
+        return {
+            'success': False,
+            'mode': 'workbuddy',
+            'owner': username,
+            'can_send_email': False,
+            'code': 'workbuddy_not_linked',
+            'message': '该成员的 WorkBuddy 绑定不完整，请重新登录',
+        }
+    return {
+        'success': True,
+        'mode': 'workbuddy',
+        'owner': username,
+        'can_send_email': False,
+        'base_url': config['url'] + '/v1',
+        'api_key': secret,
+        'model': realm + ':' + selected,
+        'model_id': selected,
+        'realm': realm,
+        'label': MODEL_DEFS[selected]['label'],
+    }

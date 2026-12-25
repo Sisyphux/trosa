@@ -27,7 +27,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import re
+import sqlite3
 import uuid
 from datetime import datetime, timezone
 
@@ -1992,6 +1994,119 @@ def is_customer_dialogue(conn, row):
     if is_customer_subject(row.get('subject')):
         return True
     return customer_reply_customer_id(conn, row.get('subject'), row.get('title')) is not None
+
+
+def is_customer_thread_identity(subject, title):
+    """Cheap, DB-free test for a customer dialogue thread identity."""
+    return is_customer_subject(subject) or is_customer_reply_thread(subject, title)
+
+
+def thread_owner_info(thread_id):
+    """Service-only cross-member lookup of a thread's owner and identity.
+
+    The application normally scopes every query to the signed-in member.  Sela's
+    service credential has no member header; it names a thread id, so the owner
+    must come from the row itself before the request is scoped to that member.
+    Returns ``{'owner', 'subject', 'title'}`` or ``None``.
+    """
+    if not _is_uuid(thread_id):
+        return None
+    if is_postgres():
+        conn = db.get_db()
+        try:
+            row = conn.execute(
+                "SELECT legacy_user_id, subject, title FROM trosa.inbox_threads "
+                "WHERE id=? AND organization_id=trosa.compat_org_id()",
+                [thread_id],
+            ).fetchone()
+        finally:
+            conn.close()
+        data = _row_dict(row)
+        if not data:
+            return None
+        return {
+            'owner': str(data.get('legacy_user_id') or ''),
+            'subject': data.get('subject'),
+            'title': data.get('title'),
+        }
+    for user in db._known_user_ids():
+        path = db.get_user_db_path(user)
+        if not path or not os.path.exists(path):
+            continue
+        conn = sqlite3.connect(path, timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute(
+                "SELECT legacy_user_id, subject, title FROM inbox_threads "
+                "WHERE id=? AND organization_id=?",
+                [thread_id, ORG_ID],
+            ).fetchone()
+        except sqlite3.DatabaseError:
+            row = None
+        finally:
+            conn.close()
+        data = _row_dict(row)
+        if data:
+            return {
+                'owner': str(data.get('legacy_user_id') or user),
+                'subject': data.get('subject'),
+                'title': data.get('title'),
+            }
+    return None
+
+
+def service_member_ids():
+    """Active Trosa usernames whose data Sela may scan for customer threads."""
+    ids = []
+    for user in list(db.USERS.keys()):
+        if user not in ids:
+            ids.append(user)
+    for user in db._known_user_ids():
+        if user not in ids:
+            ids.append(user)
+    return [user for user in ids if user in db.USERS]
+
+
+def list_customer_threads_service(*, awaiting=None, status='open', limit=200):
+    """List customer-dialogue threads across all active members for Sela.
+
+    Ordinary automation threads stay Hamid-only; each customer thread is read
+    under its owner's own scope and tagged with ``owner`` so Sela can route the
+    run without inventing a member identity.
+    """
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        raise DialogueError('invalid_request', 'limit 无效')
+    limit = max(1, min(limit, 200))
+    if awaiting not in (None, 'human', 'sela', 'none'):
+        raise DialogueError('invalid_request', 'awaiting 无效')
+    if status not in ('open', 'closed', 'all'):
+        raise DialogueError('invalid_request', 'status 无效')
+    original = db.get_current_user()
+    out = []
+    try:
+        for user in service_member_ids():
+            db.set_db_user(user)
+            try:
+                conn = db.get_db()
+                try:
+                    body = list_threads(conn, awaiting=awaiting, status=status, limit=limit)
+                finally:
+                    conn.close()
+            except Exception:
+                # One member's bad DB row/path must not stop Sela's queue for everyone else.
+                continue
+            for item in body.get('threads') or []:
+                if not (is_customer_subject(item.get('subject')) or item.get('customer_dialogue') is True):
+                    continue
+                enriched = dict(item)
+                enriched['owner'] = user
+                out.append(enriched)
+    finally:
+        db.set_db_user(original)
+    out.sort(key=lambda item: str(item.get('updated_at') or ''), reverse=(awaiting != 'sela'))
+    return {'success': True, 'threads': out[:limit]}
 
 
 def customer_dialogue_fields(conn, row):

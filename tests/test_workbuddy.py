@@ -1,0 +1,347 @@
+"""WorkBuddy member login/binding, model routing and Sela service scoping."""
+
+import hashlib
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import db  # noqa: E402
+import inbox_dialogue as dialogue  # noqa: E402
+import workbuddy  # noqa: E402
+from tests import pg_isolation  # noqa: E402
+
+SERVICE_TOKEN = 'trosa_sela_workbuddy_test_token'
+
+
+def load_app():
+    spec = importlib.util.spec_from_file_location('trosa_workbuddy_test_app', ROOT / 'app.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.app.config.update(TESTING=True)
+    module.schedule_safety_backup = lambda *_args, **_kwargs: None
+    return module
+
+
+class FakeGateway:
+    """Small in-memory wb2api panel for login, groups, keys and overview."""
+
+    def __init__(self):
+        self.calls = []
+        self.groups = []
+        self.keys = {}
+        self.overview = []
+        self.poll_result = {'done': False, 'message': '等待授权'}
+
+    def __call__(self, method, path, payload=None, timeout=20.0):
+        self.calls.append((method, path, payload))
+        if method == 'POST' and path == '/panel/api/login/start':
+            realm = (payload or {}).get('realm') or 'cn'
+            return {'url': f'https://workbuddy.example/login?realm={realm}', 'state': 'state-1'}
+        if method == 'GET' and path.startswith('/panel/api/login/poll'):
+            return dict(self.poll_result)
+        if method == 'GET' and path == '/panel/api/groups':
+            return {'groups': [dict(item) for item in self.groups]}
+        if method == 'POST' and path == '/panel/api/groups':
+            group = {'id': f'g{len(self.groups) + 1}', 'name': (payload or {}).get('name')}
+            self.groups.append(group)
+            return {'group': group}
+        if method == 'POST' and path.startswith('/panel/api/accounts/'):
+            return {'success': True}
+        if method == 'GET' and path == '/panel/api/keys':
+            return {'keys': [dict(item) for item in self.keys.values()]}
+        if method == 'POST' and path == '/panel/api/keys':
+            key_id = f'k{len(self.keys) + 1}'
+            key = {'id': key_id, 'secret': 'wb_secret_' + key_id, **(payload or {})}
+            self.keys[key_id] = key
+            return {'key': dict(key)}
+        if method == 'POST' and path.startswith('/panel/api/keys/'):
+            key_id = path.rsplit('/', 1)[-1]
+            key = {'id': key_id, 'secret': self.keys.get(key_id, {}).get('secret', 'wb_secret_' + key_id),
+                   **(payload or {})}
+            self.keys[key_id] = key
+            return {'key': dict(key)}
+        if method == 'GET' and path == '/panel/api/overview':
+            return {'accounts': [dict(item) for item in self.overview]}
+        raise AssertionError(f'unexpected gateway call {method} {path}')
+
+
+class WorkBuddyModuleTests(unittest.TestCase):
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.original_db_dir = db.DB_DIR
+        self.original_env = {key: os.environ.get(key) for key in (
+            'CRM_DB_PATH', 'WORKBUDDY_GATEWAY_CONFIG', 'WORKBUDDY_MEMBERS_FILE')}
+        db.DB_DIR = self.tempdir.name
+        os.environ.pop('CRM_DB_PATH', None)
+        path = Path(self.tempdir.name)
+        self.config_path = path / 'workbuddy-gateway.json'
+        self.members_path = path / 'workbuddy-members.json'
+        self.config_path.write_text(json.dumps({
+            'url': 'http://127.0.0.1:7863', 'admin_key': 'test-admin-key'}), encoding='utf-8')
+        os.environ['WORKBUDDY_GATEWAY_CONFIG'] = str(self.config_path)
+        os.environ['WORKBUDDY_MEMBERS_FILE'] = str(self.members_path)
+        self.gateway = FakeGateway()
+        self.patch = mock.patch.object(workbuddy, '_gateway_request', side_effect=self.gateway)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        db.set_db_user(None)
+        db.DB_DIR = self.original_db_dir
+        for key, value in self.original_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tempdir.cleanup()
+
+    def bind(self, username, uid, realm='global', nickname='Member'):
+        start = workbuddy.login_start(username, realm)
+        self.assertEqual(start['realm'], realm)
+        self.gateway.poll_result = {
+            'done': True, 'uid': uid, 'nickname': nickname, 'realm': realm,
+            'credits': 80, 'credits_total': 500}
+        return workbuddy.login_poll(username, start['state'])
+
+    def test_login_binds_member_with_own_group_key_and_default_model(self):
+        polled = self.bind('amy', 'uid_amy', 'global', 'Amy WB')
+        self.assertTrue(polled['done'])
+        status = polled['status']
+        self.assertTrue(status['linked'])
+        self.assertEqual(status['realm'], 'global')
+        self.assertEqual(status['selected_model'], 'hy4flash-free')
+        self.assertNotIn('api_key', status)
+        self.assertNotIn('wb_secret', json.dumps(status, ensure_ascii=False))
+        route = workbuddy.model_route('amy')
+        self.assertTrue(route['success'])
+        self.assertEqual(route['mode'], 'workbuddy')
+        self.assertEqual(route['owner'], 'amy')
+        self.assertFalse(route['can_send_email'])
+        self.assertEqual(route['base_url'], 'http://127.0.0.1:7863/v1')
+        self.assertEqual(route['model'], 'global:hy4flash-free')
+        self.assertTrue(route.get('api_key'))
+        key_inputs = [payload for method, path, payload in self.gateway.calls
+                      if method == 'POST' and path == '/panel/api/keys']
+        self.assertEqual(len(key_inputs), 1)
+        self.assertEqual(key_inputs[0]['models'], workbuddy.KEY_MODELS)
+        self.assertEqual(key_inputs[0]['allowed_targets'], workbuddy.KEY_TARGETS)
+        self.assertEqual(len(key_inputs[0]['groups']), 1)
+        self.assertEqual(oct(self.members_path.stat().st_mode & 0o777), '0o600')
+
+    def test_hamid_keeps_default_route_and_unlinked_member_is_refused(self):
+        hamid = workbuddy.model_route('hamid')
+        self.assertEqual((hamid['success'], hamid['mode'], hamid['can_send_email']),
+                         (True, 'default', True))
+        unlinked = workbuddy.model_route('kelley')
+        self.assertFalse(unlinked['success'])
+        self.assertEqual(unlinked['code'], 'workbuddy_not_linked')
+        self.assertEqual(unlinked['owner'], 'kelley')
+
+    def test_account_already_bound_to_another_member_is_refused(self):
+        self.bind('amy', 'uid_shared')
+        start = workbuddy.login_start('kelley', 'global')
+        self.gateway.poll_result = {'done': True, 'uid': 'uid_shared', 'realm': 'global'}
+        with self.assertRaises(workbuddy.WorkBuddyError) as ctx:
+            workbuddy.login_poll('kelley', start['state'])
+        self.assertEqual(ctx.exception.code, 'account_in_use')
+        self.assertNotIn('kelley', workbuddy._load_members())
+
+    def test_model_choice_respects_account_realm_and_relogin_drops_old_account(self):
+        self.bind('amy', 'uid_amy', 'global')
+        changed = workbuddy.set_model('amy', 'deepseek-v4.1-flash')
+        self.assertEqual(changed['status']['selected_model'], 'deepseek-v4.1-flash')
+        self.assertEqual(workbuddy.model_route('amy')['model'], 'global:deepseek-v4.1-flash')
+
+        self.bind('kelley', 'uid_kelley', 'cn')
+        self.assertEqual(workbuddy.model_route('kelley')['model'], 'cn:deepseek-v4.1-flash')
+        with self.assertRaises(workbuddy.WorkBuddyError) as ctx:
+            workbuddy.set_model('kelley', 'hy4flash-free')
+        self.assertEqual(ctx.exception.code, 'model_unavailable')
+
+        self.bind('amy', 'uid_amy_new', 'global')
+        self.assertEqual(workbuddy.model_route('amy')['model'], 'global:deepseek-v4.1-flash')
+        paths = [(method, path) for method, path, _payload in self.gateway.calls if 'uid_amy/' in path or path.endswith('/uid_amy/remove')]
+        self.assertTrue(any('uid_amy/groups' in path for _method, path in paths))
+        self.assertTrue(any(path == '/panel/api/accounts/uid_amy/remove' for _method, path in paths))
+
+    def test_status_when_gateway_not_configured_is_safe(self):
+        self.config_path.unlink()
+        status = workbuddy.member_status('amy')
+        self.assertTrue(status['success'])
+        self.assertFalse(status['configured'])
+        route = workbuddy.model_route('amy')
+        self.assertFalse(route['success'])
+
+
+class WorkBuddyRouteTests(unittest.TestCase):
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.original_db_dir = db.DB_DIR
+        self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
+        self.original_env = {key: os.environ.get(key) for key in (
+            'CRM_DB_PATH', 'WORKBUDDY_GATEWAY_CONFIG', 'WORKBUDDY_MEMBERS_FILE')}
+        db.DB_DIR = self.tempdir.name
+        os.environ.pop('CRM_DB_PATH', None)
+        os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        pg_isolation.fresh_database()
+        db.init_all_dbs()
+        conn = db.get_system_db()
+        conn.execute(
+            '''INSERT INTO app_settings (key, value, updated_at)
+               VALUES (?, ?, datetime('now', 'localtime'))''',
+            ('integration_token:sela:hamid', json.dumps({
+                'token_sha256': hashlib.sha256(SERVICE_TOKEN.encode('utf-8')).hexdigest(),
+                'enabled': True,
+                'user': 'hamid',
+            })),
+        )
+        conn.commit()
+        conn.close()
+        root = Path(self.tempdir.name)
+        self.config_path = root / 'workbuddy-gateway.json'
+        self.members_path = root / 'workbuddy-members.json'
+        self.config_path.write_text(json.dumps({
+            'url': 'http://127.0.0.1:7863', 'admin_key': 'test-admin-key'}), encoding='utf-8')
+        os.environ['WORKBUDDY_GATEWAY_CONFIG'] = str(self.config_path)
+        os.environ['WORKBUDDY_MEMBERS_FILE'] = str(self.members_path)
+        self.module = load_app()
+        self.service = self.module.app.test_client()
+        self.service_headers = {'Authorization': f'Bearer {SERVICE_TOKEN}'}
+        self.amy = self.module.app.test_client()
+        with self.amy.session_transaction() as session:
+            session['user'] = 'amy'
+        self.hamid = self.module.app.test_client()
+        with self.hamid.session_transaction() as session:
+            session['user'] = 'hamid'
+        self.amy_customer = self._customer('amy', 'Amy Buyer', 'Amy Plastics')
+        self._customer('amy', 'Amy Two', 'Amy Two Plastics')
+        self._customer('hamid', 'Hamid One', 'Hamid One Plastics')
+        self._customer('hamid', 'Hamid Two', 'Hamid Two Plastics')
+        self.hamid_customer = self._customer('hamid', 'Hamid Buyer', 'Hamid Plastics')
+
+    def tearDown(self):
+        db.cancel_safety_backup()
+        db.set_db_user(None)
+        db.DB_DIR = self.original_db_dir
+        if self.original_demo is None:
+            os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        else:
+            os.environ['CRM_SEED_DEMO_DATA'] = self.original_demo
+        for key, value in self.original_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tempdir.cleanup()
+
+    def _customer(self, user, name, company):
+        db.set_db_user(user)
+        conn = db.get_db()
+        try:
+            conn.execute('INSERT INTO customers (name, company) VALUES (?, ?)', (name, company))
+            customer_id = conn.execute('SELECT max(id) FROM customers').fetchone()[0]
+            conn.commit()
+            return customer_id
+        finally:
+            conn.close()
+            db.set_db_user(None)
+
+    def _open_thread(self, client, customer_id, expect=200):
+        response = client.post(f'/api/inbox/customers/{customer_id}/thread', json={})
+        self.assertEqual(response.status_code, expect, response.get_data(as_text=True))
+        return response.get_json().get('thread')
+
+    def test_member_can_open_own_customer_ai_and_not_others(self):
+        amy_thread = self._open_thread(self.amy, self.amy_customer)
+        self.assertTrue(amy_thread and amy_thread['id'])
+        self.assertEqual(amy_thread['title'], 'Amy Plastics')
+        self._open_thread(self.amy, self.hamid_customer, expect=404)
+        self._open_thread(self.hamid, self.hamid_customer)
+
+    def test_service_customer_threads_list_returns_owner_and_scopes_thread_access(self):
+        amy_thread = self._open_thread(self.amy, self.amy_customer)
+        hamid_thread = self._open_thread(self.hamid, self.hamid_customer)
+        listing = self.service.get('/api/integrations/sela/customer-threads?status=open',
+                                   headers=self.service_headers)
+        self.assertEqual(listing.status_code, 200, listing.get_data(as_text=True))
+        rows = {item['id']: item for item in listing.get_json()['threads']}
+        self.assertEqual(rows[amy_thread['id']].get('owner'), 'amy')
+        self.assertEqual(rows[hamid_thread['id']].get('owner'), 'hamid')
+        # Generic Sela thread read/write resolves the thread owner, not Hamid.
+        read = self.service.get(f"/api/integrations/sela/threads/{amy_thread['id']}",
+                                headers=self.service_headers)
+        self.assertEqual(read.status_code, 200, read.get_data(as_text=True))
+        self.assertEqual(read.get_json()['thread']['id'], amy_thread['id'])
+        appended = self.service.post(
+            f"/api/integrations/sela/threads/{amy_thread['id']}/messages",
+            json={'text': '来自 sela 的回复', 'awaiting': 'human'},
+            headers=self.service_headers)
+        self.assertEqual(appended.status_code, 200, appended.get_data(as_text=True))
+        after = self.service.get(f"/api/integrations/sela/threads/{amy_thread['id']}",
+                                 headers=self.service_headers).get_json()['thread']
+        self.assertTrue(any(item.get('text') == '来自 sela 的回复' for item in after['messages']))
+
+    def test_model_route_service_endpoint_resolves_owner_route_and_default_for_hamid(self):
+        amy_thread = self._open_thread(self.amy, self.amy_customer)
+        hamid_thread = self._open_thread(self.hamid, self.hamid_customer)
+        unlinked = self.service.get(
+            f"/api/integrations/sela/customer-threads/{amy_thread['id']}/model-route",
+            headers=self.service_headers)
+        self.assertEqual(unlinked.status_code, 200)
+        self.assertFalse(unlinked.get_json()['success'])
+        self.assertEqual(unlinked.get_json()['owner'], 'amy')
+
+        workbuddy._save_members({'amy': {
+            'username': 'amy', 'uid': 'uid_amy', 'nickname': 'Amy WB', 'realm': 'global',
+            'group_id': 'g1', 'key_id': 'k1', 'api_key': 'test-member-key',
+            'selected_model': 'hy4flash-free'}})
+        linked = self.service.get(
+            f"/api/integrations/sela/customer-threads/{amy_thread['id']}/model-route",
+            headers=self.service_headers).get_json()
+        self.assertTrue(linked['success'])
+        self.assertEqual(linked['mode'], 'workbuddy')
+        self.assertEqual(linked['owner'], 'amy')
+        self.assertEqual(linked['model'], 'global:hy4flash-free')
+        self.assertFalse(linked['can_send_email'])
+        self.assertTrue(linked.get('api_key'))
+        hamid = self.service.get(
+            f"/api/integrations/sela/customer-threads/{hamid_thread['id']}/model-route",
+            headers=self.service_headers).get_json()
+        self.assertEqual(hamid['mode'], 'default')
+        self.assertEqual(hamid['owner'], 'hamid')
+        self.assertTrue(hamid['can_send_email'])
+
+    def test_non_hamid_member_cannot_confirm_send_draft_card(self):
+        amy_thread = self._open_thread(self.amy, self.amy_customer)
+        response = self.amy.post(f"/api/inbox/threads/{amy_thread['id']}/reply", json={
+            'text': '发送这封邮件：Hello',
+            'seen_revision': amy_thread['revision'],
+            'draft': {'draft_id': 'd1', 'to': 'buyer@acme.test', 'subject': 'Hello',
+                      'body': 'Hello', 'attachments': []},
+        })
+        self.assertEqual(response.status_code, 403, response.get_data(as_text=True))
+        self.assertEqual(response.get_json()['error']['code'], 'forbidden')
+
+    def test_workbuddy_web_endpoints_require_login_and_hide_secrets(self):
+        anon = self.module.app.test_client()
+        self.assertEqual(anon.get('/api/workbuddy/status').status_code, 401)
+        status = self.amy.get('/api/workbuddy/status')
+        self.assertEqual(status.status_code, 200)
+        body = status.get_json()
+        self.assertFalse(body['linked'])
+        self.assertNotIn('api_key', body)
+        model = self.amy.post('/api/workbuddy/model', json={'model': 'hy4flash-free'})
+        self.assertEqual(model.status_code, 400)
+        self.assertEqual(model.get_json()['error']['code'], 'not_linked')
+
+
+if __name__ == '__main__':
+    unittest.main()

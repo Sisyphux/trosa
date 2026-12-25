@@ -150,6 +150,7 @@ from trosa_domain import (
 )
 import identity_link
 import sela_continuation as _continuation
+import workbuddy as _workbuddy
 
 # ========== 配置 ==========
 logging.basicConfig(
@@ -400,6 +401,7 @@ def _sela_integration_path_allowed():
             '/api/integrations/sela/needs',
             '/api/integrations/sela/continuations',
             '/api/integrations/sela/threads',
+            '/api/integrations/sela/customer-threads',
             '/api/integrations/sela/inbox-observability',
             '/api/integrations/sela/outreach-history',
         })
@@ -426,7 +428,7 @@ def _sela_integration_path_allowed():
         ))
         or (request.method == 'GET' and re.fullmatch(
             r'/api/integrations/sela/customer-threads/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-            r'/(?:context|outbound-targets|attachments/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/(?:spreadsheet|text))?)',
+            r'/(?:context|model-route|outbound-targets|attachments/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/(?:spreadsheet|text))?)',
             request.path,
         ))
         or (request.method == 'POST' and re.fullmatch(
@@ -510,18 +512,52 @@ def _integration_token_matches(record):
     )
 
 
+_SELA_CUSTOMER_THREAD_PATH_RE = re.compile(
+    r'^/api/integrations/sela/customer-threads/'
+    r'([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?:/|$)')
+_SELA_THREAD_PATH_RE = re.compile(
+    r'^/api/integrations/sela/threads/'
+    r'([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?:/|$)')
+
+
+def _sela_service_request_owner():
+    """Owner of the customer thread named by this Sela service request.
+
+    Ordinary Sela automation routes remain Hamid-only.  Only customer-dialogue
+    routes and the generic thread read/message/progress routes for a customer
+    thread switch the request to the thread's own member; the caller cannot
+    supply a username.  Anything unknown stays on the Hamid default.
+    """
+    path = request.path
+    match = (_SELA_CUSTOMER_THREAD_PATH_RE.match(path)
+             or _SELA_THREAD_PATH_RE.match(path))
+    if not match:
+        return ''
+    info = _dialogue.thread_owner_info(match.group(1))
+    if not info:
+        return ''
+    owner = str(info.get('owner') or '')
+    if owner not in USERS:
+        return ''
+    if not _dialogue.is_customer_thread_identity(info.get('subject'), info.get('title')):
+        return ''
+    return owner
+
+
 def _sela_service_integration_user():
     """Authenticate the non-interactive Sela service credential.
 
     It can access only the allowlisted, ordinary customer-operation routes.
-    It is always mapped to Hamid server-side and cannot reach users, roles,
-    tokens, system configuration, backup, or destructive administration.
+    Ordinary automation is mapped to Hamid server-side; customer-dialogue
+    routes are mapped to the owner stored on that thread (never a request
+    header).  It cannot reach users, roles, tokens, system configuration,
+    backup, or destructive administration.
     """
     if not _sela_integration_path_allowed():
         return ''
     if not _integration_token_matches(_sela_service_integration_record()):
         return ''
-    return 'hamid'
+    return _sela_service_request_owner() or 'hamid'
 
 
 def _agent_gateway_token_expiry(days):
@@ -9436,6 +9472,12 @@ def inbox_thread_reply(thread_id):
     conn = get_db()
     try:
         payload = _dialogue_json_body()
+        if isinstance(payload, dict) and isinstance(payload.get('draft'), dict):
+            if str(getattr(g, 'current_user', '') or '') != 'hamid':
+                return jsonify({'error': {
+                    'code': 'forbidden',
+                    'message': '当前只支持复制邮件草稿，不能代发',
+                }}), 403
         key = _dialogue_idempotency_key(payload)
         conn.execute('BEGIN IMMEDIATE')
         body = _dialogue.reply_human(
@@ -9565,14 +9607,49 @@ def inbox_thread_human_create():
 
 
 # ---------------------------------------------------------------------------
-# Customer detail -> permanent restricted Inbox dialogue (contract v1.8 §3B)
+# Member WorkBuddy account (customer AI for every member)
 # ---------------------------------------------------------------------------
 
-def _customer_ai_hamid_only():
-    if str(getattr(g, 'current_user', '') or '') != 'hamid':
-        return jsonify({'error': {'code': 'not_found', 'message': '客户对话不存在'}}), 404
-    return None
+@app.route('/api/workbuddy/status', methods=['GET'])
+@login_required
+def workbuddy_status():
+    return jsonify(_workbuddy.member_status(g.current_user))
 
+
+@app.route('/api/workbuddy/login/start', methods=['POST'])
+@login_required
+def workbuddy_login_start():
+    payload = _dialogue_json_body()
+    try:
+        return jsonify(_workbuddy.login_start(
+            g.current_user, payload.get('realm') if isinstance(payload, dict) else None))
+    except _workbuddy.WorkBuddyError as error:
+        return jsonify(error.body()), error.status
+
+
+@app.route('/api/workbuddy/login/poll', methods=['GET'])
+@login_required
+def workbuddy_login_poll():
+    try:
+        return jsonify(_workbuddy.login_poll(g.current_user, request.args.get('state')))
+    except _workbuddy.WorkBuddyError as error:
+        return jsonify(error.body()), error.status
+
+
+@app.route('/api/workbuddy/model', methods=['POST'])
+@login_required
+def workbuddy_model_select():
+    payload = _dialogue_json_body()
+    try:
+        return jsonify(_workbuddy.set_model(
+            g.current_user, payload.get('model') if isinstance(payload, dict) else None))
+    except _workbuddy.WorkBuddyError as error:
+        return jsonify(error.body()), error.status
+
+
+# ---------------------------------------------------------------------------
+# Customer detail -> permanent restricted Inbox dialogue (contract v1.8 §3B)
+# ---------------------------------------------------------------------------
 
 def _customer_ai_thread(conn, thread_id):
     row = _dialogue.require_customer_thread(conn, thread_id)
@@ -9653,9 +9730,6 @@ def _customer_ai_context(conn, thread_id):
 @app.route('/api/inbox/customers/<int:customer_id>/thread', methods=['POST'])
 @login_required
 def inbox_customer_thread_open(customer_id):
-    denied = _customer_ai_hamid_only()
-    if denied:
-        return denied
     conn = get_db()
     try:
         payload = _dialogue_json_body()
@@ -9682,9 +9756,6 @@ def inbox_customer_thread_open(customer_id):
 @app.route('/api/integrations/sela/customer-threads/<thread_id>/context', methods=['GET'])
 @login_required
 def sela_customer_thread_context(thread_id):
-    denied = _customer_ai_hamid_only()
-    if denied:
-        return denied
     conn = get_db()
     try:
         return jsonify(_customer_ai_context(conn, thread_id))
@@ -9696,12 +9767,47 @@ def sela_customer_thread_context(thread_id):
         conn.close()
 
 
+@app.route('/api/integrations/sela/customer-threads', methods=['GET'])
+@login_required
+def sela_customer_threads_list():
+    """Sela-only queue of customer threads across active members, with owner."""
+    if not getattr(g, 'sela_service', False):
+        return jsonify({'error': {'code': 'not_found', 'message': '接口不存在'}}), 404
+    try:
+        body = _dialogue.list_customer_threads_service(
+            awaiting=request.args.get('awaiting'),
+            status=request.args.get('status') or 'open',
+            limit=request.args.get('limit') or 200,
+        )
+        return jsonify(body)
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_threads_list')
+
+
+@app.route('/api/integrations/sela/customer-threads/<thread_id>/model-route', methods=['GET'])
+@login_required
+def sela_customer_thread_model_route(thread_id):
+    """Sela-only model route for one customer thread (owner-resolved by before_request)."""
+    if not getattr(g, 'sela_service', False):
+        return jsonify({'error': {'code': 'not_found', 'message': '接口不存在'}}), 404
+    conn = get_db()
+    try:
+        _customer_ai_thread(conn, thread_id)
+        owner = _dialogue.scope_user()
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_model_route')
+    finally:
+        conn.close()
+    return jsonify(_workbuddy.model_route(owner))
+
+
 @app.route('/api/inbox/customer-threads/<thread_id>/suggestions', methods=['GET'])
 @login_required
 def inbox_customer_thread_suggestions(thread_id):
-    denied = _customer_ai_hamid_only()
-    if denied:
-        return denied
     conn = get_db()
     try:
         row, customer_id, _ = _customer_ai_thread(conn, thread_id)
@@ -9718,9 +9824,6 @@ def inbox_customer_thread_suggestions(thread_id):
 @app.route('/api/inbox/customer-threads/<thread_id>/memories', methods=['GET'])
 @login_required
 def inbox_customer_thread_memories(thread_id):
-    denied = _customer_ai_hamid_only()
-    if denied:
-        return denied
     conn = get_db()
     try:
         row, customer_id, _ = _customer_ai_thread(conn, thread_id)
@@ -9737,9 +9840,6 @@ def inbox_customer_thread_memories(thread_id):
 @app.route('/api/integrations/sela/customer-threads/<thread_id>/suggestions', methods=['POST'])
 @login_required
 def sela_customer_thread_suggestions_create(thread_id):
-    denied = _customer_ai_hamid_only()
-    if denied:
-        return denied
     conn = get_db()
     try:
         payload = _dialogue_json_body()
@@ -9899,9 +9999,6 @@ def _customer_suggestion_decision_payload(payload, suggestion):
 @app.route('/api/inbox/customer-threads/<thread_id>/suggestions/<suggestion_id>/decision', methods=['POST'])
 @login_required
 def inbox_customer_suggestion_decision(thread_id, suggestion_id):
-    denied = _customer_ai_hamid_only()
-    if denied:
-        return denied
     conn = get_db()
     try:
         payload = _dialogue_json_body()
@@ -10152,9 +10249,6 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
 @app.route('/api/inbox/customer-threads/<thread_id>/memories/<memory_id>', methods=['PATCH', 'DELETE'])
 @login_required
 def inbox_customer_memory_write(thread_id, memory_id=None):
-    denied = _customer_ai_hamid_only()
-    if denied:
-        return denied
     conn = get_db()
     try:
         payload = _dialogue_json_body()
@@ -10287,9 +10381,6 @@ def _customer_ai_reply_targets(conn, customer_id):
 @login_required
 def sela_customer_thread_outbound_targets(thread_id):
     """Mailboxes Sela may send a customer reply to from this fixed dialogue."""
-    denied = _customer_ai_hamid_only()
-    if denied:
-        return denied
     conn = get_db()
     try:
         _, customer_id, _ = _customer_ai_thread(conn, thread_id)
@@ -10337,9 +10428,6 @@ def _existing_reply_undo_token(conn, thread_id, activity_id):
 @app.route('/api/inbox/customer-threads/<thread_id>/drafts', methods=['GET'])
 @login_required
 def inbox_customer_thread_drafts(thread_id):
-    denied = _customer_ai_hamid_only()
-    if denied:
-        return denied
     conn = get_db()
     try:
         _, customer_id, customer = _customer_ai_thread(conn, thread_id)
@@ -10377,9 +10465,6 @@ def sela_customer_thread_outbound_reply(thread_id):
     evidence. This route only stores that sent fact on the customer timeline
     once, keyed by the Gmail message id, with an undo snapshot. It never sends.
     """
-    denied = _customer_ai_hamid_only()
-    if denied:
-        return denied
     conn = get_db()
     try:
         payload = _dialogue_json_body()
@@ -10516,9 +10601,6 @@ def sela_customer_thread_outbound_reply(thread_id):
 @app.route('/api/integrations/sela/customer-threads/<thread_id>/summary', methods=['POST'])
 @login_required
 def sela_customer_thread_summary_update(thread_id):
-    denied = _customer_ai_hamid_only()
-    if denied:
-        return denied
     conn = get_db()
     try:
         payload = _dialogue_json_body()
@@ -10573,9 +10655,6 @@ def sela_customer_thread_summary_update(thread_id):
 @app.route('/api/integrations/sela/customer-threads/<thread_id>/public-search', methods=['POST'])
 @login_required
 def sela_customer_thread_public_search(thread_id):
-    denied = _customer_ai_hamid_only()
-    if denied:
-        return denied
     conn = get_db()
     try:
         payload = _dialogue_json_body()
@@ -10642,9 +10721,6 @@ def _customer_ai_attachment_file(conn, thread_id, file_object_id):
 @app.route('/api/integrations/sela/customer-threads/<thread_id>/attachments/<file_object_id>/text', methods=['GET'])
 @login_required
 def sela_customer_thread_attachment(thread_id, file_object_id):
-    denied = _customer_ai_hamid_only()
-    if denied:
-        return denied
     conn = get_db()
     try:
         file_row, scope = _customer_ai_attachment_file(conn, thread_id, file_object_id)

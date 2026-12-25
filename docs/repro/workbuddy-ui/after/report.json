@@ -1,0 +1,143 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18195",
+  "generatedAt": "2026-12-25T14:19:10.234Z",
+  "checks": [
+    {
+      "id": "isolated-service-token-ready",
+      "title": "隔离环境能生成测试用 Sela 服务凭据",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "hamid-status-is-legacy-route",
+      "title": "hamid 的状态仍指向现有 AI 线路",
+      "pass": true,
+      "detail": "status=200 legacy=true"
+    },
+    {
+      "id": "amy-creates-own-customer",
+      "title": "amy 能在自己的客户簿创建测试客户",
+      "pass": true,
+      "detail": "status=201"
+    },
+    {
+      "id": "amy-sees-login-gate",
+      "title": "amy 首次打开客户对话看到 WorkBuddy 登录入口，没有输入框",
+      "pass": true,
+      "detail": "{\"title\":\"登录 WorkBuddy\",\"buttons\":[\"国际版 · 免费 Hy4 Flash\",\"国内版 · DeepSeek 积分\"],\"composer\":0}"
+    },
+    {
+      "id": "amy-login-opens-authorize-page",
+      "title": "点击登录后打开授权页并显示等待授权状态",
+      "pass": true,
+      "detail": "{\"text\":\"等待完成授权…重新打开授权页\",\"href\":\"http://127.0.0.1:18196/authorize?realm=global&state=state-1\",\"popupUrl\":\"http://127.0.0.1:18196/authorize?realm=global&state=state-1\"}"
+    },
+    {
+      "id": "amy-linked-bar-and-composer",
+      "title": "授权完成后显示账号、额度、模型选择和输入框，密钥不出现在页面",
+      "pass": true,
+      "detail": "{\"who\":\"WorkBuddy · Amy WB · 国际版\",\"credits\":\"积分 128 / 500\",\"options\":[{\"value\":\"hy4flash-free\",\"text\":\"混元 Hy4 Flash · 免费\"},{\"value\":\"deepseek-v4.1-flash\",\"text\":\"DeepSeek V4.1 Flash · 消耗积分\"}],\"selected\":\"hy4flash-free\",\"composer\":true,\"secretInDom\":false,\"secretInStatus\":false}"
+    },
+    {
+      "id": "amy-switch-to-deepseek",
+      "title": "amy 可以切换到 DeepSeek V4.1 Flash 并生效",
+      "pass": true,
+      "detail": "{\"selected\":\"deepseek-v4.1-flash\",\"models\":[\"hy4flash-free\",\"deepseek-v4.1-flash\"]}"
+    },
+    {
+      "id": "sela-service-route-is-amy-workbuddy",
+      "title": "Sela 服务按线程所属成员拿到 amy 的 WorkBuddy 线路，不能代发邮件",
+      "pass": true,
+      "detail": "{\"status\":200,\"success\":true,\"mode\":\"workbuddy\",\"owner\":\"amy\",\"can_send_email\":false,\"model\":\"global:deepseek-v4.1-flash\",\"has_key\":true}"
+    },
+    {
+      "id": "sela-lists-customer-thread-with-owner",
+      "title": "Sela 的跨成员客户线程列表带所属成员 amy",
+      "pass": true,
+      "detail": "{\"status\":200,\"found\":true,\"owner\":\"amy\"}"
+    },
+    {
+      "id": "sela-posts-draft-to-amy-thread",
+      "title": "Sela 服务凭据按线程归属写入 amy 客户对话的草稿卡片",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "amy-draft-card-is-read-only",
+      "title": "amy 的草稿卡片只读，只有复制正文和复制整封，没有发送按钮",
+      "pass": true,
+      "detail": "{\"editableFields\":0,\"buttons\":[\"复制正文\",\"复制整封\"],\"text\":\"回复报价和交期收件人buyer@example.com主题Re: acrylic sheet quote正文Hello,\\n\\nThanks for your inquiry. Our 100% virgin acrylic sheets are ready.\\n\\nBest regards amy附件quotation.pdf复制正文复制整封\",\"hasCopyBody\":true,\"hasSend\":false}"
+    },
+    {
+      "id": "amy-copy-draft-body",
+      "title": "点击复制正文把完整邮件正文写入剪贴板并提示已复制",
+      "pass": true,
+      "detail": "{\"clipLength\":92,\"startsWithHello\":true,\"toast\":\"已复制正文\"}"
+    },
+    {
+      "id": "amy-copy-full-draft",
+      "title": "点击复制整封把收件人、主题、正文和附件一起写入剪贴板",
+      "pass": true,
+      "detail": "{\"clipLength\":173,\"toast\":\"已复制正文已复制整封草稿\"}"
+    },
+    {
+      "id": "amy-server-refuses-draft-send",
+      "title": "amy 即使直接请求服务端也不能代发草稿",
+      "pass": true,
+      "detail": "{\"status\":403,\"body\":{\"error\":{\"code\":\"forbidden\",\"message\":\"当前只支持复制邮件草稿，不能代发\"}}}"
+    },
+    {
+      "id": "amy-sends-question-in-composer",
+      "title": "amy 登录后能在客户对话输入框发出问题，界面仍显示自己的模型栏",
+      "pass": true,
+      "detail": "{\"composerStillThere\":true,\"barStillThere\":true,\"humanMessages\":1}"
+    },
+    {
+      "id": "amy-mobile-layout",
+      "title": "390px 宽下滚到底部能看到模型栏和输入框且页面不横向溢出",
+      "pass": true,
+      "detail": "{\"viewport\":390,\"scroll\":390,\"barVisible\":true,\"composerVisible\":true,\"toastsVisible\":false}"
+    },
+    {
+      "id": "hamid-creates-own-customer",
+      "title": "hamid 能创建自己的测试客户",
+      "pass": true,
+      "detail": "status=201"
+    },
+    {
+      "id": "hamid-keeps-existing-composer",
+      "title": "hamid 打开客户对话直接是原来的输入框，没有 WorkBuddy 登录门",
+      "pass": true,
+      "detail": "{\"gate\":0,\"bar\":0,\"composer\":1}"
+    },
+    {
+      "id": "sela-posts-draft-to-hamid-thread",
+      "title": "Sela 服务凭据写入 hamid 客户对话的草稿卡片",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "hamid-draft-card-still-editable",
+      "title": "hamid 的草稿卡片仍可编辑并带发送按钮",
+      "pass": true,
+      "detail": "{\"editable\":4,\"hasSend\":true,\"hasCopy\":false}"
+    }
+  ],
+  "screenshots": [
+    "01-amy-login-gate.png",
+    "02-amy-waiting-authorization.png",
+    "03-amy-linked-composer.png",
+    "04-amy-readonly-draft-card.png",
+    "05-amy-mobile.png",
+    "06-hamid-existing-route.png"
+  ],
+  "pageErrors": [
+    "Transition was skipped. New ViewTransition started",
+    "Transition was skipped. New ViewTransition started"
+  ],
+  "browser": "chromium 153.0.8010.12",
+  "amyCustomerId": 1,
+  "amyThreadId": "d1b4a684-7c0a-4e81-b0cb-2fd7641d4b04",
+  "exitCode": 0
+}

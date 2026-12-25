@@ -10077,7 +10077,7 @@ function updateCustomerWorkspaceIdentity(customer) {
   if (number) number.textContent = '客户详情' + (customer.id ? ' ' + String(customer.id).padStart(3, '0') : '');
   var aiButton = document.getElementById('customerAiInboxButton');
   if (aiButton) {
-    aiButton.hidden = !(currentUser && currentUser.id === 'hamid' && customer.id);
+    aiButton.hidden = !(currentUser && currentUser.id && customer.id);
   }
   if (!meta) return;
   var site = customerWebsiteParts(customer);
@@ -10682,7 +10682,7 @@ function switchCustomerTab(tabId) {
 }
 
 async function openCustomerAiInbox() {
-  if (!currentUser || currentUser.id !== 'hamid') return;
+  if (!currentUser || !currentUser.id) return;
   var customerId = (document.getElementById('editCustomerId') || {}).value || '';
   if (!customerId) return;
   var button = document.getElementById('customerAiInboxButton');
@@ -18094,6 +18094,14 @@ var dialogueCustomerDrafts = [];
 var dialogueDraftSending = false;
 var dialogueDraftFollowUps = {};
 var dialogueCustomerStateError = null;
+var dialogueWorkbuddyStatus = null;
+var dialogueWorkbuddyStatusUser = '';
+var dialogueWorkbuddyStatusLoading = false;
+var dialogueWorkbuddyStatusError = null;
+var dialogueWorkbuddyStatusToken = 0;
+var dialogueWorkbuddyLogin = { realm: '', url: '', state: '', busy: false, error: '' };
+var dialogueWorkbuddyPollTimer = null;
+var dialogueWorkbuddyPollStarted = 0;
 // 「和 sela 说」：人自己开一条新对话（还没有 thread），右栏显示空白输入框。
 var dialogueNoteMode = false;
 var dialogueConflictNote = null;
@@ -18940,6 +18948,7 @@ async function selectDialogueThread(id, options) {
   if (token !== dialogueThreadToken) return;
   if (data === null) { dialogueThreadError = loadAuthError(); renderDialogueThread(); return; }
   dialogueThread = data.thread || null;
+  if (dialogueNeedsWorkbuddy()) ensureDialogueWorkbuddyStatus();
   if (!options.keepConflict) dialogueConflictNote = null;
   reconcileDialogueListEntry(dialogueThread);
   await loadDialogueCustomerState(dialogueThread, token);
@@ -19249,7 +19258,7 @@ function renderDialogueThreadHtml() {
       '</div>' +
     '</div>';
   // 归档不等于说完：输入框照样留着，发出去就把这条对话重新打开。
-  var composer = dialogueComposerHtml('');
+  var composer = dialogueWorkbuddyComposerHtml();
   var memoryPanel = customerThread ? dialogueCustomerMemoryHtml() : '';
   var dossier = dialogueDossierHtml(thread.context);
   return '<article class="dialogue-thread' + (dossier ? ' has-dossier' : '') + '" data-thread-id="' + escapeHtml(thread.id) + '">' +
@@ -19418,6 +19427,242 @@ function openDialogueCustomerById(customerId) {
   switchPage('customers');
   setTimeout(function() { openEditModal(customerId); }, 0);
   return false;
+}
+
+// ---- WorkBuddy：成员自己的账号、额度和模型 ------------------------------------
+function dialogueWorkbuddyStatusForCurrentUser() {
+  if (!dialogueWorkbuddyStatus || !currentUser || !currentUser.id) return null;
+  return dialogueWorkbuddyStatusUser === currentUser.id ? dialogueWorkbuddyStatus : null;
+}
+
+function dialogueNeedsWorkbuddy() {
+  return !!(dialogueThread && isCustomerDialogueThread(dialogueThread) &&
+            currentUser && currentUser.id && currentUser.id !== 'hamid');
+}
+
+function ensureDialogueWorkbuddyStatus(force) {
+  if (!dialogueNeedsWorkbuddy()) return;
+  if (!force && dialogueWorkbuddyStatusForCurrentUser()) return;
+  if (dialogueWorkbuddyStatusLoading) return;
+  loadDialogueWorkbuddyStatus();
+}
+
+function rerenderAfterWorkbuddyChange() {
+  if (!dialogueThread || !isCustomerDialogueThread(dialogueThread)) return;
+  if (dialogueSelectedId !== dialogueThread.id) return;
+  var page = document.getElementById('page-dialogue');
+  if (!page || !page.classList.contains('active')) return;
+  if (typeof captureDialogueDraftFromInput === 'function') captureDialogueDraftFromInput();
+  renderDialogueThread();
+}
+
+async function loadDialogueWorkbuddyStatus() {
+  if (!currentUser || !currentUser.id) return;
+  var user = currentUser.id;
+  var token = ++dialogueWorkbuddyStatusToken;
+  dialogueWorkbuddyStatusLoading = true;
+  dialogueWorkbuddyStatusError = null;
+  rerenderAfterWorkbuddyChange();
+  try {
+    var data = await api('/api/workbuddy/status');
+    if (token !== dialogueWorkbuddyStatusToken) return;
+    if (data && data.success) {
+      dialogueWorkbuddyStatus = data;
+      dialogueWorkbuddyStatusUser = user;
+    } else {
+      dialogueWorkbuddyStatus = null;
+      dialogueWorkbuddyStatusUser = user;
+      dialogueWorkbuddyStatusError = apiErrorText(data, 'WorkBuddy 状态读取失败');
+    }
+  } catch (error) {
+    if (token !== dialogueWorkbuddyStatusToken) return;
+    dialogueWorkbuddyStatusError = (error && error.message) || 'WorkBuddy 状态读取失败';
+  } finally {
+    if (token === dialogueWorkbuddyStatusToken) {
+      dialogueWorkbuddyStatusLoading = false;
+      rerenderAfterWorkbuddyChange();
+    }
+  }
+}
+
+function stopDialogueWorkbuddyPoll() {
+  if (dialogueWorkbuddyPollTimer) {
+    clearTimeout(dialogueWorkbuddyPollTimer);
+    dialogueWorkbuddyPollTimer = null;
+  }
+}
+
+function scheduleDialogueWorkbuddyPoll(delay) {
+  stopDialogueWorkbuddyPoll();
+  var state = dialogueWorkbuddyLogin.state;
+  if (!state || !dialogueWorkbuddyLogin.busy) return;
+  dialogueWorkbuddyPollTimer = setTimeout(function() { pollDialogueWorkbuddyLogin(state); }, delay || 2000);
+}
+
+async function pollDialogueWorkbuddyLogin(state) {
+  dialogueWorkbuddyPollTimer = null;
+  if (!dialogueWorkbuddyLogin.busy || dialogueWorkbuddyLogin.state !== state) return;
+  if (Date.now() - dialogueWorkbuddyPollStarted > 15 * 60 * 1000) {
+    dialogueWorkbuddyLogin.busy = false;
+    dialogueWorkbuddyLogin.url = '';
+    dialogueWorkbuddyLogin.state = '';
+    dialogueWorkbuddyLogin.error = '等待授权超时，请重新点击登录';
+    rerenderAfterWorkbuddyChange();
+    return;
+  }
+  try {
+    var data = await api('/api/workbuddy/login/poll?state=' + encodeURIComponent(state));
+    if (!dialogueWorkbuddyLogin.busy || dialogueWorkbuddyLogin.state !== state) return;
+    if (data && data.done) {
+      stopDialogueWorkbuddyPoll();
+      dialogueWorkbuddyLogin = { realm: '', url: '', state: '', busy: false, error: '' };
+      if (data.status && data.status.success) {
+        dialogueWorkbuddyStatus = data.status;
+        dialogueWorkbuddyStatusUser = currentUser && currentUser.id || '';
+        dialogueWorkbuddyStatusError = null;
+      }
+      showToast('WorkBuddy 已登录', 'success');
+      rerenderAfterWorkbuddyChange();
+      if (!(data.status && data.status.success)) ensureDialogueWorkbuddyStatus(true);
+      return;
+    }
+    scheduleDialogueWorkbuddyPoll(2000);
+  } catch (error) {
+    if (!dialogueWorkbuddyLogin.busy || dialogueWorkbuddyLogin.state !== state) return;
+    dialogueWorkbuddyLogin.busy = false;
+    dialogueWorkbuddyLogin.error = (error && error.message) || '等待授权结果失败，请重新登录';
+    rerenderAfterWorkbuddyChange();
+  }
+}
+
+async function startDialogueWorkbuddyLogin(realm) {
+  if (dialogueWorkbuddyLogin.busy) return;
+  stopDialogueWorkbuddyPoll();
+  var chosen = realm === 'global' ? 'global' : 'cn';
+  dialogueWorkbuddyLogin = { realm: chosen, url: '', state: '', busy: true, error: '' };
+  rerenderAfterWorkbuddyChange();
+  try {
+    var started = await api('/api/workbuddy/login/start', {
+      method: 'POST', body: JSON.stringify({ realm: chosen })
+    });
+    if (!started || !started.url || !started.state) throw new Error('WorkBuddy 登录地址获取失败');
+    dialogueWorkbuddyLogin.url = started.url;
+    dialogueWorkbuddyLogin.state = started.state;
+    dialogueWorkbuddyLogin.realm = started.realm || chosen;
+    dialogueWorkbuddyLogin.busy = true;
+    dialogueWorkbuddyPollStarted = Date.now();
+    rerenderAfterWorkbuddyChange();
+    var popup = window.open(started.url, '_blank');
+    if (popup) { try { popup.opener = null; } catch (ignore) {} }
+    scheduleDialogueWorkbuddyPoll(2000);
+  } catch (error) {
+    dialogueWorkbuddyLogin.busy = false;
+    dialogueWorkbuddyLogin.error = (error && error.message) || 'WorkBuddy 登录启动失败，请稍后重试';
+    rerenderAfterWorkbuddyChange();
+  }
+}
+
+async function changeDialogueWorkbuddyModel(model) {
+  if (!model || !currentUser || !currentUser.id) return;
+  try {
+    var data = await api('/api/workbuddy/model', {
+      method: 'POST', body: JSON.stringify({ model: model })
+    });
+    if (data && data.status && data.status.success) {
+      dialogueWorkbuddyStatus = data.status;
+      dialogueWorkbuddyStatusUser = currentUser.id;
+    } else {
+      throw new Error(apiErrorText(data, '模型切换失败'));
+    }
+    rerenderAfterWorkbuddyChange();
+  } catch (error) {
+    showToast((error && error.message) || '模型切换失败', 'error');
+    rerenderAfterWorkbuddyChange();
+  }
+}
+
+function dialogueWorkbuddyView() {
+  if (!dialogueNeedsWorkbuddy()) return 'ready';
+  var status = dialogueWorkbuddyStatusForCurrentUser();
+  if (status) {
+    if (status.legacy_route) return 'ready';
+    if (!status.configured) return 'unconfigured';
+    return status.linked ? 'ready' : 'gate';
+  }
+  return dialogueWorkbuddyStatusError ? 'error' : 'loading';
+}
+
+function dialogueWorkbuddyGateHtml() {
+  var view = dialogueWorkbuddyView();
+  if (view === 'loading') {
+    return '<div class="dialogue-wb-gate">' + waitHtml('正在读取 WorkBuddy…', 'inline') + '</div>';
+  }
+  if (view === 'error') {
+    return '<div class="dialogue-wb-gate dialogue-wb-gate--error" role="alert">' +
+      '<span>' + escapeHtml(dialogueWorkbuddyStatusError || 'WorkBuddy 状态读取失败') + '</span>' +
+      '<button type="button" class="btn btn-sm" onclick="loadDialogueWorkbuddyStatus()">重试</button></div>';
+  }
+  if (view === 'unconfigured') {
+    var unconfigured = dialogueWorkbuddyStatusForCurrentUser() || {};
+    return '<div class="dialogue-wb-gate dialogue-wb-gate--error" role="alert">' +
+      '<span>' + escapeHtml(unconfigured.message || 'WorkBuddy 暂未配置，请联系管理员。') + '</span>' +
+      '<button type="button" class="btn btn-sm" onclick="loadDialogueWorkbuddyStatus()">重试</button></div>';
+  }
+  if (view !== 'gate') return '';
+  var login = dialogueWorkbuddyLogin || {};
+  var html = '<div class="dialogue-wb-gate">' +
+    '<div class="dialogue-wb-gate-title">登录 WorkBuddy</div>' +
+    '<div class="dialogue-wb-gate-actions">' +
+      '<button type="button" class="btn btn-sm btn-primary" onclick="startDialogueWorkbuddyLogin(\'global\')"' + (login.busy ? ' disabled' : '') + '>国际版 · 免费 Hy4 Flash</button>' +
+      '<button type="button" class="btn btn-sm" onclick="startDialogueWorkbuddyLogin(\'cn\')"' + (login.busy ? ' disabled' : '') + '>国内版 · DeepSeek 积分</button>' +
+    '</div>';
+  if (login.busy && login.url) {
+    html += '<div class="dialogue-wb-gate-status"><span>等待完成授权…</span>' +
+      '<a href="' + escapeHtml(login.url) + '" target="_blank" rel="noopener">重新打开授权页</a></div>';
+  }
+  if (login.error) html += '<div class="dialogue-wb-gate-error" role="alert">' + escapeHtml(login.error) + '</div>';
+  return html + '</div>';
+}
+
+function dialogueWorkbuddyBarHtml() {
+  if (!dialogueNeedsWorkbuddy()) return '';
+  var status = dialogueWorkbuddyStatusForCurrentUser();
+  if (!status || status.legacy_route) return '';
+  var models = Array.isArray(status.models) ? status.models : [];
+  var options = models.map(function(model) {
+    var label = String(model.label || model.id || '') + (model.note ? ' · ' + model.note : '');
+    return '<option value="' + escapeHtml(model.id) + '"' + (model.id === status.selected_model ? ' selected' : '') + '>' +
+      escapeHtml(label) + '</option>';
+  }).join('');
+  var who = status.nickname || status.uid || '已登录';
+  var credits = '';
+  if (status.credits !== null && status.credits !== undefined && status.credits !== '') {
+    credits = '<span class="dialogue-wb-credits tnum">积分 ' + escapeHtml(String(status.credits)) +
+      (status.credits_total !== null && status.credits_total !== undefined && status.credits_total !== '' ? ' / ' + escapeHtml(String(status.credits_total)) : '') + '</span>';
+  }
+  var login = dialogueWorkbuddyLogin || {};
+  var html = '<div class="dialogue-wb-bar">' +
+    '<span class="dialogue-wb-who">WorkBuddy · ' + escapeHtml(who) + (status.realm_label ? ' · ' + escapeHtml(status.realm_label) : '') + '</span>' +
+    credits +
+    '<label class="dialogue-wb-model"><span class="sr-only">模型</span>' +
+      '<select onchange="changeDialogueWorkbuddyModel(this.value)"' + (login.busy ? ' disabled' : '') + '>' + options + '</select>' +
+    '</label>' +
+    '<button type="button" class="dialogue-link-btn" onclick="startDialogueWorkbuddyLogin(\'' + escapeHtml(status.realm || 'cn') + '\')"' + (login.busy ? ' disabled' : '') + '>' +
+      (login.busy ? '等待授权…' : '重新登录') + '</button>' +
+    (login.busy && login.url ? '<a class="dialogue-wb-open" href="' + escapeHtml(login.url) + '" target="_blank" rel="noopener">打开授权页</a>' : '') +
+    (login.error ? '<span class="dialogue-wb-gate-error" role="alert">' + escapeHtml(login.error) + '</span>' : '') +
+  '</div>';
+  if (status.gateway_ok === false) {
+    html += '<div class="dialogue-wb-warn" role="status">WorkBuddy 网关暂时连不上，稍后重试</div>';
+  }
+  return html;
+}
+
+function dialogueWorkbuddyComposerHtml() {
+  if (!dialogueNeedsWorkbuddy()) return dialogueComposerHtml('');
+  var view = dialogueWorkbuddyView();
+  if (view === 'ready') return dialogueWorkbuddyBarHtml() + dialogueComposerHtml('');
+  return dialogueWorkbuddyGateHtml();
 }
 
 function dialogueComposerHtml(placeholder) {
@@ -19686,21 +19931,57 @@ function dialogueDraftFieldsTextHtml(state) {
   return html + '</dl>';
 }
 
+function dialogueDraftFieldsText(state) {
+  return [
+    '收件人：' + (state.to || '无'),
+    '主题：' + (state.subject || '无'),
+    '正文：\n' + (state.body || ''),
+    '附件：' + (dialogueDraftAttachmentsText(state.attachments) || '无'),
+    '意思：' + (state.summary || '')
+  ].join('\n');
+}
+
+function dialogueDraftHintFor(draftId) {
+  var messages = dialogueThread && Array.isArray(dialogueThread.messages) ? dialogueThread.messages : [];
+  for (var i = 0; i < messages.length; i++) {
+    var hint = dialogueMessageDraftHint(messages[i]);
+    if (!hint) continue;
+    if (String(hint.draft_id || (messages[i] && messages[i].id) || '') === draftId) return hint;
+  }
+  return null;
+}
+
+async function copyDialogueDraft(draftId, full) {
+  var hint = dialogueDraftHintFor(draftId) || {};
+  var state = dialogueDraftState(draftId, hint);
+  var text = full ? dialogueDraftFieldsText(state) : String(state.body || '');
+  if (!text) { showToast('没有可复制的草稿正文', 'warning'); return; }
+  var copied = await entryCopyText(text);
+  showToast(copied ? (full ? '已复制整封草稿' : '已复制正文') : '复制失败，请手动选中复制', copied ? 'success' : 'error');
+}
+
 function dialogueDraftCardHtml(message) {
   var hint = dialogueMessageDraftHint(message);
   if (!hint) return '';
   var draftId = String(hint.draft_id || message.id || '');
   var state = dialogueDraftState(draftId, hint);
   var status = state.status || 'draft';
+  var canSend = !!(currentUser && currentUser.id === 'hamid');
   var html = '<div class="dialogue-draft-card dialogue-draft-card--' + escapeHtml(status) + '" data-draft-card="' + escapeHtml(draftId) + '">';
   if (state.summary) html += '<p class="dialogue-draft-summary">' + escapeHtml(state.summary) + '</p>';
-  if (status === 'draft') {
+  if (status === 'draft' && canSend) {
     html += '<label class="dialogue-draft-field">收件人<input data-draft-field="to" type="email" value="' + escapeHtml(state.to || '') + '"></label>' +
       '<label class="dialogue-draft-field">主题<input data-draft-field="subject" value="' + escapeHtml(state.subject || '') + '"></label>' +
       '<label class="dialogue-draft-field">正文<textarea data-draft-field="body" rows="' + Math.min(18, Math.max(5, String(state.body || '').split('\n').length + 1)) + '">' + escapeHtml(state.body || '') + '</textarea></label>' +
       '<label class="dialogue-draft-field">附件<input data-draft-field="attachments" value="' + escapeHtml(dialogueDraftAttachmentsText(state.attachments)) + '"></label>' +
       '<div class="dialogue-draft-foot">' +
         '<button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueDraftCard(\'' + escapeHtml(draftId) + '\')">发送</button>' +
+      '</div>';
+  } else if (status === 'draft') {
+    html += dialogueDraftFieldsTextHtml(state) +
+      '<div class="dialogue-draft-foot">' +
+        '<button type="button" class="btn btn-sm btn-primary" onclick="copyDialogueDraft(\'' + escapeHtml(draftId) + '\', false)">复制正文</button>' +
+        '<button type="button" class="dialogue-link-btn" onclick="copyDialogueDraft(\'' + escapeHtml(draftId) + '\', true)">复制整封</button>' +
       '</div>';
   } else {
     html += dialogueDraftFieldsTextHtml(state);
@@ -19758,6 +20039,10 @@ function dialogueDraftAttachmentList(text) {
 
 async function confirmDialogueDraftCard(draftId) {
   if (!dialogueThread || dialogueDraftSending) return;
+  if (!currentUser || currentUser.id !== 'hamid') {
+    showToast('当前账号只支持复制邮件草稿，不能代发', 'warning');
+    return;
+  }
   var card = document.querySelector('[data-draft-card="' + draftId + '"]');
   if (!card) return;
   var to = ((card.querySelector('[data-draft-field="to"]') || {}).value || '').trim();
