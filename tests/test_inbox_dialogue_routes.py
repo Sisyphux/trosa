@@ -615,6 +615,33 @@ class PdfAttachmentTextTest(unittest.TestCase):
             self.module._pdf_attachment_text(path)
         self.assertIn('扫描件', str(caught.exception))
 
+    def test_one_unreadable_page_is_marked_truncated_not_silently_dropped(self):
+        from unittest import mock
+        class Good:
+            def extract_text(self): return 'Acrylic sheet 3mm'
+        class Bad:
+            def extract_text(self): raise RuntimeError('broken font')
+        class Reader:
+            is_encrypted = False
+            pages = [Good(), Bad()]
+        with mock.patch('pypdf.PdfReader', return_value=Reader()):
+            text, truncated = self.module._pdf_attachment_text('unused.pdf')
+        self.assertTrue(truncated)
+        self.assertIn('Acrylic sheet 3mm', text)
+        self.assertIn('第 2 页', text)
+
+    def test_pdf_with_no_text_in_the_first_pages_says_pages_were_limited(self):
+        from unittest import mock
+        class Page:
+            def extract_text(self): return ''
+        class Reader:
+            is_encrypted = False
+            pages = [Page(), Page(), Page()]
+        with mock.patch('pypdf.PdfReader', return_value=Reader()):
+            with self.assertRaises(ValueError) as caught:
+                self.module._pdf_attachment_text('unused.pdf', max_pages=2)
+        self.assertIn('前 2 页', str(caught.exception))
+
 
 class CustomerAiInboxRoutesTest(unittest.TestCase):
     def setUp(self):

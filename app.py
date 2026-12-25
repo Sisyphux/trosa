@@ -10685,7 +10685,7 @@ def sela_customer_thread_attachment(thread_id, file_object_id):
         except Exception:
             logger.exception('customer AI PDF attachment failed: %s', file_object_id)
             return jsonify({'error': '这份 PDF 读取失败，请另存为文字版 PDF 或图片后重试'}), 500
-        response = Response(text, mimetype='text/plain; charset=utf-8')
+        response = Response(text, mimetype='text/plain')
         response.headers['X-Trosa-Text-Truncated'] = '1' if truncated else '0'
         return response
     download_name = re.sub(r'[\r\n\x00-\x1f]', '', file_row['original_name']) or 'file' + ext
@@ -10855,7 +10855,7 @@ def sela_integration_thread_attachment_text(thread_id, file_object_id):
     except Exception:
         logger.exception('sela PDF 附件读取失败: %s', file_object_id)
         return jsonify({'error': '这份 PDF 读取失败，请另存为文字版 PDF 或图片后重试'}), 500
-    response = Response(text, mimetype='text/plain; charset=utf-8')
+    response = Response(text, mimetype='text/plain')
     response.headers['X-Trosa-Text-Truncated'] = '1' if truncated else '0'
     return response
 
@@ -10888,14 +10888,18 @@ def _pdf_attachment_text(path, *, max_pages=_SELA_PDF_MAX_PAGES, max_chars=_SELA
     pages = []
     size = 0
     truncated = False
+    failed = []
     for index, page in enumerate(reader.pages, 1):
         if index > max_pages:
             truncated = True
             break
         try:
             text = re.sub(r'\s+', ' ', page.extract_text() or '').strip()
-        except Exception:
-            text = ''
+        except Exception as exc:
+            logger.warning('PDF 第 %s 页文字提取失败: %s', index, exc)
+            failed.append(index)
+            truncated = True
+            continue
         if not text:
             continue
         line = f'# 第 {index} 页\n{text}'
@@ -10905,7 +10909,13 @@ def _pdf_attachment_text(path, *, max_pages=_SELA_PDF_MAX_PAGES, max_chars=_SELA
             break
         pages.append(line)
         size += len(line) + 2
+    if failed and not pages:
+        raise ValueError('这份 PDF 读取失败，请另存为文字版 PDF 或图片后重试')
+    if failed:
+        pages.append('# 这 ' + str(len(failed)) + ' 页文字读取失败：第 ' + '、'.join(str(i) for i in failed) + ' 页')
     if not pages:
+        if truncated:
+            raise ValueError(f'这份 PDF 前 {max_pages} 页没有可提取的文字（可能是扫描件），请发截图或文字内容')
         raise ValueError('这份 PDF 没有可提取的文字（可能是扫描件），请发截图或文字内容')
     return '\n\n'.join(pages) + '\n', truncated
 
