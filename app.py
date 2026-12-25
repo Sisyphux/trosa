@@ -417,7 +417,7 @@ def _sela_integration_path_allowed():
         or (request.method == 'GET' and re.fullmatch(
             r'/api/integrations/sela/threads/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
             r'(?:/attachments/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-            r'(?:/spreadsheet)?)?',
+            r'(?:/(?:spreadsheet|text))?)?',
             request.path,
         ))
         or (request.method == 'POST' and re.fullmatch(
@@ -426,7 +426,7 @@ def _sela_integration_path_allowed():
         ))
         or (request.method == 'GET' and re.fullmatch(
             r'/api/integrations/sela/customer-threads/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-            r'/(?:context|outbound-targets|attachments/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/spreadsheet)?)',
+            r'/(?:context|outbound-targets|attachments/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/(?:spreadsheet|text))?)',
             request.path,
         ))
         or (request.method == 'POST' and re.fullmatch(
@@ -10639,6 +10639,7 @@ def _customer_ai_attachment_file(conn, thread_id, file_object_id):
 
 @app.route('/api/integrations/sela/customer-threads/<thread_id>/attachments/<file_object_id>', methods=['GET'])
 @app.route('/api/integrations/sela/customer-threads/<thread_id>/attachments/<file_object_id>/spreadsheet', methods=['GET'])
+@app.route('/api/integrations/sela/customer-threads/<thread_id>/attachments/<file_object_id>/text', methods=['GET'])
 @login_required
 def sela_customer_thread_attachment(thread_id, file_object_id):
     denied = _customer_ai_hamid_only()
@@ -10673,6 +10674,19 @@ def sela_customer_thread_attachment(thread_id, file_object_id):
         response = Response(text, mimetype='text/tab-separated-values')
         response.headers['X-Trosa-Spreadsheet-Rows'] = str(row_count)
         response.headers['X-Trosa-Spreadsheet-Truncated'] = '1' if truncated else '0'
+        return response
+    if request.path.endswith('/text'):
+        if ext != '.pdf':
+            return jsonify({'error': '这个附件不是 PDF'}), 415
+        try:
+            text, truncated = _pdf_attachment_text(stored_path)
+        except ValueError as error:
+            return jsonify({'error': str(error)}), 422
+        except Exception:
+            logger.exception('customer AI PDF attachment failed: %s', file_object_id)
+            return jsonify({'error': '这份 PDF 读取失败，请另存为文字版 PDF 或图片后重试'}), 500
+        response = Response(text, mimetype='text/plain; charset=utf-8')
+        response.headers['X-Trosa-Text-Truncated'] = '1' if truncated else '0'
         return response
     download_name = re.sub(r'[\r\n\x00-\x1f]', '', file_row['original_name']) or 'file' + ext
     return send_from_directory(
@@ -10824,10 +10838,76 @@ def sela_integration_thread_attachment_spreadsheet(thread_id, file_object_id):
     return response
 
 
+@app.route('/api/integrations/sela/threads/<thread_id>/attachments/<file_object_id>/text', methods=['GET'])
+@login_required
+def sela_integration_thread_attachment_text(thread_id, file_object_id):
+    """PDF attachments as plain text extracted by Trosa (sela stays standard-library only)."""
+    resolved, error = _dialogue_attachment_file(thread_id, file_object_id)
+    if error:
+        return error
+    stored_path, row, ext = resolved
+    if ext != '.pdf':
+        return jsonify({'error': '这个附件不是 PDF'}), 415
+    try:
+        text, truncated = _pdf_attachment_text(stored_path)
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 422
+    except Exception:
+        logger.exception('sela PDF 附件读取失败: %s', file_object_id)
+        return jsonify({'error': '这份 PDF 读取失败，请另存为文字版 PDF 或图片后重试'}), 500
+    response = Response(text, mimetype='text/plain; charset=utf-8')
+    response.headers['X-Trosa-Text-Truncated'] = '1' if truncated else '0'
+    return response
+
+
 _SPREADSHEET_EXTENSIONS = {'.xls', '.xlsx', '.xlsm', '.xltx', '.xltm'}
 _SELA_SPREADSHEET_MAX_ROWS = 3000
 _SELA_SPREADSHEET_MAX_COLUMNS = 80
 _SELA_SPREADSHEET_MAX_CHARS = 400_000
+_SELA_PDF_MAX_PAGES = 40
+_SELA_PDF_MAX_CHARS = 200_000
+
+
+def _pdf_attachment_text(path, *, max_pages=_SELA_PDF_MAX_PAGES, max_chars=_SELA_PDF_MAX_CHARS):
+    """Plain text from a text PDF; returns ``(text, truncated)`` or raises ValueError."""
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:  # pragma: no cover - pypdf is in requirements
+        raise RuntimeError('此环境未安装 PDF 读取器') from exc
+    try:
+        reader = PdfReader(path)
+    except Exception as exc:
+        raise ValueError('这份 PDF 读取失败，请另存为文字版 PDF 或图片后重试') from exc
+    if getattr(reader, 'is_encrypted', False):
+        try:
+            unlocked = reader.decrypt('')
+        except Exception:
+            unlocked = 0
+        if not unlocked:
+            raise ValueError('这份 PDF 有密码保护，请解密后再发')
+    pages = []
+    size = 0
+    truncated = False
+    for index, page in enumerate(reader.pages, 1):
+        if index > max_pages:
+            truncated = True
+            break
+        try:
+            text = re.sub(r'\s+', ' ', page.extract_text() or '').strip()
+        except Exception:
+            text = ''
+        if not text:
+            continue
+        line = f'# 第 {index} 页\n{text}'
+        if size + len(line) > max_chars:
+            pages.append(line[:max(0, max_chars - size)])
+            truncated = True
+            break
+        pages.append(line)
+        size += len(line) + 2
+    if not pages:
+        raise ValueError('这份 PDF 没有可提取的文字（可能是扫描件），请发截图或文字内容')
+    return '\n\n'.join(pages) + '\n', truncated
 
 
 def _spreadsheet_attachment_text(path, filename, *, max_rows=_SELA_SPREADSHEET_MAX_ROWS,

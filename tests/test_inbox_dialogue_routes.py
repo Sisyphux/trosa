@@ -521,6 +521,10 @@ class HumanNoteRoutesTest(unittest.TestCase):
             f'/api/integrations/sela/threads/{thread_id}/attachments/{file_id}/spreadsheet',
             headers=self.service_headers)
         self.assertNotEqual(spreadsheet.status_code, 401)  # same file, rows as text
+        pdf_text = self.service.get(
+            f'/api/integrations/sela/threads/{thread_id}/attachments/{file_id}/text',
+            headers=self.service_headers)
+        self.assertNotEqual(pdf_text.status_code, 401)  # same file, PDF text
         self.assertEqual(
             self.service.get(f'/api/integrations/sela/threads/{thread_id}/attachments/not-a-uuid',
                              headers=self.service_headers).status_code, 401)
@@ -551,6 +555,65 @@ class SpreadsheetAttachmentTextTest(unittest.TestCase):
             str(path), '海关数据.xls', max_rows=2)
         self.assertTrue(truncated)
         self.assertEqual(rows, 2)
+
+
+class PdfAttachmentTextTest(unittest.TestCase):
+    """PDFs are handed to sela as plain text; sela does not parse PDFs itself."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.module = load_app()
+
+    def _pdf(self, text='Acrylic sheet 3mm USD 2.12 per kg'):
+        import tempfile
+        parts = [
+            b'<< /Type /Catalog /Pages 2 0 R >>',
+            b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] '
+            b'/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+            b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+        ]
+        stream = f'BT /F1 12 Tf 72 720 Td ({text}) Tj ET'.encode('ascii')
+        parts.append(b'<< /Length ' + str(len(stream)).encode('ascii') + b' >>\nstream\n'
+                     + stream + b'\nendstream')
+        import io
+        out = io.BytesIO()
+        out.write(b'%PDF-1.4\n')
+        offsets = []
+        for index, part in enumerate(parts, 1):
+            offsets.append(out.tell())
+            out.write(f'{index} 0 obj\n'.encode('ascii') + part + b'\nendobj\n')
+        xref = out.tell()
+        out.write(f'xref\n0 {len(parts) + 1}\n'.encode('ascii'))
+        out.write(b'0000000000 65535 f \n')
+        for offset in offsets:
+            out.write(f'{offset:010d} 00000 n \n'.encode('ascii'))
+        out.write(f'trailer\n<< /Size {len(parts) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'
+                  .encode('ascii'))
+        handle = tempfile.NamedTemporaryFile(suffix='.pdf', delete=False)
+        handle.write(out.getvalue())
+        handle.close()
+        self.addCleanup(os.unlink, handle.name)
+        return handle.name
+
+    def test_text_pdf_is_extracted_with_page_markers(self):
+        text, truncated = self.module._pdf_attachment_text(self._pdf())
+        self.assertFalse(truncated)
+        self.assertIn('# 第 1 页', text)
+        self.assertIn('Acrylic sheet 3mm USD 2.12 per kg', text)
+
+    def test_broken_pdf_is_a_clear_error_not_a_crash(self):
+        path = self._pdf()
+        with open(path, 'wb') as handle:
+            handle.write(b'not a pdf')
+        with self.assertRaises(ValueError):
+            self.module._pdf_attachment_text(path)
+
+    def test_empty_pdf_says_it_may_be_scanned(self):
+        path = self._pdf(text='')
+        with self.assertRaises(ValueError) as caught:
+            self.module._pdf_attachment_text(path)
+        self.assertIn('扫描件', str(caught.exception))
 
 
 class CustomerAiInboxRoutesTest(unittest.TestCase):
@@ -698,6 +761,11 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
         self.assertEqual(got.status_code, 200)
         self.assertEqual(got.data, b'customer attachment')
         got.close()
+        pdf_text = self.service.get(
+            f'/api/integrations/sela/customer-threads/{thread_id}/attachments/{own_file["file_object_id"]}/text',
+            headers=self.service_headers)
+        self.assertEqual(pdf_text.status_code, 422)  # route reached; the fake file is not a PDF
+        pdf_text.close()
         other_thread = self.open_thread(other_id)['thread']['id']
         foreign = self.service.get(
             f'/api/integrations/sela/customer-threads/{other_thread}/attachments/{own_file["file_object_id"]}',

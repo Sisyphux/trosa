@@ -19463,7 +19463,7 @@ function growDialogueReply() {
 function dialogueAttachButtonHtml() {
   return '<label class="dialogue-attach-btn" title="添加截图或文件（也可以直接粘贴、拖进来）">' + uiIcon('file') +
     '<span class="sr-only">添加附件</span>' +
-    '<input type="file" id="dialogueAttachInput" accept="image/*,.pdf,.txt,.csv,.xlsx,.docx" multiple onchange="uploadDialogueAttachment(this)"></label>';
+    '<input type="file" id="dialogueAttachInput" accept="image/*,.pdf,.txt,.md,.csv,.xlsx,.xls,.docx,.zip,.eml" multiple onchange="uploadDialogueAttachment(this)"></label>';
 }
 
 // 把截图或文件拖进对话区，和粘贴、点附件是同一条上传路。
