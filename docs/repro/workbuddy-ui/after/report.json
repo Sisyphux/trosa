@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18195",
-  "generatedAt": "2026-12-25T15:22:02.779Z",
+  "generatedAt": "2026-12-25T15:25:53.910Z",
   "checks": [
     {
       "id": "isolated-service-token-ready",
@@ -133,11 +133,10 @@
     "06-hamid-existing-route.png"
   ],
   "pageErrors": [
-    "Transition was skipped. New ViewTransition started",
     "Transition was skipped. New ViewTransition started"
   ],
   "browser": "chromium 153.0.8010.12",
   "amyCustomerId": 1,
-  "amyThreadId": "9cebc565-9edb-458b-95c6-dc4e6aefedd6",
+  "amyThreadId": "eb852d58-e461-44d7-99a8-a2be8d8c2694",
   "exitCode": 0
 }
