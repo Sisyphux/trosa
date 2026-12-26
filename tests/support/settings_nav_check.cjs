@@ -138,6 +138,10 @@ async function scrollTo(value) {
   setScroll(value);
   win.dispatchEvent(new win.Event('scroll'));
   await wait(25);
+  // The app applies scroll-follow highlighting inside requestAnimationFrame;
+  // wait for a frame so a slow timer tick cannot leave the old highlight behind.
+  await new Promise((resolve) => win.requestAnimationFrame(() => resolve()));
+  await wait(0);
 }
 
 async function run() {
