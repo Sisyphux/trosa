@@ -10,7 +10,9 @@ The 0.15 USD colour surcharge is emitted as one ``price`` memory per the
 user's 2026-12-26 decision (quote sheet states it; conversation/reply may
 state it when the customer asks about colour price; base unit price and the
 full price table are not given in conversation/reply).  Mitsubishi raw
-material is emitted as one company-level ``strategy`` memory.
+material is emitted as one company-level ``strategy`` memory.  The brand
+signature rule signs with the sender's own name (Hamid Luo for Hamid, each
+member's own name otherwise) per the user's 2026-12-26 decision.
 
 Typical use::
 
@@ -185,8 +187,8 @@ def build_drafts(sela_root: Path, batch: str = DEFAULT_BATCH) -> list[dict]:
 
     b = doc('我们是谁', '品牌 PRONAMAX')
     drafts.append(draft(
-        'brand_signature', 'rule', '品牌 PRONAMAX®，署名 Hamid Luo',
-        b['text'],
+        'brand_signature', 'rule', '品牌 PRONAMAX®，署名发信人本人',
+        '品牌 PRONAMAX®，署名用发信人本人（Hamid 用 Hamid Luo，其他成员用各自的名字）。',
         {'task': ['writer', 'reply', 'inbox']},
         [_doc_ref(doc_rel, b)],
     ))

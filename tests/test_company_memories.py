@@ -585,6 +585,13 @@ class CompanyMemoriesTest(unittest.TestCase):
         self.assertEqual(first_body['apply']['created_count'], 24)
         self.assertEqual(first_body['apply']['skipped_count'], 0)
         drafts = {item['topic_key']: item for item in first_body['drafts']}
+        self.assertEqual(drafts['brand_signature']['title'], '品牌 PRONAMAX®，署名发信人本人')
+        self.assertEqual(
+            drafts['brand_signature']['body'],
+            '品牌 PRONAMAX®，署名用发信人本人（Hamid 用 Hamid Luo，其他成员用各自的名字）。',
+        )
+        self.assertEqual(drafts['brand_signature']['source_refs'][0]['path'], 'docs/business-knowledge.md')
+        self.assertEqual(drafts['brand_signature']['source_refs'][0]['line'], 7)
         self.assertEqual(drafts['colour_surcharge']['kind'], 'price')
         self.assertEqual(drafts['colour_surcharge']['structured']['value'], '0.15')
         self.assertEqual(drafts['mitsubishi_material']['kind'], 'strategy')
