@@ -419,10 +419,7 @@ def _supersede_row(conn, old_row, new_effective_from, actor, now):
     old_effective_from = _iso(old_row.get('effective_from'))
     if new_effective_from < old_effective_from:
         raise MemoryValidationError('新版本的生效日期不能早于被取代的条目')
-    old_effective_to = (
-        old_effective_from if new_effective_from == old_effective_from
-        else (date.fromisoformat(new_effective_from) - timedelta(days=1)).isoformat()
-    )
+    old_effective_to = (date.fromisoformat(new_effective_from) - timedelta(days=1)).isoformat()
     before = _snapshot(conn, old_row['id'])
     where, params = _scope()
     conn.execute(
@@ -616,20 +613,32 @@ def _stage_match(applies_when, stage):
     return not values or str(stage).strip().lower() in values
 
 
+def _as_values(value):
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    elif isinstance(value, (list, tuple, set)):
+        value = list(value)
+    else:
+        value = [value]
+    return [str(item).strip() for item in value if str(item).strip()]
+
+
 def _entity_match(applies_when, customer_id, prospect_source_id):
     if not isinstance(applies_when, dict):
         return True
-    customer_ids = applies_when.get('customer_ids')
+    customer_ids = _as_values(applies_when.get('customer_ids'))
     if customer_ids:
         if customer_id in (None, ''):
             return False
-        if str(customer_id) not in {str(item) for item in customer_ids}:
+        if str(customer_id) not in set(customer_ids):
             return False
-    prospect_ids = applies_when.get('prospect_source_ids')
+    prospect_ids = _as_values(applies_when.get('prospect_source_ids'))
     if prospect_ids:
         if not prospect_source_id:
             return False
-        if str(prospect_source_id) not in {str(item) for item in prospect_ids}:
+        if str(prospect_source_id) not in set(prospect_ids):
             return False
     return True
 
@@ -637,12 +646,15 @@ def _entity_match(applies_when, customer_id, prospect_source_id):
 def query_memories(conn, *, for_service=None, tasks=None, member=None,
                    customer_id=None, prospect_source_id=None, country=None,
                    market_line=None, stage=None, trigger=None, as_of=None):
-    """Return the active, effective memories for one Sela service call.
+    """Return the currently effective memories for one Sela service call.
 
-    Only ``status='active'`` rows whose ``effective_from`` has arrived (and
-    whose ``effective_to`` has not passed) are considered.  Class 1 entries
-    (rules and prices) are always returned in full; strategies and precedents
-    are filtered by ``applies_when``.  Member habits are not part of step 1.
+    A row is currently effective when its ``effective_from`` has arrived and
+    its ``effective_to`` has not passed.  Current versions are ``active``;
+    a version that was replaced by a future-dated one stays ``superseded``
+    but remains effective until the day before the replacement starts, so
+    there is no gap during a scheduled change.  Class 1 entries (rules and
+    prices) are always returned in full; strategies and precedents are
+    filtered by ``applies_when``.  Member habits are not part of step 1.
     """
     service = str(for_service or '').strip().lower() or None
     if service and service not in TASKS:
@@ -655,7 +667,8 @@ def query_memories(conn, *, for_service=None, tasks=None, member=None,
     where, params = _scope()
     rows = conn.execute(
         f'SELECT * FROM {_t("company_memories")} '
-        f"WHERE {where} AND scope='company' AND status='active' "
+        f"WHERE {where} AND scope='company' "
+        f"AND (status='active' OR (status='superseded' AND effective_to IS NOT NULL)) "
         f'AND effective_from <= {_date_ph()} '
         f'AND (effective_to IS NULL OR effective_to >= {_date_ph()}) '
         'ORDER BY id',
@@ -681,7 +694,7 @@ def query_memories(conn, *, for_service=None, tasks=None, member=None,
         applies_when = item['applies_when'] if isinstance(item['applies_when'], dict) else {}
         if kind in ('rule', 'price'):
             if requested_tasks:
-                if not _task_match(applies_when, requested_tasks, require_explicit=False):
+                if not _task_match(applies_when, requested_tasks, require_explicit=(service == 'followup')):
                     continue
             elif service == 'followup':
                 if not _task_match(applies_when, ['followup'], require_explicit=True):
@@ -874,6 +887,10 @@ def update_memory(conn, memory_id, *, actor, changes, replace_active=False):
         if new_topic != existing['topic_key']:
             if existing['status'] == 'active' and kind in ('rule', 'price'):
                 raise MemoryValidationError('生效中的规则或价格不能改主题键，请新建一条替换')
+            if existing.get('supersedes_id'):
+                target = _fetch_row(conn, existing['supersedes_id'], for_update=True)
+                if target and target['topic_key'] and new_topic and target['topic_key'] != new_topic:
+                    raise MemoryValidationError('被取代的记忆主题键不一致')
             updates['topic_key'] = new_topic
 
     now = _now_text()
@@ -883,24 +900,22 @@ def update_memory(conn, memory_id, *, actor, changes, replace_active=False):
         if target:
             if updates['effective_from'] < _iso(target['effective_from']):
                 raise MemoryValidationError('新版本的生效日期不能早于被取代的条目')
-            old_to = (
-                _iso(target['effective_from']) if updates['effective_from'] == _iso(target['effective_from'])
-                else (date.fromisoformat(updates['effective_from']) - timedelta(days=1)).isoformat()
-            )
-            if _iso(target.get('effective_to')) != old_to:
-                before_target = _snapshot(conn, target['id'])
-                where, params = _scope()
-                conn.execute(
-                    f'UPDATE {_t("company_memories")} '
-                    f'SET effective_to={_date_ph()}, updated_by=?, updated_at={_ts_ph()} '
-                    f'WHERE id=? AND {where}',
-                    [old_to, actor, now, target['id']] + params,
-                )
-                after_target = _snapshot(conn, target['id'])
-                change_list.append({
-                    'table': 'company_memories', 'id': target['id'],
-                    'before': before_target, 'after': after_target,
-                })
+            if target['status'] == 'active' or existing['status'] == 'active':
+                old_to = (date.fromisoformat(updates['effective_from']) - timedelta(days=1)).isoformat()
+                if _iso(target.get('effective_to')) != old_to:
+                    before_target = _snapshot(conn, target['id'])
+                    where, params = _scope()
+                    conn.execute(
+                        f'UPDATE {_t("company_memories")} '
+                        f'SET effective_to={_date_ph()}, updated_by=?, updated_at={_ts_ph()} '
+                        f'WHERE id=? AND {where}',
+                        [old_to, actor, now, target['id']] + params,
+                    )
+                    after_target = _snapshot(conn, target['id'])
+                    change_list.append({
+                        'table': 'company_memories', 'id': target['id'],
+                        'before': before_target, 'after': after_target,
+                    })
 
     before = _snapshot(conn, memory_id)
     if updates:
@@ -945,24 +960,6 @@ def activate_memory(conn, memory_id, *, actor, effective_from=None, replace_acti
         elif target['status'] == 'superseded':
             if new_effective_from < _iso(target['effective_from']):
                 raise MemoryValidationError('新版本的生效日期不能早于被取代的条目')
-            old_to = (
-                _iso(target['effective_from']) if new_effective_from == _iso(target['effective_from'])
-                else (date.fromisoformat(new_effective_from) - timedelta(days=1)).isoformat()
-            )
-            if _iso(target.get('effective_to')) != old_to:
-                before_target = _snapshot(conn, target['id'])
-                where, params = _scope()
-                conn.execute(
-                    f'UPDATE {_t("company_memories")} '
-                    f'SET effective_to={_date_ph()}, updated_by=?, updated_at={_ts_ph()} '
-                    f'WHERE id=? AND {where}',
-                    [old_to, actor, now, target['id']] + params,
-                )
-                after_target = _snapshot(conn, target['id'])
-                change_list.append({
-                    'table': 'company_memories', 'id': target['id'],
-                    'before': before_target, 'after': after_target,
-                })
         else:
             raise MemoryValidationError('被取代的记忆不是生效状态')
 

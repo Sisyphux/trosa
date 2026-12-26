@@ -15776,6 +15776,7 @@ async function loadSettings() {
 var companyMemories = [];
 var companyMemoriesCanEdit = false;
 var companyMemoriesToday = '';
+var companyMemoryEditingApplies = {};
 
 function memoryKindLabel(kind) {
   return {rule: '硬规则', price: '价格', strategy: '策略', precedent: '判例'}[kind] || kind || '';
@@ -15789,13 +15790,23 @@ function memorySplitList(value) {
   return String(value || '').split(/[,，]/).map(function(item) { return item.trim(); }).filter(Boolean);
 }
 
+function memoryListValues(value) {
+  if (value === null || value === undefined || value === '') return [];
+  if (Array.isArray(value)) return value.map(function(item) { return String(item).trim(); }).filter(Boolean);
+  return [String(value).trim()].filter(Boolean);
+}
+
 function memoryAppliesSummary(appliesWhen) {
   if (!appliesWhen || typeof appliesWhen !== 'object') return '';
   var parts = [];
-  if (appliesWhen.task && appliesWhen.task.length) parts.push('任务：' + appliesWhen.task.join(' / '));
-  if (appliesWhen.market && appliesWhen.market.length) parts.push('市场：' + appliesWhen.market.join(' / '));
-  if (appliesWhen.trigger && appliesWhen.trigger.length) parts.push('触发：' + appliesWhen.trigger.join(' / '));
-  if (appliesWhen.stage && appliesWhen.stage.length) parts.push('阶段：' + appliesWhen.stage.join(' / '));
+  var tasks = memoryListValues(appliesWhen.task);
+  if (tasks.length) parts.push('任务：' + tasks.join(' / '));
+  var market = memoryListValues(appliesWhen.market);
+  if (market.length) parts.push('市场：' + market.join(' / '));
+  var trigger = memoryListValues(appliesWhen.trigger);
+  if (trigger.length) parts.push('触发：' + trigger.join(' / '));
+  var stage = memoryListValues(appliesWhen.stage);
+  if (stage.length) parts.push('阶段：' + stage.join(' / '));
   if (appliesWhen.text) parts.push(appliesWhen.text);
   return parts.join('；');
 }
@@ -15926,13 +15937,14 @@ function openMemoryForm(memoryId) {
   document.getElementById('memoryTitle').value = memory ? (memory.title || '') : '';
   document.getElementById('memoryBody').value = memory ? (memory.body || '') : '';
   var applies = memory && memory.applies_when && typeof memory.applies_when === 'object' ? memory.applies_when : {};
-  var tasks = Array.isArray(applies.task) ? applies.task : [];
+  companyMemoryEditingApplies = Object.assign({}, applies);
+  var tasks = memoryListValues(applies.task);
   document.querySelectorAll('#memoryTaskChecks input[type="checkbox"]').forEach(function(box) {
     box.checked = tasks.indexOf(box.value) >= 0;
   });
-  document.getElementById('memoryMarket').value = Array.isArray(applies.market) ? applies.market.join(', ') : '';
-  document.getElementById('memoryTrigger').value = Array.isArray(applies.trigger) ? applies.trigger.join(', ') : '';
-  document.getElementById('memoryStage').value = Array.isArray(applies.stage) ? applies.stage.join(', ') : '';
+  document.getElementById('memoryMarket').value = memoryListValues(applies.market).join(', ');
+  document.getElementById('memoryTrigger').value = memoryListValues(applies.trigger).join(', ');
+  document.getElementById('memoryStage').value = memoryListValues(applies.stage).join(', ');
   document.getElementById('memoryStructured').value = memory && memory.structured && Object.keys(memory.structured).length
     ? JSON.stringify(memory.structured, null, 2) : '';
   document.getElementById('memoryEffectiveFrom').value = memory ? (memory.effective_from || companyMemoriesToday) : companyMemoriesToday;
@@ -15953,6 +15965,7 @@ function closeMemoryForm() {
     form.hidden = true;
     form.style.display = 'none';
   }
+  companyMemoryEditingApplies = {};
   var kindEl = document.getElementById('memoryKind');
   if (kindEl) kindEl.disabled = false;
 }
@@ -15967,14 +15980,14 @@ function collectMemoryForm() {
   if ((kind === 'rule' || kind === 'price') && !topicKey) throw new Error('硬规则和价格必须填写主题键');
   var tasks = [];
   document.querySelectorAll('#memoryTaskChecks input[type="checkbox"]:checked').forEach(function(box) { tasks.push(box.value); });
-  var appliesWhen = {};
-  if (tasks.length) appliesWhen.task = tasks;
+  var appliesWhen = Object.assign({}, companyMemoryEditingApplies);
+  if (tasks.length) appliesWhen.task = tasks; else delete appliesWhen.task;
   var market = memorySplitList(document.getElementById('memoryMarket').value);
-  if (market.length) appliesWhen.market = market;
+  if (market.length) appliesWhen.market = market; else delete appliesWhen.market;
   var trigger = memorySplitList(document.getElementById('memoryTrigger').value);
-  if (trigger.length) appliesWhen.trigger = trigger;
+  if (trigger.length) appliesWhen.trigger = trigger; else delete appliesWhen.trigger;
   var stage = memorySplitList(document.getElementById('memoryStage').value);
-  if (stage.length) appliesWhen.stage = stage;
+  if (stage.length) appliesWhen.stage = stage; else delete appliesWhen.stage;
   var structuredText = document.getElementById('memoryStructured').value.trim();
   var structured = {};
   if (structuredText) {
@@ -16122,7 +16135,7 @@ async function bulkActivateMemories() {
   if (!drafts.length) return;
   var confirmed = await showAppConfirm({
     title: '全部草案生效',
-    message: '将把 ' + drafts.length + ' 条草案全部生效。同主题已有生效条目的会提示冲突，不会自动覆盖。',
+    message: '将把 ' + drafts.length + ' 条草案全部生效。任一条与同主题生效条目冲突时整批不会生效，需要先处理冲突，不会自动覆盖。',
     submitLabel: '全部生效'
   });
   if (!confirmed) return;

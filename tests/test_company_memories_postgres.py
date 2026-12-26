@@ -18,6 +18,7 @@ import sys
 import unittest
 import uuid
 from datetime import date, timedelta
+from unittest import mock
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -229,6 +230,73 @@ class CompanyMemoriesPostgresTest(unittest.TestCase):
         self.assertEqual(restored_edit['body'], '这是一条 PostgreSQL 测试规则。')
         self.assertEqual(restored_edit['applies_when'], {'task': ['writer']})
         self.assertEqual(restored_edit['structured'], {})
+
+    def test_future_replacement_keeps_old_rule_and_undo_activate(self):
+        admin = self._client('hamid')
+        topic = 'pg_future_replace_' + uuid.uuid4().hex[:8]
+        old = self._create(admin, topic_key=topic, title='旧规则', effective_from=_today())
+        self.assertEqual(old.status_code, 201, old.get_data(as_text=True))
+        old_id = old.get_json()['memory']['id']
+        new = self._create(
+            admin, topic_key=topic, title='新规则',
+            effective_from=_tomorrow(), replace_active=True,
+        )
+        self.assertEqual(new.status_code, 201, new.get_data(as_text=True))
+        new_id = new.get_json()['memory']['id']
+
+        sela = self._client()
+        today_body = sela.get(
+            '/api/integrations/sela/memories?for=writer', headers=self._sela_headers(),
+        ).get_json()
+        today_ids = {item['id'] for item in today_body['rules']}
+        self.assertIn(old_id, today_ids)
+        self.assertNotIn(new_id, today_ids)
+
+        tomorrow = _tomorrow()
+        with mock.patch.object(company_memories, '_today', return_value=tomorrow):
+            db.set_db_user('hamid')
+            conn = db.get_db()
+            try:
+                tomorrow_body = company_memories.query_memories(conn, for_service='writer')
+            finally:
+                conn.close()
+                db.set_db_user(None)
+        tomorrow_ids = {item['id'] for item in tomorrow_body['rules']}
+        self.assertIn(new_id, tomorrow_ids)
+        self.assertNotIn(old_id, tomorrow_ids)
+
+        undone = admin.post(f"/api/undo/{new.get_json()['undo_token']}", json={})
+        self.assertEqual(undone.status_code, 200, undone.get_data(as_text=True))
+        old_after = admin.get(f'/api/memories/{old_id}').get_json()['memory']
+        self.assertEqual(old_after['status'], 'active')
+        self.assertIsNone(old_after['effective_to'])
+        self.assertEqual(admin.get(f'/api/memories/{new_id}').status_code, 404)
+
+    def test_same_day_replacement_does_not_overlap(self):
+        admin = self._client('hamid')
+        topic = 'pg_same_day_' + uuid.uuid4().hex[:8]
+        old = self._create(admin, topic_key=topic, title='旧规则', effective_from=_today())
+        self.assertEqual(old.status_code, 201, old.get_data(as_text=True))
+        old_id = old.get_json()['memory']['id']
+        new = self._create(
+            admin, topic_key=topic, title='新规则',
+            effective_from=_today(), replace_active=True,
+        )
+        self.assertEqual(new.status_code, 201, new.get_data(as_text=True))
+        new_id = new.get_json()['memory']['id']
+        sela = self._client().get(
+            '/api/integrations/sela/memories?for=writer', headers=self._sela_headers(),
+        )
+        self.assertEqual(sela.status_code, 200, sela.get_data(as_text=True))
+        ids = {item['id'] for item in sela.get_json()['rules']}
+        self.assertIn(new_id, ids)
+        self.assertNotIn(old_id, ids)
+        old_detail = admin.get(f'/api/memories/{old_id}').get_json()['memory']
+        self.assertEqual(old_detail['status'], 'superseded')
+        self.assertEqual(
+            old_detail['effective_to'],
+            (date.fromisoformat(_today()) - timedelta(days=1)).isoformat(),
+        )
 
     def test_sela_token_read_only_and_member_permissions(self):
         admin = self._client('hamid')

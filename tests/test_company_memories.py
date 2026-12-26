@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from datetime import date, timedelta
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -328,6 +329,192 @@ class CompanyMemoriesTest(unittest.TestCase):
             sela.get('/api/integrations/sela/memories?as_of=2026-01-01', headers=self._sela_headers()).status_code,
             400,
         )
+
+    def test_future_replacement_keeps_old_rule_until_new_effective_date(self):
+        admin = self._client('hamid')
+        old = self._create(admin, topic_key='future_replace', title='旧规则', effective_from=_today())
+        self.assertEqual(old.status_code, 201, old.get_data(as_text=True))
+        old_id = old.get_json()['memory']['id']
+        new = self._create(
+            admin, topic_key='future_replace', title='新规则',
+            effective_from=_tomorrow(), replace_active=True,
+        )
+        self.assertEqual(new.status_code, 201, new.get_data(as_text=True))
+        new_id = new.get_json()['memory']['id']
+
+        sela = self._client()
+        today_body = sela.get(
+            '/api/integrations/sela/memories?for=writer', headers=self._sela_headers(),
+        ).get_json()
+        today_ids = {item['id'] for item in today_body['rules']}
+        self.assertIn(old_id, today_ids)
+        self.assertNotIn(new_id, today_ids)
+
+        tomorrow = _tomorrow()
+        with mock.patch.object(company_memories, '_today', return_value=tomorrow):
+            db.set_db_user('hamid')
+            conn = db.get_db()
+            try:
+                tomorrow_body = company_memories.query_memories(conn, for_service='writer')
+            finally:
+                conn.close()
+                db.set_db_user(None)
+        tomorrow_ids = {item['id'] for item in tomorrow_body['rules']}
+        self.assertIn(new_id, tomorrow_ids)
+        self.assertNotIn(old_id, tomorrow_ids)
+
+    def test_same_day_replacement_does_not_overlap(self):
+        admin = self._client('hamid')
+        old = self._create(admin, topic_key='same_day', title='旧规则', effective_from=_today())
+        self.assertEqual(old.status_code, 201, old.get_data(as_text=True))
+        old_id = old.get_json()['memory']['id']
+        new = self._create(
+            admin, topic_key='same_day', title='新规则',
+            effective_from=_today(), replace_active=True,
+        )
+        self.assertEqual(new.status_code, 201, new.get_data(as_text=True))
+        new_id = new.get_json()['memory']['id']
+
+        sela = self._client().get(
+            '/api/integrations/sela/memories?for=writer', headers=self._sela_headers(),
+        )
+        self.assertEqual(sela.status_code, 200, sela.get_data(as_text=True))
+        ids = {item['id'] for item in sela.get_json()['rules']}
+        self.assertIn(new_id, ids)
+        self.assertNotIn(old_id, ids)
+        old_detail = admin.get(f'/api/memories/{old_id}').get_json()['memory']
+        self.assertEqual(old_detail['status'], 'superseded')
+        self.assertEqual(
+            old_detail['effective_to'],
+            (date.fromisoformat(_today()) - timedelta(days=1)).isoformat(),
+        )
+
+    def test_draft_superseding_topic_key_cannot_change(self):
+        admin = self._client('hamid')
+        first = self._create(admin, topic_key='topic_a', title='A', effective_from=_today())
+        self.assertEqual(first.status_code, 201, first.get_data(as_text=True))
+        first_id = first.get_json()['memory']['id']
+        draft = self._create(
+            admin, topic_key='topic_a', title='A2', status='draft',
+            effective_from=_today(), supersedes_id=first_id,
+        )
+        self.assertEqual(draft.status_code, 201, draft.get_data(as_text=True))
+        draft_id = draft.get_json()['memory']['id']
+        edited = admin.put(f'/api/memories/{draft_id}', json={'topic_key': 'topic_b'})
+        self.assertEqual(edited.status_code, 400, edited.get_data(as_text=True))
+        self.assertIn('主题键', edited.get_json()['error'])
+
+    def test_entity_match_string_customer_ids(self):
+        admin = self._client('hamid')
+        strategy = self._create(
+            admin, kind='strategy', topic_key='customer_specific', title='客户专属策略',
+            applies_when={'task': ['writer'], 'market': ['global'], 'customer_ids': '123'},
+        )
+        self.assertEqual(strategy.status_code, 201, strategy.get_data(as_text=True))
+        strategy_id = strategy.get_json()['memory']['id']
+        sela = self._client()
+        wrong = sela.get(
+            '/api/integrations/sela/memories?for=writer&customer_id=1',
+            headers=self._sela_headers(),
+        ).get_json()
+        self.assertNotIn(strategy_id, {item['id'] for item in wrong['strategies']})
+        right = sela.get(
+            '/api/integrations/sela/memories?for=writer&customer_id=123',
+            headers=self._sela_headers(),
+        ).get_json()
+        self.assertIn(strategy_id, {item['id'] for item in right['strategies']})
+
+    def test_followup_task_filter_requires_explicit_followup(self):
+        admin = self._client('hamid')
+        no_task = self._create(
+            admin, topic_key='no_task_rule', title='无任务规则', applies_when={},
+        )
+        self.assertEqual(no_task.status_code, 201, no_task.get_data(as_text=True))
+        no_task_id = no_task.get_json()['memory']['id']
+        followup = self._create(
+            admin, topic_key='followup_rule', title='跟进规则',
+            applies_when={'task': ['followup']},
+        )
+        self.assertEqual(followup.status_code, 201, followup.get_data(as_text=True))
+        followup_id = followup.get_json()['memory']['id']
+        sela = self._client()
+        plain = sela.get(
+            '/api/integrations/sela/memories?for=followup', headers=self._sela_headers(),
+        ).get_json()
+        explicit = sela.get(
+            '/api/integrations/sela/memories?for=followup&task=followup',
+            headers=self._sela_headers(),
+        ).get_json()
+        for body in (plain, explicit):
+            ids = {item['id'] for item in body['rules']}
+            self.assertNotIn(no_task_id, ids)
+            self.assertIn(followup_id, ids)
+
+    def test_moving_active_replacement_later_keeps_old_rule_effective(self):
+        admin = self._client('hamid')
+        today = date.fromisoformat(_today())
+        a_from = (today - timedelta(days=10)).isoformat()
+        b_from = (today - timedelta(days=5)).isoformat()
+        moved_to = (today + timedelta(days=5)).isoformat()
+        a = self._create(admin, topic_key='move_topic', title='A', effective_from=a_from)
+        self.assertEqual(a.status_code, 201, a.get_data(as_text=True))
+        a_id = a.get_json()['memory']['id']
+        b = self._create(
+            admin, topic_key='move_topic', title='B',
+            effective_from=b_from, replace_active=True,
+        )
+        self.assertEqual(b.status_code, 201, b.get_data(as_text=True))
+        b_id = b.get_json()['memory']['id']
+        edited = admin.put(f'/api/memories/{b_id}', json={'effective_from': moved_to})
+        self.assertEqual(edited.status_code, 200, edited.get_data(as_text=True))
+        a_detail = admin.get(f'/api/memories/{a_id}').get_json()['memory']
+        self.assertEqual(a_detail['effective_to'], (today + timedelta(days=4)).isoformat())
+        sela = self._client().get(
+            '/api/integrations/sela/memories?for=writer', headers=self._sela_headers(),
+        )
+        self.assertEqual(sela.status_code, 200, sela.get_data(as_text=True))
+        ids = {item['id'] for item in sela.get_json()['rules']}
+        self.assertIn(a_id, ids)
+        self.assertNotIn(b_id, ids)
+
+    def test_old_draft_superseding_superseded_rule_does_not_overlap(self):
+        admin = self._client('hamid')
+        today = date.fromisoformat(_today())
+        a_from = (today - timedelta(days=10)).isoformat()
+        b_from = (today - timedelta(days=5)).isoformat()
+        c_from = (today + timedelta(days=5)).isoformat()
+        a = self._create(admin, topic_key='chain_topic', title='A', effective_from=a_from)
+        self.assertEqual(a.status_code, 201, a.get_data(as_text=True))
+        a_id = a.get_json()['memory']['id']
+        c = self._create(
+            admin, topic_key='chain_topic', title='C', status='draft',
+            effective_from=c_from, supersedes_id=a_id,
+        )
+        self.assertEqual(c.status_code, 201, c.get_data(as_text=True))
+        c_id = c.get_json()['memory']['id']
+        b = self._create(
+            admin, topic_key='chain_topic', title='B',
+            effective_from=b_from, replace_active=True,
+        )
+        self.assertEqual(b.status_code, 201, b.get_data(as_text=True))
+        b_id = b.get_json()['memory']['id']
+        activated = admin.post(
+            f'/api/memories/{c_id}/activate',
+            json={'replace_active': True, 'effective_from': c_from},
+        )
+        self.assertEqual(activated.status_code, 200, activated.get_data(as_text=True))
+        a_detail = admin.get(f'/api/memories/{a_id}').get_json()['memory']
+        b_detail = admin.get(f'/api/memories/{b_id}').get_json()['memory']
+        self.assertEqual(a_detail['effective_to'], (today - timedelta(days=6)).isoformat())
+        self.assertEqual(b_detail['effective_to'], (today + timedelta(days=4)).isoformat())
+        sela = self._client().get(
+            '/api/integrations/sela/memories?for=writer', headers=self._sela_headers(),
+        )
+        self.assertEqual(sela.status_code, 200, sela.get_data(as_text=True))
+        ids = {item['id'] for item in sela.get_json()['rules']}
+        self.assertIn(b_id, ids)
+        self.assertNotIn(a_id, ids)
+        self.assertNotIn(c_id, ids)
 
     def test_duplicate_active_rows_fail_closed(self):
         admin = self._client('hamid')

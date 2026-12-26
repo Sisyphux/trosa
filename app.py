@@ -11961,38 +11961,49 @@ def bulk_activate_company_memories():
         conn.close()
 
 
+def _sela_memories_error(message, status=400, code=None, details=None):
+    payload = {'success': False, 'error': message}
+    if code:
+        payload['code'] = code
+    if details is not None:
+        payload['details'] = details
+    response = jsonify(payload)
+    response.headers['Cache-Control'] = 'no-store'
+    return response, status
+
+
 @app.route('/api/integrations/sela/memories', methods=['GET'])
 @login_required
 @sela_service_required
 def sela_integration_memories():
-    """Read-only, active and effective company memories for Sela services."""
+    """Read-only, currently effective company memories for Sela services."""
     allowed = {'for', 'task', 'member', 'customer_id', 'prospect_source_id',
                'country', 'market_line', 'stage', 'trigger'}
     unknown = set(request.args.keys()) - allowed
     if unknown:
-        return jsonify({'success': False, 'error': '记忆查询参数无效：' + ', '.join(sorted(unknown))}), 400
+        return _sela_memories_error('记忆查询参数无效：' + ', '.join(sorted(unknown)))
     for_service = str(request.args.get('for') or '').strip().lower() or None
     if for_service and for_service not in company_memories.TASKS:
-        return jsonify({'success': False, 'error': 'for 参数无效'}), 400
+        return _sela_memories_error('for 参数无效')
     member = str(request.args.get('member') or '').strip().lower() or None
     if member and member not in USERS:
-        return jsonify({'success': False, 'error': '成员不存在'}), 400
+        return _sela_memories_error('成员不存在')
     task_values = []
     for raw in request.args.getlist('task'):
         task_values.extend(part.strip() for part in str(raw or '').split(',') if part.strip())
     try:
         tasks = company_memories._normalize_tasks(task_values)
     except company_memories.MemoryError as exc:
-        return jsonify({'success': False, 'error': exc.message}), 400
+        return _sela_memories_error(exc.message)
     customer_id = None
     raw_customer = str(request.args.get('customer_id') or '').strip()
     if raw_customer:
         try:
             customer_id = int(raw_customer)
         except ValueError:
-            return jsonify({'success': False, 'error': 'customer_id 无效'}), 400
+            return _sela_memories_error('customer_id 无效')
         if customer_id <= 0:
-            return jsonify({'success': False, 'error': 'customer_id 无效'}), 400
+            return _sela_memories_error('customer_id 无效')
     prospect_source_id = str(request.args.get('prospect_source_id') or '').strip()[:128] or None
     country = str(request.args.get('country') or '').strip()[:120] or None
     market_line = str(request.args.get('market_line') or '').strip()[:80] or None
@@ -12006,15 +12017,10 @@ def sela_integration_memories():
             country=country, market_line=market_line, stage=stage, trigger=trigger,
         )
     except company_memories.MemoryError as exc:
-        response = jsonify({'success': False, 'error': exc.message, 'code': exc.code,
-                            'details': exc.details})
-        response.headers['Cache-Control'] = 'no-store'
-        return response, exc.status
+        return _sela_memories_error(exc.message, exc.status, exc.code, exc.details)
     except Exception:
         logger.exception('Sela memories read failed')
-        response = jsonify({'success': False, 'error': '业务记忆读取失败，已停止'})
-        response.headers['Cache-Control'] = 'no-store'
-        return response, 503
+        return _sela_memories_error('业务记忆读取失败，已停止', 503)
     finally:
         conn.close()
     response = jsonify(body)

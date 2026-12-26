@@ -14,7 +14,7 @@
 
 ## 日期：2026-12-26（本地待部署）
 
-修改内容：新增公司级业务记忆第一步。迁移 `0151_company_memories.sql` 新增 `trosa.company_memories`（`topic_key`、`kind`、`status`、`effective_from/to`、`supersedes_id`、`structured`、`source_refs`、`confirmed_by/at` 等；`rule`/`price` 同主题只能一条 `active` 的部分唯一索引）、`trosa.memory_sources`、`trosa.memory_usage`。新增只读 `GET /api/integrations/sela/memories`（Sela 服务凭据专用，按 `for`/`task`/`member`/市场/触发条件筛选，只返回 `active` 且 `effective_from <= 今天`）；新增 `/api/memories` 读写接口与设置页「业务记忆」界面（管理员新建/编辑/停用/生效/批量生效，复用 `undo_actions`/`operation_logs`，其他成员只读）；新增 `tools/migrate_company_memories.py` 从 Sela 的 `docs/business-knowledge.md` 与 `sela_market_lines.py` 的 `_COMMON` 生成 24 条草案（0.15 USD 颜色加价按用户拍板合并为一条 `price` 记忆；三菱原料为一条公司级 `strategy` 记忆）。
+修改内容：新增公司级业务记忆第一步。迁移 `0151_company_memories.sql` 新增 `trosa.company_memories`（`topic_key`、`kind`、`status`、`effective_from/to`、`supersedes_id`、`structured`、`source_refs`、`confirmed_by/at` 等；`rule`/`price` 同主题只能一条 `active` 的部分唯一索引）、`trosa.memory_sources`、`trosa.memory_usage`。新增只读 `GET /api/integrations/sela/memories`（Sela 服务凭据专用，按 `for`/`task`/`member`/市场/触发条件筛选，只返回当前生效条目：`active`，或已被取代但仍在生效期内的旧版本）；新增 `/api/memories` 读写接口与设置页「业务记忆」界面（管理员新建/编辑/停用/生效/批量生效，复用 `undo_actions`/`operation_logs`，其他成员只读）；新增 `tools/migrate_company_memories.py` 从 Sela 的 `docs/business-knowledge.md` 与 `sela_market_lines.py` 的 `_COMMON` 生成 24 条草案（0.15 USD 颜色加价按用户拍板合并为一条 `price` 记忆；三菱原料为一条公司级 `strategy` 记忆）。
 
 为什么修改：价格口径、硬规则和策略目前散在 Sela 文档、代码和提示词里，存在重复和不同步；需要一层带作用域、来源、生效日期和状态的业务记忆，由人确认、可审计、可撤销，并让 Sela 按条件只读当前生效条目。
 

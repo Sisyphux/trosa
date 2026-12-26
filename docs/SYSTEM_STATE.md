@@ -111,7 +111,7 @@ gateway 11、reminders 9、inbox 8、agent 8）+ 4 非API（`/`、favicon、invi
   多重命中或身份冲突必须返回 `REVIEW`，不得猜测归属。
 - **跨负责人只读核验（迁移 0135，本地待部署）**：Sela 专用 `GET /api/integrations/sela/company-ownership` 只返回全组织负责人覆盖、公司身份、负责人、账户状态与最后联系日期；不返回联系人、邮件、备注或沟通正文。每次查询写入 `audit.sela_company_ownership_lookups`（查询键只存哈希），服务身份限每分钟 120 次、禁止缓存。Sela 新建或更新 prospect 前核验所有账户归属；`trosa.accounts` 触发器在写入时再次阻止并发跨负责人创建，只有标记为 Sela 外联数据的路径受限，人工 CRM 共享公司账户仍可按负责人分别存在。维护者可用只读 `trosa_maint_read.py company-ownership` 独立核对。
 - 个人 Agent Gateway token（`/api/gateway/*`）保留为登录用户绑定的外部动作入口，用 scope + `Idempotency-Key`；高风险删除/批量/恢复/token管理不开放。Sela 服务身份不扩权、不共享。
-- **公司级业务记忆（迁移 0151，本地待部署）**：`trosa.company_memories` 存公司共用的硬规则/价格/策略，`rule`/`price` 同 `topic_key` 只能有一条 `active`（部分唯一索引）；`GET /api/integrations/sela/memories` 只对 Sela 服务凭据开放，只返回 `active` 且 `effective_from <= 今天` 的条目；`/api/memories` 的写操作只允许管理员（`hamid` 或 `role=admin`），复用 `undo_actions`/`operation_logs`。第一步不含个人习惯、判例自动记录和模型提议。
+- **公司级业务记忆（迁移 0151，本地待部署）**：`trosa.company_memories` 存公司共用的硬规则/价格/策略，`rule`/`price` 同 `topic_key` 只能有一条 `active`（部分唯一索引）；`GET /api/integrations/sela/memories` 只对 Sela 服务凭据开放，只返回当前生效的条目（`active`，或已被取代但仍在生效期内的旧版本）；`/api/memories` 的写操作只允许管理员（`hamid` 或 `role=admin`），复用 `undo_actions`/`operation_logs`。第一步不含个人习惯、判例自动记录和模型提议。
 - **已知短板（见§8）**：运行角色疑似 superuser 且无 RLS；隔离主要依赖应用层而非数据库强制。
 
 ## 6. Agent 职责（AI/Sela/上层Agent）
