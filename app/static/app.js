@@ -3492,12 +3492,6 @@ async function loadInbox() {
 // 待归属沟通的行内快速处理：服务端问题模型已给出归属建议，这里只缓存建议。
 var _captureMatches = {};
 
-function truncateCaptureSummary(text, limit) {
-  var value = String(text || '').replace(/\s+/g, ' ').trim();
-  if (value.length <= limit) return value;
-  return value.substring(0, limit) + '…';
-}
-
 // 无用信号（如自动通知邮件）直接删除：不写任何客户记录，从 Inbox 移除。
 async function deleteInboxCapture(itemId) {
   var item = inboxItems.find(function(candidate) { return Number(candidate.id) === Number(itemId); });
@@ -17555,26 +17549,6 @@ function weeklyCustomerText(customer, field) {
   return customer && customer[field] || '';
 }
 
-// Where the customer was found (展会 / 海关数据 / Google …), from the customer record.
-function weeklySourceLine(customer) {
-  var source = customerSourceLabel(customer && customer.customer_source);
-  var detail = String(customer && customer.customer_source_detail || '').trim();
-  if (!source && !detail) return '';
-  var text = [source, detail].filter(Boolean).join(' · ');
-  return '<p class="wk-source" title="' + escapeHtml(text) + '"><span>来源</span>' + escapeHtml(text) + '</p>';
-}
-
-// One labelled fact. Several same-week activities arrive joined by line breaks;
-// show each on its own line so a busy week reads as a list, not a wall of text.
-function weeklyFactBlock(source, className, label) {
-  if (!source) return '';
-  var lines = String(source).split(/\n+/).map(function(line) { return line.trim(); }).filter(Boolean);
-  var body = lines.length > 1
-    ? '<ul>' + lines.map(function(line) { return '<li>' + renderRichText(line) + '</li>'; }).join('') + '</ul>'
-    : '<p>' + renderRichText(lines[0] || '') + '</p>';
-  return '<section class="wk-fact ' + (className || '') + '"><h4>' + label + '</h4>' + body + '</section>';
-}
-
 // ---- Week data: every member loads in parallel and stays in memory per week,
 // so switching weeks or members never blanks the screen or refetches.
 function weeklyWeekBucket(ws) {
@@ -18458,13 +18432,6 @@ function dialogueWaitShort(value) {
   var hours = Math.round(minutes / 60);
   if (hours < 24) return { n: hours, u: '小时' };
   return { n: Math.round(hours / 24), u: '天' };
-}
-
-function dialogueStatHtml(value, label, opts) {
-  opts = opts || {};
-  return '<div class="dialogue-stat' + (opts.on ? ' is-on' : '') + (opts.lead ? ' is-lead' : '') + '">' +
-    '<div class="dialogue-stat-n tnum">' + value + (opts.unit ? '<span class="dialogue-stat-u">' + opts.unit + '</span>' : '') + '</div>' +
-    '<div class="dialogue-stat-l">' + label + '</div></div>';
 }
 
 function renderDialogueOverview() {
