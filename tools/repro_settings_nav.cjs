@@ -168,6 +168,31 @@ async function main() {
         check('mobile-' + key, '手机分区无横向溢出', await visible() === key && overflow <= 0, overflow);
       }
     } else check('mobile-picker', '手机分区选择', false);
+    await picker.selectOption('memories');
+    await page.click('#memoryNewButton');
+    const editor = page.locator('#memoryForm');
+    check('memory-edit', '编辑时隐藏浏览列表和筛选', await editor.isVisible()
+      && !await page.isVisible('#memoryList') && !await page.isVisible('.memory-filters')
+      && !await page.isVisible('#memoryNewButton'));
+    await page.fill('#memoryTitle', '临时草稿');
+    await picker.selectOption('ai');
+    await page.selectOption('#aiConfigBackend', 'auto');
+    check('auto-provider', '自动模式隐藏不可编辑的配置', !await page.isVisible('#aiConfigApiKey')
+      && !await page.isVisible('#aiConfigBaseUrl') && !await page.isVisible('#aiConfigModel'));
+    await page.selectOption('#aiConfigBackend', 'openai');
+    check('manual-provider', '手动模式显示连接字段', await page.isVisible('#aiConfigApiKey')
+      && await page.isVisible('#aiConfigBaseUrl') && await page.isVisible('#aiConfigModel'));
+    await picker.selectOption('memories');
+    check('memory-draft', '切回来保留草稿', await page.inputValue('#memoryTitle') === '临时草稿');
+    await page.click('.memory-editor-head button');
+    check('memory-cancel', '取消后恢复列表', await page.isVisible('#memoryList') && !await editor.isVisible());
+    await picker.selectOption('health');
+    await page.getByRole('button', {name: '开始检测'}).click();
+    await page.waitForSelector('.health-item');
+    check('health', '检测结果只有一个复查入口', await page.getByRole('button', {name: '重新检测'}).count() === 1);
+    await picker.selectOption('system');
+    await page.click('#systemInfo summary');
+    check('system-path', '展开数据库路径后不溢出', await page.locator('#systemInfo').evaluate(el => el.scrollWidth <= el.clientWidth));
     await picker.selectOption('personal');
     const original = await draft.inputValue();
     await draft.fill('52');

@@ -1434,3 +1434,125 @@ html.motion-reduced #trosa :is(.ui-menu-trigger,.ld-ghost,.room-act,.customer-pi
   #trosa #settings-section-personal .settings-number-grid label { width: 100%; }
   #trosa #page-settings :is(input,select,textarea) { max-width: 100%; min-width: 0; }
 }
+
+/* Settings detail views */
+#trosa #page-settings [hidden] { display: none !important; }
+#trosa #page-settings .card-header p { max-width: 38em; }
+#trosa #settings-section-memories .card-header > div:first-child { min-width: 0; flex: 1 1 300px; }
+#trosa #page-settings .card-header .btn { min-height: 38px; }
+#trosa #page-settings :is(.settings-note,.srv-none,.gmail-integration-state,.ai-config-status) {
+  margin: 0; padding: 16px 18px; background: var(--dl-paper-3);
+  color: var(--dl-ink-2); line-height: 1.65; font-size: var(--dl-fs-body);
+}
+#trosa #page-settings summary { cursor: pointer; padding-block: 10px; color: var(--dl-ink-3); }
+#trosa #page-settings :is(.memory-editor-head,.memory-item-head,.memory-item-foot,.memory-actions,.tutorial-open) {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+#trosa #whatsNewHistory .whats-new-history-item {
+  display: grid; grid-template-columns: 1fr auto auto; align-items: center; padding: 12px 0;
+}
+#trosa #whatsNewHistory .tutorial-open { font-size: var(--dl-fs-body-s); gap: 4px; }
+#trosa #whatsNewHistory .whats-new-history-item:hover .tutorial-open { text-decoration: underline; }
+
+/* Company memory browser and editor share a single content column. */
+#trosa #settings-section-memories:has(#memoryForm:not([hidden])) :is(.card-header > div:last-child,
+  #memoryListStatus,#memoryList,.memory-filters) { display: none !important; }
+#trosa #memoryLastAction { padding: 8px 0; }
+#trosa .memory-filters {
+  display: grid; grid-template-columns: auto auto minmax(0,1fr) auto;
+  gap: 8px; margin: 12px 0 18px; align-items: center;
+}
+#trosa .memory-filters :is(input,select) { min-width: 0; width: 100%; }
+#trosa #memoryList [data-memory-id] {
+  display: block; padding: 20px 0 12px; border-top: 1px solid var(--dl-hair);
+  border-bottom: 0; line-height: 1.65; font-size: var(--dl-fs-body);
+}
+#trosa .memory-item-head strong { font-size: var(--dl-fs-h3); }
+#trosa .memory-state { font-size: var(--dl-fs-label); padding: 1px 6px; background: var(--dl-paper-3); }
+#trosa #memoryList [data-memory-id] > p { white-space: pre-wrap; margin: 10px 0; }
+#trosa #memoryList .memory-item-foot { justify-content: space-between; margin-top: 6px; }
+#trosa #memoryList details { min-width: 0; font-size: var(--dl-fs-body-s); }
+#trosa #memoryList details[open] { flex: 1 0 100%; }
+#trosa #memoryList pre { overflow-wrap: anywhere; }
+#trosa #memoryForm .memory-editor-head { justify-content: space-between; }
+#trosa #memoryForm h4 { font-size: var(--dl-fs-body) !important; margin: 0; letter-spacing: normal !important; }
+#trosa #memoryForm .memory-fields {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px;
+  padding-block: 18px; border-bottom: 1px solid var(--dl-hair-2);
+}
+#trosa #memoryForm .memory-fields.memory-scope { grid-template-columns: repeat(3,minmax(0,1fr)); }
+#trosa #memoryForm .memory-wide { grid-column: 1 / -1; }
+#trosa #memoryForm .memory-field {
+  display: flex; flex-direction: column; gap: 6px; font-size: var(--dl-fs-body-s); color: var(--dl-ink-2);
+}
+#trosa #memoryForm .form-control { min-width: 0; width: 100%; }
+#trosa #memoryTaskChecks { display: flex; flex-wrap: wrap; gap: 0 20px; margin-top: 6px; }
+#trosa #memoryTaskChecks label, #trosa .memory-replace {
+  display: flex; align-items: center; gap: 7px; min-height: 36px; cursor: pointer;
+  color: var(--dl-ink-2); font-size: var(--dl-fs-body-s);
+}
+#trosa #memoryForm .memory-footer { padding: 16px 0; }
+#trosa #memoryForm #memoryFormError:not(:empty) { margin-bottom: 12px; color: var(--dl-danger) !important; }
+
+/* Connections, people and files */
+#trosa #aiConfigStatus { border: 0; margin-bottom: 20px; }
+#trosa #aiConfigForm .ai-config-grid:has(#aiConfigBackend option[value="auto"]:checked) label:not(:first-child) { display: none; }
+#trosa #aiConfigForm .ai-config-grid:has(#aiConfigApiKeyField[hidden]) label:last-child { grid-column: 1 / -1; }
+#trosa #aiConfigForm #aiConfigHelp { margin-top: 12px; }
+#trosa #teamInvitationUrl { min-width: 0 !important; flex-basis: 230px !important; }
+#trosa #aiConfigForm .ai-config-grid { gap: 18px 22px; }
+#trosa #aiConfigForm .ai-config-grid label { font-size: var(--dl-fs-body-s); min-width: 0; }
+#trosa #aiConfigForm .ai-config-actions { padding-top: 16px; border-top: 1px solid var(--dl-hair-2); }
+#trosa #aiConfigModelStatus:empty { display: none; }
+#trosa #teamMembersList .settings-row:not(.team-invites) {
+  display: grid; grid-template-columns: minmax(0,1fr) minmax(75px,25%) 60px;
+  align-items: center; gap: 10px; min-height: 54px; font-size: var(--dl-fs-body);
+}
+#trosa #teamMembersList .settings-row .label { color: var(--dl-ink); font-weight: 600; }
+#trosa #teamMembersList .settings-row > span:last-child { text-align: right; }
+#trosa #teamMembersList .settings-row.team-heading {
+  min-height: 30px; padding-top: 0; font-size: var(--dl-fs-body-s); color: var(--dl-mut);
+}
+#trosa #teamInvitationResult:not([hidden]) { margin-bottom: 18px; }
+#trosa #excelImportSettingsCard h4 { font-size: var(--dl-fs-body); margin: 0 0 12px; }
+#trosa #excelUploadForm, #trosa #excelImportSettingsCard .excel-recovery-action {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 16px; justify-content: space-between;
+}
+#trosa #excelFileInput { flex: 1 1 210px; min-width: 0; color: var(--dl-ink-3); }
+#trosa #excelFileInput::file-selector-button {
+  padding: 9px 12px; margin-right: 12px; border: 1px solid var(--dl-hair);
+  background: var(--dl-paper); color: var(--dl-ink); cursor: pointer;
+}
+#trosa #excelFileInput::file-selector-button:hover { background: var(--dl-paper-3); }
+#trosa #excelImportSettingsCard .excel-recovery-action { padding-top: 24px; margin-top: 24px; }
+#trosa #excelImportSettingsCard .excel-recovery-action span { font-size: var(--dl-fs-body-s); color: var(--dl-ink-3); }
+
+/* Health reports */
+#trosa #page-settings .srv-head { padding-top: 0; flex-wrap: wrap; }
+#trosa #page-settings .srv-verdict { font-size: var(--dl-fs-title); }
+#trosa #page-settings .srv-row { grid-template-columns: minmax(140px,1fr) minmax(0,2fr); }
+#trosa .health-item {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 16px;
+  padding: 14px 0; border-bottom: 1px solid var(--dl-hair-2); font-size: var(--dl-fs-body);
+}
+#trosa .health-item.is-bad { color: var(--dl-danger); }
+#trosa .health-item p, #trosa #systemInfo details p {
+  color: var(--dl-ink-3); line-height: 1.55; margin: 0; font-size: var(--dl-fs-body-s);
+}
+#trosa #systemInfo .settings-row { padding: 15px 0; font-size: var(--dl-fs-body); }
+#trosa #systemInfo details { margin-top: 6px; font-size: var(--dl-fs-body-s); }
+
+@media (max-width: 740px) {
+  #trosa #whatsNewHistory .whats-new-history-item { grid-template-columns: 1fr auto; }
+  #trosa #whatsNewHistory .whats-new-history-copy { grid-column: 1 / -1; }
+  #trosa #whatsNewHistory .whats-new-history-meta { flex-direction: row; }
+  #trosa #page-settings .memory-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #trosa .memory-filters :is(input,button) { grid-column: 1 / -1; }
+  #trosa #memoryForm .memory-fields, #trosa #memoryForm .memory-fields.memory-scope,
+  #trosa #page-settings .srv-row, #trosa #aiConfigForm .ai-config-grid { grid-template-columns: minmax(0,1fr); }
+  #trosa #page-settings .srv-d { text-align: left; }
+  #trosa #memoryTaskChecks { display: grid; grid-template-columns: 1fr 1fr; }
+
+  #trosa #page-settings :is(.btn,summary,#memoryTaskChecks label) { min-height: 44px; }
+  #trosa #page-settings .memory-item-foot { gap: 4px; }
+}

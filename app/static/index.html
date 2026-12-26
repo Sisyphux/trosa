@@ -544,7 +544,7 @@
           </div>
         </div>
         <div class="card ai-integration-card" id="aiIntegrationSettingsCard" data-settings-section="ai" aria-labelledby="aiIntegrationTitle">
-          <div class="card-header"><div><h3 id="aiIntegrationTitle">AI 接口</h3><p>截图识别需使用支持图片的模型；连接测试不发送客户资料。</p></div></div>
+          <div class="card-header"><div><h3 id="aiIntegrationTitle">AI 接口</h3><p>团队共用此接口。截图识别需要支持图片的模型，测试连接不会发送客户资料。</p></div></div>
           <div class="card-body">
             <div class="ai-config-status" id="aiConfigStatus" aria-live="polite">正在读取 AI 配置…</div>
             <div class="ai-config-form" id="aiConfigForm" hidden>
@@ -558,9 +558,9 @@
                   <option value="lmstudio">LM Studio（本地）</option>
                   <option value="ollama">Ollama（本地）</option>
                 </select></label>
-                <label id="aiConfigApiKeyField">共享 API Key<input class="form-control" id="aiConfigApiKey" type="password" autocomplete="new-password" placeholder="留空表示保留已保存的 Key"></label>
-                <label>共享 Base URL<input class="form-control" id="aiConfigBaseUrl" type="url" autocomplete="url" placeholder="https://api.example.com/v1"></label>
-                <label>共享模型名
+                <label id="aiConfigApiKeyField">API Key<input class="form-control" id="aiConfigApiKey" type="password" autocomplete="new-password" placeholder="留空表示保留已保存的 Key"></label>
+                <label>接口地址（Base URL）<input class="form-control" id="aiConfigBaseUrl" type="url" autocomplete="url" placeholder="https://api.example.com/v1"></label>
+                <label>模型名称
                   <div class="ai-config-model-control">
                     <input class="form-control" id="aiConfigModel" type="text" autocomplete="off" placeholder="模型名称" oninput="syncAiModelPicker()">
                     <button class="btn btn-sm" id="aiConfigModelsButton" type="button" onclick="loadAiModels()">读取可用模型</button>
@@ -575,72 +575,79 @@
               <div class="ai-config-actions">
                 <button class="btn btn-sm" type="button" onclick="testAiConfig()">测试连接</button>
                 <button class="btn btn-sm btn-primary" type="button" onclick="saveAiConfig()">保存</button>
-                <button class="text-action" type="button" onclick="clearAiConfig()">清除 AI 接口配置</button>
+                <button class="text-action" type="button" onclick="clearAiConfig()">清除共享配置</button>
               </div>
               <div class="ai-config-feedback" id="aiConfigFeedback" aria-live="polite"></div>
             </div>
           </div>
         </div>
         <div class="card" id="teamMembersSettingsCard" data-settings-section="team" style="display:none;">
-          <div class="card-header"><div><h3>团队成员</h3></div></div>
-          <div class="card-body">
-            <form id="teamInvitationForm" class="settings-inline-field" style="align-items:end; flex-wrap:wrap; gap:12px;" onsubmit="createTeamInvitation(event)">
+          <div class="card-header"><h3>团队成员</h3>
+            <form id="teamInvitationForm" class="settings-inline-field" onsubmit="createTeamInvitation(event)">
               <button class="btn btn-sm btn-primary" type="submit">生成邀请链接</button>
             </form>
+          </div>
+          <div class="card-body">
             <div id="teamInvitationResult" class="settings-help" style="margin-top:12px;" hidden></div>
-            <div id="teamMembersList" class="settings-help" style="margin-top:18px;"></div>
+            <div id="teamMembersList"></div>
           </div>
         </div>
         <div class="card gmail-integration-card" data-settings-section="gmail" id="settings-section-gmail" aria-labelledby="gmailIntegrationTitle">
-          <div class="card-header"><div><h3 id="gmailIntegrationTitle">Gmail 沟通同步</h3></div></div>
+          <div class="card-header"><div><h3 id="gmailIntegrationTitle">邮件同步</h3><p>将 Gmail 来信同步到客户时间线或 Inbox。</p></div></div>
           <div class="card-body" id="gmailIntegrationStatus" aria-live="polite"><div class="settings-help">正在检查 Gmail 连接状态…</div></div>
         </div>
         <div class="card" id="excelImportSettingsCard" data-settings-section="excel" data-module="excel_import">
-          <div class="card-header"><h3>导入 Excel</h3></div>
+          <div class="card-header"><h3>导入与恢复</h3></div>
           <div class="card-body">
-            <form id="excelUploadForm" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-              <input type="file" id="excelFileInput" accept=".xlsx,.xls" style="font-size:0.85rem;">
+            <h4 id="excelFileLabel">导入 Excel</h4>
+            <form id="excelUploadForm">
+              <input type="file" id="excelFileInput" aria-labelledby="excelFileLabel" accept=".xlsx,.xls" style="font-size:0.85rem;">
               <button type="button" class="btn btn-primary btn-sm" onclick="uploadExcel()">导入</button>
             </form>
             <div id="excelUploadResult" style="margin-top:10px;font-size:0.82rem;color:var(--text-500);"></div>
             <div class="excel-recovery-action">
-              <div><strong>恢复旧沟通记录</strong></div>
+              <div><strong>恢复旧沟通记录</strong><span>从已保存的历史 Excel 中恢复，自动跳过重复记录。</span></div>
               <button type="button" class="btn btn-sm" onclick="recoverExcelHistory()">开始恢复</button>
             </div>
           </div>
         </div>
         <div class="card" data-settings-section="memories" id="settings-section-memories">
           <div class="card-header">
-            <div><h3>业务记忆</h3><p>公司共用的硬规则、价格和策略。生效中的条目会提供给自动写信、回信和 Inbox。</p></div>
+            <div><h3>业务记忆</h3><p>自动写信、回信和 Inbox 会使用已生效的规则、价格和策略。</p></div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button class="btn btn-sm" type="button" id="memoryImportDraftsButton" onclick="importMemoryDrafts()" hidden>生成迁移草案</button>
-              <button class="btn btn-sm btn-primary" type="button" id="memoryNewButton" onclick="openMemoryForm()">新建记忆</button>
+              <button class="btn btn-sm btn-primary" type="button" id="memoryNewButton" hidden onclick="openMemoryForm()">新建记忆</button>
             </div>
           </div>
           <div class="card-body">
             <div id="memoryListStatus" class="settings-help" aria-live="polite"></div>
             <div id="memoryLastAction" class="settings-help" hidden></div>
             <div id="memoryForm" hidden>
-              <div class="settings-group">
+              <div class="memory-editor-head">
                 <h4 id="memoryFormTitle">新建记忆</h4>
+                <button type="button" class="text-action" onclick="closeMemoryForm()">取消编辑</button>
+              </div>
+              <div class="memory-fields">
                 <input type="hidden" id="memoryEditId">
-                <div class="settings-inline-field"><span>类型</span>
+                <label class="memory-field"><span>类型</span>
                   <select class="form-control" id="memoryKind">
                     <option value="rule">硬规则</option>
                     <option value="price">价格</option>
                     <option value="strategy">策略</option>
                   </select>
-                </div>
-                <div class="settings-inline-field"><span>主题键</span>
+                </label>
+                <label class="memory-field"><span>主题键（硬规则和价格必填）</span>
                   <input class="form-control" id="memoryTopicKey" type="text" maxlength="80" placeholder="例如 colour_surcharge">
-                </div>
-                <div class="settings-inline-field"><span>标题</span>
+                </label>
+                <label class="memory-field memory-wide"><span>标题</span>
                   <input class="form-control" id="memoryTitle" type="text" maxlength="200">
-                </div>
-                <div class="settings-inline-field"><span>正文</span>
+                </label>
+                <label class="memory-field memory-wide"><span>正文</span>
                   <textarea class="form-control" id="memoryBody" rows="4" maxlength="8000"></textarea>
-                </div>
-                <div class="settings-group"><h4>适用任务</h4>
+                </label>
+              </div>
+              <div class="memory-fields memory-scope">
+                <div class="memory-wide"><h4>适用任务</h4>
                   <div id="memoryTaskChecks" class="settings-help">
                     <label><input type="checkbox" value="writer"> 开发信</label>
                     <label><input type="checkbox" value="reply"> 客户回信</label>
@@ -650,28 +657,32 @@
                     <label><input type="checkbox" value="quote"> 报价单</label>
                   </div>
                 </div>
-                <div class="settings-inline-field"><span>市场</span>
+                <label class="memory-field"><span>市场</span>
                   <input class="form-control" id="memoryMarket" type="text" placeholder="global 或 brazil, na_premium">
-                </div>
-                <div class="settings-inline-field"><span>触发情形</span>
+                </label>
+                <label class="memory-field"><span>触发情形</span>
                   <input class="form-control" id="memoryTrigger" type="text" placeholder="price_objection, 客户说贵">
-                </div>
-                <div class="settings-inline-field"><span>阶段</span>
+                </label>
+                <label class="memory-field"><span>阶段</span>
                   <input class="form-control" id="memoryStage" type="text" placeholder="可选">
-                </div>
-                <div class="settings-inline-field"><span>结构化字段</span>
-                  <textarea class="form-control" id="memoryStructured" rows="2" placeholder='价格必填，例如 {"field":"colour_surcharge","value":"0.15","unit":"USD","per":"unit"}'></textarea>
-                </div>
-                <div class="settings-inline-field"><span>生效日期</span>
+                </label>
+                <label class="memory-field memory-wide"><span>结构化字段（JSON，价格必填）</span>
+                  <textarea class="form-control" id="memoryStructured" rows="2" placeholder='例如 {"field":"colour_surcharge","value":"0.15","unit":"USD","per":"unit"}'></textarea>
+                </label>
+              </div>
+              <div class="memory-fields">
+                <label class="memory-field"><span>生效日期</span>
                   <input class="form-control" id="memoryEffectiveFrom" type="date">
-                </div>
-                <div class="settings-inline-field" id="memoryStatusField"><span>保存后</span>
+                </label>
+                <label class="memory-field" id="memoryStatusField"><span>保存后</span>
                   <select class="form-control" id="memoryStatus">
                     <option value="active">立即生效</option>
                     <option value="draft">先存为草案</option>
                   </select>
-                </div>
-                <label class="settings-help"><input type="checkbox" id="memoryReplaceActive"> 同主题已有生效条目时替换它</label>
+                </label>
+                <label class="memory-wide memory-replace"><input type="checkbox" id="memoryReplaceActive"> 同主题已有生效条目时替换它</label>
+              </div>
+              <div class="memory-footer">
                 <div class="settings-help" id="memoryFormError" aria-live="polite"></div>
                 <div class="settings-inline-field">
                   <button class="btn btn-sm btn-primary" type="button" onclick="saveMemory()">保存记忆</button>
@@ -679,21 +690,21 @@
                 </div>
               </div>
             </div>
-            <div class="settings-inline-field" style="flex-wrap:wrap; gap:8px;">
-              <select class="form-control" id="memoryFilterStatus" onchange="renderCompanyMemories()">
+            <div class="memory-filters" hidden>
+              <select class="form-control" id="memoryFilterStatus" aria-label="按状态筛选" onchange="renderCompanyMemories()">
                 <option value="all">全部状态</option>
                 <option value="active">生效中</option>
                 <option value="draft">草案</option>
                 <option value="retired">已停用</option>
                 <option value="superseded">已被取代</option>
               </select>
-              <select class="form-control" id="memoryFilterKind" onchange="renderCompanyMemories()">
+              <select class="form-control" id="memoryFilterKind" aria-label="按类型筛选" onchange="renderCompanyMemories()">
                 <option value="">全部类型</option>
                 <option value="rule">硬规则</option>
                 <option value="price">价格</option>
                 <option value="strategy">策略</option>
               </select>
-              <input class="form-control" id="memoryFilterQuery" type="search" placeholder="搜索标题、正文或主题键" oninput="renderCompanyMemories()">
+              <input class="form-control" id="memoryFilterQuery" aria-label="搜索业务记忆" type="search" placeholder="搜索标题、正文或主题键" oninput="renderCompanyMemories()">
               <button class="btn btn-sm" type="button" id="memoryBulkActivateButton" onclick="bulkActivateMemories()" hidden>全部草案生效</button>
             </div>
             <div id="memoryList"></div>
@@ -701,12 +712,12 @@
         </div>
 
         <div class="card" data-settings-section="server" id="settings-section-server">
-          <div class="card-header"><h3>服务器</h3></div>
+          <div class="card-header"><h3>服务器自检</h3><button class="btn btn-sm" type="button" onclick="loadServerStatus()">刷新结果</button></div>
           <div class="card-body" id="serverStatusPanel"></div>
         </div>
         <div class="card" data-settings-section="health" id="settings-section-health">
-          <div class="card-header"><h3>系统健康检测</h3><button class="btn btn-sm btn-primary" onclick="runHealthCheck()" style="font-size:0.78rem;">诊断</button></div>
-          <div class="card-body" id="healthCheckPanel"><div class="empty-state"><p style="color:var(--fg-muted);">尚未检测</p></div></div>
+          <div class="card-header"><h3>系统健康</h3><button type="button" class="btn btn-sm btn-primary" onclick="runHealthCheck()">开始检测</button></div>
+          <div class="card-body" id="healthCheckPanel" aria-live="polite"><p class="settings-note">尚未检测。点击「开始检测」查看各项运行状态。</p></div>
         </div>
         <div class="card" data-settings-section="system" id="settings-section-system">
           <div class="card-header"><h3>系统信息</h3></div>

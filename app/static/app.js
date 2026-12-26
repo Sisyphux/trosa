@@ -513,8 +513,8 @@ function applyIconButtons(root) {
     if (button.closest && button.closest('.cw-app')) return;
     // So does the customer ledger: 重新加载 / 清除搜索 stay readable words.
     if (button.closest && button.closest('.ld-room')) return;
-    // A modal footer keeps 取消 / 返回修改 in words; the header ✕ already closes.
-    if (button.closest && button.closest('.modal-footer')) return;
+    // Modal footers and settings actions keep their text labels.
+    if (button.closest && button.closest('.modal-footer, #page-settings')) return;
     var accessibleLabel = (button.getAttribute('aria-label') || button.getAttribute('title') || '').trim();
     var inlineIcon = _INLINE_ICON_ACTIONS[accessibleLabel];
     // data-hand 是「一笔」内联图标（悬停会描线），不换成遮罩图标。
@@ -8095,7 +8095,7 @@ function updateAiConfigProviderFields() {
   model.disabled = isAuto;
   if (modelButton) modelButton.disabled = _aiConfigBusy || isAuto;
   if (modelPicker) modelPicker.disabled = _aiConfigBusy || isAuto;
-  if (apiKeyField) apiKeyField.hidden = isAuto;
+  if (apiKeyField) apiKeyField.hidden = isAuto || !!info.local;
   apiKey.value = '';
   apiKey.placeholder = info.local ? '本地服务无需 API Key' :
     (info.api_key_configured ? '已配置，留空表示保留现有 Key' : '粘贴服务商 API Key');
@@ -8103,7 +8103,7 @@ function updateAiConfigProviderFields() {
   model.value = isAuto ? '' : (info.model || AI_CONFIG_PROVIDER_DEFAULTS[provider].model);
   if (help) {
     help.textContent = isAuto
-      ? '自动模式只会从已配置连接中选择一套共享连接；如需新增或替换 Key，请选择具体服务商。'
+      ? '自动选择已配置的连接。要修改密钥、地址或模型，请先选择服务商。'
       : (info.local
         ? '本地服务不会离开当前设备；请先启动 ' + info.label.replace('（本地）', '') + '，再测试连接。'
         : 'API Key 只存在系统后台，不会显示在页面上。');
@@ -15575,21 +15575,21 @@ function renderGmailIntegrationStatus(status) {
     html = '<div class="gmail-integration-state"><strong>尚未连接 Gmail</strong><span>首次连接默认同步最近 90 天；之后会按新邮件增量读取。</span><button class="btn btn-sm btn-primary" type="button" onclick="connectGmailIntegration()">连接 Gmail</button></div>';
   } else {
     var label = state === 'syncing' ? '正在同步…' : (state === 'needs_reconnect' ? '需要重新连接' : (state === 'error' ? '上次同步未完成' : '已连接'));
-    var detail = status.email ? ('账号：' + status.email) : '已连接账号';
-    if (status.last_success_at) detail += ' · 上次成功：' + formatDate(status.last_success_at);
-    if (state === 'syncing') detail += ' · 邮件会在后台逐步记入时间线或 Inbox。';
-    if (status.last_error) detail += ' · ' + status.last_error;
+    var detail = [status.email || '已连接账号'];
+    if (status.last_success_at) detail.push('上次同步成功于 ' + formatDate(status.last_success_at));
+    if (state === 'syncing') detail.push('邮件会在后台逐步记入时间线或 Inbox。');
+    if (status.last_error) detail.push(status.last_error);
     var result = status.last_result || {};
     var counts = [];
     if (Number(result.matched || 0)) counts.push('已归档 ' + result.matched + ' 封');
     if (Number(result.unmatched || 0)) counts.push('待归属 ' + result.unmatched + ' 封');
     if (Number(result.ambiguous || 0)) counts.push('待确认 ' + result.ambiguous + ' 封');
-    if (counts.length) detail += ' · ' + counts.join('，');
+    if (counts.length) detail.push(counts.join('，'));
     var syncLabel = state === 'syncing' ? '正在同步' : (state === 'needs_reconnect' ? '重新连接 Gmail' : '现在同步');
     var action = state === 'needs_reconnect'
       ? '<button class="btn btn-sm btn-primary" type="button" onclick="connectGmailIntegration()">' + syncLabel + '</button>'
       : '<button class="btn btn-sm btn-primary" type="button" onclick="syncGmailIntegration()" ' + (state === 'syncing' ? 'disabled' : '') + '>' + syncLabel + '</button>';
-    html = '<div class="gmail-integration-state gmail-integration-' + escapeHtml(state) + '"><strong>' + escapeHtml(label) + '</strong><span>' + escapeHtml(detail) + '</span><div class="gmail-integration-actions">' + action + '<button class="text-action" type="button" onclick="disconnectGmailIntegration()">停止同步</button></div></div>';
+    html = '<div class="gmail-integration-state gmail-integration-' + escapeHtml(state) + '"><strong>' + escapeHtml(label) + '</strong><span>' + detail.map(function(line) { return escapeHtml(line); }).join('<br>') + '</span><div class="gmail-integration-actions">' + action + '<button class="text-action" type="button" onclick="disconnectGmailIntegration()">停止同步</button></div></div>';
   }
   setHtmlIfChanged(container, html, { silent: true });
   if (state === 'syncing') setTimeout(loadGmailIntegrationStatus, 1800);
@@ -15661,7 +15661,7 @@ async function loadServerStatus() {
   try {
     var data = await api('/api/server-status');
     if (!data.available) {
-      panel.innerHTML = '<p class="srv-none">还没有读到服务器自检结果。</p>';
+      panel.innerHTML = '<p class="srv-none">暂无自检结果。稍后可刷新查看。</p>';
       return;
     }
     var bad = data.checks.filter(function(c) { return !c.ok; });
@@ -15701,14 +15701,24 @@ async function loadSettings() {
   loadGmailIntegrationStatus();
   loadServerStatus();
   loadCompanyMemories();
+  setHtmlIfChanged(document.getElementById('excelUploadResult'), '', { silent: true });
+  await loadSystemInfo();
+}
+
+async function loadSystemInfo() {
+  var panel = document.getElementById('systemInfo');
   try {
     var sys = await api('/api/system');
-    setHtmlIfChanged(document.getElementById('systemInfo'),
-      '<div class="settings-row"><span class="label">数据库路径</span><span class="value" style="font-size:0.78rem;">' + (sys.db_path || '-') + '</span></div>' +
-      '<div class="settings-row"><span class="label">客户总数（不含已删除）</span><span class="value">' + (sys.customer_count || 0) + '</span></div>' +
-      '<div class="settings-row"><span class="label">调度器</span><span class="value" style="color:' + (sys.scheduler_running ? 'var(--success)' : 'var(--danger)') + ';">' + (sys.scheduler_running ? '运行中' : '未运行') + '</span></div>', { silent: true });
-  } catch(e) {}
-  setHtmlIfChanged(document.getElementById('excelUploadResult'), '', { silent: true });
+    if (!sys) throw new Error();
+    var scheduler = sys.scheduler_running == null ? '未知' : (sys.scheduler_running ? '运行中' : '未运行');
+    setHtmlIfChanged(panel,
+      '<div class="settings-row"><span class="label">客户总数（不含已删除）</span><strong>' +
+      escapeHtml(String(sys.customer_count ?? '—')) + '</strong></div>' +
+      '<div class="settings-row"><span class="label">调度器</span><span>' + scheduler + '</span></div>' +
+      '<details><summary>数据库路径</summary><p>' + escapeHtml(sys.db_path || '—') + '</p></details>', { silent: true });
+  } catch (error) {
+    setHtmlIfChanged(panel, '<p role="alert">系统信息读取失败。 <button class="btn btn-sm" onclick="loadSystemInfo()">重试</button></p>');
+  }
 }
 
 // ========== 公司业务记忆（设置页） ==========
@@ -15735,11 +15745,11 @@ function memoryListValues(value) {
   return [String(value).trim()].filter(Boolean);
 }
 
-function memoryAppliesSummary(appliesWhen) {
+function memoryAppliesSummary(appliesWhen, taskNames) {
   if (!appliesWhen || typeof appliesWhen !== 'object') return '';
   var parts = [];
   var tasks = memoryListValues(appliesWhen.task);
-  if (tasks.length) parts.push('任务：' + tasks.join(' / '));
+  if (tasks.length) parts.push('任务：' + tasks.map(function(task) { return taskNames[task] || task; }).join('、'));
   var market = memoryListValues(appliesWhen.market);
   if (market.length) parts.push('市场：' + market.join(' / '));
   var trigger = memoryListValues(appliesWhen.trigger);
@@ -15791,6 +15801,8 @@ function renderCompanyMemories() {
   var query = String((document.getElementById('memoryFilterQuery') || {}).value || '').trim().toLowerCase();
   var counts = {active: 0, draft: 0, retired: 0, superseded: 0};
   companyMemories.forEach(function(item) { if (counts[item.status] !== undefined) counts[item.status] += 1; });
+  var filters = document.querySelector('#settings-section-memories .memory-filters');
+  if (filters) filters.hidden = !companyMemories.length;
   var statusEl = document.getElementById('memoryListStatus');
   if (statusEl) {
     statusEl.textContent = '生效中 ' + counts.active + ' · 草案 ' + counts.draft + ' · 已停用 ' + counts.retired +
@@ -15823,13 +15835,17 @@ function renderCompanyMemories() {
     return true;
   });
   if (!companyMemories.length) {
-    setHtmlIfChanged(list, emptyStateHtml('log', '还没有业务记忆', '新建一条公司规则，或由管理员生成迁移草案。'));
+    setHtmlIfChanged(list, emptyStateHtml('log', '还没有业务记忆', companyMemoriesCanEdit ? '点击「新建记忆」添加第一条规则。' : '管理员添加后，团队成员就能在这里查看。'));
     return;
   }
   if (!filtered.length) {
     setHtmlIfChanged(list, emptyStateHtml('log', '没有符合条件的记忆', '调整筛选条件，或新建一条公司规则。'));
     return;
   }
+  var taskNames = {};
+  document.querySelectorAll('#memoryTaskChecks input').forEach(function(input) {
+    taskNames[input.value] = input.parentElement.textContent.trim();
+  });
   var html = filtered.map(function(item) {
     var id = escapeHtml(item.id);
     var actions = '';
@@ -15844,26 +15860,25 @@ function renderCompanyMemories() {
     }
     var meta = [
       memoryKindLabel(item.kind),
-      memoryStatusLabel(item.status),
-      item.topic_key ? '主题键 ' + item.topic_key : '',
-      '生效 ' + (item.effective_from || ''),
+      item.effective_from ? '生效日期 ' + item.effective_from : '',
       item.effective_to ? '失效 ' + item.effective_to : '',
       item.confirmed_by ? '确认人 ' + item.confirmed_by : '',
       item.superseded_by ? '已被 ' + item.superseded_by + ' 取代' : ''
     ].filter(Boolean).join(' · ');
-    var appliesText = memoryAppliesSummary(item.applies_when);
+    var appliesText = memoryAppliesSummary(item.applies_when, taskNames);
     var details = '<details><summary>适用条件与来源</summary>' +
+      (item.topic_key ? '<div class="settings-help">主题键 ' + escapeHtml(item.topic_key) + '</div>' : '') +
       '<pre class="settings-help" style="white-space:pre-wrap;">' + escapeHtml(JSON.stringify(item.applies_when || {}, null, 2)) + '</pre>' +
       (item.structured && Object.keys(item.structured).length ? '<pre class="settings-help" style="white-space:pre-wrap;">' + escapeHtml(JSON.stringify(item.structured, null, 2)) + '</pre>' : '') +
       (item.sources && item.sources.length ? '<div class="settings-help">' + memorySourceSummary(item.sources) + '</div>' : '') +
       '</details>';
-    return '<div class="settings-row" data-memory-id="' + id + '" style="display:block; padding:12px 0; border-bottom:1px solid var(--dl-hair, #e5e5e5);">' +
-      '<div style="display:flex; gap:8px; align-items:flex-start; justify-content:space-between; flex-wrap:wrap;">' +
-      '<div><strong>' + escapeHtml(item.title) + '</strong><div class="settings-help">' + escapeHtml(meta) + '</div></div>' +
-      '<div>' + actions + '</div></div>' +
-      '<p style="white-space:pre-wrap; margin:8px 0;">' + escapeHtml(item.body) + '</p>' +
+    return '<div class="settings-row" data-memory-id="' + id + '">' +
+      '<div class="memory-item-head"><strong>' + escapeHtml(item.title) + '</strong>' +
+      '<span class="memory-state">' + escapeHtml(memoryStatusLabel(item.status)) + '</span></div>' +
+      '<div class="settings-help">' + escapeHtml(meta) + '</div>' +
+      '<p>' + escapeHtml(item.body) + '</p>' +
       (appliesText ? '<div class="settings-help">' + escapeHtml(appliesText) + '</div>' : '') +
-      details + '</div>';
+      '<div class="memory-item-foot">' + details + '<div class="memory-actions">' + actions + '</div></div></div>';
   }).join('');
   setHtmlIfChanged(list, html);
 }
@@ -15900,7 +15915,8 @@ function openMemoryForm(memoryId) {
   document.getElementById('memoryFormError').textContent = '';
   form.hidden = false;
   form.style.display = '';
-  if (form.scrollIntoView) form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  document.getElementById('memoryTitle').focus({preventScroll: true});
+  if (form.scrollIntoView) form.scrollIntoView({ behavior: 'instant', block: 'start' });
 }
 
 function closeMemoryForm() {
@@ -16142,11 +16158,12 @@ async function loadTeamMembers() {
   }
   try {
     var data = await api('/api/team/members');
-    var html = '<div class="settings-row"><span class="label">成员</span><span class="value">状态</span></div>' +
+    var html = '<div class="settings-row team-heading"><span>成员</span><span>状态</span><span>操作</span></div>' +
       (data.members || []).map(function(member) {
         var active = Number(member.active) === 1 || member.active === true;
-        return '<div class="settings-row"><span class="label">' + escapeHtml(member.name || member.username) + '</span><span class="value">' +
-          (active ? '启用' : '已禁用') + (active && member.username !== currentUser.id ? ' <button class="btn btn-sm" type="button" onclick="disableTeamMember(\'' + escapeHtml(member.username) + '\')">禁用</button>' : '') + '</span></div>';
+        return '<div class="settings-row"><span class="label">' + escapeHtml(member.name || member.username) +
+          (member.username === currentUser.id ? '（你）' : '') + '</span><span class="value">' +
+          (active ? '已启用' : '已禁用') + '</span><span>' + (active && member.username !== currentUser.id ? ' <button class="btn btn-sm" type="button" onclick="disableTeamMember(\'' + escapeHtml(member.username) + '\')">禁用</button>' : '') + '</span></div>';
       }).join('');
     try {
       var invData = await api('/api/team/invitations');
@@ -16154,7 +16171,7 @@ async function loadTeamMembers() {
         return !invitation.accepted_at && !invitation.revoked_at && new Date(invitation.expires_at) > new Date();
       });
       if (invitations.length) {
-        html += '<div class="settings-row"><span class="label">待接受邀请</span><span class="value">' + invitations.map(function(invitation) {
+        html += '<div class="settings-row team-invites"><span class="label">待接受邀请</span><span class="value">' + invitations.map(function(invitation) {
           return '有效至 ' + escapeHtml(new Date(invitation.expires_at).toLocaleDateString()) +
             ' <button class="btn btn-sm" type="button" onclick="revokeTeamInvitation(\'' + escapeHtml(invitation.id) + '\')">撤销</button>';
         }).join('<br>') + '</span></div>';
@@ -16175,7 +16192,7 @@ async function loadTeamInvitations() {
       return !invitation.accepted_at && !invitation.revoked_at && new Date(invitation.expires_at) > new Date();
     });
     if (!invitations.length) return;
-    list.innerHTML += '<div class="settings-row"><span class="label">待接受邀请</span><span class="value">' + invitations.map(function(invitation) {
+    list.innerHTML += '<div class="settings-row team-invites"><span class="label">待接受邀请</span><span class="value">' + invitations.map(function(invitation) {
       return '有效至 ' + escapeHtml(new Date(invitation.expires_at).toLocaleDateString()) +
         ' <button class="btn btn-sm" type="button" onclick="revokeTeamInvitation(\'' + escapeHtml(invitation.id) + '\')">撤销</button>';
     }).join('<br>') + '</span></div>';
@@ -16274,32 +16291,28 @@ async function recoverExcelHistory() {
 
 async function runHealthCheck() {
   var panel = document.getElementById('healthCheckPanel');
-  panel.innerHTML = '<div class="empty-state"><p style="color:var(--fg-muted);">正在诊断系统健康状态...</p></div>';
+  var button = document.querySelector('#settings-section-health .card-header button');
+  button.disabled = true;
+  panel.innerHTML = waitHtml('正在检测系统状态…', 'inline');
   try {
     var health = await api('/api/health');
-    var statusColors = { 'ok': 'var(--success)', 'warning': 'var(--warning)', 'error': 'var(--danger)', 'info': 'var(--fg-muted)' };
-    var statusLabels = { 'ok': '正常', 'warning': '警告', 'error': '错误', 'info': '信息' };
-    var overallLabel = health.overall === 'healthy' ? '系统健康' : '存在问题';
-    var overallColor = health.overall === 'healthy' ? 'var(--success)' : 'var(--danger)';
-    
-    var html = '<div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;padding:12px 16px;background:var(--bg);border-radius:var(--radius-sm);border-left:4px solid ' + overallColor + ';">' +
-      '<span style="width:10px;height:10px;border-radius:50%;background:' + overallColor + ';flex-shrink:0;"></span>' +
-      '<span style="font-weight:600;color:' + overallColor + ';font-size:0.9rem;">' + overallLabel + '</span>' +
-      '<span style="color:var(--fg-muted);font-size:0.78rem;margin-left:auto;">' + (health.timestamp || '') + '</span></div>';
-    
+    var labels = {ok: '正常', warning: '警告', error: '错误', info: '信息'};
+    var healthy = health.overall === 'healthy';
+    var html = '<div class="srv-head"><b class="srv-verdict' + (healthy ? '' : ' is-bad') + '">' +
+      (healthy ? '系统健康' : '存在问题') + '</b><span class="srv-when">' +
+      escapeHtml(health.timestamp || '') + '</span></div>';
     health.checks.forEach(function(check) {
-      var c = statusColors[check.status] || 'var(--fg-light)';
-      var l = statusLabels[check.status] || check.status;
-      html += '<div style="display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);">' +
-        '<span style="width:8px;height:8px;border-radius:50%;background:' + c + ';flex-shrink:0;margin-top:4px;"></span>' +
-        '<div style="flex:1;"><div style="display:flex;align-items:center;gap:6px;"><span style="font-weight:600;color:var(--fg-primary);font-size:0.85rem;">' + check.name + '</span><span style="font-size:0.7rem;color:' + c + ';font-weight:500;">[' + l + ']</span></div>' +
-        '<div style="color:var(--fg-muted);font-size:0.78rem;margin-top:2px;">' + escapeHtml(check.detail || '') + '</div></div></div>';
+      var bad = check.status === 'warning' || check.status === 'error';
+      html += '<div class="health-item' + (bad ? ' is-bad' : '') + '"><strong>' +
+        escapeHtml(check.name) + '</strong><span>' + escapeHtml(labels[check.status] || check.status) +
+        '</span><p>' + escapeHtml(check.detail || '') + '</p></div>';
     });
-    
-    html += '<div style="margin-top:12px;"><button class="btn btn-sm" onclick="runHealthCheck()" style="font-size:0.78rem;">重新检测</button></div>';
     panel.innerHTML = html;
   } catch(e) {
-    panel.innerHTML = '<div class="empty-state"><p style="color:var(--danger);">健康检测失败: ' + escapeHtml(e.message || '网络错误') + '</p><button class="btn btn-sm" onclick="runHealthCheck()" style="margin-top:10px;">重新检测</button></div>';
+    panel.innerHTML = '<p role="alert">健康检测失败，' + escapeHtml(e.message || '网络错误') + '</p>';
+  } finally {
+    button.disabled = false;
+    button.textContent = '重新检测';
   }
 }
 
@@ -16335,7 +16348,7 @@ function renderWhatsNewList(target, updates, seen) {
       '<span class="whats-new-history-copy"><span class="whats-new-history-title">' + escapeHtml(item.title) + '</span>' +
       '<span class="whats-new-history-summary">' + escapeHtml(item.summary || '') + '</span></span>' +
       '<span class="whats-new-history-meta"><span class="tnum">' + escapeHtml(whatsNewFormatDate(item.date)) + '</span>' +
-      (isUnread ? '<span class="whats-new-unread">新</span>' : '') + '</span></button>';
+      (isUnread ? '<span class="whats-new-unread">新</span>' : '') + '</span><span class="tutorial-open">查看教程' + uiIcon('right') + '</span></button>';
   }).join('') + '</div>';
 }
 
