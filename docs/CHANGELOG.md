@@ -12,6 +12,18 @@
 > `report-source.md`（归档）与切库清单中，本文件自审计基线日起收敛，
 > 此前事项只收录仍有效的架构结论，不复刻全部产品流水。
 
+## 日期：2026-12-26（本地待部署）
+
+修改内容：新增公司级业务记忆第一步。迁移 `0151_company_memories.sql` 新增 `trosa.company_memories`（`topic_key`、`kind`、`status`、`effective_from/to`、`supersedes_id`、`structured`、`source_refs`、`confirmed_by/at` 等；`rule`/`price` 同主题只能一条 `active` 的部分唯一索引）、`trosa.memory_sources`、`trosa.memory_usage`。新增只读 `GET /api/integrations/sela/memories`（Sela 服务凭据专用，按 `for`/`task`/`member`/市场/触发条件筛选，只返回 `active` 且 `effective_from <= 今天`）；新增 `/api/memories` 读写接口与设置页「业务记忆」界面（管理员新建/编辑/停用/生效/批量生效，复用 `undo_actions`/`operation_logs`，其他成员只读）；新增 `tools/migrate_company_memories.py` 从 Sela 的 `docs/business-knowledge.md` 与 `sela_market_lines.py` 的 `_COMMON` 生成 24 条草案（0.15 USD 颜色加价按用户拍板合并为一条 `price` 记忆；三菱原料为一条公司级 `strategy` 记忆）。
+
+为什么修改：价格口径、硬规则和策略目前散在 Sela 文档、代码和提示词里，存在重复和不同步；需要一层带作用域、来源、生效日期和状态的业务记忆，由人确认、可审计、可撤销，并让 Sela 按条件只读当前生效条目。
+
+影响范围：新增 PostgreSQL 表与契约、Sela 只读集成路由、设置页业务记忆界面、迁移脚本与测试；不改现有客户/沟通/待办/Inbox 数据与写入路径，不改 Sela 仓库，不删除或修改 `business-knowledge.md`。第一步不含个人习惯（`member_memories`）、判例自动记录、模型提议和 `inbox_customer_memories`。
+
+是否需要迁移：是，新增前向迁移 `0151_company_memories.sql`；生产尚未应用。
+
+当前状态：本地 SQLite 与隔离 PostgreSQL 测试通过，真实 Chromium 界面新建/停用/批量生效已验证；独立红区审查与用户发布同意待完成。
+
 ## 日期：2026-12-10（本地待部署）
 
 修改内容：Sela 发送屏障/创建竞态路径返回的跨负责人候选列表，改为复用主路径同一个过滤函数 `_sela_cross_owner_conflicts`（新增 `_sela_race_conflict_candidates`），不再把调用者自己的 account 当作冲突对象。Sela 端取候选时跳过本人 account，优先取已解析出负责人的外人项，列表里只有本人 account 时不编造外人。同时更新 `SYSTEM_STATE.md` 已知问题第 2 条。

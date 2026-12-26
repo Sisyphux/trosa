@@ -1904,6 +1904,99 @@ USER_TABLE_SQL = [
     CREATE INDEX IF NOT EXISTS inbox_customer_ai_audit_scope_idx
         ON inbox_customer_ai_audit (organization_id, legacy_user_id, thread_id, created_at DESC)
     ''',
+    # Company-level business memories (hard rules, prices, strategies).
+    # PostgreSQL is the shared formal store; this SQLite mirror keeps isolated
+    # development and tests on the same shape.
+    '''
+    CREATE TABLE IF NOT EXISTS company_memories (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL DEFAULT '',
+        scope TEXT NOT NULL DEFAULT 'company' CHECK(scope = 'company'),
+        topic_key TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL CHECK(kind IN ('rule', 'price', 'strategy', 'precedent')),
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 200),
+        body TEXT NOT NULL CHECK(length(trim(body)) BETWEEN 1 AND 8000),
+        applies_when TEXT NOT NULL DEFAULT '{}',
+        structured TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'draft'
+            CHECK(status IN ('draft', 'active', 'superseded', 'retired', 'rejected')),
+        effective_from TEXT NOT NULL DEFAULT (date('now', 'localtime')),
+        effective_to TEXT,
+        supersedes_id TEXT,
+        source TEXT NOT NULL DEFAULT 'manual'
+            CHECK(source IN ('manual', 'proposal', 'inbox_decision', 'migration')),
+        source_refs TEXT NOT NULL DEFAULT '[]',
+        migration_batch TEXT,
+        confirmed_by TEXT,
+        confirmed_at TEXT,
+        created_by TEXT NOT NULL DEFAULT '',
+        updated_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+        CHECK(status <> 'active' OR (
+            confirmed_by IS NOT NULL AND length(trim(confirmed_by)) > 0 AND confirmed_at IS NOT NULL
+        )),
+        CHECK(kind NOT IN ('rule', 'price') OR length(trim(topic_key)) > 0),
+        FOREIGN KEY(supersedes_id) REFERENCES company_memories(id)
+    )
+    ''',
+    '''
+    CREATE UNIQUE INDEX IF NOT EXISTS company_memories_active_topic_idx
+        ON company_memories (organization_id, topic_key)
+        WHERE status = 'active' AND kind IN ('rule', 'price')
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS company_memories_scope_idx
+        ON company_memories (organization_id, status, kind, effective_from)
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS company_memories_topic_idx
+        ON company_memories (organization_id, topic_key, status)
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS memory_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        organization_id TEXT NOT NULL DEFAULT '',
+        memory_id TEXT NOT NULL,
+        source_type TEXT NOT NULL DEFAULT 'manual',
+        source_path TEXT NOT NULL DEFAULT '',
+        source_line INTEGER NOT NULL DEFAULT 0,
+        source_quote TEXT NOT NULL DEFAULT '',
+        source_ref TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY(memory_id) REFERENCES company_memories(id) ON DELETE CASCADE
+    )
+    ''',
+    '''
+    CREATE UNIQUE INDEX IF NOT EXISTS memory_sources_unique_idx
+        ON memory_sources (organization_id, memory_id, source_type, source_path, source_line)
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS memory_sources_memory_idx
+        ON memory_sources (organization_id, memory_id)
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS memory_usage (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        organization_id TEXT NOT NULL DEFAULT '',
+        memory_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        member TEXT NOT NULL DEFAULT '',
+        run_record_path TEXT NOT NULL DEFAULT '',
+        metadata TEXT NOT NULL DEFAULT '{}',
+        used_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY(memory_id) REFERENCES company_memories(id) ON DELETE CASCADE
+    )
+    ''',
+    '''
+    CREATE UNIQUE INDEX IF NOT EXISTS memory_usage_run_memory_idx
+        ON memory_usage (organization_id, run_id, memory_id)
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS memory_usage_memory_idx
+        ON memory_usage (organization_id, memory_id, used_at DESC)
+    ''',
     '''
     CREATE TABLE IF NOT EXISTS legacy_row_refs (
         organization_id TEXT NOT NULL DEFAULT '',

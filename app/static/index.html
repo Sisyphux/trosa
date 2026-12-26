@@ -506,6 +506,7 @@
               <div class="settings-nav-title">日常</div>
               <button type="button" class="settings-nav-item is-active" data-settings-target="personal" onclick="scrollToSettingsSection('personal')">账户与界面</button>
               <button type="button" class="settings-nav-item" data-settings-target="whats-new" onclick="scrollToSettingsSection('whats-new')">新功能与教程</button>
+              <button type="button" class="settings-nav-item" data-settings-target="memories" onclick="scrollToSettingsSection('memories')">业务记忆</button>
               <button type="button" class="settings-nav-item" data-settings-target="ai" onclick="scrollToSettingsSection('ai')">AI 接口</button>
               <button type="button" class="settings-nav-item" data-settings-target="team" onclick="scrollToSettingsSection('team')">团队成员</button>
             </div>
@@ -603,6 +604,94 @@
             </div>
           </div>
         </div>
+        <div class="card" data-settings-section="memories" id="settings-section-memories">
+          <div class="card-header">
+            <div><h3>业务记忆</h3><p>公司共用的硬规则、价格和策略。生效中的条目会提供给自动写信、回信和 Inbox。</p></div>
+            <button class="btn btn-sm btn-primary" type="button" id="memoryNewButton" onclick="openMemoryForm()">新建记忆</button>
+          </div>
+          <div class="card-body">
+            <div id="memoryListStatus" class="settings-help" aria-live="polite"></div>
+            <div id="memoryLastAction" class="settings-help" hidden></div>
+            <div id="memoryForm" hidden>
+              <div class="settings-group">
+                <h4 id="memoryFormTitle">新建记忆</h4>
+                <input type="hidden" id="memoryEditId">
+                <div class="settings-inline-field"><span>类型</span>
+                  <select class="form-control" id="memoryKind">
+                    <option value="rule">硬规则</option>
+                    <option value="price">价格</option>
+                    <option value="strategy">策略</option>
+                  </select>
+                </div>
+                <div class="settings-inline-field"><span>主题键</span>
+                  <input class="form-control" id="memoryTopicKey" type="text" maxlength="80" placeholder="例如 colour_surcharge">
+                </div>
+                <div class="settings-inline-field"><span>标题</span>
+                  <input class="form-control" id="memoryTitle" type="text" maxlength="200">
+                </div>
+                <div class="settings-inline-field"><span>正文</span>
+                  <textarea class="form-control" id="memoryBody" rows="4" maxlength="8000"></textarea>
+                </div>
+                <div class="settings-group"><h4>适用任务</h4>
+                  <div id="memoryTaskChecks" class="settings-help">
+                    <label><input type="checkbox" value="writer"> 开发信</label>
+                    <label><input type="checkbox" value="reply"> 客户回信</label>
+                    <label><input type="checkbox" value="inbox"> Inbox</label>
+                    <label><input type="checkbox" value="followup"> 跟进判断</label>
+                    <label><input type="checkbox" value="analyst"> 周报分析</label>
+                    <label><input type="checkbox" value="quote"> 报价单</label>
+                  </div>
+                </div>
+                <div class="settings-inline-field"><span>市场</span>
+                  <input class="form-control" id="memoryMarket" type="text" placeholder="global 或 brazil, na_premium">
+                </div>
+                <div class="settings-inline-field"><span>触发情形</span>
+                  <input class="form-control" id="memoryTrigger" type="text" placeholder="price_objection, 客户说贵">
+                </div>
+                <div class="settings-inline-field"><span>阶段</span>
+                  <input class="form-control" id="memoryStage" type="text" placeholder="可选">
+                </div>
+                <div class="settings-inline-field"><span>结构化字段</span>
+                  <textarea class="form-control" id="memoryStructured" rows="2" placeholder='价格必填，例如 {"field":"colour_surcharge","value":"0.15","unit":"USD","per":"unit"}'></textarea>
+                </div>
+                <div class="settings-inline-field"><span>生效日期</span>
+                  <input class="form-control" id="memoryEffectiveFrom" type="date">
+                </div>
+                <div class="settings-inline-field" id="memoryStatusField"><span>保存后</span>
+                  <select class="form-control" id="memoryStatus">
+                    <option value="active">立即生效</option>
+                    <option value="draft">先存为草案</option>
+                  </select>
+                </div>
+                <label class="settings-help"><input type="checkbox" id="memoryReplaceActive"> 同主题已有生效条目时替换它</label>
+                <div class="settings-help" id="memoryFormError" aria-live="polite"></div>
+                <div class="settings-inline-field">
+                  <button class="btn btn-sm btn-primary" type="button" onclick="saveMemory()">保存记忆</button>
+                  <button class="btn btn-sm" type="button" onclick="closeMemoryForm()">取消</button>
+                </div>
+              </div>
+            </div>
+            <div class="settings-inline-field" style="flex-wrap:wrap; gap:8px;">
+              <select class="form-control" id="memoryFilterStatus" onchange="renderCompanyMemories()">
+                <option value="all">全部状态</option>
+                <option value="active">生效中</option>
+                <option value="draft">草案</option>
+                <option value="retired">已停用</option>
+                <option value="superseded">已被取代</option>
+              </select>
+              <select class="form-control" id="memoryFilterKind" onchange="renderCompanyMemories()">
+                <option value="">全部类型</option>
+                <option value="rule">硬规则</option>
+                <option value="price">价格</option>
+                <option value="strategy">策略</option>
+              </select>
+              <input class="form-control" id="memoryFilterQuery" type="search" placeholder="搜索标题、正文或主题键" oninput="renderCompanyMemories()">
+              <button class="btn btn-sm" type="button" id="memoryBulkActivateButton" onclick="bulkActivateMemories()" hidden>全部草案生效</button>
+            </div>
+            <div id="memoryList"></div>
+          </div>
+        </div>
+
         <div class="card" data-settings-section="server" id="settings-section-server">
           <div class="card-header"><h3>服务器</h3></div>
           <div class="card-body" id="serverStatusPanel"></div>

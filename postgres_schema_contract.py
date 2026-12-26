@@ -32,6 +32,7 @@ REQUIRED_TABLES = (
     "trosa.inbox_threads", "trosa.inbox_messages", "trosa.inbox_action_receipts",
     "trosa.inbox_customer_memories", "trosa.inbox_customer_summaries",
     "trosa.inbox_customer_suggestions", "trosa.inbox_customer_ai_audit",
+    "trosa.company_memories", "trosa.memory_sources", "trosa.memory_usage",
     "audit.import_batches", "audit.legacy_records", "audit.migration_issues", "audit.events",
     "audit.integration_receipts", "audit.agent_proposals", "audit.agent_actions",
     "audit.undo_snapshots", "audit.agent_gateway_idempotency", "audit.operation_log_events",
@@ -149,6 +150,12 @@ REQUIRED_INDEXES = (
      ("thread_id", "idempotency_key")),
     ("trosa.inbox_customer_ai_audit", "inbox_customer_ai_audit_thread_op_key_idx",
      ("thread_id", "operation", "idempotency_key")),
+    ("trosa.company_memories", "company_memories_active_topic_idx",
+     ("organization_id", "topic_key")),
+    ("trosa.memory_sources", "memory_sources_unique_idx",
+     ("organization_id", "memory_id", "source_type", "source_path", "source_line")),
+    ("trosa.memory_usage", "memory_usage_run_memory_idx",
+     ("organization_id", "run_id", "memory_id")),
 )
 
 REQUIRED_COLUMNS += (
@@ -172,6 +179,23 @@ REQUIRED_COLUMNS += (
     ("trosa.inbox_customer_suggestions", "status"),
     ("trosa.inbox_customer_ai_audit", "operation"),
     ("trosa.inbox_customer_ai_audit", "request_hash"),
+    ("trosa.company_memories", "topic_key"),
+    ("trosa.company_memories", "kind"),
+    ("trosa.company_memories", "status"),
+    ("trosa.company_memories", "effective_from"),
+    ("trosa.company_memories", "effective_to"),
+    ("trosa.company_memories", "supersedes_id"),
+    ("trosa.company_memories", "structured"),
+    ("trosa.company_memories", "source_refs"),
+    ("trosa.company_memories", "confirmed_by"),
+    ("trosa.company_memories", "confirmed_at"),
+    ("trosa.memory_sources", "memory_id"),
+    ("trosa.memory_sources", "source_type"),
+    ("trosa.memory_sources", "source_path"),
+    ("trosa.memory_sources", "source_line"),
+    ("trosa.memory_usage", "memory_id"),
+    ("trosa.memory_usage", "run_id"),
+    ("trosa.memory_usage", "agent"),
 )
 
 REQUIRED_FUNCTIONS = (

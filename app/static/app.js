@@ -15761,6 +15761,7 @@ async function loadSettings() {
   loadAiConfig();
   loadGmailIntegrationStatus();
   loadServerStatus();
+  loadCompanyMemories();
   try {
     var sys = await api('/api/system');
     setHtmlIfChanged(document.getElementById('systemInfo'),
@@ -15769,6 +15770,383 @@ async function loadSettings() {
       '<div class="settings-row"><span class="label">调度器</span><span class="value" style="color:' + (sys.scheduler_running ? 'var(--success)' : 'var(--danger)') + ';">' + (sys.scheduler_running ? '运行中' : '未运行') + '</span></div>', { silent: true });
   } catch(e) {}
   setHtmlIfChanged(document.getElementById('excelUploadResult'), '', { silent: true });
+}
+
+// ========== 公司业务记忆（设置页） ==========
+var companyMemories = [];
+var companyMemoriesCanEdit = false;
+var companyMemoriesToday = '';
+
+function memoryKindLabel(kind) {
+  return {rule: '硬规则', price: '价格', strategy: '策略', precedent: '判例'}[kind] || kind || '';
+}
+
+function memoryStatusLabel(status) {
+  return {draft: '草案', active: '生效中', superseded: '已被取代', retired: '已停用', rejected: '已拒绝'}[status] || status || '';
+}
+
+function memorySplitList(value) {
+  return String(value || '').split(/[,，]/).map(function(item) { return item.trim(); }).filter(Boolean);
+}
+
+function memoryAppliesSummary(appliesWhen) {
+  if (!appliesWhen || typeof appliesWhen !== 'object') return '';
+  var parts = [];
+  if (appliesWhen.task && appliesWhen.task.length) parts.push('任务：' + appliesWhen.task.join(' / '));
+  if (appliesWhen.market && appliesWhen.market.length) parts.push('市场：' + appliesWhen.market.join(' / '));
+  if (appliesWhen.trigger && appliesWhen.trigger.length) parts.push('触发：' + appliesWhen.trigger.join(' / '));
+  if (appliesWhen.stage && appliesWhen.stage.length) parts.push('阶段：' + appliesWhen.stage.join(' / '));
+  if (appliesWhen.text) parts.push(appliesWhen.text);
+  return parts.join('；');
+}
+
+function memorySourceSummary(sources) {
+  if (!sources || !sources.length) return '';
+  return sources.map(function(source) {
+    var path = source.source_path || '';
+    var line = source.source_line ? ':' + source.source_line : '';
+    var quote = source.source_quote || '';
+    return '<div>' + escapeHtml(path + line) + (quote ? ' — ' + escapeHtml(quote) : '') + '</div>';
+  }).join('');
+}
+
+async function loadCompanyMemories() {
+  var list = document.getElementById('memoryList');
+  if (!list) return;
+  if (!companyMemories.length) {
+    list.innerHTML = waitHtml('正在读取业务记忆…', 'block');
+    delete list._htmlSig;
+  }
+  try {
+    var data = await api('/api/memories');
+    if (!data) {
+      setHtmlIfChanged(list, '<div class="empty-state"><p>登录后查看业务记忆。</p></div>');
+      return;
+    }
+    companyMemories = data.memories || [];
+    companyMemoriesCanEdit = !!data.can_edit;
+    companyMemoriesToday = data.today || '';
+    renderCompanyMemories();
+  } catch (error) {
+    setHtmlIfChanged(list, '<div class="empty-state"><p>' + escapeHtml(error.message || '业务记忆暂时无法加载') +
+      '</p><button class="btn btn-sm" type="button" onclick="loadCompanyMemories()">重试</button></div>');
+  }
+}
+
+function renderCompanyMemories() {
+  var list = document.getElementById('memoryList');
+  if (!list) return;
+  var statusFilter = (document.getElementById('memoryFilterStatus') || {}).value || 'all';
+  var kindFilter = (document.getElementById('memoryFilterKind') || {}).value || '';
+  var query = String((document.getElementById('memoryFilterQuery') || {}).value || '').trim().toLowerCase();
+  var counts = {active: 0, draft: 0, retired: 0, superseded: 0};
+  companyMemories.forEach(function(item) { if (counts[item.status] !== undefined) counts[item.status] += 1; });
+  var statusEl = document.getElementById('memoryListStatus');
+  if (statusEl) {
+    statusEl.textContent = '生效中 ' + counts.active + ' · 草案 ' + counts.draft + ' · 已停用 ' + counts.retired +
+      (counts.superseded ? ' · 已被取代 ' + counts.superseded : '') +
+      (companyMemoriesCanEdit ? '' : ' · 只有管理员可以修改公司业务记忆');
+  }
+  var newButton = document.getElementById('memoryNewButton');
+  if (newButton) {
+    newButton.hidden = !companyMemoriesCanEdit;
+    newButton.style.display = companyMemoriesCanEdit ? '' : 'none';
+  }
+  var bulkButton = document.getElementById('memoryBulkActivateButton');
+  if (bulkButton) {
+    var showBulk = companyMemoriesCanEdit && counts.draft > 0;
+    bulkButton.hidden = !showBulk;
+    bulkButton.style.display = showBulk ? '' : 'none';
+  }
+  var filtered = companyMemories.filter(function(item) {
+    if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+    if (kindFilter && item.kind !== kindFilter) return false;
+    if (query) {
+      var haystack = [item.title, item.body, item.topic_key, item.id].join(' ').toLowerCase();
+      if (haystack.indexOf(query) < 0) return false;
+    }
+    return true;
+  });
+  if (!companyMemories.length) {
+    setHtmlIfChanged(list, emptyStateHtml('log', '还没有业务记忆', '新建一条公司规则，或运行迁移脚本生成草案。'));
+    return;
+  }
+  if (!filtered.length) {
+    setHtmlIfChanged(list, emptyStateHtml('log', '没有符合条件的记忆', '调整筛选条件，或新建一条公司规则。'));
+    return;
+  }
+  var html = filtered.map(function(item) {
+    var id = escapeHtml(item.id);
+    var actions = '';
+    if (companyMemoriesCanEdit) {
+      if (item.status === 'draft') {
+        actions += '<button class="btn btn-sm" type="button" onclick="activateMemory(\'' + id + '\')">生效</button> ';
+      }
+      if (item.status === 'active' || item.status === 'draft') {
+        actions += '<button class="btn btn-sm" type="button" onclick="openMemoryForm(\'' + id + '\')">编辑</button> ';
+        actions += '<button class="btn btn-sm" type="button" onclick="retireMemory(\'' + id + '\')">停用</button>';
+      }
+    }
+    var meta = [
+      memoryKindLabel(item.kind),
+      memoryStatusLabel(item.status),
+      item.topic_key ? '主题键 ' + item.topic_key : '',
+      '生效 ' + (item.effective_from || ''),
+      item.effective_to ? '失效 ' + item.effective_to : '',
+      item.confirmed_by ? '确认人 ' + item.confirmed_by : '',
+      item.superseded_by ? '已被 ' + item.superseded_by + ' 取代' : ''
+    ].filter(Boolean).join(' · ');
+    var appliesText = memoryAppliesSummary(item.applies_when);
+    var details = '<details><summary>适用条件与来源</summary>' +
+      '<pre class="settings-help" style="white-space:pre-wrap;">' + escapeHtml(JSON.stringify(item.applies_when || {}, null, 2)) + '</pre>' +
+      (item.structured && Object.keys(item.structured).length ? '<pre class="settings-help" style="white-space:pre-wrap;">' + escapeHtml(JSON.stringify(item.structured, null, 2)) + '</pre>' : '') +
+      (item.sources && item.sources.length ? '<div class="settings-help">' + memorySourceSummary(item.sources) + '</div>' : '') +
+      '</details>';
+    return '<div class="settings-row" data-memory-id="' + id + '" style="display:block; padding:12px 0; border-bottom:1px solid var(--dl-hair, #e5e5e5);">' +
+      '<div style="display:flex; gap:8px; align-items:flex-start; justify-content:space-between; flex-wrap:wrap;">' +
+      '<div><strong>' + escapeHtml(item.title) + '</strong><div class="settings-help">' + escapeHtml(meta) + '</div></div>' +
+      '<div>' + actions + '</div></div>' +
+      '<p style="white-space:pre-wrap; margin:8px 0;">' + escapeHtml(item.body) + '</p>' +
+      (appliesText ? '<div class="settings-help">' + escapeHtml(appliesText) + '</div>' : '') +
+      details + '</div>';
+  }).join('');
+  setHtmlIfChanged(list, html);
+}
+
+function openMemoryForm(memoryId) {
+  var form = document.getElementById('memoryForm');
+  if (!form) return;
+  var memory = memoryId ? companyMemories.find(function(item) { return item.id === memoryId; }) : null;
+  document.getElementById('memoryEditId').value = memory ? memory.id : '';
+  document.getElementById('memoryFormTitle').textContent = memory ? '编辑记忆' : '新建记忆';
+  var kindEl = document.getElementById('memoryKind');
+  kindEl.value = memory ? memory.kind : 'rule';
+  kindEl.disabled = !!memory;
+  document.getElementById('memoryTopicKey').value = memory ? (memory.topic_key || '') : '';
+  document.getElementById('memoryTitle').value = memory ? (memory.title || '') : '';
+  document.getElementById('memoryBody').value = memory ? (memory.body || '') : '';
+  var applies = memory && memory.applies_when && typeof memory.applies_when === 'object' ? memory.applies_when : {};
+  var tasks = Array.isArray(applies.task) ? applies.task : [];
+  document.querySelectorAll('#memoryTaskChecks input[type="checkbox"]').forEach(function(box) {
+    box.checked = tasks.indexOf(box.value) >= 0;
+  });
+  document.getElementById('memoryMarket').value = Array.isArray(applies.market) ? applies.market.join(', ') : '';
+  document.getElementById('memoryTrigger').value = Array.isArray(applies.trigger) ? applies.trigger.join(', ') : '';
+  document.getElementById('memoryStage').value = Array.isArray(applies.stage) ? applies.stage.join(', ') : '';
+  document.getElementById('memoryStructured').value = memory && memory.structured && Object.keys(memory.structured).length
+    ? JSON.stringify(memory.structured, null, 2) : '';
+  document.getElementById('memoryEffectiveFrom').value = memory ? (memory.effective_from || companyMemoriesToday) : companyMemoriesToday;
+  document.getElementById('memoryStatus').value = 'active';
+  var statusField = document.getElementById('memoryStatusField');
+  statusField.hidden = !!memory;
+  statusField.style.display = memory ? 'none' : '';
+  document.getElementById('memoryReplaceActive').checked = false;
+  document.getElementById('memoryFormError').textContent = '';
+  form.hidden = false;
+  form.style.display = '';
+  if (form.scrollIntoView) form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function closeMemoryForm() {
+  var form = document.getElementById('memoryForm');
+  if (form) {
+    form.hidden = true;
+    form.style.display = 'none';
+  }
+  var kindEl = document.getElementById('memoryKind');
+  if (kindEl) kindEl.disabled = false;
+}
+
+function collectMemoryForm() {
+  var kind = document.getElementById('memoryKind').value;
+  var topicKey = document.getElementById('memoryTopicKey').value.trim();
+  var title = document.getElementById('memoryTitle').value.trim();
+  var body = document.getElementById('memoryBody').value.trim();
+  if (!title) throw new Error('请填写标题');
+  if (!body) throw new Error('请填写正文');
+  if ((kind === 'rule' || kind === 'price') && !topicKey) throw new Error('硬规则和价格必须填写主题键');
+  var tasks = [];
+  document.querySelectorAll('#memoryTaskChecks input[type="checkbox"]:checked').forEach(function(box) { tasks.push(box.value); });
+  var appliesWhen = {};
+  if (tasks.length) appliesWhen.task = tasks;
+  var market = memorySplitList(document.getElementById('memoryMarket').value);
+  if (market.length) appliesWhen.market = market;
+  var trigger = memorySplitList(document.getElementById('memoryTrigger').value);
+  if (trigger.length) appliesWhen.trigger = trigger;
+  var stage = memorySplitList(document.getElementById('memoryStage').value);
+  if (stage.length) appliesWhen.stage = stage;
+  var structuredText = document.getElementById('memoryStructured').value.trim();
+  var structured = {};
+  if (structuredText) {
+    try { structured = JSON.parse(structuredText); } catch (error) { throw new Error('结构化字段需要是有效的 JSON'); }
+    if (!structured || typeof structured !== 'object' || Array.isArray(structured)) throw new Error('结构化字段需要是 JSON 对象');
+  }
+  if (kind === 'price' && !Object.keys(structured).length) throw new Error('价格记忆需要在结构化字段里写明数值、单位和计量方式');
+  return {
+    kind: kind,
+    topic_key: topicKey,
+    title: title,
+    body: body,
+    applies_when: appliesWhen,
+    structured: structured,
+    effective_from: document.getElementById('memoryEffectiveFrom').value,
+    status: document.getElementById('memoryStatus').value,
+    replace_active: document.getElementById('memoryReplaceActive').checked
+  };
+}
+
+function setMemoryLastAction(description, token) {
+  var el = document.getElementById('memoryLastAction');
+  if (!el) return;
+  if (!token) {
+    el.hidden = true;
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  el.hidden = false;
+  el.style.display = '';
+  el.innerHTML = escapeHtml(description || '已保存') +
+    ' <button class="btn btn-sm" type="button" onclick="undoMemoryAction(\'' + escapeHtml(token) + '\')">撤销</button>';
+}
+
+async function saveMemory() {
+  var errorEl = document.getElementById('memoryFormError');
+  var editId = document.getElementById('memoryEditId').value;
+  var payload;
+  try {
+    payload = collectMemoryForm();
+  } catch (error) {
+    if (errorEl) errorEl.textContent = error.message;
+    showToast(error.message, 'error');
+    return;
+  }
+  if (errorEl) errorEl.textContent = '';
+  if (!editId && (payload.kind === 'rule' || payload.kind === 'price') && payload.status === 'active' && payload.topic_key) {
+    var existing = companyMemories.find(function(item) {
+      return item.status === 'active' && (item.kind === 'rule' || item.kind === 'price') && item.topic_key === payload.topic_key;
+    });
+    if (existing && !payload.replace_active) {
+      var replace = await showAppConfirm({
+        title: '替换同主题生效条目',
+        message: '同主题已有生效条目《' + existing.title + '》。保存后会把它标为已被取代，新条目从生效日期起生效。',
+        submitLabel: '替换并保存'
+      });
+      if (!replace) return;
+      payload.replace_active = true;
+    }
+  }
+  try {
+    var result;
+    if (editId) {
+      result = await api('/api/memories/' + encodeURIComponent(editId), {
+        method: 'PUT',
+        body: JSON.stringify({
+          title: payload.title,
+          body: payload.body,
+          applies_when: payload.applies_when,
+          structured: payload.structured,
+          effective_from: payload.effective_from,
+          topic_key: payload.topic_key,
+          replace_active: payload.replace_active
+        })
+      });
+    } else {
+      result = await api('/api/memories', { method: 'POST', body: JSON.stringify(payload) });
+    }
+    showToast(editId ? '记忆已保存' : '记忆已创建', 'success');
+    setMemoryLastAction(result.undo_description || '已保存', result.undo_token);
+    closeMemoryForm();
+    await loadCompanyMemories();
+  } catch (error) {
+    var message = error.message || '保存失败';
+    if (error.status === 409 && error.details && error.details.existing) {
+      message = '同主题已有生效条目《' + (error.details.existing.title || error.details.existing.id) + '》，勾选“替换”后再保存。';
+    }
+    if (errorEl) errorEl.textContent = message;
+    showToast(message, 'error');
+  }
+}
+
+async function activateMemory(memoryId) {
+  var memory = companyMemories.find(function(item) { return item.id === memoryId; });
+  if (!memory) return;
+  var replaceActive = false;
+  if (memory.kind === 'rule' || memory.kind === 'price') {
+    var existing = companyMemories.find(function(item) {
+      return item.id !== memoryId && item.status === 'active' && (item.kind === 'rule' || item.kind === 'price') && item.topic_key === memory.topic_key;
+    });
+    if (existing) {
+      var confirmed = await showAppConfirm({
+        title: '替换同主题生效条目',
+        message: '同主题已有生效条目《' + existing.title + '》。生效后会把它标为已被取代。',
+        submitLabel: '替换并生效'
+      });
+      if (!confirmed) return;
+      replaceActive = true;
+    }
+  }
+  try {
+    var result = await api('/api/memories/' + encodeURIComponent(memoryId) + '/activate', {
+      method: 'POST', body: JSON.stringify({ replace_active: replaceActive })
+    });
+    showToast('记忆已生效', 'success');
+    setMemoryLastAction(result.undo_description || '已生效', result.undo_token);
+    await loadCompanyMemories();
+  } catch (error) {
+    showToast(error.message || '生效失败', 'error');
+  }
+}
+
+async function retireMemory(memoryId) {
+  var memory = companyMemories.find(function(item) { return item.id === memoryId; });
+  if (!memory) return;
+  var confirmed = await showAppConfirm({
+    title: '停用这条记忆',
+    message: '停用后，自动写信、回信和 Inbox 不会再拿到它；历史仍可查看，也可以撤销。',
+    submitLabel: '停用记忆'
+  });
+  if (!confirmed) return;
+  try {
+    var result = await api('/api/memories/' + encodeURIComponent(memoryId) + '/retire', { method: 'POST', body: JSON.stringify({}) });
+    showToast('记忆已停用', 'success');
+    setMemoryLastAction(result.undo_description || '已停用', result.undo_token);
+    await loadCompanyMemories();
+  } catch (error) {
+    showToast(error.message || '停用失败', 'error');
+  }
+}
+
+async function bulkActivateMemories() {
+  var drafts = companyMemories.filter(function(item) { return item.status === 'draft'; });
+  if (!drafts.length) return;
+  var confirmed = await showAppConfirm({
+    title: '全部草案生效',
+    message: '将把 ' + drafts.length + ' 条草案全部生效。同主题已有生效条目的会提示冲突，不会自动覆盖。',
+    submitLabel: '全部生效'
+  });
+  if (!confirmed) return;
+  try {
+    var result = await api('/api/memories/bulk-activate', {
+      method: 'POST', body: JSON.stringify({ ids: drafts.map(function(item) { return item.id; }) })
+    });
+    showToast('草案已全部生效', 'success');
+    setMemoryLastAction(result.undo_description || '已批量生效', result.undo_token);
+    await loadCompanyMemories();
+  } catch (error) {
+    showToast(error.message || '批量生效失败', 'error');
+  }
+}
+
+async function undoMemoryAction(token) {
+  try {
+    await api('/api/undo/' + encodeURIComponent(token), { method: 'POST', body: JSON.stringify({}) });
+    showToast('已撤销', 'success');
+    setMemoryLastAction('', '');
+    await loadCompanyMemories();
+  } catch (error) {
+    showToast(error.message || '撤销失败', 'error');
+  }
 }
 
 async function loadTeamMembers() {

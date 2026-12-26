@@ -51,12 +51,13 @@ const SECTIONS = [
   { key: 'team', top: 1782, height: 307 },
   { key: 'gmail', top: 2127, height: 117 },
   { key: 'excel', top: 2282, height: 168 },
-  { key: 'server', top: 2487, height: 91 },
-  { key: 'health', top: 2617, height: 186 },
-  { key: 'system', top: 2840, height: 192 },
+  { key: 'memories', top: 2470, height: 300 },
+  { key: 'server', top: 2790, height: 91 },
+  { key: 'health', top: 2920, height: 186 },
+  { key: 'system', top: 3143, height: 192 },
 ];
 const VIEWPORT = 900;
-const SCROLL_HEIGHT = 3141;
+const SCROLL_HEIGHT = 3335;
 const MAX_SCROLL = SCROLL_HEIGHT - VIEWPORT;
 const PARK_OFFSET = 72 + 96;
 let scrollY = 0;

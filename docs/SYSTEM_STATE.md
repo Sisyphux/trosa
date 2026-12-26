@@ -73,11 +73,12 @@ gateway 11、reminders 9、inbox 8、agent 8）+ 4 非API（`/`、favicon、invi
 | Web编排 | `app.py` / `serve.py` | 全部路由、权限、业务编排、undo；`serve.py` 启动前强制 PG | 在用，唯一正式入口 |
 | 业务域 | `trosa_domain.py` | Interaction/Task 唯一业务读写语义；Today/Customer共用排序；外联投递历史永不转为待办（SQL强制） | 在用，唯一写入通道 |
 | 数据层 | `db.py` / `postgres_compat.py` / `postgres_schema_contract.py` | PG启动迁移、兼容层、来源审计、schema契约 | 在用，关键接缝 |
-| 迁移 | `migrations/0001–0135` | 6 schema沉淀；0019退役旧AI/监控兼容视图；0020建customer_states事实；后续迁移持续收敛兼容写边界、审计与身份安全 | 在用；0135 为本地待部署变更，ledger在`audit.schema_migrations`（SHA-256） |
+| 迁移 | `migrations/0001–0151` | 6 schema沉淀；0019退役旧AI/监控兼容视图；0020建customer_states事实；后续迁移持续收敛兼容写边界、审计与身份安全；0151 新增公司级业务记忆表 | 在用；0151 为本地待部署变更，ledger在`audit.schema_migrations`（SHA-256） |
 | 前端 | `app/static/` | 单页应用；Customer/Today/Inbox共同确认入口已发布并通过公网健康门 | 在用 |
 | 采集扩展 | `browser-extension/` | MV3侧边栏，从网页邮箱/WhatsApp采集回POST `/api/extension/*` | 在用 |
 | Sela同步 | `/api/integrations/sela/*` 16条 | prospect 开发（发开信、读邮箱检测回信，交接给 Trosa）；精确身份匹配+幂等键+REVIEW；不直连DB | 在用 |
 | 外部只读/集成 | `/api/integrations/sela/*` + 普通业务读 API + `/api/agent/*` | Sela 服务身份可只读客户/沟通/Today/Inbox；`/api/agent/*` 限登录会话原子读取与确认式提案；`/api/gateway/*` 个人 token 入口保留可用 | 在用 |
+| 公司业务记忆 | `company_memories.py` + `/api/memories` + `/api/integrations/sela/memories` | 公司级硬规则/价格/策略表（`trosa.company_memories`、`memory_sources`、`memory_usage`）；登录成员可读、管理员可新建/编辑/停用/生效并留审计与撤销；Sela 服务令牌只读当前生效条目 | 第一步，本地待部署 |
 | Gmail同步 | `gmail_sync.py` + 5条集成路由 | `gmail.readonly`；仅唯一精确邮箱匹配自动写入，其余进Inbox。当前未配置、已停用；客户回信与退信由 sela 读取邮箱，经 `/api/integrations/sela/reply` 交接 | 可选，关闭不影响核心 |
 | AI辅助 | `app/engine.py` | 沟通整理/截图识别/官网导入/问答；只预填与草稿，不直接写入 | 可选，关闭核心完整可用 |
 | 调度器 | `scheduler.py` | 到期提醒、可选监控、后台任务（与Web同进程） | 在用 |
@@ -110,6 +111,7 @@ gateway 11、reminders 9、inbox 8、agent 8）+ 4 非API（`/`、favicon、invi
   多重命中或身份冲突必须返回 `REVIEW`，不得猜测归属。
 - **跨负责人只读核验（迁移 0135，本地待部署）**：Sela 专用 `GET /api/integrations/sela/company-ownership` 只返回全组织负责人覆盖、公司身份、负责人、账户状态与最后联系日期；不返回联系人、邮件、备注或沟通正文。每次查询写入 `audit.sela_company_ownership_lookups`（查询键只存哈希），服务身份限每分钟 120 次、禁止缓存。Sela 新建或更新 prospect 前核验所有账户归属；`trosa.accounts` 触发器在写入时再次阻止并发跨负责人创建，只有标记为 Sela 外联数据的路径受限，人工 CRM 共享公司账户仍可按负责人分别存在。维护者可用只读 `trosa_maint_read.py company-ownership` 独立核对。
 - 个人 Agent Gateway token（`/api/gateway/*`）保留为登录用户绑定的外部动作入口，用 scope + `Idempotency-Key`；高风险删除/批量/恢复/token管理不开放。Sela 服务身份不扩权、不共享。
+- **公司级业务记忆（迁移 0151，本地待部署）**：`trosa.company_memories` 存公司共用的硬规则/价格/策略，`rule`/`price` 同 `topic_key` 只能有一条 `active`（部分唯一索引）；`GET /api/integrations/sela/memories` 只对 Sela 服务凭据开放，只返回 `active` 且 `effective_from <= 今天` 的条目；`/api/memories` 的写操作只允许管理员（`hamid` 或 `role=admin`），复用 `undo_actions`/`operation_logs`。第一步不含个人习惯、判例自动记录和模型提议。
 - **已知短板（见§8）**：运行角色疑似 superuser 且无 RLS；隔离主要依赖应用层而非数据库强制。
 
 ## 6. Agent 职责（AI/Sela/上层Agent）

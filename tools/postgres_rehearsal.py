@@ -552,6 +552,7 @@ def run_integration_tests(unittest_args: list[str] | None = None) -> int:
             "tests.test_sela_send_barrier_postgres",
             "tests.test_inbox_dialogue_postgres",
             "tests.test_followup_store_postgres",
+            "tests.test_company_memories_postgres",
             "tests.test_postgres_rehearsal", "-v"])],
         cwd=ROOT,
         env=env,

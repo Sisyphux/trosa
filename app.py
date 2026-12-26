@@ -36,7 +36,7 @@ from urllib.parse import quote, urlparse, urlencode
 from concurrent.futures import ThreadPoolExecutor
 from email_validator import validate_email as validate_email_address, EmailNotValidError
 import dns.resolver
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from flask import Flask, jsonify, request, send_from_directory, session, g, Response, redirect, url_for
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -84,6 +84,7 @@ from gmail_sync import (
 )
 import inbox_questions as _inbox_questions
 import inbox_dialogue as _dialogue
+import company_memories
 import followup_store as _followup_store
 import ask_customer as _ask_customer
 import app_updates
@@ -397,6 +398,7 @@ def _sela_integration_path_allowed():
             '/api/integrations/sela/health',
             '/api/integrations/sela/exclusions',
             '/api/integrations/sela/company-ownership',
+            '/api/integrations/sela/memories',
             '/api/integrations/sela/prospects',
             '/api/integrations/sela/needs',
             '/api/integrations/sela/continuations',
@@ -1803,9 +1805,11 @@ _UNDO_TABLES = {
     'reminders', 'follow_up_logs', 'customers', 'inbox_items', 'contacts',
     'communication_sources', 'communication_source_items', 'outreach_emails',
     'inbox_customer_memories', 'inbox_customer_suggestions', 'inbox_customer_summaries',
+    'company_memories',
 }
 _CANONICAL_UNDO_TABLES = {
     'inbox_customer_memories', 'inbox_customer_suggestions', 'inbox_customer_summaries',
+    'company_memories',
 }
 
 # Columns the database maintains itself, so their value is not a business
@@ -1890,6 +1894,11 @@ def _undo_entity_matches(conn, table_name, entity_id, expected):
             except ValueError:
                 return False
             if (value.tzinfo is None) != (current_value.tzinfo is None):
+                return False
+        if isinstance(current_value, date) and not isinstance(current_value, datetime) and isinstance(value, str):
+            try:
+                value = date.fromisoformat(value)
+            except ValueError:
                 return False
         if current_value != value:
             return False
@@ -11676,6 +11685,341 @@ def sela_send_barrier(action):
         return jsonify({'success': False, 'error': '发送屏障校验失败'}), 503
     finally:
         conn.close()
+
+
+# ========== 公司业务记忆（第一步：硬规则、价格、策略） ==========
+
+def _company_memory_admin_required():
+    """Company-wide memories are shared rules; only administrators may change them."""
+    if g.current_user not in USERS or (
+        USERS[g.current_user].get('role') != 'admin' and g.current_user != 'hamid'
+    ):
+        return jsonify({'error': '只有管理员可以修改公司业务记忆'}), 403
+    return None
+
+
+def _company_memory_error_response(exc):
+    if isinstance(exc, company_memories.MemoryError):
+        return jsonify(exc.body()), exc.status
+    if isinstance(exc, sqlite3.IntegrityError):
+        return jsonify({'error': '同主题已有生效条目，或数据不符合约束', 'code': 'memory_conflict'}), 409
+    logger.exception('company memory operation failed')
+    return jsonify({'error': '业务记忆操作失败，原数据未被修改'}), 503
+
+
+def _company_memory_audit(conn, action, memory_id, details, changes, description):
+    _record_operation_log(
+        conn, action, 'company_memory', memory_id,
+        details=json.dumps(details, ensure_ascii=False, default=str),
+    )
+    return _create_undo_action(
+        conn, action.lower() + '_company_memory', 'company_memory', memory_id,
+        changes, description=description,
+    )
+
+
+def _company_memory_payload():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        raise company_memories.MemoryValidationError('请求内容必须是对象')
+    return payload
+
+
+@app.route('/api/memories', methods=['GET'])
+@login_required
+def list_company_memories():
+    status = str(request.args.get('status') or 'all').strip().lower()
+    kind = str(request.args.get('kind') or '').strip().lower() or None
+    q = str(request.args.get('q') or '').strip()[:200] or None
+    conn = get_db()
+    try:
+        memories = company_memories.list_memories(conn, status=status, kind=kind, q=q)
+    except Exception as exc:
+        return _company_memory_error_response(exc)
+    finally:
+        conn.close()
+    counts = {'all': len(memories)}
+    for item in memories:
+        counts[item['status']] = counts.get(item['status'], 0) + 1
+    return jsonify({
+        'success': True,
+        'memories': memories,
+        'counts': counts,
+        'can_edit': bool(
+            g.current_user in USERS and (
+                USERS[g.current_user].get('role') == 'admin' or g.current_user == 'hamid'
+            )
+        ),
+        'today': company_memories._today(),
+        'kinds': list(company_memories.KINDS),
+        'tasks': list(company_memories.TASKS),
+        'statuses': list(company_memories.STATUSES),
+    })
+
+
+@app.route('/api/memories/<memory_id>', methods=['GET'])
+@login_required
+def get_company_memory(memory_id):
+    conn = get_db()
+    try:
+        memory = company_memories.get_memory(conn, memory_id, include_usage=True)
+    except Exception as exc:
+        return _company_memory_error_response(exc)
+    finally:
+        conn.close()
+    if not memory:
+        return jsonify({'error': '记忆不存在'}), 404
+    return jsonify({'success': True, 'memory': memory})
+
+
+@app.route('/api/memories', methods=['POST'])
+@login_required
+def create_company_memory():
+    denied = _company_memory_admin_required()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        payload = _company_memory_payload()
+        result = company_memories.create_memory(
+            conn,
+            actor=g.current_user,
+            kind=payload.get('kind'),
+            topic_key=payload.get('topic_key') or '',
+            title=payload.get('title'),
+            body=payload.get('body'),
+            applies_when=payload.get('applies_when'),
+            structured=payload.get('structured'),
+            effective_from=payload.get('effective_from'),
+            status=payload.get('status') or 'active',
+            source='manual',
+            source_refs=payload.get('source_refs'),
+            supersedes_id=payload.get('supersedes_id'),
+            replace_active=bool(payload.get('replace_active')),
+        )
+        memory = result['memory']
+        undo_token = _company_memory_audit(
+            conn, 'CREATE', memory['id'],
+            {'id': memory['id'], 'kind': memory['kind'], 'topic_key': memory['topic_key'],
+             'status': memory['status'], 'title': memory['title']},
+            result['changes'],
+            f"新建业务记忆：{memory['title']}",
+        )
+        conn.commit()
+        return jsonify({
+            'success': True, 'memory': memory,
+            'undo_token': undo_token,
+            'undo_description': f"新建业务记忆：{memory['title']}",
+        }), 201
+    except Exception as exc:
+        conn.rollback()
+        return _company_memory_error_response(exc)
+    finally:
+        conn.close()
+
+
+@app.route('/api/memories/<memory_id>', methods=['PUT'])
+@login_required
+def update_company_memory(memory_id):
+    denied = _company_memory_admin_required()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        payload = _company_memory_payload()
+        changes = {key: payload[key] for key in
+                   ('title', 'body', 'applies_when', 'structured', 'effective_from', 'topic_key')
+                   if key in payload}
+        result = company_memories.update_memory(
+            conn, memory_id, actor=g.current_user, changes=changes,
+            replace_active=bool(payload.get('replace_active')),
+        )
+        memory = result['memory']
+        undo_token = _company_memory_audit(
+            conn, 'UPDATE', memory['id'],
+            {'id': memory['id'], 'kind': memory['kind'], 'topic_key': memory['topic_key'],
+             'status': memory['status'], 'title': memory['title'], 'fields': sorted(changes)},
+            result['changes'],
+            f"修改业务记忆：{memory['title']}",
+        )
+        conn.commit()
+        return jsonify({
+            'success': True, 'memory': memory,
+            'undo_token': undo_token,
+            'undo_description': f"修改业务记忆：{memory['title']}",
+        })
+    except Exception as exc:
+        conn.rollback()
+        return _company_memory_error_response(exc)
+    finally:
+        conn.close()
+
+
+@app.route('/api/memories/<memory_id>/activate', methods=['POST'])
+@login_required
+def activate_company_memory(memory_id):
+    denied = _company_memory_admin_required()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        payload = request.get_json(silent=True)
+        payload = payload if isinstance(payload, dict) else {}
+        result = company_memories.activate_memory(
+            conn, memory_id, actor=g.current_user,
+            effective_from=payload.get('effective_from'),
+            replace_active=bool(payload.get('replace_active')),
+        )
+        memory = result['memory']
+        undo_token = _company_memory_audit(
+            conn, 'ACTIVATE', memory['id'],
+            {'id': memory['id'], 'kind': memory['kind'], 'topic_key': memory['topic_key'],
+             'status': memory['status'], 'title': memory['title']},
+            result['changes'],
+            f"生效业务记忆：{memory['title']}",
+        )
+        conn.commit()
+        return jsonify({
+            'success': True, 'memory': memory,
+            'undo_token': undo_token,
+            'undo_description': f"生效业务记忆：{memory['title']}",
+        })
+    except Exception as exc:
+        conn.rollback()
+        return _company_memory_error_response(exc)
+    finally:
+        conn.close()
+
+
+@app.route('/api/memories/<memory_id>/retire', methods=['POST'])
+@login_required
+def retire_company_memory(memory_id):
+    denied = _company_memory_admin_required()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        payload = request.get_json(silent=True)
+        payload = payload if isinstance(payload, dict) else {}
+        result = company_memories.retire_memory(
+            conn, memory_id, actor=g.current_user,
+            effective_to=payload.get('effective_to'),
+            reason=str(payload.get('reason') or ''),
+        )
+        memory = result['memory']
+        undo_token = _company_memory_audit(
+            conn, 'RETIRE', memory['id'],
+            {'id': memory['id'], 'kind': memory['kind'], 'topic_key': memory['topic_key'],
+             'status': memory['status'], 'title': memory['title'],
+             'reason': str(payload.get('reason') or '')},
+            result['changes'],
+            f"停用业务记忆：{memory['title']}",
+        )
+        conn.commit()
+        return jsonify({
+            'success': True, 'memory': memory,
+            'undo_token': undo_token,
+            'undo_description': f"停用业务记忆：{memory['title']}",
+        })
+    except Exception as exc:
+        conn.rollback()
+        return _company_memory_error_response(exc)
+    finally:
+        conn.close()
+
+
+@app.route('/api/memories/bulk-activate', methods=['POST'])
+@login_required
+def bulk_activate_company_memories():
+    denied = _company_memory_admin_required()
+    if denied:
+        return denied
+    conn = get_db()
+    try:
+        payload = _company_memory_payload()
+        result = company_memories.bulk_activate(
+            conn, payload.get('ids'), actor=g.current_user,
+            replace_active=bool(payload.get('replace_active')),
+        )
+        ids = [item['id'] for item in result['memories']]
+        undo_token = _company_memory_audit(
+            conn, 'BULK_ACTIVATE', ids[0] if ids else '',
+            {'ids': ids, 'count': len(ids)},
+            result['changes'],
+            f"批量生效 {len(ids)} 条业务记忆",
+        )
+        conn.commit()
+        return jsonify({
+            'success': True, 'memories': result['memories'],
+            'undo_token': undo_token,
+            'undo_description': f"批量生效 {len(ids)} 条业务记忆",
+        })
+    except Exception as exc:
+        conn.rollback()
+        return _company_memory_error_response(exc)
+    finally:
+        conn.close()
+
+
+@app.route('/api/integrations/sela/memories', methods=['GET'])
+@login_required
+@sela_service_required
+def sela_integration_memories():
+    """Read-only, active and effective company memories for Sela services."""
+    allowed = {'for', 'task', 'member', 'customer_id', 'prospect_source_id',
+               'country', 'market_line', 'stage', 'trigger'}
+    unknown = set(request.args.keys()) - allowed
+    if unknown:
+        return jsonify({'success': False, 'error': '记忆查询参数无效：' + ', '.join(sorted(unknown))}), 400
+    for_service = str(request.args.get('for') or '').strip().lower() or None
+    if for_service and for_service not in company_memories.TASKS:
+        return jsonify({'success': False, 'error': 'for 参数无效'}), 400
+    member = str(request.args.get('member') or '').strip().lower() or None
+    if member and member not in USERS:
+        return jsonify({'success': False, 'error': '成员不存在'}), 400
+    task_values = []
+    for raw in request.args.getlist('task'):
+        task_values.extend(part.strip() for part in str(raw or '').split(',') if part.strip())
+    try:
+        tasks = company_memories._normalize_tasks(task_values)
+    except company_memories.MemoryError as exc:
+        return jsonify({'success': False, 'error': exc.message}), 400
+    customer_id = None
+    raw_customer = str(request.args.get('customer_id') or '').strip()
+    if raw_customer:
+        try:
+            customer_id = int(raw_customer)
+        except ValueError:
+            return jsonify({'success': False, 'error': 'customer_id 无效'}), 400
+        if customer_id <= 0:
+            return jsonify({'success': False, 'error': 'customer_id 无效'}), 400
+    prospect_source_id = str(request.args.get('prospect_source_id') or '').strip()[:128] or None
+    country = str(request.args.get('country') or '').strip()[:120] or None
+    market_line = str(request.args.get('market_line') or '').strip()[:80] or None
+    stage = str(request.args.get('stage') or '').strip()[:80] or None
+    trigger = str(request.args.get('trigger') or '').strip()[:120] or None
+    conn = get_db()
+    try:
+        body = company_memories.query_memories(
+            conn, for_service=for_service, tasks=tasks, member=member,
+            customer_id=customer_id, prospect_source_id=prospect_source_id,
+            country=country, market_line=market_line, stage=stage, trigger=trigger,
+        )
+    except company_memories.MemoryError as exc:
+        response = jsonify({'success': False, 'error': exc.message, 'code': exc.code,
+                            'details': exc.details})
+        response.headers['Cache-Control'] = 'no-store'
+        return response, exc.status
+    except Exception:
+        logger.exception('Sela memories read failed')
+        response = jsonify({'success': False, 'error': '业务记忆读取失败，已停止'})
+        response.headers['Cache-Control'] = 'no-store'
+        return response, 503
+    finally:
+        conn.close()
+    response = jsonify(body)
+    response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return response
 
 
 @app.route('/api/integrations/sela/company-ownership', methods=['GET'])
