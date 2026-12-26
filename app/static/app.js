@@ -513,8 +513,10 @@ function applyIconButtons(root) {
     if (button.closest && button.closest('.cw-app')) return;
     // So does the customer ledger: 重新加载 / 清除搜索 stay readable words.
     if (button.closest && button.closest('.ld-room')) return;
-    // Modal footers and settings actions keep their text labels.
-    if (button.closest && button.closest('.modal-footer, #page-settings')) return;
+    // A modal footer keeps 取消 / 返回修改 in words; the header ✕ already closes.
+    if (button.closest && button.closest('.modal-footer')) return;
+    // Settings actions need visible labels, especially on touch screens.
+    if (button.closest && button.closest('#page-settings')) return;
     var accessibleLabel = (button.getAttribute('aria-label') || button.getAttribute('title') || '').trim();
     var inlineIcon = _INLINE_ICON_ACTIONS[accessibleLabel];
     // data-hand 是「一笔」内联图标（悬停会描线），不换成遮罩图标。
