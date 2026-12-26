@@ -14,7 +14,7 @@ import os
 import re
 import sqlite3
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -122,6 +122,16 @@ def parse_time(value: Any) -> datetime | None:
             parsed = parsed.replace(tzinfo=LOCAL_TIMEZONE)
         return parsed
     except (OverflowError, ValueError):
+        return None
+
+
+def parse_date(value: Any) -> date | None:
+    text = clean(value)
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
         return None
 
 
@@ -1360,6 +1370,139 @@ class Importer:
                Jsonb(json_value(row.get("extraction_json")) or {}), Jsonb(json_value(row.get("conclusion_json")) or {}),
                clean(row.get("uploaded_by")), parse_time(row.get("created_at")) or datetime.now(timezone.utc),
                parse_time(row.get("updated_at")) or datetime.now(timezone.utc)))
+
+        # Company-level business memories are shared by every member, so the
+        # per-user SQLite mirrors converge on one organization-scoped row per
+        # stable memory id.  Self-references are restored after all rows exist.
+        imported_memory_ids: set[str] = set()
+        for row in rows.get("company_memories", []):
+            memory_id = clean(row.get("id"))
+            kind = clean(row.get("kind"))
+            status = clean(row.get("status")) or "draft"
+            topic_key = clean(row.get("topic_key"))
+            title = clean(row.get("title"))
+            body = clean(row.get("body"))
+            if not memory_id or kind not in {"rule", "price", "strategy", "precedent"}:
+                self.issue(f"{source_name}/company_memories", memory_id or "unknown",
+                           "INVALID_MEMORY", "Memory skipped because its id or kind is invalid", row)
+                continue
+            if status not in {"draft", "active", "superseded", "retired", "rejected"}:
+                self.issue(f"{source_name}/company_memories", memory_id,
+                           "INVALID_MEMORY_STATUS", "Memory skipped because its status is invalid", row)
+                continue
+            if not title or not body or (kind in {"rule", "price"} and not topic_key):
+                self.issue(f"{source_name}/company_memories", memory_id,
+                           "INVALID_MEMORY_CONTENT", "Memory skipped because required content is missing", row)
+                continue
+            if status == "active" and kind in {"rule", "price"}:
+                conflict = self.cur.execute(
+                    """select id from trosa.company_memories
+                       where organization_id=%s and topic_key=%s and status='active'
+                         and kind in ('rule','price') and id<>%s limit 1""",
+                    (ORG_ID, topic_key, memory_id),
+                ).fetchone()
+                if conflict:
+                    self.issue(f"{source_name}/company_memories", memory_id,
+                               "ACTIVE_TOPIC_CONFLICT",
+                               "Memory skipped because another active memory owns the topic", row)
+                    continue
+            created_at = parse_time(row.get("created_at")) or datetime.now(timezone.utc)
+            confirmed_by = clean(row.get("confirmed_by"))
+            confirmed_at = parse_time(row.get("confirmed_at"))
+            if status == "active":
+                confirmed_by = confirmed_by or "legacy-import"
+                confirmed_at = confirmed_at or created_at
+            source = clean(row.get("source"))
+            if source not in {"manual", "proposal", "inbox_decision", "migration"}:
+                source = "migration"
+            self.execute(
+                """insert into trosa.company_memories
+                   (id,organization_id,scope,topic_key,kind,title,body,applies_when,structured,
+                    status,effective_from,effective_to,supersedes_id,source,source_refs,
+                    migration_batch,confirmed_by,confirmed_at,created_by,updated_by,
+                    created_at,updated_at)
+                   values (%s,%s,'company',%s,%s,%s,%s,%s,%s,%s,%s,%s,null,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   on conflict (id) do update set
+                     topic_key=excluded.topic_key,kind=excluded.kind,title=excluded.title,
+                     body=excluded.body,applies_when=excluded.applies_when,
+                     structured=excluded.structured,status=excluded.status,
+                     effective_from=excluded.effective_from,effective_to=excluded.effective_to,
+                     source=excluded.source,source_refs=excluded.source_refs,
+                     migration_batch=excluded.migration_batch,confirmed_by=excluded.confirmed_by,
+                     confirmed_at=excluded.confirmed_at,updated_by=excluded.updated_by,
+                     updated_at=excluded.updated_at""",
+                (memory_id, ORG_ID, topic_key, kind, title, body,
+                 Jsonb(json_value(row.get("applies_when")) or {}),
+                 Jsonb(json_value(row.get("structured")) or {}),
+                 status, parse_date(row.get("effective_from")) or date.today(),
+                 parse_date(row.get("effective_to")), source,
+                 Jsonb(json_value(row.get("source_refs")) or []),
+                 clean(row.get("migration_batch")) or None,
+                 confirmed_by or None, confirmed_at,
+                 clean(row.get("created_by")) or "legacy-import",
+                 clean(row.get("updated_by")) or "legacy-import",
+                 created_at, parse_time(row.get("updated_at")) or created_at),
+            )
+            imported_memory_ids.add(memory_id)
+
+        for row in rows.get("company_memories", []):
+            memory_id = clean(row.get("id"))
+            supersedes_id = clean(row.get("supersedes_id"))
+            if not memory_id or not supersedes_id or memory_id not in imported_memory_ids:
+                continue
+            if supersedes_id not in imported_memory_ids:
+                self.issue(f"{source_name}/company_memories", memory_id,
+                           "MISSING_SUPERSEDES", "Memory supersedes_id target is unavailable", row)
+                continue
+            self.execute(
+                "update trosa.company_memories set supersedes_id=%s where id=%s",
+                (supersedes_id, memory_id),
+            )
+
+        for row in rows.get("memory_sources", []):
+            memory_id = clean(row.get("memory_id"))
+            if not memory_id or not self.cur.execute(
+                "select 1 from trosa.company_memories where id=%s", (memory_id,)
+            ).fetchone():
+                self.issue(f"{source_name}/memory_sources", clean(row.get("id")) or memory_id,
+                           "MISSING_MEMORY", "Memory source skipped because its memory is unavailable", row)
+                continue
+            self.execute(
+                """insert into trosa.memory_sources
+                   (organization_id,memory_id,source_type,source_path,source_line,
+                    source_quote,source_ref,created_at)
+                   values (%s,%s,%s,%s,%s,%s,%s,%s)
+                   on conflict (organization_id,memory_id,source_type,source_path,source_line)
+                   do update set source_quote=excluded.source_quote,source_ref=excluded.source_ref""",
+                (ORG_ID, memory_id, clean(row.get("source_type")) or "manual",
+                 clean(row.get("source_path")), legacy_int(row.get("source_line"), 0) or 0,
+                 clean(row.get("source_quote")),
+                 Jsonb(json_value(row.get("source_ref")) or {}),
+                 parse_time(row.get("created_at")) or datetime.now(timezone.utc)),
+            )
+
+        for row in rows.get("memory_usage", []):
+            memory_id = clean(row.get("memory_id"))
+            run_id = clean(row.get("run_id"))
+            if not memory_id or not run_id or not self.cur.execute(
+                "select 1 from trosa.company_memories where id=%s", (memory_id,)
+            ).fetchone():
+                self.issue(f"{source_name}/memory_usage", clean(row.get("id")) or memory_id,
+                           "MISSING_MEMORY", "Memory usage skipped because its memory or run is unavailable", row)
+                continue
+            self.execute(
+                """insert into trosa.memory_usage
+                   (organization_id,memory_id,run_id,agent,member,run_record_path,metadata,used_at)
+                   values (%s,%s,%s,%s,%s,%s,%s,%s)
+                   on conflict (organization_id,run_id,memory_id) do update set
+                     agent=excluded.agent,member=excluded.member,
+                     run_record_path=excluded.run_record_path,metadata=excluded.metadata,
+                     used_at=excluded.used_at""",
+                (ORG_ID, memory_id, run_id, clean(row.get("agent")) or "legacy-import",
+                 clean(row.get("member")), clean(row.get("run_record_path")),
+                 Jsonb(json_value(row.get("metadata")) or {}),
+                 parse_time(row.get("used_at")) or datetime.now(timezone.utc)),
+            )
 
         self.import_trosa_dialogue_rows(db_name, rows)
         self.import_trosa_runtime_rows(db_name, rows)

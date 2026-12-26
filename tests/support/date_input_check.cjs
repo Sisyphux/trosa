@@ -89,9 +89,9 @@ function type(input, text) {
 (async function main() {
   console.log('scenario: 每个日期输入都包了一层中文日期');
 
-  await check('13 个静态日期输入都被包好，各有中文文字节点', () => {
+  await check('14 个静态日期输入都被包好，各有中文文字节点', () => {
     const inputs = Array.from(doc.querySelectorAll('input[type="date"]'));
-    assert.equal(inputs.length, 13);
+    assert.equal(inputs.length, 14);
     for (const input of inputs) {
       assert.ok(input._zhDateBound, input.id + ' not bound');
       assert.ok(input._zhDateWrap && input._zhDateWrap.classList.contains('zh-date'), input.id + ' wrapper missing');
