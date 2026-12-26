@@ -18676,6 +18676,11 @@ function isCustomerDialogueThread(thread) {
   return thread.customer_dialogue === true && /^[1-9][0-9]*$/.test(String(thread.customer_id || ''));
 }
 
+// 人自己开的新对话（subject note:<uuid>）：和客户对话一样走成员自己的 WorkBuddy 模型。
+function isNoteDialogueThread(thread) {
+  return !!(thread && /^note:/.test(String(thread.subject || '')));
+}
+
 function dialogueCustomerIdFromSubject(thread) {
   if (!isCustomerDialogueThread(thread)) return null;
   var match = /^customer:([1-9][0-9]*)$/.exec(String(thread.subject || ''));
@@ -19279,8 +19284,9 @@ function renderDialogueWorkbuddySlot() {
   var slot = document.getElementById('dialogueWorkbuddySlot');
   if (!slot) return;
   var onPhoneList = window.matchMedia && window.matchMedia('(max-width: 760px)').matches && dialogueMobileView !== 'thread';
-  var html = (!dialogueNoteMode && !dialogueThreadError && dialogueSelectedId && dialogueThread && !onPhoneList)
-    ? dialogueWorkbuddyTopHtml() : '';
+  var showingNote = dialogueNoteMode;
+  var showingThread = !dialogueThreadError && dialogueSelectedId && dialogueThread;
+  var html = (!onPhoneList && (showingNote || showingThread)) ? dialogueWorkbuddyTopHtml() : '';
   slot.innerHTML = html;
   var stats = slot.closest('.dialogue-stats');
   if (stats) stats.classList.toggle('has-wb', !!html);
@@ -19745,8 +19751,9 @@ function dialogueWorkbuddyStatusForCurrentUser() {
 }
 
 function dialogueNeedsWorkbuddy() {
-  return !!(dialogueThread && isCustomerDialogueThread(dialogueThread) &&
-            currentUser && currentUser.id);
+  var conversation = dialogueNoteMode ||
+    (dialogueThread && (isCustomerDialogueThread(dialogueThread) || isNoteDialogueThread(dialogueThread)));
+  return !!(conversation && currentUser && currentUser.id);
 }
 
 function ensureDialogueWorkbuddyStatus(force) {
@@ -19757,8 +19764,8 @@ function ensureDialogueWorkbuddyStatus(force) {
 }
 
 function rerenderAfterWorkbuddyChange() {
-  if (!dialogueThread || !isCustomerDialogueThread(dialogueThread)) return;
-  if (dialogueSelectedId !== dialogueThread.id) return;
+  if (!dialogueNeedsWorkbuddy()) return;
+  if (!dialogueNoteMode && (!dialogueThread || dialogueSelectedId !== dialogueThread.id)) return;
   var page = document.getElementById('page-dialogue');
   if (!page || !page.classList.contains('active')) return;
   if (typeof captureDialogueDraftFromInput === 'function') captureDialogueDraftFromInput();
@@ -20322,7 +20329,7 @@ function dialogueDraftCardHtml(message) {
 
 function renderDialogueMessageHtml(message, index, messages, focus) {
   var role = String(message.role || 'system');
-  var who = role === 'human' ? '你' : (role === 'system' ? '系统' : 'Scout');
+  var who = role === 'human' ? '你' : (role === 'system' ? '系统' : '助手');
   var refs = renderDialogueRefsHtml(message.refs);
   var attachments = renderDialogueAttachmentsHtml(message.attachments);
   var draftHtml = isCustomerDialogueThread(dialogueThread) ? dialogueDraftCardHtml(message) : '';
@@ -20742,8 +20749,14 @@ function startDialogueNote() {
   var page = document.getElementById('page-dialogue');
   if (page) { page.classList.add('dialogue-thread-open'); page.classList.add('dialogue-note-open'); }
   renderDialogueList();
+  ensureDialogueWorkbuddyStatus();
   renderDialogueThread();
   focusDialogueReply();
+}
+
+function dialogueNoteComposerHtml() {
+  if (dialogueNeedsWorkbuddy() && dialogueWorkbuddyView() !== 'ready') return '';
+  return dialogueComposerFormHtml({ label: '对助手说', rows: 3, submitLabel: '发送', placeholder: '' });
 }
 
 function dialogueNoteHtml() {
@@ -20751,8 +20764,8 @@ function dialogueNoteHtml() {
     '<header class="dialogue-thread-head">' +
       '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回对话列表">← 列表</button>' +
       '<div class="dialogue-thread-titles">' +
-        '<div class="dialogue-thread-title">和 Scout 说</div>' +
-        '<div class="dialogue-thread-sub"><span>说一句或贴张截图；认出是哪家，我就去办</span></div>' +
+        '<div class="dialogue-thread-title">和助手说</div>' +
+        '<div class="dialogue-thread-sub"><span>说说今天和客户聊了什么，或者要助手帮你办哪一家的事</span></div>' +
       '</div>' +
     '</header>' +
     '<div class="dialogue-messages" id="dialogueMessages">' +
@@ -20761,10 +20774,7 @@ function dialogueNoteHtml() {
         '<span class="dialogue-note-drop-title">粘贴、拖入或点这里选截图、文件</span>' +
       '</label>' +
     '</div>' +
-    dialogueComposerFormHtml({
-      label: '对 Scout 说', rows: 3, submitLabel: '发送',
-      placeholder: '例如：今天和 Carlos 通了电话，他要 3mm 透明板报价，下周二前给他；或者：今天就给 Polymershapes 的 Terri 发一封'
-    }) +
+    dialogueNoteComposerHtml() +
   '</article>';
 }
 
@@ -20796,7 +20806,7 @@ async function submitDialogueNote() {
   if (notePage) notePage.classList.remove('dialogue-note-open');
   dialogueDraft = '';
   dialogueAttachments = [];
-  showToast('已发给 Scout', 'success');
+  showToast('已发给助手', 'success');
   var created = data && data.thread && data.thread.id;
   await loadDialogue();
   if (created) await selectDialogueThread(created, { keepList: true });

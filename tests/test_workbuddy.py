@@ -392,6 +392,33 @@ class WorkBuddyRouteTests(unittest.TestCase):
         self.assertTrue(hamid['can_send_email'])
         self.assertTrue(hamid.get('api_key'))
 
+    def test_model_route_service_endpoint_also_resolves_human_note_thread(self):
+        created = self.hamid.post('/api/inbox/threads', json={'text': '记一笔：今天和客户通了电话'})
+        self.assertEqual(created.status_code, 200, created.get_data(as_text=True))
+        note = created.get_json()['thread']
+        self.assertTrue(note['subject'].startswith('note:'))
+        unlinked = self.service.get(
+            f"/api/integrations/sela/customer-threads/{note['id']}/model-route",
+            headers=self.service_headers)
+        self.assertEqual(unlinked.status_code, 200, unlinked.get_data(as_text=True))
+        self.assertFalse(unlinked.get_json()['success'])
+        self.assertEqual(unlinked.get_json()['owner'], 'hamid')
+        self.assertEqual(unlinked.get_json()['code'], 'workbuddy_not_linked')
+        workbuddy._save_members({
+            'hamid': {
+                'username': 'hamid', 'uid': 'uid_hamid', 'nickname': 'Hamid WB', 'realm': 'cn',
+                'group_id': 'g2', 'key_id': 'k2', 'api_key': 'test-hamid-key',
+                'selected_model': 'deepseek-v4.1-flash'},
+        })
+        linked = self.service.get(
+            f"/api/integrations/sela/customer-threads/{note['id']}/model-route",
+            headers=self.service_headers).get_json()
+        self.assertTrue(linked['success'])
+        self.assertEqual(linked['mode'], 'workbuddy')
+        self.assertEqual(linked['owner'], 'hamid')
+        self.assertEqual(linked['model'], 'cn:deepseek-v4.1-flash')
+        self.assertTrue(linked['can_send_email'])
+
     def test_non_hamid_member_cannot_confirm_send_draft_card(self):
         amy_thread = self._open_thread(self.amy, self.amy_customer)
         response = self.amy.post(f"/api/inbox/threads/{amy_thread['id']}/reply", json={

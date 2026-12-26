@@ -9817,12 +9817,22 @@ def sela_customer_threads_list():
 @app.route('/api/integrations/sela/customer-threads/<thread_id>/model-route', methods=['GET'])
 @login_required
 def sela_customer_thread_model_route(thread_id):
-    """Sela-only model route for one customer thread (owner-resolved by before_request)."""
+    """Sela-only model route for one customer or human-opened note thread.
+
+    Customer threads are owner-resolved by before_request; a human-opened
+    ``note:`` thread stays on the caller's (Hamid's) scope, like ordinary
+    Inbox notes.  Every such conversation runs on the member's own WorkBuddy
+    model, so the runner asks for the route before replying.
+    """
     if not getattr(g, 'sela_service', False):
         return jsonify({'error': {'code': 'not_found', 'message': '接口不存在'}}), 404
     conn = get_db()
     try:
-        _customer_ai_thread(conn, thread_id)
+        row = _dialogue._thread_row(conn, thread_id)
+        if not row:
+            raise _dialogue.DialogueError('not_found', '对话不存在', 404)
+        if not _dialogue.is_note_subject(row['subject']):
+            _customer_ai_thread(conn, thread_id)
         owner = _dialogue.scope_user()
     except _dialogue.DialogueError as error:
         return _dialogue_error_response(error)

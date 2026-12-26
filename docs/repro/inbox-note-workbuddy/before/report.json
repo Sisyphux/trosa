@@ -1,0 +1,43 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18196",
+  "generatedAt": "2026-12-26T05:25:59.482Z",
+  "checks": [
+    {
+      "id": "service-token-ready",
+      "title": "隔离环境能生成测试用 Sela 服务凭据",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "note-copy-plain-words",
+      "title": "新对话标题和说明用「助手」和业务语言，没有 Scout/sela 等内部名字",
+      "pass": false,
+      "detail": "{\"title\":\"和 Scout 说\",\"sub\":\"说一句或贴张截图；认出是哪家，我就去办\",\"buttonLabel\":\"和 Scout 说\",\"buttonTitle\":\"和 Scout 说今天的情况，或者要它对哪一家做点什么\"}"
+    },
+    {
+      "id": "note-placeholder-empty",
+      "title": "新对话输入框不写编造的客户例子",
+      "pass": false,
+      "detail": "\"例如：今天和 Carlos 通了电话，他要 3mm 透明板报价，下周二前给他；或者：今天就给 Polymershapes 的 Terri 发一封\""
+    },
+    {
+      "id": "note-shows-workbuddy-model",
+      "title": "新对话上方读数栏显示 WorkBuddy 账号、额度和模型选择，底部可输入",
+      "pass": false,
+      "detail": "{\"barInStats\":false,\"who\":\"\",\"credits\":\"\",\"options\":[],\"selected\":\"\",\"composer\":true}"
+    },
+    {
+      "id": "scenario-completed",
+      "title": "真实页面完整流程能走完",
+      "pass": false,
+      "detail": "page.waitForResponse: Timeout 10000ms exceeded while waiting for event \"response\""
+    }
+  ],
+  "screenshots": [
+    "01-note-mode-model-bar.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "exitCode": 20
+}

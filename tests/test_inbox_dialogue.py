@@ -568,6 +568,7 @@ class HumanNoteThreadTest(DialogueTestCase):
                                                    'mime_type': 'image/png'}])
         full = dialogue.get_thread(self.conn, thread_id=body['thread']['id'])['thread']
         self.assertEqual(full['messages'][0]['text'], dialogue.NOTE_ATTACHMENT_ONLY_TEXT)
+        self.assertEqual(full['title'], '和助手说（截图）')
         self.assertEqual(full['messages'][0]['attachments'][0]['name'], 'wa.png')
         self.assertEqual(dialogue.thread_attachment_ids(self.conn, thread_id=body['thread']['id']),
                          ['8f1c2a52-3c1e-4a4b-9f60-111111111111'])

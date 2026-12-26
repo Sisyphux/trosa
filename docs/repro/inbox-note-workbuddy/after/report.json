@@ -1,0 +1,70 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18197",
+  "generatedAt": "2026-12-26T05:27:29.485Z",
+  "checks": [
+    {
+      "id": "service-token-ready",
+      "title": "隔离环境能生成测试用 Sela 服务凭据",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "note-copy-plain-words",
+      "title": "新对话标题和说明用「助手」和业务语言，没有 Scout/sela 等内部名字",
+      "pass": true,
+      "detail": "{\"title\":\"和助手说\",\"sub\":\"说说今天和客户聊了什么，或者要助手帮你办哪一家的事\",\"buttonLabel\":\"和助手说\",\"buttonTitle\":\"和助手说今天的情况，或者要它帮你处理哪一家客户\"}"
+    },
+    {
+      "id": "note-placeholder-empty",
+      "title": "新对话输入框不写编造的客户例子",
+      "pass": true,
+      "detail": "\"\""
+    },
+    {
+      "id": "note-shows-workbuddy-model",
+      "title": "新对话上方读数栏显示 WorkBuddy 账号、额度和模型选择，底部可输入",
+      "pass": true,
+      "detail": "{\"barInStats\":true,\"who\":\"WorkBuddy · Hamid WB\",\"credits\":\"积分 128 / 500\",\"options\":[{\"value\":\"hy4flash-free\",\"text\":\"混元 Hy4 Flash · 免费\"},{\"value\":\"deepseek-v4.1-flash\",\"text\":\"DeepSeek V4.1 Flash · 消耗积分\"}],\"selected\":\"hy4flash-free\",\"composer\":true}"
+    },
+    {
+      "id": "note-model-switch-works",
+      "title": "新对话里切换模型会保存到当前账号",
+      "pass": true,
+      "detail": "{\"selected\":\"deepseek-v4.1-flash\"}"
+    },
+    {
+      "id": "note-thread-shows-model-bar",
+      "title": "新对话发出后成为 note 线程，仍显示同一个模型栏",
+      "pass": true,
+      "detail": "{\"subject\":\"note:a63d9483-9730-4a3b-953a-e635311b2304\",\"title\":\"记一笔：今天和客户通了电话\",\"bar\":true,\"selected\":\"deepseek-v4.1-flash\",\"toast\":\"已发给助手\"}"
+    },
+    {
+      "id": "note-service-route-uses-workbuddy",
+      "title": "Sela 处理新对话时拿到 hamid 选中的 WorkBuddy 模型线路",
+      "pass": true,
+      "detail": "{\"status\":200,\"success\":true,\"mode\":\"workbuddy\",\"owner\":\"hamid\",\"model\":\"cn:deepseek-v4.1-flash\",\"can_send_email\":true,\"has_key\":true}"
+    },
+    {
+      "id": "sela-reply-seeded",
+      "title": "Sela 服务凭据能往新对话里写助手回复",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "assistant-speaker-is-plain",
+      "title": "对话里的助手发言署名「助手」，不再出现 Scout",
+      "pass": true,
+      "detail": "{\"who\":[\"助手\"],\"hasScout\":false,\"bar\":true}"
+    }
+  ],
+  "screenshots": [
+    "01-note-mode-model-bar.png",
+    "02-note-thread-assistant-reply.png"
+  ],
+  "pageErrors": [
+    "Transition was skipped. New ViewTransition started"
+  ],
+  "browser": "chromium 153.0.8010.12",
+  "exitCode": 0
+}
