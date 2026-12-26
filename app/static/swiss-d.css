@@ -1120,3 +1120,181 @@ html.motion-reduced #trosa :is(.dialogue-search-clear,.dialogue-filter-btn,.dial
   #trosa .dialogue-thread-head.has-wb{grid-template-areas:"back tools" "kicker kicker" "title title" "workbuddy workbuddy"}
   #trosa .dialogue-wb-top{padding-top:8px}
 }
+
+/* ==========================================================================
+   交互质感统一层（2026-12-26）
+    Existing spacing, colour and structure stay untouched. This layer only adds
+    timing to state changes that used to snap, shared entrances for floating
+    layers and freshly-arrived content, and exits that finish before removal.
+    Everything animates opacity/colour/transform only; no layout property moves.
+   ========================================================================== */
+html[data-type="swiss"]{
+  --dl-press:80ms;
+  --dl-enter:.2s;
+  --dl-leave:.15s;
+  --dl-shift:4px;
+}
+@keyframes dl-pop-in{from{opacity:0;transform:translateY(-4px) scale(.992)}to{opacity:1;transform:none}}
+@keyframes dl-pop-out{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-3px) scale(.996)}}
+@keyframes dl-panel-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@keyframes dl-content-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes dl-fade-in{from{opacity:0}to{opacity:1}}
+@keyframes dl-section-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+@keyframes dl-room-in{from{opacity:0}to{opacity:1}}
+@keyframes dl-room-out{from{opacity:1}to{opacity:0}}
+@keyframes dl-room-inner-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* ---- 1. 交互控件的过渡时长统一：悬停/按压不再瞬切，也不拖慢 ---------------- */
+html[data-type="swiss"] #trosa#trosa .btn,
+html[data-type="swiss"] #trosa#trosa :is(.ld-ghost,.ld-quiet,.ld-q .ld-clear,.ld-link,.ld-views button,
+  .settings-nav-item,.whats-new-history-item,.ui-menu-trigger,.ui-menu-item,.customer-picker-option,.cw-tz-opt,
+  .dialogue-filter-btn,.dialogue-note-btn,.dialogue-search-clear,.dialogue-link-btn,.dialogue-list-more button,
+  .text-action,.modal-close,.toast-action,.room-index .room-index-more button,.room-index .global-search-result,
+  .inbox-filter,.customer-view-chip,.ld-ent .ld-open,.ld-state .ld-open){
+  transition:color var(--dl-dur-fast,.16s) var(--dl-ease,cubic-bezier(.16,1,.3,1)),
+    background-color var(--dl-dur-fast,.16s) var(--dl-ease,cubic-bezier(.16,1,.3,1)),
+    border-color var(--dl-dur-fast,.16s) var(--dl-ease,cubic-bezier(.16,1,.3,1)),
+    box-shadow var(--dl-dur-fast,.16s) var(--dl-ease,cubic-bezier(.16,1,.3,1)),
+    opacity var(--dl-dur-fast,.16s) var(--dl-ease,cubic-bezier(.16,1,.3,1)),
+    transform var(--dl-dur-fast,.16s) var(--dl-ease,cubic-bezier(.16,1,.3,1));
+}
+/* 输入类控件：边框与底色变化跟随同一节奏 */
+html[data-type="swiss"] #trosa#trosa :is(.form-control,.filter-select,select,textarea,input[type="text"],input[type="email"],input[type="search"],input[type="date"],input[type="number"]){
+  transition:border-color var(--dl-dur-fast,.16s) var(--dl-ease,cubic-bezier(.16,1,.3,1)),
+    background-color var(--dl-dur-fast,.16s) var(--dl-ease,cubic-bezier(.16,1,.3,1)),
+    color var(--dl-dur-fast,.16s) var(--dl-ease,cubic-bezier(.16,1,.3,1)),
+    box-shadow var(--dl-dur-fast,.16s) var(--dl-ease,cubic-bezier(.16,1,.3,1));
+}
+/* 把原来 0.3s / 0.55s 的微交互收回到 160ms，避免“点下去过一会儿才变” */
+html[data-type="swiss"] #trosa#trosa :is(.room-key,.room-act,.today-tide .tide-row,.room-index .nav-item,
+  .room-index .nav-index,.cw-link,.cw-act,.cw-tab,.cw-brand,.cw-copy){
+  transition-duration:var(--dl-dur-fast,.16s);
+}
+/* 轻按反馈：只缩 2%，不影响布局与命中区域 */
+html[data-type="swiss"] #trosa#trosa :is(.ui-menu-trigger,.ld-ghost,.room-act,.room-index .room-index-more button,
+  .customer-picker-option,.cw-tz-opt,.cw-act,.dialogue-filter-btn,.inbox-filter,.ld-views button,.ld-open){
+  -webkit-tap-highlight-color:transparent;
+}
+html[data-type="swiss"] #trosa#trosa :is(.ui-menu-trigger,.ld-ghost,.room-act,.customer-picker-option,.cw-tz-opt,
+  .cw-act,.dialogue-filter-btn,.inbox-filter,.ld-open):active:active:active{
+  transform:scale(.98);
+  transition-duration:var(--dl-press,.08s);
+}
+html[data-type="swiss"] #trosa#trosa .ld-ent .ld-lit{
+  display:block;opacity:0;pointer-events:none;
+  transition:opacity var(--dl-dur-fast,.16s) var(--dl-ease,cubic-bezier(.16,1,.3,1));
+}
+html[data-type="swiss"] #trosa#trosa .ld-ent.is-cur .ld-lit{opacity:1}
+html[data-type="swiss"] #trosa#trosa .ld-state.is-on{animation:dl-fade-in var(--dl-dur-fast,.16s) ease-out backwards}
+
+/* ---- 2. 浮层与覆盖层：有来源地出现，退出更快 ------------------------------ */
+/* 顶部索引层：原来 hidden + is-open 同帧切换，opacity 过渡根本来不及播放。 */
+#trosa#trosa .room-index{transition:none;will-change:opacity;transform:none}
+#trosa#trosa .room-index.is-open{animation:dl-room-in var(--dl-enter,.2s) ease-out backwards}
+#trosa#trosa .room-index.is-open .room-index-inner{animation:dl-room-inner-in .24s var(--dl-ease,cubic-bezier(.16,1,.3,1)) backwards}
+#trosa#trosa .room-index.is-open .nav-item.nav-item.nav-item,
+#trosa#trosa .room-index.is-open .room-index-more button{animation:dl-fade-in .26s var(--dl-ease,cubic-bezier(.16,1,.3,1)) backwards}
+#trosa#trosa .room-index.is-closing{display:block !important;pointer-events:none;animation:dl-room-out var(--dl-leave,.15s) ease-in both}
+#trosa#trosa .room-index.is-closing .room-index-inner{animation:none !important}
+
+/* 全局搜索候选：从文档流里拿出来，浮在索引文字之上；打开时不再把下方导航顶走。 */
+/* The search form isolates its stacking context; raise the form above the nav
+   rows so the preview overlay covers them instead of fighting their stacking. */
+html[data-type="swiss"] #trosa#trosa .room-index .global-page-search.global-page-search.global-page-search{position:relative !important;z-index:6 !important}
+html[data-type="swiss"] #trosa#trosa .room-index .global-search-preview.global-search-preview{
+  position:absolute !important;
+  top:100% !important;
+  left:0 !important;
+  right:0 !important;
+  z-index:8;
+  display:none !important;
+  width:auto !important;
+  max-height:min(42dvh,22rem);
+  margin:.35rem 0 0 !important;
+  padding:.15rem 0 .3rem !important;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  border:1px solid var(--dl-hair) !important;
+  border-top:0 !important;
+  border-radius:var(--dl-r-sm) !important;
+  background:var(--dl-paper) !important;
+  box-shadow:none !important;
+  -webkit-backdrop-filter:none !important;
+  backdrop-filter:none !important;
+  transform:none !important;
+  opacity:1 !important;
+  visibility:visible !important;
+}
+html[data-type="swiss"] #trosa#trosa .room-index .global-search-preview.global-search-preview.show{
+  display:block !important;
+  animation:dl-pop-in var(--dl-enter,.2s) var(--dl-ease,cubic-bezier(.16,1,.3,1)) backwards;
+}
+/* 最近访问 / 最近搜过：留在搜索框下方文档流里，打开索引时与导航一起排好，不盖住导航行 */
+html[data-type="swiss"] #trosa#trosa .room-index .global-search-preview.global-search-preview.is-recents{
+  position:static !important;top:auto !important;max-height:none;margin:.25rem 0 0 !important;padding:0 !important;
+  overflow:visible;border:0 !important;border-radius:0 !important;background:transparent !important;z-index:auto;
+}
+html[data-type="swiss"] #trosa#trosa .room-index .global-search-preview.global-search-preview.is-recents.show{animation:dl-fade-in var(--dl-dur-fast,.16s) ease-out backwards}
+/* 输入查询时最近记录收起为浮层候选：用已量好的高度撑住原来那段空白，导航不跳动 */
+html[data-type="swiss"] #trosa#trosa .room-index .global-page-search.global-page-search.has-query{padding-bottom:var(--dl-recents-space,0px) !important}
+html[data-type="swiss"] #trosa#trosa .room-index .global-page-search.has-query .global-search-preview.global-search-preview{top:calc(100% - var(--dl-recents-space,0px)) !important}
+
+/* 自绘下拉：展开淡入，关闭先淡出再隐藏（不阻塞点击，hidden 语义保持同步） */
+#trosa#trosa .ui-menu-list:not([hidden]){animation:dl-pop-in var(--dl-enter,.2s) var(--dl-ease,cubic-bezier(.16,1,.3,1)) backwards}
+#trosa#trosa .ui-menu-list[hidden].is-closing{display:flex;pointer-events:none;animation:dl-pop-out var(--dl-leave,.15s) ease-in both}
+
+/* 客户选择器候选 */
+#trosa#trosa .customer-picker-results.show{animation:dl-pop-in var(--dl-enter,.2s) var(--dl-ease,cubic-bezier(.16,1,.3,1)) backwards}
+#trosa#trosa .customer-picker-results.is-closing{display:block;pointer-events:none;animation:dl-pop-out var(--dl-leave,.15s) ease-in both}
+
+/* 时区选择弹层 */
+#trosa#trosa #customerEditModal .cw-tz-pop{animation:dl-pop-in var(--dl-enter,.2s) var(--dl-ease,cubic-bezier(.16,1,.3,1)) backwards}
+#trosa#trosa #customerEditModal .cw-tz-pop.is-closing{pointer-events:none;animation:dl-pop-out var(--dl-leave,.15s) ease-in both}
+
+/* 提示层：除透明度外，向上 3px 归位 */
+.hand-tip{transform:translateY(3px);transition:opacity var(--dl-dur-fast,.16s) var(--dl-ease,ease),transform var(--dl-dur-fast,.16s) var(--dl-ease,ease)}
+.hand-tip.is-on{transform:none}
+
+/* ---- 3. 内容抵达、展开折叠与工作区 ------------------------------------------ */
+#trosa#trosa .dl-content-in{animation:dl-content-in var(--dl-enter,.2s) var(--dl-ease,cubic-bezier(.16,1,.3,1)) backwards}
+#trosa#trosa #customerEditModal .cw-section.active{animation:dl-section-in .18s var(--dl-ease,cubic-bezier(.16,1,.3,1)) backwards}
+#trosa#trosa #customerEditModal .cw-form:not([hidden]){animation:dl-panel-in var(--dl-enter,.2s) var(--dl-ease,cubic-bezier(.16,1,.3,1)) backwards}
+#trosa#trosa #customerAdvancedFilters:not([hidden]){animation:dl-panel-in var(--dl-enter,.2s) var(--dl-ease,cubic-bezier(.16,1,.3,1)) backwards}
+#trosa#trosa .show-add-advanced .add-customer-advanced{animation:dl-panel-in var(--dl-enter,.2s) var(--dl-ease,cubic-bezier(.16,1,.3,1)) backwards}
+#trosa#trosa .batch-bar.show{animation:dl-panel-in var(--dl-enter,.2s) var(--dl-ease,cubic-bezier(.16,1,.3,1)) backwards}
+/* 客户工作区：加载占位退场、真实内容抵达时，只让内容淡入一次 */
+#trosa#trosa #customerEditModal .cw-app.cw-ready-in .cw-focus,
+#trosa#trosa #customerEditModal .cw-app.cw-ready-in .cw-panel{animation:dl-fade-in .24s var(--dl-ease,cubic-bezier(.16,1,.3,1)) backwards}
+#trosa#trosa #customerEditModal .cw-app.cw-ready-in .cw-ident{animation:dl-fade-in .24s var(--dl-ease,cubic-bezier(.16,1,.3,1)) backwards}
+#trosa#trosa #customerEditModal .cw-state[hidden]{display:none}
+
+/* ---- 4. 减少动态效果：新增动效全部直接到终态 ------------------------------- */
+@media (prefers-reduced-motion:reduce){
+  html[data-type="swiss"] #trosa#trosa :is(.ui-menu-trigger,.ld-ghost,.room-act,.customer-picker-option,.cw-tz-opt,
+    .cw-act,.dialogue-filter-btn,.inbox-filter,.ld-open):active{transform:none !important}
+  .hand-tip{transition:none !important;transform:none !important}
+  #trosa .room-index,#trosa .room-index *,#trosa .ui-menu-list,#trosa .ui-menu-list *,
+  #trosa .customer-picker-results,#trosa .customer-picker-results *,#trosa .cw-tz-pop,#trosa .cw-tz-pop *,
+  #trosa .dl-content-in,#trosa #customerEditModal .cw-section.active,#trosa #customerEditModal .cw-form:not([hidden]),
+  #trosa #customerAdvancedFilters:not([hidden]),#trosa .batch-bar.show,#trosa .add-customer-advanced,
+  #trosa #customerEditModal .cw-app.cw-ready-in .cw-focus,#trosa #customerEditModal .cw-app.cw-ready-in .cw-panel,
+  #trosa #customerEditModal .cw-app.cw-ready-in .cw-ident,#trosa .ld-state.is-on{
+    animation:none !important;transition:none !important;opacity:1 !important;transform:none !important;
+  }
+}
+html.motion-reduced #trosa .room-index,html.motion-reduced #trosa .room-index *,
+html.motion-reduced #trosa .ui-menu-list,html.motion-reduced #trosa .ui-menu-list *,
+html.motion-reduced #trosa .customer-picker-results,html.motion-reduced #trosa .customer-picker-results *,
+html.motion-reduced #trosa .cw-tz-pop,html.motion-reduced #trosa .cw-tz-pop *,
+html.motion-reduced #trosa .dl-content-in,html.motion-reduced #trosa #customerEditModal .cw-section.active,
+html.motion-reduced #trosa #customerEditModal .cw-form:not([hidden]),html.motion-reduced #trosa #customerAdvancedFilters:not([hidden]),
+html.motion-reduced #trosa .batch-bar.show,html.motion-reduced #trosa .add-customer-advanced,
+html.motion-reduced #trosa #customerEditModal .cw-app.cw-ready-in .cw-focus,
+html.motion-reduced #trosa #customerEditModal .cw-app.cw-ready-in .cw-panel,
+html.motion-reduced #trosa #customerEditModal .cw-app.cw-ready-in .cw-ident,html.motion-reduced #trosa .ld-state.is-on,
+html.motion-reduced .hand-tip{
+  animation:none !important;transition:none !important;transform:none !important;
+}
+html.motion-reduced .hand-tip{transform:none !important}
+html.motion-reduced #trosa :is(.ui-menu-trigger,.ld-ghost,.room-act,.customer-picker-option,.cw-tz-opt,
+  .cw-act,.dialogue-filter-btn,.inbox-filter,.ld-open):active{transform:none !important}

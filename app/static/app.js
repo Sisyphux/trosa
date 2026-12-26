@@ -351,6 +351,8 @@ function uiMenuOpen(id) {
   var els = uiMenuEls(id);
   if (!els.list || !els.trigger) return;
   Object.keys(_uiMenuRegistry).forEach(function(key) { if (key !== id && uiMenuIsOpen(key)) uiMenuClose(key, false); });
+  if (els.list._dlCloseTimer) { clearTimeout(els.list._dlCloseTimer); els.list._dlCloseTimer = null; }
+  els.list.classList.remove('is-closing');
   els.list.hidden = false;
   if (els.root) els.root.classList.add('is-open');
   els.trigger.setAttribute('aria-expanded', 'true');
@@ -363,9 +365,23 @@ function uiMenuOpen(id) {
 
 function uiMenuClose(id, refocus) {
   var els = uiMenuEls(id);
-  if (els.list) {
-    els.list.hidden = true;
-    els.list.querySelectorAll('.ui-menu-item.is-active').forEach(function(el) { el.classList.remove('is-active'); });
+  var list = els.list;
+  var wasOpen = !!(list && !list.hidden);
+  if (list) {
+    if (list._dlCloseTimer) { clearTimeout(list._dlCloseTimer); list._dlCloseTimer = null; }
+    list.hidden = true;
+    list.querySelectorAll('.ui-menu-item.is-active').forEach(function(el) { el.classList.remove('is-active'); });
+    if (wasOpen && !_motionReduced && !isMotionLite()) {
+      list.classList.remove('is-closing');
+      void list.offsetWidth;
+      list.classList.add('is-closing');
+      list._dlCloseTimer = setTimeout(function() {
+        list._dlCloseTimer = null;
+        list.classList.remove('is-closing');
+      }, 160);
+    } else {
+      list.classList.remove('is-closing');
+    }
   }
   if (els.root) els.root.classList.remove('is-open');
   if (els.trigger) {
@@ -1189,6 +1205,57 @@ function syncBlockElement(host, html) {
   if (restore) restore(host.firstElementChild || host);
 }
 
+// Whole-block update that keeps the screen still when nothing changed. A
+// refresh that returns the same markup leaves the DOM, focus and scroll alone;
+// changed markup is swapped once and, if there was content before, settles in
+// with a quiet 4px fade. Options: { silent: true } skips the fade.
+function setHtmlIfChanged(el, html, options) {
+  if (!el) return false;
+  html = html == null ? '' : String(html);
+  // Empty-state illustrations add hi-draw only on their first appearance so
+  // they sketch once. Treat that marker as non-structural, otherwise a refresh
+  // of an unchanged empty view would rewrite identical content.
+  var sig = html.replace(/ hi-draw(?=[\s"'])/g, '');
+  var tracked = Object.prototype.hasOwnProperty.call(el, '_htmlSig') && el._htmlSig !== undefined;
+  if (tracked && el._htmlSig === sig) return false;
+  var hadContent = tracked ? !!el._htmlSig : !!(el.firstElementChild || (el.textContent || '').trim());
+  var active = document.activeElement;
+  var keepId = active && active !== el && el.contains(active) && active.id ? active.id : '';
+  var selStart = null;
+  var selEnd = null;
+  if (keepId && typeof active.selectionStart === 'number') {
+    try { selStart = active.selectionStart; selEnd = active.selectionEnd; } catch (ignore) {}
+  }
+  el.innerHTML = html;
+  el._htmlSig = sig;
+  if (keepId) {
+    var nextFocus = document.getElementById(keepId);
+    if (nextFocus && nextFocus !== active && el.contains(nextFocus)) {
+      try { nextFocus.focus({ preventScroll: true }); } catch (ignore) {}
+      if (selStart != null && typeof nextFocus.setSelectionRange === 'function') {
+        try { nextFocus.setSelectionRange(selStart, selEnd); } catch (ignore) {}
+      }
+    }
+  }
+  if (hadContent && !(options && options.silent)) playContentReveal(el);
+  return true;
+}
+
+// Restart a one-shot entrance class on a container without touching its DOM.
+// The class is removed once the short reveal has run so no animation state
+// stays attached to the element.
+function playContentReveal(el) {
+  if (!el || _motionReduced || isMotionLite()) return;
+  el.classList.remove('dl-content-in');
+  void el.offsetWidth;
+  el.classList.add('dl-content-in');
+  if (el._dlRevealTimer) clearTimeout(el._dlRevealTimer);
+  el._dlRevealTimer = setTimeout(function() {
+    el._dlRevealTimer = null;
+    el.classList.remove('dl-content-in');
+  }, 240);
+}
+
 // After a direct repaint, give each row its identity and the markup it was
 // rendered from, so the next refresh can reuse it.
 function stampKeyedRows(container, selector, records, htmls, key) {
@@ -1345,6 +1412,12 @@ function initLiquidGlassPrototype() {
 }
 
 // ========== Toast ==========
+function dismissToast(toast) {
+  if (!toast || !toast.isConnected || toast.classList.contains('is-leaving')) return;
+  toast.classList.add('is-leaving');
+  setTimeout(function() { toast.remove(); }, _motionReduced ? 0 : 170);
+}
+
 function showToast(message, type) {
   type = type || 'info';
   var container = document.getElementById('toastContainer');
@@ -1355,10 +1428,7 @@ function showToast(message, type) {
   var iconName = icons[type] || "info";
   toast.innerHTML = (typeof handIcon === 'function' ? handIcon(iconName, { cls: 'hi-draw' }) : uiIcon(iconName)) + "<span>" + message + "</span>";
   container.appendChild(toast);
-  setTimeout(function() {
-    toast.classList.add('is-leaving');
-    setTimeout(function() { toast.remove(); }, _motionReduced ? 0 : 170);
-  }, 3500);
+  setTimeout(function() { dismissToast(toast); }, 3500);
 }
 
 function showToastAction(message, type, label, action) {
@@ -1368,9 +1438,9 @@ function showToastAction(message, type, label, action) {
   toast.appendChild(document.createTextNode(message + ' '));
   var button = document.createElement('button');
   button.type = 'button'; button.className = 'toast-action'; button.textContent = label;
-  button.onclick = function() { action(); toast.remove(); };
+  button.onclick = function() { action(); dismissToast(toast); };
   toast.appendChild(button); container.appendChild(toast);
-  setTimeout(function() { if (toast.isConnected) toast.remove(); }, 6000);
+  setTimeout(function() { dismissToast(toast); }, 6000);
 }
 
 // ========== Page Navigation ==========
@@ -1393,6 +1463,9 @@ var _searchRecentActiveIndex = -1;
 var _searchRecentsToken = 0;
 var _searchRecentsController = null;
 var _searchRecentOpen = false;
+// Session-only names for recently visited customers, so reopening the index
+// with the same recent ids paints immediately while the refresh runs.
+var _searchRecentRowsCache = {};
 
 function searchRecentStorageKey() {
   if (!currentUser) return '';
@@ -1479,6 +1552,7 @@ function clearGlobalSearchPreviewBox() {
   var input = document.getElementById('globalPageSearch');
   if (preview) {
     preview.innerHTML = '';
+    preview._recentsSig = '';
     preview.classList.remove('show', 'is-recents');
   }
   if (input) {
@@ -1717,15 +1791,28 @@ function renderSearchRecents(data, rowsById, options) {
     }
   });
   (data.terms || []).forEach(function(term) { items.push({ type: 'term', term: term }); });
-  preview.innerHTML = '';
   _searchRecentItems = items;
   var keepActive = !!(options && options.keepActive) && previousActive >= 0 && previousActive < items.length;
   _searchRecentActiveIndex = keepActive ? previousActive : 0;
   _searchRecentOpen = items.length > 0;
+  var recentsForm = preview.closest('.global-page-search');
+  if (recentsForm) recentsForm.classList.remove('has-query');
   if (!items.length) {
+    preview._recentsSig = '';
     clearGlobalSearchPreviewBox();
     return;
   }
+  // Shown as soon as the index opens (from the remembered shell) and refreshed
+  // with ledger rows; when both describe the same rows, keep the drawn list.
+  var recentsSig = JSON.stringify(items);
+  var recentsForm = preview.closest('.global-page-search');
+  if (recentsForm) recentsForm.classList.remove('has-query');
+  if (preview._recentsSig === recentsSig && preview.classList.contains('show') && preview.classList.contains('is-recents')) {
+    input.setAttribute('aria-expanded', 'true');
+    setSearchRecentActive(_searchRecentActiveIndex);
+    return;
+  }
+  preview.innerHTML = '';
   var appendOption = function(tag, id, index, className) {
     var button = document.createElement('button');
     button.type = 'button';
@@ -1788,7 +1875,15 @@ function renderSearchRecents(data, rowsById, options) {
   };
   appendGroup('最近访问的客户', items.filter(function(item) { return item.type === 'customer'; }));
   appendGroup('最近搜过的词', items.filter(function(item) { return item.type === 'term'; }));
+  preview._recentsSig = recentsSig;
   preview.classList.add('show', 'is-recents');
+  // Remember how much room the in-flow recents take, so starting a typed query
+  // (which floats results over the nav) keeps the nav exactly where it was.
+  var form = recentsForm;
+  if (form) {
+    var marginTop = parseFloat(getComputedStyle(preview).marginTop) || 0;
+    form.style.setProperty('--dl-recents-space', Math.max(0, Math.round(preview.offsetHeight + marginTop)) + 'px');
+  }
   input.setAttribute('aria-expanded', 'true');
   setSearchRecentActive(_searchRecentActiveIndex);
 }
@@ -1802,17 +1897,36 @@ async function loadSearchRecents() {
   resetSearchRecentsState();
   var token = _searchRecentsToken;
   if (!searchRecentStorageKey() || !searchRecentsQueryIsEmpty()) {
+    var noForm = document.querySelector('#roomIndex .global-page-search');
+    if (noForm && searchRecentsQueryIsEmpty()) noForm.classList.remove('has-query');
     clearGlobalSearchPreviewBox();
     return;
   }
   var data = readSearchRecents();
   if (!data.customers.length && !data.terms.length) {
+    var emptyForm = document.querySelector('#roomIndex .global-page-search');
+    if (emptyForm) emptyForm.classList.remove('has-query');
     clearGlobalSearchPreviewBox();
     return;
   }
   if (!isRoomIndexOpen()) return;
   var rowsById = {};
   if (data.customers.length) {
+    var cacheKey = data.customers.slice().sort(function(a, b) { return a - b; }).join(',');
+    var cachedRows = _searchRecentRowsCache[cacheKey];
+    if (cachedRows) {
+      cachedRows.forEach(function(row) {
+        var cachedId = Number(row && row.id);
+        if (cachedId) rowsById[cachedId] = row;
+      });
+      if (isRoomIndexOpen() && searchRecentsQueryIsEmpty()) {
+        renderSearchRecents(data, rowsById, { keepActive: false });
+      }
+    } else if (isRoomIndexOpen() && searchRecentsQueryIsEmpty()) {
+      // Show the remembered shell immediately so the index opens at its final
+      // height; the ledger rows below still refresh the names when they arrive.
+      renderSearchRecents(data, rowsById, { keepActive: false });
+    }
     var controller = typeof AbortController === 'function' ? new AbortController() : null;
     _searchRecentsController = controller;
     try {
@@ -1825,10 +1939,15 @@ async function loadSearchRecents() {
       });
       if (token !== _searchRecentsToken) return;
       if (payload === null) return;
+      var freshRows = [];
+      rowsById = {};
       ((payload && payload.rows) || []).forEach(function(row) {
         var rowId = Number(row && row.id);
-        if (rowId) rowsById[rowId] = row;
+        if (!rowId) return;
+        rowsById[rowId] = row;
+        freshRows.push(row);
       });
+      _searchRecentRowsCache[cacheKey] = freshRows;
     } catch (error) {
       if (token !== _searchRecentsToken || (error && error.name === 'AbortError')) return;
     }
@@ -1918,7 +2037,9 @@ function scheduleGlobalSearchPreview() {
   var input = document.getElementById('globalPageSearch');
   var query = input ? input.value.trim() : '';
   var form = input && input.closest('.global-page-search');
-  if (form) form.classList.toggle('has-query', !!query);
+  // When a query becomes empty, leave has-query (and the spacing that holds
+  // the nav in place) until recents actually replace the results.
+  if (form && query) form.classList.add('has-query');
   _globalSearchResults = [];
   _globalSearchTotal = 0;
   _globalSearchActiveIndex = 0;
@@ -2095,6 +2216,7 @@ var ROOM_PAGE_NAMES = {
   calendar: '跟进日历', history: '沟通记录', logs: '操作日志', settings: '设置'
 };
 var _roomIndexReturnFocus = null;
+var _roomIndexCloseTimer = null;
 
 function roomDateText() {
   var weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -2425,10 +2547,33 @@ function isRoomIndexOpen() {
 
 function setRoomIndexOpen(isOpen, options) {
   var layer = document.getElementById('roomIndex');
-  if (!layer || !!isOpen === !layer.hidden) return;
+  if (!layer) return;
+  if (isOpen && _roomIndexCloseTimer) {
+    clearTimeout(_roomIndexCloseTimer);
+    _roomIndexCloseTimer = null;
+  }
+  if (!!isOpen === !layer.hidden) return;
   var brand = document.getElementById('roomBrand');
   layer.hidden = !isOpen;
+  if (!isOpen) {
+    var indexForm = layer.querySelector('.global-page-search');
+    if (indexForm) {
+      indexForm.style.removeProperty('--dl-recents-space');
+      indexForm.classList.remove('has-query');
+    }
+  }
+  layer.classList.remove('is-closing');
   layer.classList.toggle('is-open', !!isOpen);
+  if (!isOpen && !_motionReduced && !isMotionLite()) {
+    // Keep the layer on screen for a short fade-out after hidden is set, so
+    // sighted users do not see it vanish in a single frame. Pointer events and
+    // focus semantics already treat it as closed.
+    layer.classList.add('is-closing');
+    _roomIndexCloseTimer = setTimeout(function() {
+      _roomIndexCloseTimer = null;
+      layer.classList.remove('is-closing');
+    }, 170);
+  }
   document.documentElement.classList.toggle('room-index-open', !!isOpen);
   // While the index is up the room behind it must not take clicks or focus.
   ['roomMain', 'roomTop', 'roomBot'].forEach(function(id) {
@@ -5476,6 +5621,21 @@ function customerPickerLabel(customer) {
   return customer.company || customer.name || '未命名客户';
 }
 
+function closeCustomerPickerResults(results) {
+  if (!results) return;
+  var wasShown = results.classList.contains('show');
+  results.classList.remove('show');
+  if (results._dlCloseTimer) { clearTimeout(results._dlCloseTimer); results._dlCloseTimer = null; }
+  if (!wasShown || _motionReduced || isMotionLite()) { results.classList.remove('is-closing'); return; }
+  results.classList.remove('is-closing');
+  void results.offsetWidth;
+  results.classList.add('is-closing');
+  results._dlCloseTimer = setTimeout(function() {
+    results._dlCloseTimer = null;
+    results.classList.remove('is-closing');
+  }, 160);
+}
+
 function initializeCustomerPicker(pickerId, customers) {
   var picker = document.getElementById(pickerId);
   if (!picker) return;
@@ -5485,8 +5645,9 @@ function initializeCustomerPicker(pickerId, customers) {
   _customerPickerRegistry[pickerId] = { customers: customers || [], filtered: [] };
   hidden.value = '';
   input.value = '';
+  if (results._dlCloseTimer) { clearTimeout(results._dlCloseTimer); results._dlCloseTimer = null; }
   results.innerHTML = '';
-  results.classList.remove('show');
+  results.classList.remove('show', 'is-closing');
   if (input.dataset.pickerReady === '1') return;
   input.dataset.pickerReady = '1';
   input.addEventListener('focus', function() { renderCustomerPicker(pickerId); });
@@ -5500,10 +5661,10 @@ function initializeCustomerPicker(pickerId, customers) {
       event.preventDefault();
       selectCustomerPicker(pickerId, 0);
     }
-    if (event.key === 'Escape') results.classList.remove('show');
+    if (event.key === 'Escape') closeCustomerPickerResults(results);
   });
   input.addEventListener('blur', function() {
-    setTimeout(function() { results.classList.remove('show'); }, 120);
+    setTimeout(function() { closeCustomerPickerResults(results); }, 120);
   });
 }
 
@@ -5518,16 +5679,20 @@ function renderCustomerPicker(pickerId) {
     return [customer.company, customer.name, customer.primary_contact_name, customer.primary_contact_email, customer.country, customer.field, customer.tags]
       .some(function(value) { return String(value || '').toLowerCase().indexOf(q) >= 0; });
   }).slice(0, 8);
+  var html;
   if (!state.filtered.length) {
-    results.innerHTML = '<div class="customer-picker-empty">没有找到匹配的客户</div>';
+    html = '<div class="customer-picker-empty">没有找到匹配的客户</div>';
   } else {
-    results.innerHTML = state.filtered.map(function(customer, index) {
+    html = state.filtered.map(function(customer, index) {
       var primary = customerPickerLabel(customer);
       var secondary = [customer.name !== primary ? customer.name : '', customer.primary_contact_name, customer.country, customer.field].filter(Boolean).join(' · ');
       return '<button type="button" class="customer-picker-option" onmousedown="event.preventDefault()" onclick="selectCustomerPicker(\'' + pickerId + '\',' + index + ')"><strong>' + escapeHtml(primary) + '</strong>' +
         (secondary ? '<span>' + escapeHtml(secondary) + '</span>' : '') + '</button>';
     }).join('');
   }
+  if (results.innerHTML !== html) results.innerHTML = html;
+  if (results._dlCloseTimer) { clearTimeout(results._dlCloseTimer); results._dlCloseTimer = null; }
+  results.classList.remove('is-closing');
   results.classList.add('show');
 }
 
@@ -5538,7 +5703,7 @@ function selectCustomerPicker(pickerId, index) {
   if (!picker || !customer) return;
   picker.querySelector('input[type="hidden"]').value = customer.id;
   picker.querySelector('input[type="search"]').value = customerPickerLabel(customer) + (customer.country ? ' · ' + customer.country : '');
-  picker.querySelector('.customer-picker-results').classList.remove('show');
+  closeCustomerPickerResults(picker.querySelector('.customer-picker-results'));
   if (pickerId === 'inboxReplyCustomerPicker') setFieldInlineError('inboxReplyCustomerSearch', 'inboxReplyCustomerError', '');
 }
 
@@ -7127,12 +7292,12 @@ function renderTodayFocus(r) {
   if (website && !/^https?:\/\//i.test(website)) website = 'https://' + website;
   // The room holds one sentence and one solid button: what happens next, and the
   // way to record that it happened. Everything else is a quiet secondary action.
-  el.innerHTML = '<div class="room-acts">' +
+  setHtmlIfChanged(el, '<div class="room-acts">' +
       '<button type="button" class="room-act primary" onclick="openTodayCommunicationConfirm()" title="确认记录后，这条待办会一并完成，也可以顺手安排下一步">记录沟通</button>' +
       '<button type="button" class="room-act" onclick="openEditModal(' + Number(r.customer_id) + ',{returnTo:\'dashboard\'})">查看客户</button>' +
       (website ? '<a class="room-act" href="' + escapeHtml(website) + '" target="_blank" rel="noopener">访问网站</a>' : '') +
     '</div>' +
-    (contact ? '<p class="room-hint">联系人：' + escapeHtml(contact) + '</p>' : '');
+    (contact ? '<p class="room-hint">联系人：' + escapeHtml(contact) + '</p>' : ''));
   renderTodayWideDetail(r, name, meta, website);
   updateTodayFocusClock(r);
   updateTodayRoomStatus();
@@ -7295,6 +7460,11 @@ async function loadTodayFacts(customerId) {
   } catch (error) {
     if (token !== _todayFactsToken || (error && error.name === 'AbortError')) return;
     var meta = document.getElementById('todayFactsMeta');
+    if (hasRows) {
+      // Keep the records already on screen; say only that refresh failed.
+      showToast('最近沟通暂时无法读取，显示的是上一次的结果', 'error');
+      return;
+    }
     if (meta) meta.textContent = '';
     body.innerHTML = '<div class="room-note is-error" role="alert"><span>最近沟通暂时无法读取，客户数据没有被清空。</span> <button type="button" class="room-act" onclick="loadTodayFacts(' + id + ')">重新加载</button></div>';
   }
@@ -7310,14 +7480,15 @@ function renderTodayWideDetail(r, name, meta, website) {
   var signature = JSON.stringify([r.customer_id, name, meta, website]);
   if (el.dataset.shellSignature === signature && el.querySelector('#todayFacts')) { loadTodayFacts(r.customer_id); return; }
   el.dataset.shellSignature = signature;
-  el.innerHTML =
+  setHtmlIfChanged(el,
     '<div class="room-ident"><h3 class="room-company">' + handUnderlined(escapeHtml(name)) + '</h3>' +
       (meta ? '<p class="room-lines">' + escapeHtml(meta) + '</p>' : '') +
       '<div class="tide-dock-clock" id="todayDockClock"></div></div>' +
     '<section class="room-panel" aria-label="最近沟通">' +
       '<div class="room-panel-head"><span class="micro">最近沟通</span><span class="micro tnum" id="todayFactsMeta"></span></div>' +
       '<div class="room-panel-body lit-group" id="todayFacts" aria-live="polite"></div>' +
-    '</section>';
+    '</section>', { silent: true });
+  playContentReveal(el);
   loadTodayFacts(r.customer_id);
 }
 
@@ -7460,7 +7631,7 @@ function renderTodaySchedule(reminders, preferDate) {
       '<span class="schedule-weekday">' + weekdays[date.getDay()] + '</span><strong>' + date.getDate() + '</strong>' +
       (tasks.length ? '<span class="schedule-count">' + tasks.length + ' 项</span>' : '<span class="schedule-empty">—</span>') + '</button>';
   }
-  grid.innerHTML = html;
+  setHtmlIfChanged(grid, html, { silent: true });
   var initialDate = preferDate || firstTaskDate || localDateString(new Date(Date.now() + 86400000));
   showTodayScheduleDetail(initialDate);
 }
@@ -7471,15 +7642,16 @@ function showTodayScheduleDetail(dateStr) {
   });
   var tasks = todayScheduleData[dateStr] || [];
   var el = document.getElementById('todayScheduleDetail');
+  if (!el) return;
   if (!tasks.length) {
-    el.innerHTML = '<strong>' + formatChineseDate(dateStr) + '</strong><span>没有安排</span>';
+    setHtmlIfChanged(el, '<strong>' + formatChineseDate(dateStr) + '</strong><span>没有安排</span>');
     return;
   }
   var html = '<strong>' + formatChineseDate(dateStr) + '</strong><div class="schedule-detail-items">';
   tasks.forEach(function(r) {
     html += '<div class="schedule-detail-item"><span><b>' + escapeHtml(r.customer_company || r.customer_name || '客户') + '</b>' + escapeHtml(' · ' + (r.task_title || r.title || r.content || '联系客户')) + '</span><button class="text-action" onclick="openCompleteModal(' + r.id + ')">记录</button></div>';
   });
-  el.innerHTML = html + '</div>';
+  setHtmlIfChanged(el, html + '</div>');
 }
 
 async function loadWeeklyFollowList(prefetchedData) {
@@ -10081,7 +10253,7 @@ function updateCustomerWorkspaceIdentity(customer) {
   if (site.url) second.push('<a class="cw-site" href="' + escapeHtml(site.url) + '" target="_blank" rel="noopener" title="在新窗口访问 ' + escapeHtml(site.host) + '">' + escapeHtml(site.host) + '</a>');
   var aliases = (customer.aliases || []).filter(Boolean);
   if (aliases.length) second.unshift('又名 ' + aliases.map(escapeHtml).join('、'));
-  meta.innerHTML = (first ? '<b>' + first + '</b>' : '') + (first && second.length ? '<br>' : '') + second.join(' · ');
+  setHtmlIfChanged(meta, (first ? '<b>' + first + '</b>' : '') + (first && second.length ? '<br>' : '') + second.join(' · '), { silent: true });
 }
 
 function setCustomerWorkspaceState(state, title, message, progress) {
@@ -10091,6 +10263,7 @@ function setCustomerWorkspaceState(state, title, message, progress) {
   var messageEl = document.getElementById('customerWorkspaceLoadingMessage');
   var retryButton = document.getElementById('customerWorkspaceRetryButton');
   if (!modal || !loading) return;
+  var wasBlocked = modal.classList.contains('is-loading') || modal.classList.contains('is-error');
   var blocked = state === 'loading' || state === 'error';
   modal.classList.toggle('is-loading', blocked);
   modal.classList.toggle('is-error', state === 'error');
@@ -10101,6 +10274,24 @@ function setCustomerWorkspaceState(state, title, message, progress) {
   if (titleEl) titleEl.textContent = title || (state === 'error' ? '客户资料暂时无法加载' : '正在读取…');
   if (messageEl) messageEl.textContent = message || (state === 'error' ? '可以重试；当前不会覆盖你正在查看的其他客户。' : '');
   if (retryButton) retryButton.hidden = state !== 'error';
+  var app = modal.querySelector('.cw-app');
+  if (app) {
+    if (blocked) {
+      if (app._dlReadyTimer) { clearTimeout(app._dlReadyTimer); app._dlReadyTimer = null; }
+      app.classList.remove('cw-ready-in');
+    } else if (state === 'ready' && wasBlocked && !_motionReduced && !isMotionLite()) {
+      // Loading placeholder → real record: let the content arrive instead of
+      // snapping in all at once. The class cleans up after the fade finishes.
+      if (app._dlReadyTimer) clearTimeout(app._dlReadyTimer);
+      app.classList.remove('cw-ready-in');
+      void app.offsetWidth;
+      app.classList.add('cw-ready-in');
+      app._dlReadyTimer = setTimeout(function() {
+        app._dlReadyTimer = null;
+        app.classList.remove('cw-ready-in');
+      }, 320);
+    }
+  }
 }
 
 function retryCustomerDetail() {
@@ -10840,22 +11031,22 @@ function renderCustomerNextTask(reminders) {
   el.hidden = false;
   if (!next) {
     // A record without a next step is a normal state, not a warning.
-    el.innerHTML = '<h2 class="cw-h2 is-empty">还没有安排下一步</h2>' + customerFollowHintHtml() + customerClockHtml();
-    if (actions) actions.innerHTML =
+    setHtmlIfChanged(el, '<h2 class="cw-h2 is-empty">还没有安排下一步</h2>' + customerFollowHintHtml() + customerClockHtml(), { silent: true });
+    if (actions) setHtmlIfChanged(actions,
       '<button type="button" class="cw-act cw-primary" id="customerTaskActionButton" onclick="openCustomerTaskModal(\'create\')">安排下一步</button>' +
-      '<button type="button" class="cw-act" onclick="openCustomerFollowComposer()">记录沟通</button>';
+      '<button type="button" class="cw-act" onclick="openCustomerFollowComposer()">记录沟通</button>', { silent: true });
     if (quickActions) quickActions.hidden = true;
     renderCustomerRoomCounts();
     return;
   }
   var title = next.title || next.content || '联系客户';
-  el.innerHTML = '<h2 class="cw-h2">' + handUnderlined(escapeHtml(title)) + '</h2>' +
+  setHtmlIfChanged(el, '<h2 class="cw-h2">' + handUnderlined(escapeHtml(title)) + '</h2>' +
     '<p class="cw-when tnum">' + escapeHtml(cwWhen(next.remind_date)) + '</p>' +
-    (next.reason ? '<p class="cw-reason">' + escapeHtml(next.reason) + '</p>' : '') + customerClockHtml();
-  if (actions) actions.innerHTML =
+    (next.reason ? '<p class="cw-reason">' + escapeHtml(next.reason) + '</p>' : '') + customerClockHtml(), { silent: true });
+  if (actions) setHtmlIfChanged(actions,
     '<button type="button" class="cw-act cw-primary" onclick="openCustomerFollowComposer()">记录沟通</button>' +
     '<button type="button" class="cw-act" id="customerTaskActionButton" onclick="openCustomerTaskModal()">调整</button>' +
-    '<button type="button" class="cw-act" onclick="completeCustomerNextTask(this)">标记完成</button>';
+    '<button type="button" class="cw-act" onclick="completeCustomerNextTask(this)">标记完成</button>', { silent: true });
   if (quickActions) quickActions.hidden = false;
   renderCustomerRoomCounts();
 }
@@ -10995,7 +11186,7 @@ function renderCustomerFactsBrief(customer) {
     dateEl.textContent = '今天 ' + localDateString() + ' · ' + CW_WEEKDAYS[today.getDay()] + ' · ' + lastText;
   }
   var view = document.getElementById('cwProfileView');
-  if (view) view.innerHTML = customerProfileHtml(customer);
+  if (view) setHtmlIfChanged(view, customerProfileHtml(customer), { silent: true });
   renderCustomerRoomCounts();
 }
 
@@ -11136,10 +11327,15 @@ function closeCustomerTimezonePicker(focusTrigger) {
     pop._trigger.setAttribute('aria-expanded', 'false');
     if (focusTrigger) pop._trigger.focus();
   }
-  pop.remove();
+  if (_motionReduced || isMotionLite()) { pop.remove(); return; }
+  pop.classList.add('is-closing');
+  pop.setAttribute('aria-hidden', 'true');
+  setTimeout(function() { if (pop.isConnected) pop.remove(); }, 160);
 }
 function openCustomerTimezonePicker(trigger) {
   if (_cwTzPop) { var same = _cwTzPop._trigger === trigger; closeCustomerTimezonePicker(); if (same) return; }
+  // A previous popover may still be fading out after a quick reopen; drop it now.
+  document.querySelectorAll('#customerEditModal .cw-tz-pop.is-closing').forEach(function(old) { old.remove(); });
   var root = trigger.closest('.cw-tz');
   var current = trigger.getAttribute('data-tz') || '';
   var ms = Date.now();
@@ -11181,7 +11377,7 @@ function openCustomerTimezonePicker(trigger) {
     }).join('');
     if (!shown.length) html = '<li class="cw-tz-none">没有找到</li>';
     if (current && !q) html += '<li class="cw-tz-opt cw-tz-clear" role="option" aria-selected="false" data-i="clear">清除时区</li>';
-    list.innerHTML = html;
+    if (list.innerHTML !== html) list.innerHTML = html;
     var start = 0;
     if (!q && current) shown.forEach(function(r, i) { if (r.o.value === current) start = i; });
     mark(start);
@@ -11998,9 +12194,10 @@ document.addEventListener('click', function(event) {
 
 function renderContacts(contacts) {
   var el = document.getElementById('contactsList');
+  if (!el) return;
   if (!contacts || contacts.length === 0) {
-    el.innerHTML = '<div class="cw-empty">' + emptyStateHtml('contacts', '还没有联系人', '记录沟通时填写邮箱或电话，也可以直接添加。',
-      '<button type="button" class="cw-link" onclick="setCwForm(\'cwContactForm\', true)">添加联系人</button>', { compact: true }) + '</div>';
+    setHtmlIfChanged(el, '<div class="cw-empty">' + emptyStateHtml('contacts', '还没有联系人', '记录沟通时填写邮箱或电话，也可以直接添加。',
+      '<button type="button" class="cw-link" onclick="setCwForm(\'cwContactForm\', true)">添加联系人</button>', { compact: true }) + '</div>', { silent: true });
     return;
   }
   var html = '';
@@ -12042,7 +12239,7 @@ function renderContacts(contacts) {
       '<button class="cw-link" type="button" onclick="deleteContact(' + contactId + ')" aria-label="删除联系人 ' + displayName + '">删除</button></span></div>' +
       emailBlock + '</div>';
   });
-  el.innerHTML = html;
+  setHtmlIfChanged(el, html, { silent: true });
   if (_editingContactId) {
     var editingContact = contacts.find(function(contact) { return Number(contact.id) === Number(_editingContactId); });
     syncContactEditInputValues(editingContact);
@@ -12292,11 +12489,11 @@ function renderCustomerFiles(files) {
   if (!el) return;
   files = files || [];
   if (!files.length) {
-    el.innerHTML = '<div class="cw-empty">' + emptyStateHtml('files', '还没有客户文件', '报价单、样品图、合同放在这里，随客户保存。',
-      '<button type="button" class="cw-link" onclick="setCwForm(\'customerFileCompose\', true)">添加文件</button>', { compact: true }) + '</div>';
+    setHtmlIfChanged(el, '<div class="cw-empty">' + emptyStateHtml('files', '还没有客户文件', '报价单、样品图、合同放在这里，随客户保存。',
+      '<button type="button" class="cw-link" onclick="setCwForm(\'customerFileCompose\', true)">添加文件</button>', { compact: true }) + '</div>', { silent: true });
     return;
   }
-  el.innerHTML = files.map(function(f) {
+  setHtmlIfChanged(el, files.map(function(f) {
     var mode = f.missing ? 'download' : _customerFileOpenMode(f.original_name);
     var date = (f.created_at || '').slice(0, 10);
     var sub = [f.category, customerFileSizeText(f.file_size), f.uploaded_by ? '由 ' + f.uploaded_by + ' 上传' : '', f.missing ? '文件本体缺失' : ''].filter(Boolean).map(escapeHtml).join(' · ');
@@ -12310,7 +12507,7 @@ function renderCustomerFiles(files) {
       '<div class="cw-pmain"><b title="' + escapeHtml(f.original_name) + '">' + escapeHtml(f.original_name) + '</b>' +
       '<span class="cw-sm">' + sub + '</span>' + acts + '</div>' +
       '<time class="tnum">' + escapeHtml(cwMonthDay(date)) + '</time></div>';
-  }).join('');
+  }).join(''), { silent: true });
 }
 
 function openCustomerFilePicker() {
@@ -14844,7 +15041,10 @@ async function loadCalendar(options) {
   var background = !!options.background;
   var grid = document.getElementById('calendarGrid');
   var hasData = Object.keys(calendarData).length > 0;
-  if (grid && !hasData && !background) grid.innerHTML = loadLoadingHtml('正在加载跟进日历…');
+  if (grid && !hasData && !background) {
+    grid.innerHTML = loadLoadingHtml('正在加载跟进日历…');
+    grid._htmlSig = undefined;
+  }
   try {
     var results = await Promise.all([api('/api/reminders/today'), api('/api/reminders/upcoming')]);
     // GET 命中 401 时 apiOnce 返回 null；那是登录过期，不是“这个月没有安排”。
@@ -14863,8 +15063,6 @@ async function loadCalendar(options) {
     calendarRefreshNotice('');
     renderCalendar();
   } catch(e) {
-    var detail = document.getElementById('calendarDetail');
-    if (detail) detail.innerHTML = '';
     if (background && hasData) {
       // 后台刷新失败不能把已显示的日历替换成错误页：保留旧数据，只提示刷新失败。
       calendarRefreshNotice('刷新失败，显示的是上一次读取的结果。');
@@ -14880,11 +15078,13 @@ function renderCalendar() {
   var grid = document.getElementById('calendarGrid');
   var title = document.getElementById('calendarTitle');
   title.textContent = calendarYear + '年' + (calendarMonth + 1) + '月';
+  var detail = document.getElementById('calendarDetail');
   if (_calendarLoadFailed) {
     // 记住最近一次加载失败：翻月 / 局部刷新重画时不能被空月历覆盖。
     grid.setAttribute('data-state', 'error');
-    grid.innerHTML = loadFailureHtml(_calendarLastError, '跟进日历', 'loadCalendar()');
-    document.getElementById('calendarDetail').innerHTML = '';
+    setHtmlIfChanged(grid, loadFailureHtml(_calendarLastError, '跟进日历', 'loadCalendar()'), { silent: true });
+    _calendarDetailDate = '';
+    if (detail) setHtmlIfChanged(detail, '', { silent: true });
     return;
   }
   grid.removeAttribute('data-state');
@@ -14914,16 +15114,26 @@ function renderCalendar() {
   for (var d = 1; d <= remaining; d++) {
     html += '<div class="calendar-day other-month"><div class="day-num">' + d + '</div></div>';
   }
-  grid.innerHTML = html;
-  document.getElementById('calendarDetail').innerHTML = '';
+  setHtmlIfChanged(grid, html, { silent: true });
+  // A background refresh must not clear the day the person is reading; keep it
+  // in sync when it still belongs to the month on screen.
+  var monthPrefix = calendarYear + '-' + String(calendarMonth + 1).padStart(2, '0');
+  if (detail) {
+    if (_calendarDetailDate && _calendarDetailDate.substring(0, 7) === monthPrefix) {
+      showCalendarDetail(_calendarDetailDate, { silent: true });
+    } else {
+      setHtmlIfChanged(detail, '', { silent: true });
+    }
+  }
 }
 
-function showCalendarDetail(dateStr) {
+function showCalendarDetail(dateStr, options) {
   _calendarDetailDate = dateStr;
   var tasks = calendarData[dateStr] || [];
   var el = document.getElementById('calendarDetail');
+  if (!el) return;
   if (tasks.length === 0) {
-    el.innerHTML = '<div class="card" style="margin-top:16px;"><div class="card-body">' + emptyStateHtml('day', formatChineseDate(dateStr) + '没有安排', '在客户页确认下一步和日期后，会出现在这里。', '', { compact: true }) + '</div></div>';
+    setHtmlIfChanged(el, '<div class="card" style="margin-top:16px;"><div class="card-body">' + emptyStateHtml('day', formatChineseDate(dateStr) + '没有安排', '在客户页确认下一步和日期后，会出现在这里。', '', { compact: true }) + '</div></div>', { silent: !!(options && options.silent) });
     return;
   }
   var html = '<div class="card" style="margin-top:16px;"><div class="card-header"><h3>' + formatChineseDate(dateStr) + ' · ' + tasks.length + ' 项</h3></div><div class="card-body">';
@@ -14940,19 +15150,21 @@ function showCalendarDetail(dateStr) {
       (overdue ? '<span class="badge badge-overdue">逾期</span>' : '') + (r.level ? levelBadge(r.level) : '') + '<button class="btn btn-sm" onclick="openCompleteModal(' + r.id + ')">记录沟通</button></div></div>';
   });
   html += '</div></div>';
-  el.innerHTML = html;
+  setHtmlIfChanged(el, html, { silent: !!(options && options.silent) });
 }
 
 function changeMonth(delta) {
   calendarMonth += delta;
   if (calendarMonth > 11) { calendarMonth = 0; calendarYear++; }
   if (calendarMonth < 0) { calendarMonth = 11; calendarYear--; }
+  _calendarDetailDate = '';
   syncCalendarRoute();
   loadCalendar();
 }
 
 function goToday() {
   var now = new Date(); calendarYear = now.getFullYear(); calendarMonth = now.getMonth();
+  _calendarDetailDate = '';
   syncCalendarRoute();
   loadCalendar();
 }
@@ -14990,14 +15202,23 @@ async function loadHistory() {
   _pageDataLoadedAt = Date.now();
   var token = ++_historyLoadToken;
   var el = document.getElementById('historyTimeline');
-  if (el) el.innerHTML = loadLoadingHtml('正在加载沟通记录…');
+  if (!el) return;
+  var hasRendered = el.dataset.loaded === '1';
+  if (!hasRendered) {
+    el.innerHTML = loadLoadingHtml('正在加载沟通记录…');
+    el._htmlSig = undefined;
+  }
   try {
     var history = await api('/api/follow-history');
     // 快速切换 / 重复进入页面时，先发后到的响应不能覆盖新结果。
     if (token !== _historyLoadToken) return;
     // GET 命中 401 时 apiOnce 返回 null：那是登录过期，不是“暂无沟通记录”。
     if (history === null) throw loadAuthError();
-    if (!history || history.length === 0) { el.innerHTML = emptyStateHtml('log', '暂无沟通记录', ''); return; }
+    if (!history || history.length === 0) {
+      setHtmlIfChanged(el, emptyStateHtml('log', '暂无沟通记录', ''));
+      el.dataset.loaded = '1';
+      return;
+    }
     _followTimelineCache = {};
     var html = '<div class="timeline">';
     history.forEach(function(h) {
@@ -15011,10 +15232,12 @@ async function loadHistory() {
         '</div></div>';
     });
     html += '</div>';
-    el.innerHTML = html;
+    setHtmlIfChanged(el, html);
+    el.dataset.loaded = '1';
   } catch(e) {
     if (token !== _historyLoadToken) return;
-    if (el) el.innerHTML = loadFailureHtml(e, '沟通记录', 'loadHistory()');
+    el.dataset.loaded = '';
+    setHtmlIfChanged(el, loadFailureHtml(e, '沟通记录', 'loadHistory()'));
   }
 }
 
@@ -15287,14 +15510,14 @@ function showFollowUndoToast(logId, removed) {
         var changedKey = upsertCustomerTimelineEntry(Object.assign({ type: 'follow' }, removed));
         syncCustomerWorkspaceAfterCommunication(removed.customer_id, removed, changedKey);
       }
-      toast.remove();
+      dismissToast(toast);
       showToast('记录已恢复', 'success');
       if (customerModal) reconcileCustomerTimeline({ includeSummary: true, ensureKey: changedKey }).catch(function() {});
       else loadHistory();
     } catch(e) {}
   };
   container.appendChild(toast);
-  setTimeout(function() { if (toast.isConnected) toast.remove(); }, 10000);
+  setTimeout(function() { if (toast.isConnected) dismissToast(toast); }, 10000);
 }
 
 // ========== ACTIVITY LOGS ==========
@@ -15323,23 +15546,46 @@ function logTimeLabel(createdAt) {
   return historyDateLabel(value) + ' ' + value.substring(11, 16);
 }
 var _logsLoadToken = 0;
+var _logsCache = {};
+function syncLogFilterButtons(el, action) {
+  if (!el) return;
+  el.querySelectorAll('[data-log-action]').forEach(function(button) {
+    var on = button.getAttribute('data-log-action') === action;
+    button.classList.toggle('btn-primary', on);
+    button.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
 async function loadLogs(action) {
   _pageDataLoadedAt = Date.now();
   var token = ++_logsLoadToken;
   var currentAction = action || 'all';
   syncLogsRoute(currentAction);
   var el = document.getElementById('logsList');
+  if (!el) return;
 
   // 筛选按钮栏始终保留：失败后用户仍能切换筛选或重试。
   var actions_list = ['all', 'CREATE', 'UPDATE', 'DELETE', 'COMPLETE', 'SYNC'];
   var labels = ['全部', '创建', '更新', '已删除', '完成', '同步'];
-  var filterHtml = '<div style="margin-bottom:12px;display:flex;gap:6px;flex-wrap:wrap;">';
+  var filterHtml = '<div class="logs-filter-bar" style="margin-bottom:12px;display:flex;gap:6px;flex-wrap:wrap;">';
   actions_list.forEach(function(a, i) {
     var isActive = a === currentAction;
-    filterHtml += '<button class="btn btn-sm' + (isActive ? ' btn-primary' : '') + '" onclick="loadLogs(\'' + a + '\')" style="font-size:0.72rem;">' + labels[i] + '</button>';
+    filterHtml += '<button id="logsFilter-' + a + '" data-log-action="' + a + '" aria-pressed="' + (isActive ? 'true' : 'false') + '" class="btn btn-sm' + (isActive ? ' btn-primary' : '') + '" onclick="loadLogs(\'' + a + '\')" style="font-size:0.72rem;">' + labels[i] + '</button>';
   });
   filterHtml += '</div>';
-  if (el) el.innerHTML = filterHtml + loadLoadingHtml('正在加载操作日志…');
+  // The filter bar is the stable shell: once it is on screen (even over an
+  // empty or loading state), keep it and its pressed button in place so focus
+  // and the visible rows survive the request.
+  var hasShell = !!el.querySelector('.logs-filter-bar');
+  if (!hasShell) {
+    el.innerHTML = filterHtml + loadLoadingHtml('正在加载操作日志…');
+    delete el._htmlSig;
+  } else {
+    // Switching filters keeps the previous rows on screen until the new ones
+    // arrive; only the pressed filter changes immediately.
+    syncLogFilterButtons(el, currentAction);
+    var cachedHtml = _logsCache[currentAction];
+    if (cachedHtml) setHtmlIfChanged(el, cachedHtml);
+  }
   try {
     var url = '/api/logs?limit=100';
     if (currentAction !== 'all') url += '&action=' + encodeURIComponent(currentAction);
@@ -15351,28 +15597,29 @@ async function loadLogs(action) {
     var html = filterHtml;
     if (!logs || logs.length === 0) {
       html += emptyStateHtml('log', '暂无操作日志', '');
-      el.innerHTML = html;
-      return;
+    } else {
+      var previousTime = '';
+      logs.forEach(function(l) {
+        var badgeClass = '';
+        if (l.action === 'create') badgeClass = 'badge-today';
+        else if (l.action === 'update') badgeClass = 'badge-info';
+        else if (l.action === 'delete') badgeClass = 'badge-overdue';
+        else if (l.action === 'complete') badgeClass = '';
+        // 连续几条同一时刻只写一次时间；完整时间留在悬停提示里。
+        var timeText = logTimeLabel(l.created_at);
+        var shownTime = timeText === previousTime ? '' : timeText;
+        previousTime = timeText;
+        html += '<div class="log-item"><span class="log-time" title="' + escapeHtml(l.created_at || '') + '">' + shownTime + '</span><span class="badge' + (badgeClass ? ' ' + badgeClass : '') + '" style="font-size:0.68rem;" title="' + escapeHtml(l.action || '') + '">' + escapeHtml(logActionLabel(l.action)) + '</span><span class="log-detail">' + escapeHtml(l.details || '') + '</span></div>';
+      });
     }
-    var previousTime = '';
-    logs.forEach(function(l) {
-      var badgeClass = '';
-      if (l.action === 'create') badgeClass = 'badge-today';
-      else if (l.action === 'update') badgeClass = 'badge-info';
-      else if (l.action === 'delete') badgeClass = 'badge-overdue';
-      else if (l.action === 'complete') badgeClass = '';
-      // 连续几条同一时刻只写一次时间；完整时间留在悬停提示里。
-      var timeText = logTimeLabel(l.created_at);
-      var shownTime = timeText === previousTime ? '' : timeText;
-      previousTime = timeText;
-      html += '<div class="log-item"><span class="log-time" title="' + escapeHtml(l.created_at || '') + '">' + shownTime + '</span><span class="badge' + (badgeClass ? ' ' + badgeClass : '') + '" style="font-size:0.68rem;" title="' + escapeHtml(l.action || '') + '">' + escapeHtml(logActionLabel(l.action)) + '</span><span class="log-detail">' + escapeHtml(l.details || '') + '</span></div>';
-    });
-    el.innerHTML = html;
+    _logsCache[currentAction] = html;
+    el.dataset.logAction = currentAction;
+    setHtmlIfChanged(el, html);
   } catch(e) {
     if (token !== _logsLoadToken) return;
     // 重试要带当前筛选值；action 只来自固定白名单，仍做一次净化避免引号注入。
     var safeAction = String(currentAction).replace(/[^A-Za-z_]/g, '') || 'all';
-    if (el) el.innerHTML = filterHtml + loadFailureHtml(e, '操作日志', "loadLogs('" + safeAction + "')");
+    setHtmlIfChanged(el, filterHtml + loadFailureHtml(e, '操作日志', "loadLogs('" + safeAction + "')"));
   }
 }
 
@@ -15405,7 +15652,7 @@ function renderGmailIntegrationStatus(status) {
       : '<button class="btn btn-sm btn-primary" type="button" onclick="syncGmailIntegration()" ' + (state === 'syncing' ? 'disabled' : '') + '>' + syncLabel + '</button>';
     html = '<div class="gmail-integration-state gmail-integration-' + escapeHtml(state) + '"><strong>' + escapeHtml(label) + '</strong><span>' + escapeHtml(detail) + '</span><div class="gmail-integration-actions">' + action + '<button class="text-action" type="button" onclick="disconnectGmailIntegration()">停止同步</button></div></div>';
   }
-  container.innerHTML = html;
+  setHtmlIfChanged(container, html, { silent: true });
   if (state === 'syncing') setTimeout(loadGmailIntegrationStatus, 1800);
 }
 
@@ -15415,7 +15662,7 @@ async function loadGmailIntegrationStatus() {
     if (status) renderGmailIntegrationStatus(status);
   } catch (error) {
     var container = document.getElementById('gmailIntegrationStatus');
-    if (container) container.innerHTML = '<div class="gmail-integration-state gmail-integration-error"><strong>无法读取 Gmail 状态</strong><button class="btn btn-sm" type="button" onclick="loadGmailIntegrationStatus()">重试</button></div>';
+    if (container) setHtmlIfChanged(container, '<div class="gmail-integration-state gmail-integration-error"><strong>无法读取 Gmail 状态</strong><button class="btn btn-sm" type="button" onclick="loadGmailIntegrationStatus()">重试</button></div>', { silent: true });
   }
 }
 
@@ -15516,28 +15763,46 @@ async function loadSettings() {
   loadServerStatus();
   try {
     var sys = await api('/api/system');
-    document.getElementById('systemInfo').innerHTML =
+    setHtmlIfChanged(document.getElementById('systemInfo'),
       '<div class="settings-row"><span class="label">数据库路径</span><span class="value" style="font-size:0.78rem;">' + (sys.db_path || '-') + '</span></div>' +
       '<div class="settings-row"><span class="label">客户总数（不含已删除）</span><span class="value">' + (sys.customer_count || 0) + '</span></div>' +
-      '<div class="settings-row"><span class="label">调度器</span><span class="value" style="color:' + (sys.scheduler_running ? 'var(--success)' : 'var(--danger)') + ';">' + (sys.scheduler_running ? '运行中' : '未运行') + '</span></div>';
+      '<div class="settings-row"><span class="label">调度器</span><span class="value" style="color:' + (sys.scheduler_running ? 'var(--success)' : 'var(--danger)') + ';">' + (sys.scheduler_running ? '运行中' : '未运行') + '</span></div>', { silent: true });
   } catch(e) {}
-  document.getElementById('excelUploadResult').innerHTML = '';
+  setHtmlIfChanged(document.getElementById('excelUploadResult'), '', { silent: true });
 }
 
 async function loadTeamMembers() {
   var list = document.getElementById('teamMembersList');
   if (!list) return;
-  list.innerHTML = waitHtml('正在读取成员…', 'inline');
+  var hadRows = !!list.querySelector('.settings-row');
+  if (!hadRows) {
+    list.innerHTML = waitHtml('正在读取成员…', 'inline');
+    delete list._htmlSig;
+  }
   try {
     var data = await api('/api/team/members');
-    list.innerHTML = '<div class="settings-row"><span class="label">成员</span><span class="value">状态</span></div>' +
+    var html = '<div class="settings-row"><span class="label">成员</span><span class="value">状态</span></div>' +
       (data.members || []).map(function(member) {
         var active = Number(member.active) === 1 || member.active === true;
         return '<div class="settings-row"><span class="label">' + escapeHtml(member.name || member.username) + '</span><span class="value">' +
           (active ? '启用' : '已禁用') + (active && member.username !== currentUser.id ? ' <button class="btn btn-sm" type="button" onclick="disableTeamMember(\'' + escapeHtml(member.username) + '\')">禁用</button>' : '') + '</span></div>';
       }).join('');
-    loadTeamInvitations();
-  } catch (error) { list.textContent = error.message || '成员列表暂时无法加载'; }
+    try {
+      var invData = await api('/api/team/invitations');
+      var invitations = ((invData && invData.invitations) || []).filter(function(invitation) {
+        return !invitation.accepted_at && !invitation.revoked_at && new Date(invitation.expires_at) > new Date();
+      });
+      if (invitations.length) {
+        html += '<div class="settings-row"><span class="label">待接受邀请</span><span class="value">' + invitations.map(function(invitation) {
+          return '有效至 ' + escapeHtml(new Date(invitation.expires_at).toLocaleDateString()) +
+            ' <button class="btn btn-sm" type="button" onclick="revokeTeamInvitation(\'' + escapeHtml(invitation.id) + '\')">撤销</button>';
+        }).join('<br>') + '</span></div>';
+      }
+    } catch (ignore) {}
+    setHtmlIfChanged(list, html, { silent: hadRows });
+  } catch (error) {
+    setHtmlIfChanged(list, error.message || '成员列表暂时无法加载', { silent: true });
+  }
 }
 
 async function loadTeamInvitations() {
@@ -16475,7 +16740,25 @@ function setCustomerSectionLoading(section, message) {
   };
   var targetId = targets[section];
   var target = targetId && document.getElementById(targetId);
-  if (target && !target.dataset.loaded) target.innerHTML = '<div class="cw-empty cw-wait">' + waitHtml(message || '正在读取…', 'block') + '</div>';
+  if (target && !target.dataset.loaded) {
+    target.innerHTML = '<div class="cw-empty cw-wait">' + waitHtml(message || '正在读取…', 'block') + '</div>';
+    delete target._htmlSig;
+    target.dataset.waiting = '1';
+  }
+}
+
+function settleCustomerSection(section) {
+  var ids = { editTabContacts: 'contactsList', editTabFiles: 'customerFilesList', editTabTasks: 'customerTasksList' };
+  var target = document.getElementById(ids[section] || '');
+  if (!target || target.dataset.waiting !== '1') return;
+  delete target.dataset.waiting;
+  // Rows rendered from raw HTML carry no entrance class; tasks are keyed and
+  // leave the wait placeholder empty, so settle them here once.
+  if (section === 'editTabTasks' && target.querySelector('.cw-prow')) {
+    Array.prototype.forEach.call(target.querySelectorAll('.cw-prow'), function(row) { playListEnter(row); });
+    return;
+  }
+  playContentReveal(target);
 }
 
 async function loadCustomerSection(tabId) {
@@ -16498,6 +16781,7 @@ async function loadCustomerSection(tabId) {
         contactsCache.contact_count = contactsCache.contacts.length;
         contactsCache.primary_contact = contactsCache.contacts[0] || null;
         renderContacts(contactsCache.contacts);
+        settleCustomerSection(tabId);
         renderCustomerFactsBrief(contactsCache);
         if (window.refreshDaylightRest) window.refreshDaylightRest();
       }
@@ -16508,6 +16792,7 @@ async function loadCustomerSection(tabId) {
         filesCache.files = (files && (files.files || files)) || [];
         filesCache.file_count = filesCache.files.length;
         renderCustomerFiles(filesCache.files);
+        settleCustomerSection(tabId);
         renderCustomerRoomCounts();
       }
     } else if (tabId === 'editTabTasks') {
@@ -16516,7 +16801,13 @@ async function loadCustomerSection(tabId) {
       if (tasksCache) {
         tasksCache.tasks = (tasks && tasks.tasks) || [];
         tasksCache.reminders = tasksCache.tasks;
+        var taskList = document.getElementById('customerTasksList');
+        var hadWait = !!(taskList && taskList.querySelector('.cw-wait'));
         renderCustomerTasks(tasksCache.tasks);
+        if (hadWait) {
+          delete taskList.dataset.waiting;
+          playContentReveal(taskList);
+        }
         renderCustomerNextTask(tasksCache.tasks);
         renderCustomerFactsBrief(tasksCache);
       }
@@ -16525,7 +16816,10 @@ async function loadCustomerSection(tabId) {
     if (!liveCustomerCache(scope)) return;
     var targets = { editTabContacts: 'contactsList', editTabFiles: 'customerFilesList', editTabTasks: 'customerTasksList' };
     var target = document.getElementById(targets[tabId]);
-    if (target) target.innerHTML = '<p class="cw-empty cw-error">这部分内容暂时无法加载。<button class="cw-link" type="button" onclick="loadCustomerSection(\'' + tabId + '\')">重新加载</button></p>';
+    if (target) {
+      setHtmlIfChanged(target, '<p class="cw-empty cw-error">这部分内容暂时无法加载。<button class="cw-link" type="button" onclick="loadCustomerSection(\'' + tabId + '\')">重新加载</button></p>', { silent: true });
+      settleCustomerSection(tabId);
+    }
   } finally {
     _customerSectionLoads[tabId] = false;
   }
@@ -17120,6 +17414,7 @@ function resetUserScopedState() {
   _globalSearchResults = [];
   _globalSearchTotal = 0;
   _globalSearchActiveIndex = 0;
+  _searchRecentRowsCache = {};
   hideGlobalSearchPreview();
   _customerLoadToken++;
   _followTimelineCache = {};
@@ -17904,7 +18199,7 @@ function showOverviewCustomerError(message, custId, owner, timelinePage) {
   if (!modal) return;
   var body = modal.querySelector('.ov-customer-body');
   if (!body) return;
-  body.innerHTML = '<div class="ov-customer-loading ov-customer-loading-error" role="alert"><strong>客户详情加载失败</strong><p>' + escapeHtml(message || '请检查连接后重试。') + '</p><button class="btn btn-sm btn-primary" type="button" onclick="overviewShowCustDetail(' + Number(custId) + ',\'' + escapeHtml(owner) + '\',' + Number(timelinePage || 1) + ')">重试</button></div>';
+  setHtmlIfChanged(body, '<div class="ov-customer-loading ov-customer-loading-error" role="alert"><strong>客户详情加载失败</strong><p>' + escapeHtml(message || '请检查连接后重试。') + '</p><button class="btn btn-sm btn-primary" type="button" onclick="overviewShowCustDetail(' + Number(custId) + ',\'' + escapeHtml(owner) + '\',' + Number(timelinePage || 1) + ')">重试</button></div>');
 }
 
 // ---- Customer dossier (opened from the weekly board): the same language as the board.
@@ -18009,14 +18304,29 @@ async function overviewShowCustDetail(custId, owner, timelinePage) {
   var div = document.createElement('div');
   div.innerHTML = h;
   // showOverviewCustomerLoading() already put a placeholder with the same id in
-  // the body. Remove it before appending the real content, otherwise two
-  // #ovDetailModal elements coexist and overviewCloseCustDetail() deletes the
-  // hidden placeholder instead: the visible modal then ignores the first X /
-  // overlay click and the duplicate ids stay in the DOM.
+  // the body. Swap its inner modal in place: removing and re-appending the
+  // overlay would replay the entrance and flicker the whole dialog.
   var placeholder = document.getElementById('ovDetailModal');
-  if (placeholder) placeholder.remove();
-  document.body.appendChild(div.firstElementChild);
-  document.getElementById('ovDetailModal').querySelector('.modal-close').focus({preventScroll:true});
+  if (placeholder) {
+    var oldModal = placeholder.querySelector(':scope > .modal');
+    var fresh = div.firstElementChild;
+    var freshModal = fresh && fresh.querySelector(':scope > .modal');
+    if (oldModal && freshModal) {
+      placeholder.className = fresh.className;
+      oldModal.className = freshModal.className;
+      oldModal.innerHTML = freshModal.innerHTML;
+      playContentReveal(oldModal.querySelector('.wk-dossier-body') || oldModal);
+      var swappedClose = oldModal.querySelector('.modal-close');
+      if (swappedClose) swappedClose.focus({preventScroll:true});
+    } else {
+      placeholder.remove();
+      document.body.appendChild(fresh);
+      document.getElementById('ovDetailModal').querySelector('.modal-close').focus({preventScroll:true});
+    }
+  } else {
+    document.body.appendChild(div.firstElementChild);
+    document.getElementById('ovDetailModal').querySelector('.modal-close').focus({preventScroll:true});
+  }
   if (customer.translation_pending) refreshDossierTranslation(custId, owner, timelinePage, detailToken, 0);
 }
 
@@ -18043,10 +18353,16 @@ function overviewCloseCustDetail() {
   OV._detailToken++;
   if (OV._detailController) { OV._detailController.abort(); OV._detailController = null; }
   var modal = document.getElementById('ovDetailModal');
-  if (modal) {
-    modal.remove();
+  if (!modal) return;
+  modal.classList.remove('show');
+  syncModalBodyLock();
+  var finish = function() {
+    if (modal.isConnected) modal.remove();
     syncModalBodyLock();
-  }
+  };
+  if (_motionReduced || isMotionLite()) { finish(); return; }
+  modal.classList.add('is-closing');
+  setTimeout(finish, 170);
 }
 
 function overviewGoWeek(offset) { overviewWeekOffset = Math.min(0, offset); showWeek(); }
@@ -18963,17 +19279,21 @@ function renderDialogueThread() {
   var pane = document.getElementById('dialogueThreadPane');
   if (!pane) return;
   dialogueProgressStop();
-  if (dialogueNoteMode) { pane.innerHTML = dialogueNoteHtml(); return; }
+  if (dialogueNoteMode) { delete pane._htmlSig; pane.innerHTML = dialogueNoteHtml(); return; }
   if (dialogueThreadError) {
+    delete pane._htmlSig;
     pane.innerHTML = loadFailureHtml(dialogueThreadError, '对话', "selectDialogueThread('" + String(dialogueSelectedId || '') + "')");
     return;
   }
   if (!dialogueSelectedId) {
+    delete pane._htmlSig;
     pane.innerHTML = emptyStateHtml('inbox', '现在没有等你回复的对话', '');
     return;
   }
-  if (!dialogueThread) { pane.innerHTML = loadLoadingHtml('正在打开对话…'); return; }
-  pane.innerHTML = renderDialogueThreadHtml();
+  if (!dialogueThread) { delete pane._htmlSig; pane.innerHTML = loadLoadingHtml('正在打开对话…'); return; }
+  // Polling / re-selecting the same thread must not rebuild the pane under the
+  // reader: skip identical markup so the reply box keeps focus and draft.
+  setHtmlIfChanged(pane, renderDialogueThreadHtml(), { silent: true });
   syncAllZhDateFields();
   fitDialogueWorkspace();
   growDialogueReply();

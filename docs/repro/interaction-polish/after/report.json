@@ -1,0 +1,209 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18197",
+  "checks": [
+    {
+      "id": "search-preview-overlay-no-shift",
+      "title": "全局搜索候选浮在索引之上，出现时下方导航不位移",
+      "pass": true,
+      "detail": "{\"show\":true,\"beforeTop\":250.640625,\"afterTop\":250.640625,\"position\":\"absolute\",\"background\":\"rgb(255, 255, 255)\",\"navIndexDur\":0.16,\"topmostInside\":true}"
+    },
+    {
+      "id": "search-preview-paper-surface",
+      "title": "搜索候选是白底纸面浮层，不透明盖住下面的导航文字",
+      "pass": true,
+      "detail": "background=rgb(255, 255, 255)"
+    },
+    {
+      "id": "micro-interaction-duration",
+      "title": "索引文字的悬停 / 选中变化不再拖到半秒以上",
+      "pass": true,
+      "detail": "transitionDuration=0.16s"
+    },
+    {
+      "id": "room-index-exit-fade",
+      "title": "关闭导航索引有短退场，收尾后不残留关闭状态",
+      "pass": true,
+      "detail": "{\"first\":{\"hidden\":true,\"closing\":true,\"display\":\"block\",\"animation\":\"dl-room-out\"},\"closingAfter\":false,\"displayAfter\":\"none\"}"
+    },
+    {
+      "id": "logs-filter-keeps-focus",
+      "title": "操作日志切换筛选时按钮不重建、焦点不丢，旧内容留到新数据到达",
+      "pass": true,
+      "detail": "{\"immediate\":{\"active\":\"logsFilter-CREATE\",\"pressed\":\"true\",\"shell\":true,\"sameButton\":true},\"afterActive\":\"logsFilter-CREATE\",\"pressedAfter\":\"true\"}"
+    },
+    {
+      "id": "calendar-detail-not-wiped",
+      "title": "日历后台刷新不重建、不清空正在看的那天详情",
+      "pass": true,
+      "detail": "{\"kept\":true,\"htmlLength\":1086,\"date\":\"2026-12-01\"}"
+    },
+    {
+      "id": "workspace-loading-state",
+      "title": "客户工作区读取较慢时显示加载状态，不直接空壳",
+      "pass": true,
+      "detail": "{\"show\":true,\"loading\":true,\"stateHidden\":false}"
+    },
+    {
+      "id": "workspace-ready-reveal",
+      "title": "客户工作区数据到达后内容一次性轻柔淡入，不退场后仍残留状态",
+      "pass": true,
+      "detail": "{\"loading\":false,\"seenReady\":true,\"readyClassNow\":false}"
+    },
+    {
+      "id": "today-facts-failure-keeps-rows",
+      "title": "今天页最近沟通刷新失败时保留已显示的记录，只提示读取失败",
+      "pass": true,
+      "detail": "{\"before\":{\"rows\":1,\"text\":\"12/20验收用沟通记录邮件 · 结果 — 已回复\"},\"after\":{\"rows\":1,\"text\":\"12/20验收用沟通记录邮件 · 结果 — 已回复\",\"errorState\":false,\"toasts\":[\"最近沟通暂时无法读取，显示的是上一次的结果\"]}}"
+    },
+    {
+      "id": "overview-detail-in-place",
+      "title": "周报客户详情从加载占位就地换成内容并淡入，叠加层不重播不闪",
+      "pass": true,
+      "detail": "{\"reused\":true,\"reveal\":true,\"closing\":{\"show\":false,\"cls\":true,\"animation\":\"dl-overlay-out\",\"display\":\"flex\"},\"removedAfter\":true}"
+    },
+    {
+      "id": "overview-close-exit",
+      "title": "周报客户详情关闭有短退场，关闭后移除不卡住页面",
+      "pass": true,
+      "detail": "{\"show\":false,\"cls\":true,\"animation\":\"dl-overlay-out\",\"display\":\"flex\"}"
+    },
+    {
+      "id": "ui-menu-exit-fade",
+      "title": "自绘下拉关闭时 hidden 立即生效，视觉短淡出后收尾",
+      "pass": true,
+      "detail": "{\"menuId\":\"completeActivity\",\"enter\":{\"hidden\":false,\"animation\":\"dl-pop-in\"},\"closing\":{\"hidden\":true,\"cls\":true,\"display\":\"flex\",\"animation\":\"dl-pop-out\"},\"after\":false}"
+    },
+    {
+      "id": "toast-action-exit-fade",
+      "title": "带操作的提示点击后先淡出再移除，不瞬消失",
+      "pass": true,
+      "detail": "{\"leaving\":true,\"removed\":true}"
+    },
+    {
+      "id": "recents-flow-keeps-nav-clickable",
+      "title": "最近记录留在索引搜索框下方，打开时导航行不被盖住；输入候选时导航保持原位",
+      "pass": true,
+      "detail": "{\"before\":{\"show\":true,\"recents\":true,\"position\":\"static\",\"overlap\":false,\"links\":1,\"atToday\":\"dashboard\"},\"typingNavShift\":0.65625,\"afterClear\":{\"recents\":true,\"show\":true}}"
+    },
+    {
+      "id": "no-page-errors",
+      "title": "页面脚本无未捕获错误",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "measurements": {
+    "search": {
+      "show": true,
+      "beforeTop": 250.640625,
+      "afterTop": 250.640625,
+      "position": "absolute",
+      "background": "rgb(255, 255, 255)",
+      "navIndexDur": 0.16,
+      "topmostInside": true
+    },
+    "closeIndex": {
+      "first": {
+        "hidden": true,
+        "closing": true,
+        "display": "block",
+        "animation": "dl-room-out"
+      },
+      "closingAfter": false,
+      "displayAfter": "none"
+    },
+    "logs": {
+      "immediate": {
+        "active": "logsFilter-CREATE",
+        "pressed": "true",
+        "shell": true,
+        "sameButton": true
+      },
+      "afterActive": "logsFilter-CREATE",
+      "pressedAfter": "true"
+    },
+    "calendar": {
+      "kept": true,
+      "htmlLength": 1086,
+      "date": "2026-12-01"
+    },
+    "workspace": {
+      "loading": {
+        "show": true,
+        "loading": true,
+        "stateHidden": false
+      },
+      "ready": {
+        "loading": false,
+        "seenReady": true,
+        "readyClassNow": false
+      }
+    },
+    "todayFacts": {
+      "before": {
+        "rows": 1,
+        "text": "12/20验收用沟通记录邮件 · 结果 — 已回复"
+      },
+      "after": {
+        "rows": 1,
+        "text": "12/20验收用沟通记录邮件 · 结果 — 已回复",
+        "errorState": false,
+        "toasts": [
+          "最近沟通暂时无法读取，显示的是上一次的结果"
+        ]
+      }
+    },
+    "overview": {
+      "reused": true,
+      "reveal": true,
+      "closing": {
+        "show": false,
+        "cls": true,
+        "animation": "dl-overlay-out",
+        "display": "flex"
+      },
+      "removedAfter": true
+    },
+    "menu": {
+      "menuId": "completeActivity",
+      "enter": {
+        "hidden": false,
+        "animation": "dl-pop-in"
+      },
+      "closing": {
+        "hidden": true,
+        "cls": true,
+        "display": "flex",
+        "animation": "dl-pop-out"
+      },
+      "after": false
+    },
+    "toast": {
+      "leaving": true,
+      "removed": true
+    },
+    "recents": {
+      "before": {
+        "show": true,
+        "recents": true,
+        "position": "static",
+        "overlap": false,
+        "links": 1,
+        "atToday": "dashboard"
+      },
+      "typingNavShift": 0.65625,
+      "afterClear": {
+        "recents": true,
+        "show": true
+      }
+    }
+  },
+  "screenshots": [
+    "01-search-preview.png",
+    "02-workspace-ready.png",
+    "03-recents-flow.png"
+  ],
+  "pageErrors": [],
+  "unauthorized": []
+}
