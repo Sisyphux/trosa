@@ -8,7 +8,7 @@
 
 Trosa 应继续做一件事：让业务员在需要时恢复客户上下文、记录已经发生的事实、确认明确且带日期的下一步，然后在到期日再次执行。它不应重新变成“维护一大堆客户状态”的 CRM，也不应把 AI 或 Sela 变成自动承诺、自动建待办的黑箱。
 
-2026-10-28 起，产品定位改为“外贸业务员的客户记忆和成交线索本”（见 [`PRODUCT_DIRECTION.md`](PRODUCT_DIRECTION.md)）。当前最有价值的改进是让同事每天打开今天页就有值得做的事：系统每天从时间线事实算出跟进建议，人确认后才成为待办。执行顺序以 [`docs/research/2026-10-改造落地路线.md`](docs/research/2026-10-改造落地路线.md) 第三节的任务清单为准，从 `followup-scan-rules` 开始逐个推进；视觉、Sela 和发布流水线在这 8 周内只做维护。
+2026-10-28 起，产品定位改为“外贸业务员的客户记忆和成交线索本”（见 [`PRODUCT_DIRECTION.md`](../../PRODUCT_DIRECTION.md)）。当前最有价值的改进是让同事每天打开今天页就有值得做的事：系统每天从时间线事实算出跟进建议，人确认后才成为待办。执行顺序以 [`docs/research/2026-10-改造落地路线.md`](../../docs/research/2026-10-改造落地路线.md) 第三节的任务清单为准，从 `followup-scan-rules` 开始逐个推进；视觉、Sela 和发布流水线在这 8 周内只做维护。
 
 ## 当前运行事实
 
@@ -202,7 +202,7 @@ Inbox 的理念正确：只留下需要判断的信号。但手工“记录客�
 
 ## 开工前与每次发布的最小检查
 
-1. **先确认隔离环境**：每个任务在独立 worktree 中开发，主工作区只做集成/验收/发布（见 [`MULTI_AGENT_WORKFLOW.md`](MULTI_AGENT_WORKFLOW.md)）。会话开始先 `deploy/cloud/agent-worktree.sh status`，再 `preflight`；主工作区若出现无法归属的在途改动，用 `adopt --task <id>` 搬进隔离区，不要直接 commit 或删除。
+1. **先确认隔离环境**：每个任务在独立 worktree 中开发，主工作区只做集成/验收/发布（见 [`MULTI_AGENT_WORKFLOW.md`](../../MULTI_AGENT_WORKFLOW.md)）。会话开始先 `deploy/cloud/agent-worktree.sh status`，再 `preflight`；主工作区若出现无法归属的在途改动，用 `adopt --task <id>` 搬进隔离区，不要直接 commit 或删除。
 2. **在隔离数据目录验证**：SQLite 回归设置独立 `CRM_DB_PATH`；禁止指向正式服务器、正式备份或日常 `data/`。PostgreSQL 迁移/运行验收另用隔离 PostgreSQL 或正式 ECS 只读检查，不能用 SQLite 结果代替。
 3. **使用项目依赖跑回归**：根目录使用 `.venv`，由 `requirements.txt` 固定 Python 依赖；浏览器扩展在 `browser-extension/` 中执行 `npm install`，由 `package-lock.json` 固定测试依赖。不要使用系统 Python 或为了让测试绿而放宽测试。
 4. **最少验证集合**：核心 Python 回归、`python3 -m py_compile app.py db.py scheduler.py serve.py serve_rehearsal.py`、`python3 tools/check_migrations.py --dir .`、`node --check app/static/app.js`，以及真实浏览器中的 Customer → 沟通 → Today → Inbox → Search；涉及 PG 时再运行 `python3 tools/postgres_rehearsal.py test`。
@@ -210,7 +210,7 @@ Inbox 的理念正确：只留下需要判断的信号。但手工“记录客�
 6. **数据库改动保护**：`migrations/` 是迁移唯一事实源，新迁移必须先预留编号并通过 `tools/check_migrations.py`；两个并行任务不得占用同一编号（后合并者改名）。涉及 schema、迁移或导入边界时，自动入口先执行 PostgreSQL logical dump + 附件 bundle 备份；疑似破坏性 SQL 不自动执行。
 7. **发布后事实检查**：健康接口、用户隔离、一次沟通记录、一个明确待办、Inbox 消除/保留逻辑、Sela 重放幂等性。若产品有用户可见变化，同步更新 `CHANGELOG.md`。
 
-8. **界面缺陷先在真实浏览器重现**：修复前用隔离服务（`tools/repro_dev_server.py`）和 `tools/repro_*.cjs` 脚本重现，脚本退出码须为 20；修复后同一脚本退出 0，证据存入 `docs/repro/<场景>/`。做法见 [`docs/REAL_BROWSER_REPRO.md`](docs/REAL_BROWSER_REPRO.md)。
+8. **界面缺陷先在真实浏览器重现**：修复前用隔离服务（`tools/repro_dev_server.py`）和 `tools/repro_*.cjs` 脚本重现，脚本退出码须为 20；修复后同一脚本退出 0，证据存入 `docs/repro/<场景>/`。做法见 [`docs/REAL_BROWSER_REPRO.md`](../../docs/REAL_BROWSER_REPRO.md)。
 
 ## 绝对不能破坏的能力
 

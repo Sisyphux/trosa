@@ -152,11 +152,9 @@ gateway 11、reminders 9、inbox 8、agent 8）+ 4 非API（`/`、favicon、invi
    0001–0029、完整 schema contract 与零 orphan reference。后续修改仍须重复该验收。
 6. **跨负责人安全变更已完成本地演练，待上线验收**：新增迁移 0136、0137、全组织归属核查和发送屏障。重编号后的隔离 PostgreSQL 演练运行 87 项并通过；线上实际状态须另行核验。
 
-## 9. 下一阶段方向（不跳过路线图）
+## 9. 维护方向
 
-顺序（见 `TROSA_MAINTENANCE.md`）：保持本地回归、备份、同一 commit 发布和远端四字段
-健康门；下一步再推进 Sela 证据预填与 REVIEW 交接。保持不扩张冻结功能、不新增页面与
-重复概念。外部 Agent 只读优先复用 Sela 受限集成与普通业务读 API，不新增第二条业务路径。
+先核对用户指定的问题和当前证据，维护入口见 [TROSA_MAINTENANCE.md](../TROSA_MAINTENANCE.md)。保持本地回归、备份、同一 commit 发布和远端四字段健康门；不扩张冻结功能，不新增重复页面与概念。外部 Agent 优先复用受限业务接口，不新增第二条业务路径。
 
 ## 10. 文档职责（唯一入口在此）
 
@@ -166,7 +164,7 @@ gateway 11、reminders 9、inbox 8、agent 8）+ 4 非API（`/`、favicon、invi
 | `docs/CHANGELOG.md` | **唯一架构变更日志** | 架构/重要功能/删除/权限变化的解释性记录 |
 | `CHANGELOG.md`（根） | 产品变更日志 | 用户可感知变化 + 验证结果 |
 | `AGENTS.md`（`CLAUDE.md` 指向它） | 执行宪法 | 所有 AI 的上手地图与开工/验证/发布规则 |
-| `TROSA_MAINTENANCE.md` | 维护路线图 | 五任务排序与可执行卡片 |
+| `TROSA_MAINTENANCE.md` | 维护入口 | 当前边界、任务选择与验收；旧任务卡见历史归档 |
 | `README.md` | 对外总览 | 启动、结构、PG rehearsal |
 | `PRODUCT_DIRECTION.md` | 产品边界 | 能力优先级与数据口径 |
 | `PRODUCT_DESIGN_STANDARD.md` | 设计验收标准 | 产品/文案/交互/验收 |
