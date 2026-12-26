@@ -85,6 +85,7 @@ from gmail_sync import (
 import inbox_questions as _inbox_questions
 import inbox_dialogue as _dialogue
 import company_memories
+from tools import migrate_company_memories as _memory_migration
 import followup_store as _followup_store
 import ask_customer as _ask_customer
 import app_updates
@@ -11811,6 +11812,95 @@ def create_company_memory():
             'undo_token': undo_token,
             'undo_description': f"新建业务记忆：{memory['title']}",
         }), 201
+    except Exception as exc:
+        conn.rollback()
+        return _company_memory_error_response(exc)
+    finally:
+        conn.close()
+
+
+@app.route('/api/memories/import-drafts', methods=['POST'])
+@login_required
+def import_company_memory_drafts():
+    denied = _company_memory_admin_required()
+    if denied:
+        return denied
+    try:
+        sela_root = _memory_migration.resolve_sela_root()
+        batch = _memory_migration.DEFAULT_BATCH
+        drafts = _memory_migration.build_drafts(sela_root, batch)
+    except _memory_migration.MigrationError as exc:
+        return jsonify({'success': False, 'error': str(exc), 'code': 'migration_source_unavailable'}), 503
+    except Exception:
+        logger.exception('company memory draft generation failed')
+        return jsonify({'success': False, 'error': '生成迁移草案失败，原数据未被修改'}), 503
+    conn = get_db()
+    try:
+        if company_memories.is_postgres():
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext('company_memories_import_drafts'))")
+        created, skipped, changes = [], [], []
+        where, params = company_memories._scope()
+        for item in drafts:
+            existing = conn.execute(
+                f'SELECT id, status FROM {company_memories._t("company_memories")} '
+                f'WHERE {where} AND topic_key=? AND kind=? LIMIT 1',
+                list(params) + [item['topic_key'], item['kind']],
+            ).fetchone()
+            if existing:
+                skipped.append({
+                    'topic_key': item['topic_key'],
+                    'kind': item['kind'],
+                    'existing_id': existing['id'],
+                    'existing_status': existing['status'],
+                    'reason': '同主题同类型条目已存在',
+                })
+                continue
+            result = company_memories.create_memory(
+                conn,
+                actor=g.current_user,
+                kind=item['kind'],
+                topic_key=item['topic_key'],
+                title=item['title'],
+                body=item['body'],
+                applies_when=item['applies_when'],
+                structured=item['structured'],
+                effective_from=item['effective_from'],
+                status='draft',
+                source='migration',
+                source_refs=item['source_refs'],
+                migration_batch=batch,
+            )
+            memory = result['memory']
+            changes.extend(result['changes'])
+            created.append({
+                'id': memory['id'],
+                'topic_key': memory['topic_key'],
+                'kind': memory['kind'],
+                'title': memory['title'],
+                'status': memory['status'],
+            })
+        undo_token = None
+        undo_description = ''
+        if created:
+            ids = [item['id'] for item in created]
+            undo_description = f"生成 {len(created)} 条迁移草案"
+            undo_token = _company_memory_audit(
+                conn, 'IMPORT_DRAFTS', ids[0],
+                {'batch': batch, 'ids': ids, 'created_count': len(created),
+                 'skipped_count': len(skipped)},
+                changes, undo_description,
+            )
+        conn.commit()
+        return jsonify({
+            'success': True,
+            'batch': batch,
+            'created': created,
+            'skipped': skipped,
+            'created_count': len(created),
+            'skipped_count': len(skipped),
+            'undo_token': undo_token,
+            'undo_description': undo_description,
+        })
     except Exception as exc:
         conn.rollback()
         return _company_memory_error_response(exc)

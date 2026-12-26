@@ -620,6 +620,107 @@ class CompanyMemoriesTest(unittest.TestCase):
         self.assertEqual(second_body['apply']['created_count'], 0)
         self.assertEqual(second_body['apply']['skipped_count'], 24)
 
+    @unittest.skipUnless((SELA_ROOT / 'docs' / 'business-knowledge.md').is_file(), 'Sela repo not present')
+    def test_import_drafts_endpoint_admin_idempotent_audit_and_undo(self):
+        admin = self._client('hamid')
+        with mock.patch.dict(os.environ, {'SELA_ROOT': str(SELA_ROOT)}):
+            first = admin.post('/api/memories/import-drafts', json={})
+            self.assertEqual(first.status_code, 200, first.get_data(as_text=True))
+            body = first.get_json()
+            self.assertTrue(body['success'])
+            self.assertEqual(body['batch'], 'migration-2026-12-26')
+            self.assertEqual(body['created_count'], 24)
+            self.assertEqual(body['skipped_count'], 0)
+            self.assertEqual(len(body['created']), 24)
+            self.assertTrue(all(item['status'] == 'draft' for item in body['created']))
+            self.assertTrue(body['undo_token'])
+            listed = admin.get('/api/memories?status=draft').get_json()['memories']
+            self.assertEqual(len(listed), 24)
+            self.assertTrue(all(item['source'] == 'migration' for item in listed))
+            self.assertTrue(all(item['migration_batch'] == 'migration-2026-12-26' for item in listed))
+
+            second = admin.post('/api/memories/import-drafts', json={})
+            self.assertEqual(second.status_code, 200, second.get_data(as_text=True))
+            second_body = second.get_json()
+            self.assertEqual(second_body['created_count'], 0)
+            self.assertEqual(second_body['skipped_count'], 24)
+            self.assertIsNone(second_body['undo_token'])
+            self.assertEqual(len(admin.get('/api/memories?status=draft').get_json()['memories']), 24)
+
+        conn = sqlite3.connect(os.path.join(self.tempdir.name, 'hamid.db'))
+        try:
+            rows = conn.execute(
+                "SELECT topic_key, kind, status, source, migration_batch FROM company_memories "
+                "WHERE source='migration'"
+            ).fetchall()
+            source_count = conn.execute('SELECT count(*) FROM memory_sources').fetchone()[0]
+            logs = conn.execute(
+                "SELECT action, target_type, target_id FROM operation_logs "
+                "WHERE target_type='company_memory' AND action='IMPORT_DRAFTS'"
+            ).fetchall()
+            undo_rows = conn.execute(
+                "SELECT operation, target_type, target_id, entities FROM undo_actions "
+                "WHERE operation='import_drafts_company_memory'"
+            ).fetchall()
+        finally:
+            conn.close()
+        self.assertEqual(len(rows), 24)
+        self.assertTrue(all(
+            row[2] == 'draft' and row[3] == 'migration' and row[4] == 'migration-2026-12-26'
+            for row in rows
+        ))
+        self.assertGreater(source_count, 24)
+        self.assertEqual(len(logs), 1)
+        self.assertEqual(logs[0][1], 'company_memory')
+        self.assertEqual(len(undo_rows), 1)
+        entities = json.loads(undo_rows[0][3])
+        self.assertEqual(len(entities), 24)
+        self.assertTrue(all(entity['table'] == 'company_memories' and entity['before'] is None for entity in entities))
+
+        undone = admin.post(f"/api/undo/{body['undo_token']}", json={})
+        self.assertEqual(undone.status_code, 200, undone.get_data(as_text=True))
+        self.assertEqual(admin.get('/api/memories?status=draft').get_json()['memories'], [])
+        conn = sqlite3.connect(os.path.join(self.tempdir.name, 'hamid.db'))
+        try:
+            self.assertEqual(conn.execute('SELECT count(*) FROM company_memories').fetchone()[0], 0)
+            self.assertEqual(conn.execute('SELECT count(*) FROM memory_sources').fetchone()[0], 0)
+        finally:
+            conn.close()
+
+    def test_import_drafts_requires_admin(self):
+        member = self._client('amy')
+        with mock.patch.dict(os.environ, {'SELA_ROOT': str(SELA_ROOT)}):
+            denied = member.post('/api/memories/import-drafts', json={})
+        self.assertEqual(denied.status_code, 403)
+        anonymous = self._client().post('/api/memories/import-drafts', json={})
+        self.assertEqual(anonymous.status_code, 401)
+        conn = sqlite3.connect(os.path.join(self.tempdir.name, 'hamid.db'))
+        try:
+            self.assertEqual(conn.execute('SELECT count(*) FROM company_memories').fetchone()[0], 0)
+        finally:
+            conn.close()
+
+    def test_import_drafts_reports_missing_sela_source_without_writing(self):
+        admin = self._client('hamid')
+        with tempfile.TemporaryDirectory() as empty:
+            with mock.patch.dict(os.environ, {'SELA_ROOT': empty}):
+                response = admin.post('/api/memories/import-drafts', json={})
+        self.assertEqual(response.status_code, 503)
+        body = response.get_json()
+        self.assertFalse(body['success'])
+        self.assertIn('SELA_ROOT', body['error'])
+        self.assertEqual(admin.get('/api/memories').get_json()['memories'], [])
+
+    def test_resolve_sela_root_prefers_env_and_rejects_incomplete(self):
+        from tools import migrate_company_memories as migration
+        if (SELA_ROOT / 'docs' / 'business-knowledge.md').is_file():
+            with mock.patch.dict(os.environ, {'SELA_ROOT': str(SELA_ROOT)}):
+                self.assertEqual(migration.resolve_sela_root(), SELA_ROOT)
+        with tempfile.TemporaryDirectory() as empty:
+            with mock.patch.dict(os.environ, {'SELA_ROOT': empty}):
+                with self.assertRaises(migration.MigrationError):
+                    migration.resolve_sela_root()
+
     def test_migration_script_refuses_production(self):
         env = os.environ.copy()
         env['CRM_ENV'] = 'production'

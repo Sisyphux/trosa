@@ -415,6 +415,58 @@ class CompanyMemoriesPostgresTest(unittest.TestCase):
         self.assertGreaterEqual(undo_count, 1)
 
     @unittest.skipUnless((SELA_ROOT / 'docs' / 'business-knowledge.md').is_file(), 'Sela repo not present')
+    def test_import_drafts_endpoint_on_postgres(self):
+        admin = self._client('hamid')
+        with mock.patch.dict(os.environ, {'SELA_ROOT': str(SELA_ROOT)}):
+            first = admin.post('/api/memories/import-drafts', json={})
+            self.assertEqual(first.status_code, 200, first.get_data(as_text=True))
+            body = first.get_json()
+            self.assertTrue(body['success'])
+            self.assertEqual(body['created_count'], 24)
+            self.assertEqual(body['skipped_count'], 0)
+            self.assertTrue(body['undo_token'])
+            second = admin.post('/api/memories/import-drafts', json={})
+            self.assertEqual(second.status_code, 200, second.get_data(as_text=True))
+            self.assertEqual(second.get_json()['created_count'], 0)
+            self.assertEqual(second.get_json()['skipped_count'], 24)
+            self.assertIsNone(second.get_json()['undo_token'])
+            member = self._client('amy')
+            self.assertEqual(member.post('/api/memories/import-drafts', json={}).status_code, 403)
+        import psycopg
+        with psycopg.connect(os.environ['TRADE_OS_DATABASE_URL']) as conn:
+            rows = conn.execute(
+                "SELECT topic_key, kind, status, source, migration_batch FROM trosa.company_memories "
+                "WHERE source='migration'"
+            ).fetchall()
+            source_count = conn.execute('SELECT count(*) FROM trosa.memory_sources').fetchone()[0]
+            log_count = conn.execute(
+                "SELECT count(*) FROM audit.operation_log_events "
+                "WHERE action='IMPORT_DRAFTS' AND target_type='company_memory'"
+            ).fetchone()[0]
+            undo_rows = conn.execute(
+                "SELECT token, entities FROM audit.undo_snapshots "
+                "WHERE operation='import_drafts_company_memory' AND target_type='company_memory'"
+            ).fetchall()
+        self.assertEqual(len(rows), 24)
+        self.assertTrue(all(
+            row[2] == 'draft' and row[3] == 'migration' and row[4] == 'migration-2026-12-26'
+            for row in rows
+        ))
+        self.assertGreater(source_count, 24)
+        self.assertEqual(log_count, 1)
+        self.assertEqual(len(undo_rows), 1)
+        entities = undo_rows[0][1]
+        if isinstance(entities, str):
+            entities = json.loads(entities)
+        self.assertEqual(len(entities), 24)
+
+        undone = admin.post(f"/api/undo/{body['undo_token']}", json={})
+        self.assertEqual(undone.status_code, 200, undone.get_data(as_text=True))
+        with psycopg.connect(os.environ['TRADE_OS_DATABASE_URL']) as conn:
+            self.assertEqual(conn.execute('SELECT count(*) FROM trosa.company_memories').fetchone()[0], 0)
+            self.assertEqual(conn.execute('SELECT count(*) FROM trosa.memory_sources').fetchone()[0], 0)
+
+    @unittest.skipUnless((SELA_ROOT / 'docs' / 'business-knowledge.md').is_file(), 'Sela repo not present')
     def test_migration_script_apply_on_postgres(self):
         env = os.environ.copy()
         env['TRADE_OS_DATA_BACKEND'] = 'postgres'

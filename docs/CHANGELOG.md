@@ -14,6 +14,18 @@
 
 ## 日期：2026-12-26（本地待部署）
 
+修改内容：设置页「业务记忆」新增管理员「生成迁移草案」入口，调用 `POST /api/memories/import-drafts`。服务端只读解析 Sela 的 `docs/business-knowledge.md` 与 `sela_market_lines.py`（按 `SELA_ROOT`、`/opt/sela`、相邻 `Sela` 目录探测），用 `tools/migrate_company_memories.build_drafts` 生成 24 条草案，逐条经现有 `company_memories.create_memory` 写入为 `draft`（`source=migration`、`migration_batch=migration-2026-12-26`），同 `topic_key+kind` 已存在则跳过；整批写入记一条 `IMPORT_DRAFTS` 操作日志和一条可一次撤销的撤销记录，重复调用幂等。
+
+为什么修改：业务记忆第一步只上线了代码，迁移脚本按设计拒绝写生产，正式库没有 24 条草案；需要管理员在正式环境通过现有授权写入路径生成草案，再在设置页逐条确认生效。
+
+影响范围：`app.py` 新增管理员写入接口、`tools/migrate_company_memories.py` 增加 Sela 目录探测、设置页按钮与提示；不改 Sela 仓库，不改表结构，不自动生效草案。
+
+是否需要迁移：否，沿用 `0151_company_memories.sql`。
+
+当前状态：本地 SQLite 与隔离 PostgreSQL 测试、真实本地服务 HTTP 与 Chromium 验证通过；独立红区审查与用户发布同意待完成。
+
+## 日期：2026-12-26（本地待部署）
+
 修改内容：新增公司级业务记忆第一步。迁移 `0151_company_memories.sql` 新增 `trosa.company_memories`（`topic_key`、`kind`、`status`、`effective_from/to`、`supersedes_id`、`structured`、`source_refs`、`confirmed_by/at` 等；`rule`/`price` 同主题只能一条 `active` 的部分唯一索引）、`trosa.memory_sources`、`trosa.memory_usage`。新增只读 `GET /api/integrations/sela/memories`（Sela 服务凭据专用，按 `for`/`task`/`member`/市场/触发条件筛选，只返回当前生效条目：`active`，或已被取代但仍在生效期内的旧版本）；新增 `/api/memories` 读写接口与设置页「业务记忆」界面（管理员新建/编辑/停用/生效/批量生效，复用 `undo_actions`/`operation_logs`，其他成员只读）；新增 `tools/migrate_company_memories.py` 从 Sela 的 `docs/business-knowledge.md` 与 `sela_market_lines.py` 的 `_COMMON` 生成 24 条草案（0.15 USD 颜色加价按用户拍板合并为一条 `price` 记忆；三菱原料为一条公司级 `strategy` 记忆）。
 
 为什么修改：价格口径、硬规则和策略目前散在 Sela 文档、代码和提示词里，存在重复和不同步；需要一层带作用域、来源、生效日期和状态的业务记忆，由人确认、可审计、可撤销，并让 Sela 按条件只读当前生效条目。

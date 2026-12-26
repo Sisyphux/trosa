@@ -15863,6 +15863,11 @@ function renderCompanyMemories() {
     newButton.hidden = !companyMemoriesCanEdit;
     newButton.style.display = companyMemoriesCanEdit ? '' : 'none';
   }
+  var importButton = document.getElementById('memoryImportDraftsButton');
+  if (importButton) {
+    importButton.hidden = !companyMemoriesCanEdit;
+    importButton.style.display = companyMemoriesCanEdit ? '' : 'none';
+  }
   var bulkButton = document.getElementById('memoryBulkActivateButton');
   if (bulkButton) {
     var showBulk = companyMemoriesCanEdit && counts.draft > 0;
@@ -15879,7 +15884,7 @@ function renderCompanyMemories() {
     return true;
   });
   if (!companyMemories.length) {
-    setHtmlIfChanged(list, emptyStateHtml('log', '还没有业务记忆', '新建一条公司规则，或运行迁移脚本生成草案。'));
+    setHtmlIfChanged(list, emptyStateHtml('log', '还没有业务记忆', '新建一条公司规则，或由管理员生成迁移草案。'));
     return;
   }
   if (!filtered.length) {
@@ -16078,6 +16083,32 @@ async function saveMemory() {
     }
     if (errorEl) errorEl.textContent = message;
     showToast(message, 'error');
+  }
+}
+
+async function importMemoryDrafts() {
+  var button = document.getElementById('memoryImportDraftsButton');
+  if (button) {
+    button.disabled = true;
+    button.textContent = '正在生成…';
+  }
+  try {
+    var result = await api('/api/memories/import-drafts', { method: 'POST', body: JSON.stringify({}) });
+    var created = Number(result.created_count || 0);
+    var skipped = Number(result.skipped_count || 0);
+    var message = created
+      ? ('已生成 ' + created + ' 条迁移草案' + (skipped ? '，跳过 ' + skipped + ' 条已存在' : ''))
+      : ('没有新建草案，' + skipped + ' 条已存在');
+    showToast(message, 'success');
+    if (result.undo_token) setMemoryLastAction(result.undo_description || message, result.undo_token);
+    await loadCompanyMemories();
+  } catch (error) {
+    showToast(error.message || '生成迁移草案失败', 'error');
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = '生成迁移草案';
+    }
   }
 }
 

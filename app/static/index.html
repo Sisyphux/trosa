@@ -607,7 +607,10 @@
         <div class="card" data-settings-section="memories" id="settings-section-memories">
           <div class="card-header">
             <div><h3>业务记忆</h3><p>公司共用的硬规则、价格和策略。生效中的条目会提供给自动写信、回信和 Inbox。</p></div>
-            <button class="btn btn-sm btn-primary" type="button" id="memoryNewButton" onclick="openMemoryForm()">新建记忆</button>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-sm" type="button" id="memoryImportDraftsButton" onclick="importMemoryDrafts()" hidden>生成迁移草案</button>
+              <button class="btn btn-sm btn-primary" type="button" id="memoryNewButton" onclick="openMemoryForm()">新建记忆</button>
+            </div>
           </div>
           <div class="card-body">
             <div id="memoryListStatus" class="settings-help" aria-live="polite"></div>

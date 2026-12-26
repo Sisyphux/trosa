@@ -39,10 +39,40 @@ if str(ROOT) not in sys.path:
 DEFAULT_BATCH = 'migration-2026-12-26'
 DEFAULT_SELA_ROOT = ROOT.parent.parent / 'Sela'
 LOCAL_POSTGRES_HOSTS = {'127.0.0.1', 'localhost', '::1'}
+SELA_REQUIRED_FILES = (('docs', 'business-knowledge.md'), ('sela_market_lines.py',))
 
 
 class MigrationError(Exception):
     pass
+
+
+def _is_sela_root(path: Path) -> bool:
+    return all(path.joinpath(*parts).is_file() for parts in SELA_REQUIRED_FILES)
+
+
+def resolve_sela_root() -> Path:
+    env = os.environ.get('SELA_ROOT', '').strip()
+    if env:
+        candidate = Path(env).expanduser()
+        if _is_sela_root(candidate):
+            return candidate
+        raise MigrationError(f'SELA_ROOT 指向的目录缺少 Sela 业务知识文档：{candidate}')
+    candidates = [
+        Path('/opt/sela'),
+        DEFAULT_SELA_ROOT,
+        ROOT.parent / 'Sela',
+        Path('/opt/trade-os/Sela'),
+    ]
+    seen = set()
+    for candidate in candidates:
+        key = str(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        if _is_sela_root(candidate):
+            return candidate
+    tried = '、'.join(str(item) for item in candidates)
+    raise MigrationError(f'找不到 Sela 业务知识文档（已尝试：{tried}）；可用 SELA_ROOT 指定')
 
 
 def _today():
@@ -475,8 +505,8 @@ def apply_drafts(drafts: list[dict], *, user: str, batch: str) -> dict:
 
 def parser() -> argparse.ArgumentParser:
     value = argparse.ArgumentParser(description=__doc__)
-    value.add_argument('--sela-root', type=Path, default=Path(os.environ.get('SELA_ROOT') or DEFAULT_SELA_ROOT),
-                       help='Sela 仓库根目录（只读）')
+    value.add_argument('--sela-root', type=Path, default=None,
+                       help='Sela 仓库根目录（只读）；默认按 SELA_ROOT、/opt/sela、相邻 Sela 目录探测')
     value.add_argument('--batch', default=DEFAULT_BATCH, help='迁移批次名')
     value.add_argument('--user', default='hamid', help='写入时使用的 Trosa 成员')
     value.add_argument('--apply', action='store_true', help='写入隔离数据库；默认只输出草案 JSON')
@@ -487,10 +517,11 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
-        drafts = build_drafts(args.sela_root, args.batch)
+        sela_root = args.sela_root or resolve_sela_root()
+        drafts = build_drafts(sela_root, args.batch)
         result = {
             'batch': args.batch,
-            'sela_root': str(args.sela_root),
+            'sela_root': str(sela_root),
             'count': len(drafts),
             'drafts': drafts,
         }
