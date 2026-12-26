@@ -6730,7 +6730,14 @@ function renderTodayTasks(reminders) {
   if (isEmpty) {
     toggleTodayQueue(false);
     clearTidePreview();
-    remEl.innerHTML = '<div class="today-clear"><strong>今天已经处理完了</strong><span>' + escapeHtml(tideEmptyNextText()) + '</span></div>';
+    // 日程数据稍后到达时只更新说明，保留正在画的日出。
+    var clearHint = remEl.querySelector('.today-clear > span');
+    if (!clearHint) {
+      remEl.innerHTML = '<div class="today-clear">' + emptyIllustration('clear') +
+        '<strong>今天已经处理完了</strong><span></span></div>';
+      clearHint = remEl.querySelector('.today-clear > span');
+    }
+    clearHint.textContent = tideEmptyNextText();
     var focusEmpty = document.getElementById('todayFocus');
     if (focusEmpty) {
       focusEmpty.innerHTML = '<div class="empty-state"><p>今天没有待处理事项</p></div>';
@@ -7556,7 +7563,8 @@ function renderTodaySchedule(reminders, preferDate) {
     var tasks = todayScheduleData[dateStr] || [];
     if (!firstTaskDate && tasks.length) firstTaskDate = dateStr;
     html += '<button type="button" class="today-schedule-day" data-schedule-date="' + dateStr + '" onclick="showTodayScheduleDetail(\'' + dateStr + '\')">' +
-      '<span class="schedule-weekday">' + weekdays[date.getDay()] + '</span><strong>' + date.getDate() + '</strong>' +
+      '<span class="schedule-weekday">' + weekdays[date.getDay()] + '</span><strong>' + date.getDate() +
+      '<svg class="hi date-ring" viewBox="0 0 48 32" aria-hidden="true"><path class="s" pathLength="1" d="M33 3.6C22 .7 3 6 2.5 17.5C2 27 15 30.9 28 28.8C39 27 47.3 20.2 45 12.7C42.8 5.5 32 2.7 23 4.8"/></svg></strong>' +
       (tasks.length ? '<span class="schedule-count">' + tasks.length + ' 项</span>' : '<span class="schedule-empty">—</span>') + '</button>';
   }
   setHtmlIfChanged(grid, html, { silent: true });
@@ -7566,7 +7574,9 @@ function renderTodaySchedule(reminders, preferDate) {
 
 function showTodayScheduleDetail(dateStr) {
   document.querySelectorAll('.today-schedule-day').forEach(function(day) {
-    day.classList.toggle('selected', day.dataset.scheduleDate === dateStr);
+    var selected = day.dataset.scheduleDate === dateStr;
+    day.classList.toggle('selected', selected);
+    day.setAttribute('aria-pressed', String(selected));
   });
   var tasks = todayScheduleData[dateStr] || [];
   var el = document.getElementById('todayScheduleDetail');
@@ -15837,7 +15847,7 @@ function renderCompanyMemories() {
     return true;
   });
   if (!companyMemories.length) {
-    setHtmlIfChanged(list, emptyStateHtml('log', '还没有业务记忆', companyMemoriesCanEdit ? '点击「新建记忆」添加第一条规则。' : '管理员添加后，团队成员就能在这里查看。'));
+    setHtmlIfChanged(list, emptyStateHtml('memory', '还没有业务记忆', companyMemoriesCanEdit ? '点击「新建记忆」添加第一条规则。' : '管理员添加后，团队成员就能在这里查看。'));
     return;
   }
   if (!filtered.length) {
