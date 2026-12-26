@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18195",
-  "generatedAt": "2026-12-26T02:20:37.784Z",
+  "generatedAt": "2026-12-26T03:37:51.415Z",
   "checks": [
     {
       "id": "isolated-service-token-ready",
@@ -23,9 +23,9 @@
     },
     {
       "id": "amy-sees-login-gate",
-      "title": "amy 首次打开客户对话在顶部只看到「登录 WorkBuddy」，不提模型或免费字样，没有输入框",
+      "title": "amy 首次打开客户对话在上方读数栏只看到「登录 WorkBuddy」，不提模型或免费字样，没有输入框",
       "pass": true,
-      "detail": "{\"inHeader\":true,\"text\":\"登录 WorkBuddy\",\"buttons\":[\"登录 WorkBuddy\"],\"composer\":0}"
+      "detail": "{\"inStats\":true,\"aboveCard\":true,\"inHeader\":false,\"text\":\"登录 WorkBuddy\",\"buttons\":[\"登录 WorkBuddy\"],\"composer\":0}"
     },
     {
       "id": "amy-login-opens-authorize-page",
@@ -35,9 +35,9 @@
     },
     {
       "id": "amy-linked-bar-and-composer",
-      "title": "授权完成后顶部显示账号、额度、模型选择，底部是输入框，密钥不出现在页面",
+      "title": "授权完成后上方读数栏显示账号、额度、模型选择（没有重新登录），底部是输入框，密钥不出现在页面",
       "pass": true,
-      "detail": "{\"inHeader\":true,\"who\":\"WorkBuddy · Amy WB\",\"credits\":\"积分 128 / 500\",\"options\":[{\"value\":\"hy4flash-free\",\"text\":\"混元 Hy4 Flash · 免费\"},{\"value\":\"deepseek-v4.1-flash\",\"text\":\"DeepSeek V4.1 Flash · 消耗积分\"}],\"selected\":\"hy4flash-free\",\"composer\":true,\"secretInDom\":false,\"secretInStatus\":false}"
+      "detail": "{\"inStats\":true,\"aboveCard\":true,\"inHeader\":false,\"who\":\"WorkBuddy · Amy WB\",\"credits\":\"积分 128 / 500\",\"options\":[{\"value\":\"hy4flash-free\",\"text\":\"混元 Hy4 Flash · 免费\"},{\"value\":\"deepseek-v4.1-flash\",\"text\":\"DeepSeek V4.1 Flash · 消耗积分\"}],\"selected\":\"hy4flash-free\",\"relogin\":false,\"composer\":true,\"secretInDom\":false,\"secretInStatus\":false}"
     },
     {
       "id": "amy-switch-to-deepseek",
@@ -107,9 +107,9 @@
     },
     {
       "id": "hamid-sees-domestic-login-gate",
-      "title": "hamid 首次打开客户对话在顶部只看到「登录 WorkBuddy」",
+      "title": "hamid 首次打开客户对话在上方读数栏只看到「登录 WorkBuddy」",
       "pass": true,
-      "detail": "{\"inHeader\":true,\"text\":\"登录 WorkBuddy\",\"buttons\":[\"登录 WorkBuddy\"],\"composer\":0}"
+      "detail": "{\"inStats\":true,\"inHeader\":false,\"text\":\"登录 WorkBuddy\",\"buttons\":[\"登录 WorkBuddy\"],\"composer\":0}"
     },
     {
       "id": "hamid-login-opens-domestic-authorize-page",
@@ -125,9 +125,9 @@
     },
     {
       "id": "hamid-linked-workbuddy-composer",
-      "title": "hamid 登录后顶部出现 WorkBuddy 模型栏，底部有输入框",
+      "title": "hamid 登录后上方读数栏出现 WorkBuddy 模型栏（没有重新登录），底部有输入框",
       "pass": true,
-      "detail": "{\"gate\":0,\"bar\":1,\"inHeader\":true,\"composer\":1,\"who\":\"WorkBuddy · Hamid WB\"}"
+      "detail": "{\"gate\":0,\"bar\":1,\"inStats\":true,\"inHeader\":false,\"relogin\":false,\"composer\":1,\"who\":\"WorkBuddy · Hamid WB\"}"
     },
     {
       "id": "sela-posts-draft-to-hamid-thread",
@@ -155,6 +155,6 @@
   ],
   "browser": "chromium 153.0.8010.12",
   "amyCustomerId": 1,
-  "amyThreadId": "597202ac-8369-4981-80e8-3f04a7099730",
+  "amyThreadId": "3b1e0c35-bc9b-4502-a31d-76522d53a2a2",
   "exitCode": 0
 }

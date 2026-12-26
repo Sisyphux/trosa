@@ -19275,9 +19275,21 @@ function reconcileDialogueListEntry(thread) {
   refreshDialogueBadge();
 }
 
+function renderDialogueWorkbuddySlot() {
+  var slot = document.getElementById('dialogueWorkbuddySlot');
+  if (!slot) return;
+  var onPhoneList = window.matchMedia && window.matchMedia('(max-width: 760px)').matches && dialogueMobileView !== 'thread';
+  var html = (!dialogueNoteMode && !dialogueThreadError && dialogueSelectedId && dialogueThread && !onPhoneList)
+    ? dialogueWorkbuddyTopHtml() : '';
+  slot.innerHTML = html;
+  var stats = slot.closest('.dialogue-stats');
+  if (stats) stats.classList.toggle('has-wb', !!html);
+}
+
 function renderDialogueThread() {
   var pane = document.getElementById('dialogueThreadPane');
   if (!pane) return;
+  renderDialogueWorkbuddySlot();
   dialogueProgressStop();
   if (dialogueNoteMode) { delete pane._htmlSig; pane.innerHTML = dialogueNoteHtml(); return; }
   if (dialogueThreadError) {
@@ -19507,8 +19519,7 @@ function renderDialogueThreadHtml() {
   var ctx = thread.context || {};
   var place = [ctx.company, ctx.country || thread.country].filter(Boolean).join(' · ');
   var titleInner = titleHtml;
-  var workbuddyTop = dialogueWorkbuddyTopHtml();
-  var header = '<header class="dialogue-thread-head' + (workbuddyTop ? ' has-wb' : '') + '"' + (thread.subject ? ' title="' + escapeHtml(thread.subject) + '"' : '') + '>' +
+  var header = '<header class="dialogue-thread-head"' + (thread.subject ? ' title="' + escapeHtml(thread.subject) + '"' : '') + '>' +
       '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回对话列表">← 列表</button>' +
       '<div class="dialogue-thread-titles">' +
         '<div class="dialogue-thread-kicker">' + (place ? '<span>' + escapeHtml(place) + '</span>' : '') +
@@ -19516,7 +19527,6 @@ function renderDialogueThreadHtml() {
         '<div class="dialogue-thread-title" role="heading" aria-level="3">' + titleInner + '</div>' +
       '</div>' +
       '<div class="dialogue-thread-tools">' + stepper + nextButton + memoryButton + archive + '</div>' +
-      workbuddyTop +
     '</header>';
   var conflict = dialogueConflictNote
     ? '<div class="dialogue-conflict" role="alert"><span>有新消息，请先看</span>' +
@@ -19951,8 +19961,6 @@ function dialogueWorkbuddyBarHtml() {
     '<label class="dialogue-wb-model"><span class="sr-only">模型</span>' +
       '<select onchange="changeDialogueWorkbuddyModel(this.value)"' + (login.busy ? ' disabled' : '') + '>' + options + '</select>' +
     '</label>' +
-    '<button type="button" class="dialogue-link-btn" onclick="startDialogueWorkbuddyLogin()"' + (login.busy ? ' disabled' : '') + '>' +
-      (login.busy ? '等待授权…' : '重新登录') + '</button>' +
     (login.busy && login.url ? '<a class="dialogue-wb-open" href="' + escapeHtml(login.url) + '" target="_blank" rel="noopener">打开授权页</a>' : '') +
     (login.error ? '<span class="dialogue-wb-gate-error" role="alert">' + escapeHtml(login.error) + '</span>' : '') +
     (status.gateway_ok === false ? '<span class="dialogue-wb-warn" role="status">WorkBuddy 网关暂时连不上，稍后重试</span>' : '') +

@@ -232,16 +232,21 @@ async function runScenario(browser, options, outDir, report) {
     await settle(amy.page);
     const gate = await amy.page.evaluate(() => {
       const pane = document.getElementById('dialogueThreadPane');
-      const gateEl = pane.querySelector('.dialogue-wb-gate');
+      const slot = document.getElementById('dialogueWorkbuddySlot');
+      const stats = slot ? slot.closest('.dialogue-stats') : null;
+      const gateEl = slot ? slot.querySelector('.dialogue-wb-gate') : null;
+      const card = pane.querySelector('.dialogue-main');
       return {
+        inStats: !!(stats && gateEl && stats.contains(gateEl)),
+        aboveCard: !!(slot && card && (slot.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING)),
         inHeader: !!pane.querySelector('.dialogue-thread-head .dialogue-wb-gate'),
         text: gateEl ? gateEl.textContent.trim() : '',
         buttons: gateEl ? Array.from(gateEl.querySelectorAll('button')).map((el) => el.textContent.trim()) : [],
         composer: pane.querySelectorAll('#dialogueComposer').length,
       };
     });
-    check('amy-sees-login-gate', 'amy 首次打开客户对话在顶部只看到「登录 WorkBuddy」，不提模型或免费字样，没有输入框',
-      gate.inHeader && gate.buttons.length === 1 && gate.buttons[0] === '登录 WorkBuddy' &&
+    check('amy-sees-login-gate', 'amy 首次打开客户对话在上方读数栏只看到「登录 WorkBuddy」，不提模型或免费字样，没有输入框',
+      gate.inStats && gate.aboveCard && !gate.inHeader && gate.buttons.length === 1 && gate.buttons[0] === '登录 WorkBuddy' &&
       gate.text === '登录 WorkBuddy' && gate.composer === 0,
       JSON.stringify(gate));
     await shot(amy.page, '01-amy-login-gate.png');
@@ -254,10 +259,10 @@ async function runScenario(browser, options, outDir, report) {
     await popupPage.close().catch(() => {});
     await amy.page.waitForSelector('.dialogue-wb-gate-status', { timeout: 10000 });
     const waiting = await amy.page.evaluate(() => {
-      const pane = document.getElementById('dialogueThreadPane');
-      const link = pane.querySelector('.dialogue-wb-gate-status a');
+      const slot = document.getElementById('dialogueWorkbuddySlot');
+      const link = slot.querySelector('.dialogue-wb-gate-status a');
       return {
-        text: (pane.querySelector('.dialogue-wb-gate-status') || {}).textContent || '',
+        text: (slot.querySelector('.dialogue-wb-gate-status') || {}).textContent || '',
         href: link ? link.getAttribute('href') : '',
       };
     });
@@ -272,21 +277,29 @@ async function runScenario(browser, options, outDir, report) {
     await settle(amy.page);
     const linked = await amy.page.evaluate(() => {
       const pane = document.getElementById('dialogueThreadPane');
-      const select = pane.querySelector('.dialogue-wb-model select');
+      const slot = document.getElementById('dialogueWorkbuddySlot');
+      const stats = slot ? slot.closest('.dialogue-stats') : null;
+      const bar = slot ? slot.querySelector('.dialogue-wb-bar') : null;
+      const select = slot ? slot.querySelector('.dialogue-wb-model select') : null;
       const status = typeof dialogueWorkbuddyStatus !== 'undefined' ? dialogueWorkbuddyStatus : null;
+      const card = pane.querySelector('.dialogue-main');
       return {
+        inStats: !!(stats && bar && stats.contains(bar)),
+        aboveCard: !!(slot && card && (slot.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING)),
         inHeader: !!pane.querySelector('.dialogue-thread-head .dialogue-wb-bar'),
-        who: (pane.querySelector('.dialogue-wb-who') || {}).textContent || '',
-        credits: (pane.querySelector('.dialogue-wb-credits') || {}).textContent || '',
+        who: (slot.querySelector('.dialogue-wb-who') || {}).textContent || '',
+        credits: (slot.querySelector('.dialogue-wb-credits') || {}).textContent || '',
         options: select ? Array.from(select.options).map((item) => ({ value: item.value, text: item.textContent })) : [],
         selected: select ? select.value : '',
+        relogin: bar ? /重新登录/.test(bar.textContent || '') : true,
         composer: !!pane.querySelector('#dialogueReplyInput'),
         secretInDom: /wb-test-secret-/.test(document.documentElement.innerHTML),
         secretInStatus: JSON.stringify(status || {}).includes('wb-test-secret-'),
       };
     });
-    check('amy-linked-bar-and-composer', '授权完成后顶部显示账号、额度、模型选择，底部是输入框，密钥不出现在页面',
-      linked.inHeader && linked.who.includes('WorkBuddy') && linked.who.includes('Amy WB') &&
+    check('amy-linked-bar-and-composer', '授权完成后上方读数栏显示账号、额度、模型选择（没有重新登录），底部是输入框，密钥不出现在页面',
+      linked.inStats && linked.aboveCard && !linked.inHeader && !linked.relogin &&
+      linked.who.includes('WorkBuddy') && linked.who.includes('Amy WB') &&
       !linked.who.includes('国内版') && !linked.who.includes('国际版') &&
       linked.credits.includes('128') && linked.credits.includes('500') &&
       linked.options.length === 2 && linked.selected === 'hy4flash-free' &&
@@ -430,12 +443,12 @@ async function runScenario(browser, options, outDir, report) {
     await amy.page.setViewportSize({ width: 390, height: 844 });
     await amy.page.waitForTimeout(300);
     await amy.page.evaluate(() => {
-      const el = document.querySelector('.dialogue-thread-head .dialogue-wb-bar');
+      const el = document.querySelector('#dialogueWorkbuddySlot .dialogue-wb-bar');
       if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
     });
     await amy.page.waitForTimeout(300);
     const mobileTop = await amy.page.evaluate(() => {
-      const el = document.querySelector('.dialogue-thread-head .dialogue-wb-bar');
+      const el = document.querySelector('#dialogueWorkbuddySlot .dialogue-wb-bar');
       const rect = el ? el.getBoundingClientRect() : null;
       return {
         viewport: document.documentElement.clientWidth,
@@ -478,16 +491,19 @@ async function runScenario(browser, options, outDir, report) {
     await settle(hamidSession.page);
     const hamidGate = await hamidSession.page.evaluate(() => {
       const pane = document.getElementById('dialogueThreadPane');
-      const gateEl = pane.querySelector('.dialogue-wb-gate');
+      const slot = document.getElementById('dialogueWorkbuddySlot');
+      const stats = slot ? slot.closest('.dialogue-stats') : null;
+      const gateEl = slot ? slot.querySelector('.dialogue-wb-gate') : null;
       return {
+        inStats: !!(stats && gateEl && stats.contains(gateEl)),
         inHeader: !!pane.querySelector('.dialogue-thread-head .dialogue-wb-gate'),
         text: gateEl ? gateEl.textContent.trim() : '',
         buttons: gateEl ? Array.from(gateEl.querySelectorAll('button')).map((el) => el.textContent.trim()) : [],
         composer: pane.querySelectorAll('#dialogueComposer').length,
       };
     });
-    check('hamid-sees-domestic-login-gate', 'hamid 首次打开客户对话在顶部只看到「登录 WorkBuddy」',
-      hamidGate.inHeader && hamidGate.buttons.length === 1 && hamidGate.buttons[0] === '登录 WorkBuddy' &&
+    check('hamid-sees-domestic-login-gate', 'hamid 首次打开客户对话在上方读数栏只看到「登录 WorkBuddy」',
+      hamidGate.inStats && !hamidGate.inHeader && hamidGate.buttons.length === 1 && hamidGate.buttons[0] === '登录 WorkBuddy' &&
       hamidGate.text === '登录 WorkBuddy' && hamidGate.composer === 0,
       JSON.stringify(hamidGate));
     const hamidPopupPromise = hamidSession.context.waitForEvent('page', { timeout: 10000 });
@@ -516,16 +532,21 @@ async function runScenario(browser, options, outDir, report) {
         has_key: !!hamidRouteBody.api_key }));
     const hamidComposer = await hamidSession.page.evaluate(() => {
       const pane = document.getElementById('dialogueThreadPane');
+      const slot = document.getElementById('dialogueWorkbuddySlot');
+      const stats = slot ? slot.closest('.dialogue-stats') : null;
+      const bar = slot ? slot.querySelector('.dialogue-wb-bar') : null;
       return {
-        gate: pane.querySelectorAll('.dialogue-wb-gate').length,
-        bar: pane.querySelectorAll('.dialogue-wb-bar').length,
+        gate: slot ? slot.querySelectorAll('.dialogue-wb-gate').length : -1,
+        bar: slot ? slot.querySelectorAll('.dialogue-wb-bar').length : -1,
+        inStats: !!(stats && bar && stats.contains(bar)),
         inHeader: !!pane.querySelector('.dialogue-thread-head .dialogue-wb-bar'),
+        relogin: bar ? /重新登录/.test(bar.textContent || '') : true,
         composer: pane.querySelectorAll('#dialogueComposer').length,
-        who: (pane.querySelector('.dialogue-wb-who') || {}).textContent || '',
+        who: (slot && slot.querySelector('.dialogue-wb-who') || {}).textContent || '',
       };
     });
-    check('hamid-linked-workbuddy-composer', 'hamid 登录后顶部出现 WorkBuddy 模型栏，底部有输入框',
-      hamidComposer.gate === 0 && hamidComposer.bar === 1 && hamidComposer.inHeader &&
+    check('hamid-linked-workbuddy-composer', 'hamid 登录后上方读数栏出现 WorkBuddy 模型栏（没有重新登录），底部有输入框',
+      hamidComposer.gate === 0 && hamidComposer.bar === 1 && hamidComposer.inStats && !hamidComposer.inHeader && !hamidComposer.relogin &&
       hamidComposer.composer === 1 && hamidComposer.who.includes('WorkBuddy') &&
       hamidComposer.who.includes('Hamid WB'),
       JSON.stringify(hamidComposer));

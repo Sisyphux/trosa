@@ -5,6 +5,12 @@
 - 影响范围：只改 `app/static/app.js` 与 `app/static/swiss-d.css`；未改后端、接口、数据、布局结构、业务逻辑与现有视觉语言。
 - 验证：`node --check app/static/app.js`、`tools/check_daylight_contrast.py`、24 项 `tests/support/*.cjs` 全部通过；真实 Chromium 验收 `tools/repro_interaction_polish.cjs` 修复前退出 20（2/15），修复后退出 0（15/15），另有交互补充场景 45 项检查全部通过，证据见 `docs/repro/interaction-polish/`。
 
+## 2026-12-26 — WorkBuddy 账号栏放进对话上方读数栏，登录后不再显示「重新登录」
+
+- 现象：账号/模型栏放在客户对话卡片标题下方，仍占着卡片内容；登录之后「重新登录」一直挂在旁边，日常用不到。
+- 修改：把 WorkBuddy 登录入口和账号/积分/模型栏移到 Inbox 对话页上方读数栏的留白处（「等你回复」与「和 Scout 说」按钮之间），位于客户对话卡片上方；手机打开对话时上方只保留这条账号栏。登录完成后只显示账号、积分和模型下拉，不再显示「重新登录」入口。
+- 影响范围：只改 `index.html`、`app/static/app.js`、`app/static/swiss-d.css` 的对话布局与验收脚本/证据；未改接口、账号绑定、模型路由和权限。真实浏览器验收 24 项通过（`docs/repro/workbuddy-ui/`）。
+
 ## 2026-12-26 — 客户对话的 WorkBuddy 登录入口和账号栏移到顶部，未登录只显示登录按钮
 
 - 现象：登录入口放在输入框上方，首次打开就显示「国内版 · 免费 Hy4 Flash」，和“用 WorkBuddy 账号登录后即可用免费额度”的意思对不上，也挤占对话底部。
