@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18195",
-  "generatedAt": "2026-12-25T15:25:53.910Z",
+  "generatedAt": "2026-12-26T01:40:44.450Z",
   "checks": [
     {
       "id": "isolated-service-token-ready",
@@ -10,10 +10,10 @@
       "detail": "status=200"
     },
     {
-      "id": "hamid-status-is-legacy-route",
-      "title": "hamid 的状态仍指向现有 AI 线路",
+      "id": "hamid-status-uses-workbuddy-login",
+      "title": "hamid 的状态也需要登录 WorkBuddy（不再走旧线路）",
       "pass": true,
-      "detail": "status=200 legacy=true"
+      "detail": "status=200 legacy=undefined linked=false"
     },
     {
       "id": "amy-creates-own-customer",
@@ -23,21 +23,21 @@
     },
     {
       "id": "amy-sees-login-gate",
-      "title": "amy 首次打开客户对话看到 WorkBuddy 登录入口，没有输入框",
+      "title": "amy 首次打开客户对话只看到国内版 WorkBuddy 登录入口，没有输入框",
       "pass": true,
-      "detail": "{\"title\":\"登录 WorkBuddy\",\"buttons\":[\"国际版 · 免费 Hy4 Flash\",\"国内版 · 免费 Hy4 Flash\"],\"composer\":0}"
+      "detail": "{\"title\":\"登录 WorkBuddy\",\"buttons\":[\"国内版 · 免费 Hy4 Flash\"],\"composer\":0}"
     },
     {
       "id": "amy-login-opens-authorize-page",
       "title": "点击登录后打开授权页并显示等待授权状态",
       "pass": true,
-      "detail": "{\"text\":\"等待完成授权…重新打开授权页\",\"href\":\"http://127.0.0.1:18196/authorize?realm=global&state=state-1\",\"popupUrl\":\"http://127.0.0.1:18196/authorize?realm=global&state=state-1\"}"
+      "detail": "{\"text\":\"等待完成授权…重新打开授权页\",\"href\":\"http://127.0.0.1:18196/authorize?realm=cn&state=state-1\",\"popupUrl\":\"http://127.0.0.1:18196/authorize?realm=cn&state=state-1\"}"
     },
     {
       "id": "amy-linked-bar-and-composer",
       "title": "授权完成后显示账号、额度、模型选择和输入框，密钥不出现在页面",
       "pass": true,
-      "detail": "{\"who\":\"WorkBuddy · Amy WB · 国际版\",\"credits\":\"积分 128 / 500\",\"options\":[{\"value\":\"hy4flash-free\",\"text\":\"混元 Hy4 Flash · 免费\"},{\"value\":\"deepseek-v4.1-flash\",\"text\":\"DeepSeek V4.1 Flash · 消耗积分\"}],\"selected\":\"hy4flash-free\",\"composer\":true,\"secretInDom\":false,\"secretInStatus\":false}"
+      "detail": "{\"who\":\"WorkBuddy · Amy WB · 国内版\",\"credits\":\"积分 128 / 500\",\"options\":[{\"value\":\"hy4flash-free\",\"text\":\"混元 Hy4 Flash · 免费\"},{\"value\":\"deepseek-v4.1-flash\",\"text\":\"DeepSeek V4.1 Flash · 消耗积分\"}],\"selected\":\"hy4flash-free\",\"composer\":true,\"secretInDom\":false,\"secretInStatus\":false}"
     },
     {
       "id": "amy-switch-to-deepseek",
@@ -49,7 +49,7 @@
       "id": "sela-service-route-is-amy-workbuddy",
       "title": "Sela 服务按线程所属成员拿到 amy 的 WorkBuddy 线路，不能代发邮件",
       "pass": true,
-      "detail": "{\"status\":200,\"success\":true,\"mode\":\"workbuddy\",\"owner\":\"amy\",\"can_send_email\":false,\"model\":\"global:deepseek-v4.1-flash\",\"has_key\":true}"
+      "detail": "{\"status\":200,\"success\":true,\"mode\":\"workbuddy\",\"owner\":\"amy\",\"can_send_email\":false,\"model\":\"cn:deepseek-v4.1-flash\",\"has_key\":true}"
     },
     {
       "id": "sela-lists-customer-thread-with-owner",
@@ -106,10 +106,28 @@
       "detail": "status=201"
     },
     {
-      "id": "hamid-keeps-existing-composer",
-      "title": "hamid 打开客户对话直接是原来的输入框，没有 WorkBuddy 登录门",
+      "id": "hamid-sees-domestic-login-gate",
+      "title": "hamid 首次打开客户对话也需要登录国内版 WorkBuddy",
       "pass": true,
-      "detail": "{\"gate\":0,\"bar\":0,\"composer\":1}"
+      "detail": "{\"title\":\"登录 WorkBuddy\",\"buttons\":[\"国内版 · 免费 Hy4 Flash\"],\"composer\":0}"
+    },
+    {
+      "id": "hamid-login-opens-domestic-authorize-page",
+      "title": "hamid 点击登录打开国内版授权页",
+      "pass": true,
+      "detail": "http://127.0.0.1:18196/authorize?realm=cn&state=state-2"
+    },
+    {
+      "id": "sela-service-route-is-hamid-workbuddy-can-send",
+      "title": "Sela 服务按线程所属成员拿到 hamid 的国内版 WorkBuddy 线路，并保留发送回复权限",
+      "pass": true,
+      "detail": "{\"status\":200,\"success\":true,\"mode\":\"workbuddy\",\"owner\":\"hamid\",\"can_send_email\":true,\"model\":\"cn:hy4flash-free\",\"has_key\":true}"
+    },
+    {
+      "id": "hamid-linked-workbuddy-composer",
+      "title": "hamid 登录后出现国内版 WorkBuddy 模型栏和输入框",
+      "pass": true,
+      "detail": "{\"gate\":0,\"bar\":1,\"composer\":1,\"who\":\"WorkBuddy · Hamid WB · 国内版\"}"
     },
     {
       "id": "sela-posts-draft-to-hamid-thread",
@@ -130,13 +148,14 @@
     "03-amy-linked-composer.png",
     "04-amy-readonly-draft-card.png",
     "05-amy-mobile.png",
-    "06-hamid-existing-route.png"
+    "06-hamid-workbuddy-linked.png"
   ],
   "pageErrors": [
+    "Transition was skipped. New ViewTransition started",
     "Transition was skipped. New ViewTransition started"
   ],
   "browser": "chromium 153.0.8010.12",
   "amyCustomerId": 1,
-  "amyThreadId": "eb852d58-e461-44d7-99a8-a2be8d8c2694",
+  "amyThreadId": "edae3393-ee40-4d2f-b171-7bab8a124960",
   "exitCode": 0
 }

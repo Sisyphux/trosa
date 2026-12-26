@@ -2,21 +2,21 @@
 
 ## 结论
 
-- 隔离 Trosa 开发服务 + 本地合成 WorkBuddy 网关，在真实 Chromium 中走完 amy（普通成员）和 hamid（现有线路）两条路径；**21 项检查通过**，退出码 0。
-- amy 打开客户对话先看到「登录 WorkBuddy」入口，选择「国际版 · 免费 Hy4 Flash」（国内版入口同样是免费 Hy4 Flash）后打开授权页；授权完成后同一对话切换为模型栏、额度、模型选择和输入框。
+- 隔离 Trosa 开发服务 + 本地合成 WorkBuddy 网关，在真实 Chromium 中走完 amy（普通成员）和 hamid（同样使用 WorkBuddy）两条路径；**24 项检查通过**，退出码 0。
+- amy 打开客户对话先看到「登录 WorkBuddy」入口，只有「国内版 · 免费 Hy4 Flash」一个按钮，点击后打开国内版授权页；授权完成后同一对话切换为模型栏、额度、模型选择和输入框。
 - amy 可切换到「DeepSeek V4.1 Flash · 消耗积分」；Sela 服务按线程归属读到 amy 的 WorkBuddy 线路，且标记不能代发邮件。
 - amy 的邮件草稿卡片只读，只显示「复制正文」「复制整封」，没有发送按钮；点击复制会把正文或整封草稿写入剪贴板；直接调用服务端确认草稿返回 403。
-- hamid 仍走现有线路：直接看到原输入框和可编辑、可发送的草稿卡片，没有 WorkBuddy 登录门。
+- hamid 也不再走旧线路：打开客户对话同样看到国内版 WorkBuddy 登录入口，登录后出现模型栏和输入框；草稿卡片仍可编辑并带发送按钮。
 
 ## 证据
 
-- `after/report.json`：21 项检查全部通过，退出码 0。
+- `after/report.json`：24 项检查全部通过，退出码 0。
 - `after/01-amy-login-gate.png`：amy 首次打开客户对话的 WorkBuddy 登录入口。
 - `after/02-amy-waiting-authorization.png`：点击登录后的等待授权状态。
 - `after/03-amy-linked-composer.png`：授权完成后的账号、额度、模型栏和输入框。
 - `after/04-amy-readonly-draft-card.png`：amy 的只读草稿卡片（DeepSeek 已选中）。
 - `after/05-amy-mobile.png`：390px 手机滚到底部的模型栏与输入框。
-- `after/06-hamid-existing-route.png`：hamid 现有线路和可编辑草稿卡片。
+- `after/06-hamid-workbuddy-linked.png`：hamid 登录国内版 WorkBuddy 后的模型栏和可编辑草稿卡片。
 
 ## 范围与限制
 

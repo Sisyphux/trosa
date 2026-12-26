@@ -1,12 +1,12 @@
 """Per-member WorkBuddy gateway binding for customer AI dialogues.
 
-Each Trosa member (other than Hamid, who keeps the existing plugboard route)
-authorizes their own WorkBuddy account through the local standalone gateway.
-The gateway isolates accounts with one group and one client key per member;
-this module is the only place that stores the member→key binding.  Secrets
-never leave the server: the browser only sees the linked nickname, realm and
-model choices, while Sela's service route receives the short-lived HTTP config
-for one run.
+Every Trosa member (including Hamid) authorizes their own WorkBuddy account
+through the local standalone gateway, using the domestic realm only.  The
+gateway isolates accounts with one group and one client key per member; this
+module is the only place that stores the member→key binding.  Secrets never
+leave the server: the browser only sees the linked nickname, realm and model
+choices, while Sela's service route receives the short-lived HTTP config for
+one run.
 """
 
 from __future__ import annotations
@@ -37,17 +37,16 @@ MODEL_DEFS = {
         'note': '消耗积分',
     },
 }
+DEFAULT_REALM = 'cn'
 REALM_MODELS = {
-    'global': ['hy4flash-free', 'deepseek-v4.1-flash'],
     'cn': ['hy4flash-free', 'deepseek-v4.1-flash'],
 }
 DEFAULT_MODEL = {
-    'global': 'hy4flash-free',
     'cn': 'hy4flash-free',
 }
-REALM_LABELS = {'global': '国际版', 'cn': '国内版'}
+REALM_LABELS = {'cn': '国内版'}
 KEY_MODELS = ['hy4flash-free', 'deepseek-v4.1-flash']
-KEY_TARGETS = ['workbuddy:cn', 'workbuddy:global']
+KEY_TARGETS = ['workbuddy:cn']
 UID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 LOGIN_STATE_TTL_SECONDS = 15 * 60
 
@@ -191,7 +190,6 @@ def _public_status(username, binding, configured=True, gateway_ok=True, message=
             'configured': configured,
             'gateway_ok': gateway_ok,
             'username': username,
-            'legacy_route': username == 'hamid',
             'linked': False,
             'message': message,
             'models': [],
@@ -206,7 +204,6 @@ def _public_status(username, binding, configured=True, gateway_ok=True, message=
         'configured': configured,
         'gateway_ok': gateway_ok,
         'username': username,
-        'legacy_route': username == 'hamid',
         'linked': True,
         'uid': binding.get('uid'),
         'nickname': binding.get('nickname') or '',
@@ -246,8 +243,9 @@ def member_status(username):
     return _public_status(username, binding, configured=bool(config), gateway_ok=gateway_ok)
 
 
-def login_start(username, realm):
-    realm = 'global' if str(realm or '').strip().lower() == 'global' else 'cn'
+def login_start(username, realm=None):
+    # Domestic realm only: the international realm has no useful free quota.
+    realm = DEFAULT_REALM
     result = _gateway_request('POST', '/panel/api/login/start', {'realm': realm}, timeout=20.0)
     url = str(result.get('url') or '').strip()
     state = str(result.get('state') or '').strip()
@@ -340,7 +338,7 @@ def _bind_account(username, login_result):
     uid = str(login_result.get('uid') or '')
     if not UID_RE.fullmatch(uid):
         raise WorkBuddyError('gateway_error', 'WorkBuddy 返回的账号标识无效', 502)
-    realm = 'global' if str(login_result.get('realm') or '').strip().lower() == 'global' else 'cn'
+    realm = DEFAULT_REALM
     with _lock:
         users = _load_members()
         for other, binding in users.items():
@@ -436,15 +434,13 @@ def set_model(username, model_id):
 
 
 def model_route(username):
-    """Route for Sela's Inbox runner, scoped to the thread owner."""
-    if username == 'hamid':
-        return {
-            'success': True,
-            'mode': 'default',
-            'owner': username,
-            'can_send_email': True,
-            'label': '现有 AI 线路',
-        }
+    """Route for Sela's Inbox runner, scoped to the thread owner.
+
+    Every member, Hamid included, runs customer AI on their own WorkBuddy
+    account.  Only Hamid keeps the ability to send the customer reply directly;
+    other members get read-only draft copying.
+    """
+    send_allowed = username == 'hamid'
     binding = _safe_binding(username)
     if not binding:
         return {
@@ -484,7 +480,7 @@ def model_route(username):
         'success': True,
         'mode': 'workbuddy',
         'owner': username,
-        'can_send_email': False,
+        'can_send_email': send_allowed,
         'base_url': config['url'] + '/v1',
         'api_key': secret,
         'model': realm + ':' + selected,

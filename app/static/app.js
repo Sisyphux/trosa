@@ -19414,7 +19414,7 @@ function dialogueWorkbuddyStatusForCurrentUser() {
 
 function dialogueNeedsWorkbuddy() {
   return !!(dialogueThread && isCustomerDialogueThread(dialogueThread) &&
-            currentUser && currentUser.id && currentUser.id !== 'hamid');
+            currentUser && currentUser.id);
 }
 
 function ensureDialogueWorkbuddyStatus(force) {
@@ -19516,11 +19516,11 @@ async function pollDialogueWorkbuddyLogin(state, loginToken) {
   }
 }
 
-async function startDialogueWorkbuddyLogin(realm) {
+async function startDialogueWorkbuddyLogin() {
   if (dialogueWorkbuddyLogin.busy) return;
   stopDialogueWorkbuddyPoll();
   var loginToken = ++dialogueWorkbuddyLoginToken;
-  var chosen = realm === 'global' ? 'global' : 'cn';
+  var chosen = 'cn';
   dialogueWorkbuddyLogin = { realm: chosen, url: '', state: '', busy: true, error: '' };
   rerenderAfterWorkbuddyChange();
   try {
@@ -19572,7 +19572,6 @@ function dialogueWorkbuddyView() {
   if (!dialogueNeedsWorkbuddy()) return 'ready';
   var status = dialogueWorkbuddyStatusForCurrentUser();
   if (status) {
-    if (status.legacy_route) return 'ready';
     if (!status.configured) return 'unconfigured';
     return status.linked ? 'ready' : 'gate';
   }
@@ -19600,8 +19599,7 @@ function dialogueWorkbuddyGateHtml() {
   var html = '<div class="dialogue-wb-gate">' +
     '<div class="dialogue-wb-gate-title">登录 WorkBuddy</div>' +
     '<div class="dialogue-wb-gate-actions">' +
-      '<button type="button" class="btn btn-sm btn-primary" onclick="startDialogueWorkbuddyLogin(\'global\')"' + (login.busy ? ' disabled' : '') + '>国际版 · 免费 Hy4 Flash</button>' +
-      '<button type="button" class="btn btn-sm" onclick="startDialogueWorkbuddyLogin(\'cn\')"' + (login.busy ? ' disabled' : '') + '>国内版 · 免费 Hy4 Flash</button>' +
+      '<button type="button" class="btn btn-sm btn-primary" onclick="startDialogueWorkbuddyLogin()"' + (login.busy ? ' disabled' : '') + '>国内版 · 免费 Hy4 Flash</button>' +
     '</div>';
   if (login.busy && login.url) {
     html += '<div class="dialogue-wb-gate-status"><span>等待完成授权…</span>' +
@@ -19614,7 +19612,7 @@ function dialogueWorkbuddyGateHtml() {
 function dialogueWorkbuddyBarHtml() {
   if (!dialogueNeedsWorkbuddy()) return '';
   var status = dialogueWorkbuddyStatusForCurrentUser();
-  if (!status || status.legacy_route) return '';
+  if (!status) return '';
   var models = Array.isArray(status.models) ? status.models : [];
   var options = models.map(function(model) {
     var label = String(model.label || model.id || '') + (model.note ? ' · ' + model.note : '');
@@ -19634,7 +19632,7 @@ function dialogueWorkbuddyBarHtml() {
     '<label class="dialogue-wb-model"><span class="sr-only">模型</span>' +
       '<select onchange="changeDialogueWorkbuddyModel(this.value)"' + (login.busy ? ' disabled' : '') + '>' + options + '</select>' +
     '</label>' +
-    '<button type="button" class="dialogue-link-btn" onclick="startDialogueWorkbuddyLogin(\'' + escapeHtml(status.realm || 'cn') + '\')"' + (login.busy ? ' disabled' : '') + '>' +
+    '<button type="button" class="dialogue-link-btn" onclick="startDialogueWorkbuddyLogin()"' + (login.busy ? ' disabled' : '') + '>' +
       (login.busy ? '等待授权…' : '重新登录') + '</button>' +
     (login.busy && login.url ? '<a class="dialogue-wb-open" href="' + escapeHtml(login.url) + '" target="_blank" rel="noopener">打开授权页</a>' : '') +
     (login.error ? '<span class="dialogue-wb-gate-error" role="alert">' + escapeHtml(login.error) + '</span>' : '') +

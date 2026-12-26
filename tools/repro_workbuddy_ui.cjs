@@ -210,9 +210,10 @@ async function runScenario(browser, options, outDir, report) {
       const response = await fetch('/api/workbuddy/status', { credentials: 'same-origin' });
       return { status: response.status, body: await response.json() };
     });
-    check('hamid-status-is-legacy-route', 'hamid 的状态仍指向现有 AI 线路',
-      hamidLegacy.status === 200 && hamidLegacy.body.legacy_route === true,
-      `status=${hamidLegacy.status} legacy=${hamidLegacy.body.legacy_route}`);
+    check('hamid-status-uses-workbuddy-login', 'hamid 的状态也需要登录 WorkBuddy（不再走旧线路）',
+      hamidLegacy.status === 200 && hamidLegacy.body.success === true &&
+      hamidLegacy.body.legacy_route !== true && hamidLegacy.body.linked === false,
+      `status=${hamidLegacy.status} legacy=${hamidLegacy.body.legacy_route} linked=${hamidLegacy.body.linked}`);
 
     // ---- amy: gate -> authorize -> linked -> model switch -> read-only draft ----
     const amy = await newSignedInContext('amy');
@@ -237,10 +238,10 @@ async function runScenario(browser, options, outDir, report) {
         composer: pane.querySelectorAll('#dialogueComposer').length,
       };
     });
-    check('amy-sees-login-gate', 'amy 首次打开客户对话看到 WorkBuddy 登录入口，没有输入框',
-      gate.title === '登录 WorkBuddy' && gate.buttons.length === 2 && gate.composer === 0 &&
-      gate.buttons[0].includes('国际版') && gate.buttons[0].includes('免费 Hy4 Flash') &&
-      gate.buttons[1].includes('国内版') && gate.buttons[1].includes('免费 Hy4 Flash'),
+    check('amy-sees-login-gate', 'amy 首次打开客户对话只看到国内版 WorkBuddy 登录入口，没有输入框',
+      gate.title === '登录 WorkBuddy' && gate.buttons.length === 1 && gate.composer === 0 &&
+      gate.buttons[0].includes('国内版') && gate.buttons[0].includes('免费 Hy4 Flash') &&
+      !gate.buttons[0].includes('国际版'),
       JSON.stringify(gate));
     await shot(amy.page, '01-amy-login-gate.png');
 
@@ -261,7 +262,7 @@ async function runScenario(browser, options, outDir, report) {
     });
     check('amy-login-opens-authorize-page', '点击登录后打开授权页并显示等待授权状态',
       waiting.text.includes('等待完成授权') && waiting.href.includes('/authorize') &&
-      authorizeUrl.includes('/authorize?realm=global'),
+      authorizeUrl.includes('/authorize?realm=cn'),
       JSON.stringify({ text: waiting.text.trim(), href: waiting.href, popupUrl: authorizeUrl }));
     await shot(amy.page, '02-amy-waiting-authorization.png');
 
@@ -283,7 +284,8 @@ async function runScenario(browser, options, outDir, report) {
       };
     });
     check('amy-linked-bar-and-composer', '授权完成后显示账号、额度、模型选择和输入框，密钥不出现在页面',
-      linked.who.includes('WorkBuddy') && linked.who.includes('Amy WB') && linked.who.includes('国际版') &&
+      linked.who.includes('WorkBuddy') && linked.who.includes('Amy WB') && linked.who.includes('国内版') &&
+      !linked.who.includes('国际版') &&
       linked.credits.includes('128') && linked.credits.includes('500') &&
       linked.options.length === 2 && linked.selected === 'hy4flash-free' &&
       linked.options[0].text.includes('混元 Hy4 Flash') && linked.options[0].text.includes('免费') &&
@@ -320,7 +322,7 @@ async function runScenario(browser, options, outDir, report) {
     check('sela-service-route-is-amy-workbuddy', 'Sela 服务按线程所属成员拿到 amy 的 WorkBuddy 线路，不能代发邮件',
       serviceRoute.status() === 200 && routeBody.success === true && routeBody.mode === 'workbuddy' &&
       routeBody.owner === 'amy' && routeBody.can_send_email === false &&
-      routeBody.model === 'global:deepseek-v4.1-flash' && typeof routeBody.api_key === 'string' && routeBody.api_key.length > 0,
+      routeBody.model === 'cn:deepseek-v4.1-flash' && typeof routeBody.api_key === 'string' && routeBody.api_key.length > 0,
       JSON.stringify({ status: serviceRoute.status(), success: routeBody.success, mode: routeBody.mode,
         owner: routeBody.owner, can_send_email: routeBody.can_send_email, model: routeBody.model, has_key: !!routeBody.api_key }));
 
@@ -448,22 +450,66 @@ async function runScenario(browser, options, outDir, report) {
     await shot(amy.page, '05-amy-mobile.png');
     await amy.page.setViewportSize({ width: 1440, height: 900 });
 
-    // ---- hamid: existing route, editable draft card unchanged ----
-    const hamidCompany = `Hamid Legacy UI ${Date.now()}`;
+    // ---- hamid: also logs in with his own domestic WorkBuddy account ----
+    const hamidCompany = `Hamid WorkBuddy UI ${Date.now()}`;
     const hamidCreated = await createCustomer(hamidSession.page, hamidCompany);
     check('hamid-creates-own-customer', 'hamid 能创建自己的测试客户',
       (hamidCreated.status === 200 || hamidCreated.status === 201) && !!hamidCreated.body.id,
       `status=${hamidCreated.status}`);
     if (!hamidCreated.body.id) return;
     const hamidThreadId = await openCustomerDialogue(hamidSession.page, hamidCompany, hamidCreated.body.id);
+    await hamidSession.page.waitForSelector('.dialogue-wb-gate-title', { timeout: 15000 });
+    await settle(hamidSession.page);
+    const hamidGate = await hamidSession.page.evaluate(() => {
+      const pane = document.getElementById('dialogueThreadPane');
+      return {
+        title: (pane.querySelector('.dialogue-wb-gate-title') || {}).textContent || '',
+        buttons: Array.from(pane.querySelectorAll('.dialogue-wb-gate-actions button')).map((el) => el.textContent.trim()),
+        composer: pane.querySelectorAll('#dialogueComposer').length,
+      };
+    });
+    check('hamid-sees-domestic-login-gate', 'hamid 首次打开客户对话也需要登录国内版 WorkBuddy',
+      hamidGate.title === '登录 WorkBuddy' && hamidGate.buttons.length === 1 && hamidGate.composer === 0 &&
+      hamidGate.buttons[0].includes('国内版') && hamidGate.buttons[0].includes('免费 Hy4 Flash') &&
+      !hamidGate.buttons[0].includes('国际版'),
+      JSON.stringify(hamidGate));
+    const hamidPopupPromise = hamidSession.context.waitForEvent('page', { timeout: 10000 });
+    await hamidSession.page.click('.dialogue-wb-gate-actions button');
+    const hamidPopup = await hamidPopupPromise;
+    await hamidPopup.waitForLoadState('domcontentloaded', { timeout: 8000 }).catch(() => {});
+    const hamidAuthorizeUrl = hamidPopup.url();
+    await hamidPopup.close().catch(() => {});
+    check('hamid-login-opens-domestic-authorize-page', 'hamid 点击登录打开国内版授权页',
+      hamidAuthorizeUrl.includes('/authorize?realm=cn'), hamidAuthorizeUrl);
+    await hamidSession.page.waitForSelector('.dialogue-wb-bar', { timeout: 15000 });
     await hamidSession.page.waitForSelector('#dialogueComposer', { timeout: 15000 });
-    const hamidComposer = await hamidSession.page.evaluate(() => ({
-      gate: document.querySelectorAll('.dialogue-wb-gate').length,
-      bar: document.querySelectorAll('.dialogue-wb-bar').length,
-      composer: document.querySelectorAll('#dialogueComposer').length,
-    }));
-    check('hamid-keeps-existing-composer', 'hamid 打开客户对话直接是原来的输入框，没有 WorkBuddy 登录门',
-      hamidComposer.gate === 0 && hamidComposer.bar === 0 && hamidComposer.composer === 1, JSON.stringify(hamidComposer));
+    await settle(hamidSession.page);
+    const hamidRoute = await api.get(`/api/integrations/sela/customer-threads/${hamidThreadId}/model-route`, {
+      headers: { Authorization: `Bearer ${serviceTokenHolder.value}` },
+    });
+    const hamidRouteBody = await hamidRoute.json().catch(() => ({}));
+    check('sela-service-route-is-hamid-workbuddy-can-send',
+      'Sela 服务按线程所属成员拿到 hamid 的国内版 WorkBuddy 线路，并保留发送回复权限',
+      hamidRoute.status() === 200 && hamidRouteBody.success === true && hamidRouteBody.mode === 'workbuddy' &&
+      hamidRouteBody.owner === 'hamid' && hamidRouteBody.can_send_email === true &&
+      hamidRouteBody.model === 'cn:hy4flash-free' && typeof hamidRouteBody.api_key === 'string' &&
+      hamidRouteBody.api_key.length > 0,
+      JSON.stringify({ status: hamidRoute.status(), success: hamidRouteBody.success, mode: hamidRouteBody.mode,
+        owner: hamidRouteBody.owner, can_send_email: hamidRouteBody.can_send_email, model: hamidRouteBody.model,
+        has_key: !!hamidRouteBody.api_key }));
+    const hamidComposer = await hamidSession.page.evaluate(() => {
+      const pane = document.getElementById('dialogueThreadPane');
+      return {
+        gate: pane.querySelectorAll('.dialogue-wb-gate').length,
+        bar: pane.querySelectorAll('.dialogue-wb-bar').length,
+        composer: pane.querySelectorAll('#dialogueComposer').length,
+        who: (pane.querySelector('.dialogue-wb-who') || {}).textContent || '',
+      };
+    });
+    check('hamid-linked-workbuddy-composer', 'hamid 登录后出现国内版 WorkBuddy 模型栏和输入框',
+      hamidComposer.gate === 0 && hamidComposer.bar === 1 && hamidComposer.composer === 1 &&
+      hamidComposer.who.includes('WorkBuddy') && hamidComposer.who.includes('国内版') &&
+      !hamidComposer.who.includes('国际版'), JSON.stringify(hamidComposer));
 
     const hamidSeeded = await api.post(`/api/integrations/sela/threads/${hamidThreadId}/messages`, {
       headers: { Authorization: `Bearer ${serviceTokenHolder.value}`, 'Content-Type': 'application/json' },
@@ -485,7 +531,7 @@ async function runScenario(browser, options, outDir, report) {
     });
     check('hamid-draft-card-still-editable', 'hamid 的草稿卡片仍可编辑并带发送按钮',
       !!hamidCard && hamidCard.editable === 4 && hamidCard.hasSend && !hamidCard.hasCopy, JSON.stringify(hamidCard));
-    await shot(hamidSession.page, '06-hamid-existing-route.png');
+    await shot(hamidSession.page, '06-hamid-workbuddy-linked.png');
 
     await amy.context.close();
     await hamidSession.context.close();
