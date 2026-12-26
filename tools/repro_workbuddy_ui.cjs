@@ -302,8 +302,8 @@ async function runScenario(browser, options, outDir, report) {
       linked.who.includes('WorkBuddy') && linked.who.includes('Amy WB') &&
       !linked.who.includes('国内版') && !linked.who.includes('国际版') &&
       linked.credits.includes('128') && linked.credits.includes('500') &&
-      linked.options.length === 2 && linked.selected === 'hy4flash-free' &&
-      linked.options[0].text.includes('混元 Hy4 Flash') && linked.options[0].text.includes('免费') &&
+      linked.options.length === 2 && linked.selected === 'hy4.1-flash' &&
+      linked.options[0].text.includes('混元 Hy4.1 Flash') && linked.options[0].text.includes('免费') &&
       linked.options[1].text.includes('DeepSeek V4.1 Flash') && linked.options[1].text.includes('消耗积分') &&
       linked.composer && !linked.secretInDom && !linked.secretInStatus,
       JSON.stringify(linked));
@@ -525,7 +525,7 @@ async function runScenario(browser, options, outDir, report) {
       'Sela 服务按线程所属成员拿到 hamid 的国内版 WorkBuddy 线路，并保留发送回复权限',
       hamidRoute.status() === 200 && hamidRouteBody.success === true && hamidRouteBody.mode === 'workbuddy' &&
       hamidRouteBody.owner === 'hamid' && hamidRouteBody.can_send_email === true &&
-      hamidRouteBody.model === 'cn:hy4flash-free' && typeof hamidRouteBody.api_key === 'string' &&
+      hamidRouteBody.model === 'cn:hy4.1-flash' && typeof hamidRouteBody.api_key === 'string' &&
       hamidRouteBody.api_key.length > 0,
       JSON.stringify({ status: hamidRoute.status(), success: hamidRouteBody.success, mode: hamidRouteBody.mode,
         owner: hamidRouteBody.owner, can_send_email: hamidRouteBody.can_send_email, model: hamidRouteBody.model,

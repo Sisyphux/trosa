@@ -94,7 +94,7 @@ function writeWorkbuddyFiles(dbDir, gatewayPort) {
       hamid: {
         username: 'hamid', uid: 'uid_hamid', nickname: 'Hamid WB', realm: 'cn',
         group_id: 'g-repro', key_id: 'k-repro', api_key: 'wb-repro-secret-key',
-        selected_model: 'hy4flash-free',
+        selected_model: 'hy4.1-flash',
       },
     },
   }), 'utf8');
@@ -204,7 +204,7 @@ async function runScenario(browser, options, outDir, report) {
     check('note-shows-workbuddy-model', '新对话上方读数栏显示 WorkBuddy 账号、额度和模型选择，底部可输入',
       notePage.barInStats && notePage.barWho.includes('WorkBuddy') && notePage.barWho.includes('Hamid WB') &&
       notePage.credits.includes('128') && notePage.options.length === 2 &&
-      notePage.selected === 'hy4flash-free' && notePage.composer,
+      notePage.selected === 'hy4.1-flash' && notePage.composer,
       JSON.stringify({ barInStats: notePage.barInStats, who: notePage.barWho, credits: notePage.credits,
         options: notePage.options, selected: notePage.selected, composer: notePage.composer }));
     await shot('01-note-mode-model-bar.png');

@@ -25,9 +25,9 @@ from datetime import datetime, timezone
 import db
 
 MODEL_DEFS = {
-    'hy4flash-free': {
-        'id': 'hy4flash-free',
-        'label': '混元 Hy4 Flash',
+    'hy4.1-flash': {
+        'id': 'hy4.1-flash',
+        'label': '混元 Hy4.1 Flash',
         'note': '免费',
         'credits': 'x0.00',
     },
@@ -37,15 +37,20 @@ MODEL_DEFS = {
         'note': '消耗积分',
     },
 }
+# WorkBuddy 把免费的 cn:hy4flash-free 换成了 cn:hy4.1-flash（同为 x0.00 免费）。
+# 已选旧模型的老成员读到时按下表换到现役 id，否则密钥白名单和路由都会对不上。
+MODEL_ALIASES = {
+    'hy4flash-free': 'hy4.1-flash',
+}
 DEFAULT_REALM = 'cn'
 REALM_MODELS = {
-    'cn': ['hy4flash-free', 'deepseek-v4.1-flash'],
+    'cn': ['hy4.1-flash', 'deepseek-v4.1-flash'],
 }
 DEFAULT_MODEL = {
-    'cn': 'hy4flash-free',
+    'cn': 'hy4.1-flash',
 }
 REALM_LABELS = {'cn': '国内版'}
-KEY_MODELS = ['hy4flash-free', 'deepseek-v4.1-flash']
+KEY_MODELS = ['hy4.1-flash', 'deepseek-v4.1-flash']
 KEY_TARGETS = ['workbuddy:cn']
 UID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 LOGIN_STATE_TTL_SECONDS = 15 * 60
@@ -165,6 +170,14 @@ def _save_members(users):
         pass
 
 
+def _normalize_model(model_id, realm):
+    """Selected model for this realm, with retired ids mapped to the live one."""
+    model_id = MODEL_ALIASES.get(str(model_id or ''), str(model_id or ''))
+    if model_id not in REALM_MODELS.get(realm, []):
+        model_id = DEFAULT_MODEL[realm]
+    return model_id
+
+
 def _model_options(realm):
     options = []
     for model_id in REALM_MODELS.get(realm, []):
@@ -196,9 +209,7 @@ def _public_status(username, binding, configured=True, gateway_ok=True, message=
             'selected_model': None,
         }
     realm = binding.get('realm') if binding.get('realm') in REALM_MODELS else 'cn'
-    selected = binding.get('selected_model')
-    if selected not in REALM_MODELS[realm]:
-        selected = DEFAULT_MODEL[realm]
+    selected = _normalize_model(binding.get('selected_model'), realm)
     return {
         'success': True,
         'configured': configured,
@@ -240,7 +251,40 @@ def member_status(username):
                     break
         except WorkBuddyError:
             gateway_ok = False
+        if gateway_ok:
+            _sync_member_key(username, binding)
     return _public_status(username, binding, configured=bool(config), gateway_ok=gateway_ok)
+
+
+def _sync_member_key(username, binding):
+    """Best-effort: keep an existing member key allowed to use the live models.
+
+    A model rename must not require re-login: update the member's own gateway
+    key (same id, secret kept) to the current KEY_MODELS.  Failures are ignored
+    here; the member can still re-login, which rebuilds the key.
+    """
+    if binding.get('models_synced') == list(KEY_MODELS):
+        return
+    group_id = str(binding.get('group_id') or '')
+    key_id = str(binding.get('key_id') or '')
+    if not group_id or not key_id:
+        return
+    try:
+        new_key_id, new_secret = _ensure_key(username, group_id)
+    except WorkBuddyError:
+        return
+    with _lock:
+        users = _load_members()
+        saved = users.get(username)
+        if isinstance(saved, dict) and str(saved.get('key_id') or '') == key_id:
+            saved['key_id'] = new_key_id
+            saved['api_key'] = new_secret
+            saved['models_synced'] = list(KEY_MODELS)
+            users[username] = saved
+            _save_members(users)
+    binding['key_id'] = new_key_id
+    binding['api_key'] = new_secret
+    binding['models_synced'] = list(KEY_MODELS)
 
 
 def login_start(username, realm=None):
@@ -361,8 +405,7 @@ def _bind_account(username, login_result):
             'POST', '/panel/api/accounts/' + urllib.parse.quote(uid, safe='') + '/groups',
             {'groups': [group_id]}, timeout=20.0)
         key_id, secret = _ensure_key(username, group_id)
-        previous_model = str(previous.get('selected_model') or '')
-        selected = previous_model if previous_model in REALM_MODELS[realm] else DEFAULT_MODEL[realm]
+        selected = _normalize_model(previous.get('selected_model'), realm)
         binding = {
             'username': username,
             'uid': uid,
@@ -373,6 +416,7 @@ def _bind_account(username, login_result):
             'api_key': secret,
             'selected_model': selected,
             'available_models': list(REALM_MODELS[realm]),
+            'models_synced': list(KEY_MODELS),
             'credits': login_result.get('credits'),
             'credits_total': login_result.get('credits_total'),
             'linked_at': previous.get('linked_at') if old_uid == uid and previous.get('linked_at') else _now_iso(),
@@ -463,11 +507,8 @@ def model_route(username):
             'message': error.message,
         }
     realm = binding.get('realm') if binding.get('realm') in REALM_MODELS else 'cn'
-    selected = binding.get('selected_model')
-    if selected not in REALM_MODELS[realm]:
-        selected = DEFAULT_MODEL[realm]
-    secret = str(binding.get('api_key') or '')
-    if not secret:
+    selected = _normalize_model(binding.get('selected_model'), realm)
+    if not str(binding.get('api_key') or ''):
         return {
             'success': False,
             'mode': 'workbuddy',
@@ -476,13 +517,14 @@ def model_route(username):
             'code': 'workbuddy_not_linked',
             'message': '该成员的 WorkBuddy 绑定不完整，请重新登录',
         }
+    _sync_member_key(username, binding)
     return {
         'success': True,
         'mode': 'workbuddy',
         'owner': username,
         'can_send_email': send_allowed,
         'base_url': config['url'] + '/v1',
-        'api_key': secret,
+        'api_key': str(binding.get('api_key') or ''),
         'model': realm + ':' + selected,
         'model_id': selected,
         'realm': realm,

@@ -126,7 +126,7 @@ class WorkBuddyModuleTests(unittest.TestCase):
         self.assertTrue(status['linked'])
         self.assertEqual(status['realm'], 'cn')
         self.assertEqual(status['realm_label'], '国内版')
-        self.assertEqual(status['selected_model'], 'hy4flash-free')
+        self.assertEqual(status['selected_model'], 'hy4.1-flash')
         self.assertNotIn('legacy_route', status)
         self.assertNotIn('api_key', status)
         self.assertNotIn('wb_secret', json.dumps(status, ensure_ascii=False))
@@ -136,7 +136,7 @@ class WorkBuddyModuleTests(unittest.TestCase):
         self.assertEqual(route['owner'], 'amy')
         self.assertFalse(route['can_send_email'])
         self.assertEqual(route['base_url'], 'http://127.0.0.1:7863/v1')
-        self.assertEqual(route['model'], 'cn:hy4flash-free')
+        self.assertEqual(route['model'], 'cn:hy4.1-flash')
         self.assertTrue(route.get('api_key'))
         key_inputs = [payload for method, path, payload in self.gateway.calls
                       if method == 'POST' and path == '/panel/api/keys']
@@ -159,7 +159,7 @@ class WorkBuddyModuleTests(unittest.TestCase):
         self.assertEqual(hamid['mode'], 'workbuddy')
         self.assertEqual(hamid['owner'], 'hamid')
         self.assertTrue(hamid['can_send_email'])
-        self.assertEqual(hamid['model'], 'cn:hy4flash-free')
+        self.assertEqual(hamid['model'], 'cn:hy4.1-flash')
         self.bind('amy', 'uid_amy', 'Amy WB')
         self.assertFalse(workbuddy.model_route('amy')['can_send_email'])
         unlinked = workbuddy.model_route('kelley')
@@ -184,14 +184,14 @@ class WorkBuddyModuleTests(unittest.TestCase):
 
         self.bind('kelley', 'uid_kelley')
         # Domestic accounts start on the free model; DeepSeek is an explicit choice.
-        self.assertEqual(workbuddy.model_route('kelley')['model'], 'cn:hy4flash-free')
+        self.assertEqual(workbuddy.model_route('kelley')['model'], 'cn:hy4.1-flash')
         self.assertEqual(sorted(workbuddy.REALM_MODELS['cn']),
-                         ['deepseek-v4.1-flash', 'hy4flash-free'])
+                         ['deepseek-v4.1-flash', 'hy4.1-flash'])
         chosen = workbuddy.set_model('kelley', 'deepseek-v4.1-flash')
         self.assertEqual(chosen['status']['selected_model'], 'deepseek-v4.1-flash')
         self.assertEqual(workbuddy.model_route('kelley')['model'], 'cn:deepseek-v4.1-flash')
-        self.assertEqual(workbuddy.set_model('kelley', 'hy4flash-free')['status']['selected_model'],
-                         'hy4flash-free')
+        self.assertEqual(workbuddy.set_model('kelley', 'hy4.1-flash')['status']['selected_model'],
+                         'hy4.1-flash')
 
         self.bind('amy', 'uid_amy_new')
         self.assertEqual(workbuddy.model_route('amy')['model'], 'cn:deepseek-v4.1-flash')
@@ -222,6 +222,37 @@ class WorkBuddyModuleTests(unittest.TestCase):
         # The legitimate member can still finish the same login.
         polled = workbuddy.login_poll('amy', start['state'])
         self.assertTrue(polled['status']['linked'])
+
+    def test_retired_free_model_moves_to_live_one_and_key_follows(self):
+        # Bindings saved before WorkBuddy retired cn:hy4flash-free still say so.
+        users = {
+            'amy': {
+                'username': 'amy', 'uid': 'uid_amy', 'nickname': 'Amy WB', 'realm': 'cn',
+                'group_id': 'g1', 'key_id': 'k1', 'api_key': 'old-secret',
+                'selected_model': 'hy4flash-free',
+            },
+        }
+        workbuddy._save_members(users)
+        self.gateway.keys['k1'] = {'id': 'k1', 'secret': 'old-secret', 'name': workbuddy._group_name('amy'),
+                                   'models': ['hy4flash-free', 'deepseek-v4.1-flash'], 'groups': ['g1']}
+        workbuddy._save_members(users)
+
+        route = workbuddy.model_route('amy')
+        self.assertTrue(route['success'])
+        self.assertEqual(route['model'], 'cn:hy4.1-flash')
+        self.assertEqual(route['model_id'], 'hy4.1-flash')
+        self.assertEqual(route['label'], '混元 Hy4.1 Flash')
+        # Same key id and secret: no re-login, only the allowed-model list changes.
+        self.assertEqual(route['api_key'], 'old-secret')
+        self.assertEqual(self.gateway.keys['k1']['models'], list(workbuddy.KEY_MODELS))
+        saved = workbuddy._load_members()['amy']
+        self.assertEqual(saved['key_id'], 'k1')
+        self.assertEqual(saved['models_synced'], list(workbuddy.KEY_MODELS))
+
+        status = workbuddy.member_status('amy')
+        self.assertEqual(status['selected_model'], 'hy4.1-flash')
+        self.assertEqual([item['id'] for item in status['models']],
+                         ['hy4.1-flash', 'deepseek-v4.1-flash'])
 
     def test_status_when_gateway_not_configured_is_safe(self):
         self.config_path.unlink()
@@ -367,11 +398,11 @@ class WorkBuddyRouteTests(unittest.TestCase):
             'amy': {
                 'username': 'amy', 'uid': 'uid_amy', 'nickname': 'Amy WB', 'realm': 'cn',
                 'group_id': 'g1', 'key_id': 'k1', 'api_key': 'test-member-key',
-                'selected_model': 'hy4flash-free'},
+                'selected_model': 'hy4.1-flash'},
             'hamid': {
                 'username': 'hamid', 'uid': 'uid_hamid', 'nickname': 'Hamid WB', 'realm': 'cn',
                 'group_id': 'g2', 'key_id': 'k2', 'api_key': 'test-hamid-key',
-                'selected_model': 'hy4flash-free'},
+                'selected_model': 'hy4.1-flash'},
         })
         linked = self.service.get(
             f"/api/integrations/sela/customer-threads/{amy_thread['id']}/model-route",
@@ -379,7 +410,7 @@ class WorkBuddyRouteTests(unittest.TestCase):
         self.assertTrue(linked['success'])
         self.assertEqual(linked['mode'], 'workbuddy')
         self.assertEqual(linked['owner'], 'amy')
-        self.assertEqual(linked['model'], 'cn:hy4flash-free')
+        self.assertEqual(linked['model'], 'cn:hy4.1-flash')
         self.assertFalse(linked['can_send_email'])
         self.assertTrue(linked.get('api_key'))
         hamid = self.service.get(
@@ -388,7 +419,7 @@ class WorkBuddyRouteTests(unittest.TestCase):
         self.assertTrue(hamid['success'])
         self.assertEqual(hamid['mode'], 'workbuddy')
         self.assertEqual(hamid['owner'], 'hamid')
-        self.assertEqual(hamid['model'], 'cn:hy4flash-free')
+        self.assertEqual(hamid['model'], 'cn:hy4.1-flash')
         self.assertTrue(hamid['can_send_email'])
         self.assertTrue(hamid.get('api_key'))
 
@@ -438,7 +469,7 @@ class WorkBuddyRouteTests(unittest.TestCase):
         body = status.get_json()
         self.assertFalse(body['linked'])
         self.assertNotIn('api_key', body)
-        model = self.amy.post('/api/workbuddy/model', json={'model': 'hy4flash-free'})
+        model = self.amy.post('/api/workbuddy/model', json={'model': 'hy4.1-flash'})
         self.assertEqual(model.status_code, 400)
         self.assertEqual(model.get_json()['error']['code'], 'not_linked')
 
