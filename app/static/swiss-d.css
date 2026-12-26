@@ -1094,32 +1094,29 @@ html.motion-reduced #trosa #whatsNewModal .wn-demo-cursor{display:none}
 }
 html.motion-reduced #trosa :is(.dialogue-search-clear,.dialogue-filter-btn,.dialogue-list-more button){transition:none}
 
-/* WorkBuddy：成员自己的账号、模型与只读草稿 */
-#trosa .dialogue-wb-gate{margin:6px 44px 16px 124px;max-width:760px;padding:14px 16px;border:1px solid var(--dl-hair-strong);border-radius:var(--dl-r-sm);background:var(--dl-paper);display:flex;flex-direction:column;gap:12px}
-#trosa .dialogue-wb-gate--error{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;border-color:var(--dl-danger-line);background:var(--dl-danger-soft);color:var(--dl-danger-ink);font-size:var(--dl-fs-body-s)}
-#trosa .dialogue-wb-gate-title{font-size:var(--dl-fs-body-s);font-weight:600;color:var(--dl-ink)}
-#trosa .dialogue-wb-gate-actions{display:flex;flex-wrap:wrap;gap:8px}
-#trosa .dialogue-wb-gate-actions .btn{min-height:36px}
+/* WorkBuddy：成员自己的账号、模型与只读草稿（放在对话顶部） */
+#trosa .dialogue-thread-head.has-wb{grid-template-areas:"kicker tools" "title title" "workbuddy workbuddy"}
+#trosa .dialogue-wb-top{grid-area:workbuddy;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding-top:10px;border-top:1px solid var(--dl-hair);font-size:var(--dl-fs-caption);color:var(--dl-ink-2)}
+#trosa .dialogue-wb-gate--error{justify-content:space-between;gap:12px;color:var(--dl-danger-ink);font-size:var(--dl-fs-body-s)}
+#trosa .dialogue-wb-login{min-height:36px}
 #trosa .dialogue-wb-gate-status{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:var(--dl-fs-caption);color:var(--dl-ink-2)}
 #trosa .dialogue-wb-gate-status a,#trosa .dialogue-wb-open{color:var(--dl-ink);text-underline-offset:3px}
 #trosa .dialogue-wb-gate-error{color:var(--dl-danger-ink);font-size:var(--dl-fs-caption)}
-#trosa .dialogue-wb-bar{margin:6px 44px 0 124px;max-width:760px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:var(--dl-fs-caption);color:var(--dl-ink-2)}
 #trosa .dialogue-wb-who{font-weight:600;color:var(--dl-ink)}
 #trosa .dialogue-wb-credits{color:var(--dl-ink-3)}
 #trosa .dialogue-wb-model select{font:inherit;font-size:var(--dl-fs-caption);color:var(--dl-ink);background:var(--dl-paper);border:1px solid var(--dl-hair-strong);border-radius:var(--dl-r-sm);padding:5px 8px;min-height:34px}
 #trosa .dialogue-wb-bar .dialogue-link-btn{min-height:34px}
 #trosa .dialogue-wb-bar .dialogue-link-btn:disabled{opacity:.5;cursor:default}
 #trosa .dialogue-wb-open{font-size:var(--dl-fs-caption)}
-#trosa .dialogue-wb-bar .dialogue-wb-gate-error{flex:1 1 100%}
-#trosa .dialogue-wb-warn{padding:0 44px 6px 124px;max-width:760px;font-size:var(--dl-fs-caption);color:var(--dl-danger-ink)}
-#trosa .dialogue-wb-gate :is(button,select,a):focus-visible,#trosa .dialogue-wb-bar :is(button,select,a):focus-visible{outline:2px solid var(--dl-ink);outline-offset:2px}
+#trosa .dialogue-wb-bar .dialogue-wb-gate-error,#trosa .dialogue-wb-warn{flex:1 1 100%}
+#trosa .dialogue-wb-warn{color:var(--dl-danger-ink)}
+#trosa .dialogue-wb-top :is(button,select,a):focus-visible{outline:2px solid var(--dl-ink);outline-offset:2px}
 @media (pointer:coarse){
-  #trosa .dialogue-wb-gate-actions .btn{min-height:44px}
+  #trosa .dialogue-wb-login{min-height:44px}
   #trosa .dialogue-wb-model select{min-height:44px}
   #trosa .dialogue-wb-bar .dialogue-link-btn{min-height:44px}
 }
 @media (max-width:760px){
-  #trosa .dialogue-wb-gate{margin:6px 14px 12px 70px;padding:12px}
-  #trosa .dialogue-wb-bar{margin:6px 14px 0 70px}
-  #trosa .dialogue-wb-warn{padding:0 14px 6px 70px}
+  #trosa .dialogue-thread-head.has-wb{grid-template-areas:"back tools" "kicker kicker" "title title" "workbuddy workbuddy"}
+  #trosa .dialogue-wb-top{padding-top:8px}
 }

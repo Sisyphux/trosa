@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18195",
-  "generatedAt": "2026-12-26T01:40:44.450Z",
+  "generatedAt": "2026-12-26T02:20:37.784Z",
   "checks": [
     {
       "id": "isolated-service-token-ready",
@@ -23,9 +23,9 @@
     },
     {
       "id": "amy-sees-login-gate",
-      "title": "amy 首次打开客户对话只看到国内版 WorkBuddy 登录入口，没有输入框",
+      "title": "amy 首次打开客户对话在顶部只看到「登录 WorkBuddy」，不提模型或免费字样，没有输入框",
       "pass": true,
-      "detail": "{\"title\":\"登录 WorkBuddy\",\"buttons\":[\"国内版 · 免费 Hy4 Flash\"],\"composer\":0}"
+      "detail": "{\"inHeader\":true,\"text\":\"登录 WorkBuddy\",\"buttons\":[\"登录 WorkBuddy\"],\"composer\":0}"
     },
     {
       "id": "amy-login-opens-authorize-page",
@@ -35,9 +35,9 @@
     },
     {
       "id": "amy-linked-bar-and-composer",
-      "title": "授权完成后显示账号、额度、模型选择和输入框，密钥不出现在页面",
+      "title": "授权完成后顶部显示账号、额度、模型选择，底部是输入框，密钥不出现在页面",
       "pass": true,
-      "detail": "{\"who\":\"WorkBuddy · Amy WB · 国内版\",\"credits\":\"积分 128 / 500\",\"options\":[{\"value\":\"hy4flash-free\",\"text\":\"混元 Hy4 Flash · 免费\"},{\"value\":\"deepseek-v4.1-flash\",\"text\":\"DeepSeek V4.1 Flash · 消耗积分\"}],\"selected\":\"hy4flash-free\",\"composer\":true,\"secretInDom\":false,\"secretInStatus\":false}"
+      "detail": "{\"inHeader\":true,\"who\":\"WorkBuddy · Amy WB\",\"credits\":\"积分 128 / 500\",\"options\":[{\"value\":\"hy4flash-free\",\"text\":\"混元 Hy4 Flash · 免费\"},{\"value\":\"deepseek-v4.1-flash\",\"text\":\"DeepSeek V4.1 Flash · 消耗积分\"}],\"selected\":\"hy4flash-free\",\"composer\":true,\"secretInDom\":false,\"secretInStatus\":false}"
     },
     {
       "id": "amy-switch-to-deepseek",
@@ -95,9 +95,9 @@
     },
     {
       "id": "amy-mobile-layout",
-      "title": "390px 宽下滚到底部能看到模型栏和输入框且页面不横向溢出",
+      "title": "390px 宽下顶部能看到模型栏、滚到底部能看到输入框且页面不横向溢出",
       "pass": true,
-      "detail": "{\"viewport\":390,\"scroll\":390,\"barVisible\":true,\"composerVisible\":true,\"toastsVisible\":false}"
+      "detail": "{\"top\":{\"viewport\":390,\"scroll\":390,\"barVisible\":true},\"bottom\":{\"viewport\":390,\"scroll\":390,\"composerVisible\":true,\"toastsVisible\":false}}"
     },
     {
       "id": "hamid-creates-own-customer",
@@ -107,9 +107,9 @@
     },
     {
       "id": "hamid-sees-domestic-login-gate",
-      "title": "hamid 首次打开客户对话也需要登录国内版 WorkBuddy",
+      "title": "hamid 首次打开客户对话在顶部只看到「登录 WorkBuddy」",
       "pass": true,
-      "detail": "{\"title\":\"登录 WorkBuddy\",\"buttons\":[\"国内版 · 免费 Hy4 Flash\"],\"composer\":0}"
+      "detail": "{\"inHeader\":true,\"text\":\"登录 WorkBuddy\",\"buttons\":[\"登录 WorkBuddy\"],\"composer\":0}"
     },
     {
       "id": "hamid-login-opens-domestic-authorize-page",
@@ -125,9 +125,9 @@
     },
     {
       "id": "hamid-linked-workbuddy-composer",
-      "title": "hamid 登录后出现国内版 WorkBuddy 模型栏和输入框",
+      "title": "hamid 登录后顶部出现 WorkBuddy 模型栏，底部有输入框",
       "pass": true,
-      "detail": "{\"gate\":0,\"bar\":1,\"composer\":1,\"who\":\"WorkBuddy · Hamid WB · 国内版\"}"
+      "detail": "{\"gate\":0,\"bar\":1,\"inHeader\":true,\"composer\":1,\"who\":\"WorkBuddy · Hamid WB\"}"
     },
     {
       "id": "sela-posts-draft-to-hamid-thread",
@@ -151,11 +151,10 @@
     "06-hamid-workbuddy-linked.png"
   ],
   "pageErrors": [
-    "Transition was skipped. New ViewTransition started",
     "Transition was skipped. New ViewTransition started"
   ],
   "browser": "chromium 153.0.8010.12",
   "amyCustomerId": 1,
-  "amyThreadId": "edae3393-ee40-4d2f-b171-7bab8a124960",
+  "amyThreadId": "597202ac-8369-4981-80e8-3f04a7099730",
   "exitCode": 0
 }

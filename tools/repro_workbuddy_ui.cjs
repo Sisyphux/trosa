@@ -228,25 +228,26 @@ async function runScenario(browser, options, outDir, report) {
     report.amyCustomerId = amyCustomerId;
     report.amyThreadId = amyThreadId;
 
-    await amy.page.waitForSelector('.dialogue-wb-gate-title', { timeout: 15000 });
+    await amy.page.waitForSelector('.dialogue-wb-gate', { timeout: 15000 });
     await settle(amy.page);
     const gate = await amy.page.evaluate(() => {
       const pane = document.getElementById('dialogueThreadPane');
+      const gateEl = pane.querySelector('.dialogue-wb-gate');
       return {
-        title: (pane.querySelector('.dialogue-wb-gate-title') || {}).textContent || '',
-        buttons: Array.from(pane.querySelectorAll('.dialogue-wb-gate-actions button')).map((el) => el.textContent.trim()),
+        inHeader: !!pane.querySelector('.dialogue-thread-head .dialogue-wb-gate'),
+        text: gateEl ? gateEl.textContent.trim() : '',
+        buttons: gateEl ? Array.from(gateEl.querySelectorAll('button')).map((el) => el.textContent.trim()) : [],
         composer: pane.querySelectorAll('#dialogueComposer').length,
       };
     });
-    check('amy-sees-login-gate', 'amy 首次打开客户对话只看到国内版 WorkBuddy 登录入口，没有输入框',
-      gate.title === '登录 WorkBuddy' && gate.buttons.length === 1 && gate.composer === 0 &&
-      gate.buttons[0].includes('国内版') && gate.buttons[0].includes('免费 Hy4 Flash') &&
-      !gate.buttons[0].includes('国际版'),
+    check('amy-sees-login-gate', 'amy 首次打开客户对话在顶部只看到「登录 WorkBuddy」，不提模型或免费字样，没有输入框',
+      gate.inHeader && gate.buttons.length === 1 && gate.buttons[0] === '登录 WorkBuddy' &&
+      gate.text === '登录 WorkBuddy' && gate.composer === 0,
       JSON.stringify(gate));
     await shot(amy.page, '01-amy-login-gate.png');
 
     const popupPromise = amy.context.waitForEvent('page', { timeout: 10000 });
-    await amy.page.click('.dialogue-wb-gate-actions button:first-child');
+    await amy.page.click('.dialogue-wb-login');
     const popupPage = await popupPromise;
     await popupPage.waitForLoadState('domcontentloaded', { timeout: 8000 }).catch(() => {});
     const authorizeUrl = popupPage.url();
@@ -274,6 +275,7 @@ async function runScenario(browser, options, outDir, report) {
       const select = pane.querySelector('.dialogue-wb-model select');
       const status = typeof dialogueWorkbuddyStatus !== 'undefined' ? dialogueWorkbuddyStatus : null;
       return {
+        inHeader: !!pane.querySelector('.dialogue-thread-head .dialogue-wb-bar'),
         who: (pane.querySelector('.dialogue-wb-who') || {}).textContent || '',
         credits: (pane.querySelector('.dialogue-wb-credits') || {}).textContent || '',
         options: select ? Array.from(select.options).map((item) => ({ value: item.value, text: item.textContent })) : [],
@@ -283,9 +285,9 @@ async function runScenario(browser, options, outDir, report) {
         secretInStatus: JSON.stringify(status || {}).includes('wb-test-secret-'),
       };
     });
-    check('amy-linked-bar-and-composer', '授权完成后显示账号、额度、模型选择和输入框，密钥不出现在页面',
-      linked.who.includes('WorkBuddy') && linked.who.includes('Amy WB') && linked.who.includes('国内版') &&
-      !linked.who.includes('国际版') &&
+    check('amy-linked-bar-and-composer', '授权完成后顶部显示账号、额度、模型选择，底部是输入框，密钥不出现在页面',
+      linked.inHeader && linked.who.includes('WorkBuddy') && linked.who.includes('Amy WB') &&
+      !linked.who.includes('国内版') && !linked.who.includes('国际版') &&
       linked.credits.includes('128') && linked.credits.includes('500') &&
       linked.options.length === 2 && linked.selected === 'hy4flash-free' &&
       linked.options[0].text.includes('混元 Hy4 Flash') && linked.options[0].text.includes('免费') &&
@@ -427,6 +429,20 @@ async function runScenario(browser, options, outDir, report) {
 
     await amy.page.setViewportSize({ width: 390, height: 844 });
     await amy.page.waitForTimeout(300);
+    await amy.page.evaluate(() => {
+      const el = document.querySelector('.dialogue-thread-head .dialogue-wb-bar');
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+    });
+    await amy.page.waitForTimeout(300);
+    const mobileTop = await amy.page.evaluate(() => {
+      const el = document.querySelector('.dialogue-thread-head .dialogue-wb-bar');
+      const rect = el ? el.getBoundingClientRect() : null;
+      return {
+        viewport: document.documentElement.clientWidth,
+        scroll: document.documentElement.scrollWidth,
+        barVisible: !!rect && rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight + 1,
+      };
+    });
     await amy.page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await amy.page.waitForTimeout(4000);
     const mobile = await amy.page.evaluate(() => {
@@ -439,14 +455,14 @@ async function runScenario(browser, options, outDir, report) {
       return {
         viewport: document.documentElement.clientWidth,
         scroll: document.documentElement.scrollWidth,
-        barVisible: inViewport('.dialogue-wb-bar'),
         composerVisible: inViewport('#dialogueComposer'),
         toastsVisible: Array.from(document.querySelectorAll('.toast, .toast-item, [class*="toast"]')).some((el) => el.getBoundingClientRect().height > 0 && getComputedStyle(el).display !== 'none'),
       };
     });
-    check('amy-mobile-layout', '390px 宽下滚到底部能看到模型栏和输入框且页面不横向溢出',
-      mobile.barVisible && mobile.composerVisible && !mobile.toastsVisible && mobile.scroll <= mobile.viewport + 1,
-      JSON.stringify(mobile));
+    check('amy-mobile-layout', '390px 宽下顶部能看到模型栏、滚到底部能看到输入框且页面不横向溢出',
+      mobileTop.barVisible && mobile.composerVisible && !mobile.toastsVisible &&
+      mobileTop.scroll <= mobileTop.viewport + 1 && mobile.scroll <= mobile.viewport + 1,
+      JSON.stringify({ top: mobileTop, bottom: mobile }));
     await shot(amy.page, '05-amy-mobile.png');
     await amy.page.setViewportSize({ width: 1440, height: 900 });
 
@@ -458,23 +474,24 @@ async function runScenario(browser, options, outDir, report) {
       `status=${hamidCreated.status}`);
     if (!hamidCreated.body.id) return;
     const hamidThreadId = await openCustomerDialogue(hamidSession.page, hamidCompany, hamidCreated.body.id);
-    await hamidSession.page.waitForSelector('.dialogue-wb-gate-title', { timeout: 15000 });
+    await hamidSession.page.waitForSelector('.dialogue-wb-gate', { timeout: 15000 });
     await settle(hamidSession.page);
     const hamidGate = await hamidSession.page.evaluate(() => {
       const pane = document.getElementById('dialogueThreadPane');
+      const gateEl = pane.querySelector('.dialogue-wb-gate');
       return {
-        title: (pane.querySelector('.dialogue-wb-gate-title') || {}).textContent || '',
-        buttons: Array.from(pane.querySelectorAll('.dialogue-wb-gate-actions button')).map((el) => el.textContent.trim()),
+        inHeader: !!pane.querySelector('.dialogue-thread-head .dialogue-wb-gate'),
+        text: gateEl ? gateEl.textContent.trim() : '',
+        buttons: gateEl ? Array.from(gateEl.querySelectorAll('button')).map((el) => el.textContent.trim()) : [],
         composer: pane.querySelectorAll('#dialogueComposer').length,
       };
     });
-    check('hamid-sees-domestic-login-gate', 'hamid 首次打开客户对话也需要登录国内版 WorkBuddy',
-      hamidGate.title === '登录 WorkBuddy' && hamidGate.buttons.length === 1 && hamidGate.composer === 0 &&
-      hamidGate.buttons[0].includes('国内版') && hamidGate.buttons[0].includes('免费 Hy4 Flash') &&
-      !hamidGate.buttons[0].includes('国际版'),
+    check('hamid-sees-domestic-login-gate', 'hamid 首次打开客户对话在顶部只看到「登录 WorkBuddy」',
+      hamidGate.inHeader && hamidGate.buttons.length === 1 && hamidGate.buttons[0] === '登录 WorkBuddy' &&
+      hamidGate.text === '登录 WorkBuddy' && hamidGate.composer === 0,
       JSON.stringify(hamidGate));
     const hamidPopupPromise = hamidSession.context.waitForEvent('page', { timeout: 10000 });
-    await hamidSession.page.click('.dialogue-wb-gate-actions button');
+    await hamidSession.page.click('.dialogue-wb-login');
     const hamidPopup = await hamidPopupPromise;
     await hamidPopup.waitForLoadState('domcontentloaded', { timeout: 8000 }).catch(() => {});
     const hamidAuthorizeUrl = hamidPopup.url();
@@ -502,14 +519,16 @@ async function runScenario(browser, options, outDir, report) {
       return {
         gate: pane.querySelectorAll('.dialogue-wb-gate').length,
         bar: pane.querySelectorAll('.dialogue-wb-bar').length,
+        inHeader: !!pane.querySelector('.dialogue-thread-head .dialogue-wb-bar'),
         composer: pane.querySelectorAll('#dialogueComposer').length,
         who: (pane.querySelector('.dialogue-wb-who') || {}).textContent || '',
       };
     });
-    check('hamid-linked-workbuddy-composer', 'hamid 登录后出现国内版 WorkBuddy 模型栏和输入框',
-      hamidComposer.gate === 0 && hamidComposer.bar === 1 && hamidComposer.composer === 1 &&
-      hamidComposer.who.includes('WorkBuddy') && hamidComposer.who.includes('国内版') &&
-      !hamidComposer.who.includes('国际版'), JSON.stringify(hamidComposer));
+    check('hamid-linked-workbuddy-composer', 'hamid 登录后顶部出现 WorkBuddy 模型栏，底部有输入框',
+      hamidComposer.gate === 0 && hamidComposer.bar === 1 && hamidComposer.inHeader &&
+      hamidComposer.composer === 1 && hamidComposer.who.includes('WorkBuddy') &&
+      hamidComposer.who.includes('Hamid WB'),
+      JSON.stringify(hamidComposer));
 
     const hamidSeeded = await api.post(`/api/integrations/sela/threads/${hamidThreadId}/messages`, {
       headers: { Authorization: `Bearer ${serviceTokenHolder.value}`, 'Content-Type': 'application/json' },

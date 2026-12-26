@@ -19187,7 +19187,8 @@ function renderDialogueThreadHtml() {
   var ctx = thread.context || {};
   var place = [ctx.company, ctx.country || thread.country].filter(Boolean).join(' · ');
   var titleInner = titleHtml;
-  var header = '<header class="dialogue-thread-head"' + (thread.subject ? ' title="' + escapeHtml(thread.subject) + '"' : '') + '>' +
+  var workbuddyTop = dialogueWorkbuddyTopHtml();
+  var header = '<header class="dialogue-thread-head' + (workbuddyTop ? ' has-wb' : '') + '"' + (thread.subject ? ' title="' + escapeHtml(thread.subject) + '"' : '') + '>' +
       '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回对话列表">← 列表</button>' +
       '<div class="dialogue-thread-titles">' +
         '<div class="dialogue-thread-kicker">' + (place ? '<span>' + escapeHtml(place) + '</span>' : '') +
@@ -19195,6 +19196,7 @@ function renderDialogueThreadHtml() {
         '<div class="dialogue-thread-title" role="heading" aria-level="3">' + titleInner + '</div>' +
       '</div>' +
       '<div class="dialogue-thread-tools">' + stepper + nextButton + memoryButton + archive + '</div>' +
+      workbuddyTop +
     '</header>';
   var conflict = dialogueConflictNote
     ? '<div class="dialogue-conflict" role="alert"><span>有新消息，请先看</span>' +
@@ -19581,26 +19583,23 @@ function dialogueWorkbuddyView() {
 function dialogueWorkbuddyGateHtml() {
   var view = dialogueWorkbuddyView();
   if (view === 'loading') {
-    return '<div class="dialogue-wb-gate">' + waitHtml('正在读取 WorkBuddy…', 'inline') + '</div>';
+    return '<div class="dialogue-wb-top">' + waitHtml('正在读取 WorkBuddy…', 'inline') + '</div>';
   }
   if (view === 'error') {
-    return '<div class="dialogue-wb-gate dialogue-wb-gate--error" role="alert">' +
+    return '<div class="dialogue-wb-top dialogue-wb-gate--error" role="alert">' +
       '<span>' + escapeHtml(dialogueWorkbuddyStatusError || 'WorkBuddy 状态读取失败') + '</span>' +
       '<button type="button" class="btn btn-sm" onclick="loadDialogueWorkbuddyStatus()">重试</button></div>';
   }
   if (view === 'unconfigured') {
     var unconfigured = dialogueWorkbuddyStatusForCurrentUser() || {};
-    return '<div class="dialogue-wb-gate dialogue-wb-gate--error" role="alert">' +
+    return '<div class="dialogue-wb-top dialogue-wb-gate--error" role="alert">' +
       '<span>' + escapeHtml(unconfigured.message || 'WorkBuddy 暂未配置，请联系管理员。') + '</span>' +
       '<button type="button" class="btn btn-sm" onclick="loadDialogueWorkbuddyStatus()">重试</button></div>';
   }
   if (view !== 'gate') return '';
   var login = dialogueWorkbuddyLogin || {};
-  var html = '<div class="dialogue-wb-gate">' +
-    '<div class="dialogue-wb-gate-title">登录 WorkBuddy</div>' +
-    '<div class="dialogue-wb-gate-actions">' +
-      '<button type="button" class="btn btn-sm btn-primary" onclick="startDialogueWorkbuddyLogin()"' + (login.busy ? ' disabled' : '') + '>国内版 · 免费 Hy4 Flash</button>' +
-    '</div>';
+  var html = '<div class="dialogue-wb-top dialogue-wb-gate">' +
+    '<button type="button" class="btn btn-sm btn-primary dialogue-wb-login" onclick="startDialogueWorkbuddyLogin()"' + (login.busy ? ' disabled' : '') + '>登录 WorkBuddy</button>';
   if (login.busy && login.url) {
     html += '<div class="dialogue-wb-gate-status"><span>等待完成授权…</span>' +
       '<a href="' + escapeHtml(login.url) + '" target="_blank" rel="noopener">重新打开授权页</a></div>';
@@ -19626,8 +19625,8 @@ function dialogueWorkbuddyBarHtml() {
       (status.credits_total !== null && status.credits_total !== undefined && status.credits_total !== '' ? ' / ' + escapeHtml(String(status.credits_total)) : '') + '</span>';
   }
   var login = dialogueWorkbuddyLogin || {};
-  var html = '<div class="dialogue-wb-bar">' +
-    '<span class="dialogue-wb-who">WorkBuddy · ' + escapeHtml(who) + (status.realm_label ? ' · ' + escapeHtml(status.realm_label) : '') + '</span>' +
+  var html = '<div class="dialogue-wb-top dialogue-wb-bar">' +
+    '<span class="dialogue-wb-who">WorkBuddy · ' + escapeHtml(who) + '</span>' +
     credits +
     '<label class="dialogue-wb-model"><span class="sr-only">模型</span>' +
       '<select onchange="changeDialogueWorkbuddyModel(this.value)"' + (login.busy ? ' disabled' : '') + '>' + options + '</select>' +
@@ -19636,18 +19635,19 @@ function dialogueWorkbuddyBarHtml() {
       (login.busy ? '等待授权…' : '重新登录') + '</button>' +
     (login.busy && login.url ? '<a class="dialogue-wb-open" href="' + escapeHtml(login.url) + '" target="_blank" rel="noopener">打开授权页</a>' : '') +
     (login.error ? '<span class="dialogue-wb-gate-error" role="alert">' + escapeHtml(login.error) + '</span>' : '') +
+    (status.gateway_ok === false ? '<span class="dialogue-wb-warn" role="status">WorkBuddy 网关暂时连不上，稍后重试</span>' : '') +
   '</div>';
-  if (status.gateway_ok === false) {
-    html += '<div class="dialogue-wb-warn" role="status">WorkBuddy 网关暂时连不上，稍后重试</div>';
-  }
   return html;
+}
+
+function dialogueWorkbuddyTopHtml() {
+  if (!dialogueNeedsWorkbuddy()) return '';
+  return dialogueWorkbuddyView() === 'ready' ? dialogueWorkbuddyBarHtml() : dialogueWorkbuddyGateHtml();
 }
 
 function dialogueWorkbuddyComposerHtml() {
   if (!dialogueNeedsWorkbuddy()) return dialogueComposerHtml('');
-  var view = dialogueWorkbuddyView();
-  if (view === 'ready') return dialogueWorkbuddyBarHtml() + dialogueComposerHtml('');
-  return dialogueWorkbuddyGateHtml();
+  return dialogueWorkbuddyView() === 'ready' ? dialogueComposerHtml('') : '';
 }
 
 function dialogueComposerHtml(placeholder) {
