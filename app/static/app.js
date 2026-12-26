@@ -2666,115 +2666,41 @@ document.addEventListener('keydown', function(e) {
 });
 
 // ========== SETTINGS SECTION NAVIGATION ==========
-// Settings is long enough that it needs an index. The nav is a plain anchor
-// list: it only moves the viewport and marks the section you are reading, so it
-// can never change a stored preference or submit a form on its own.
-var _settingsSectionScrollBound = false;
-var _settingsPinnedSection = '';
-var _settingsPinnedArrived = false;
-
-function settingsSectionParkOffset(section) {
-  // scrollIntoView stops where scroll-padding-top (visual-v5.css) plus the
-  // card's scroll-margin-top (swiss-d.css) meet.
-  var style = window.getComputedStyle ? window.getComputedStyle(section) : null;
-  var pad = style ? parseFloat(style.getPropertyValue('scroll-padding-top')) : NaN;
-  if (!(pad >= 0)) {
-    var rootStyle = window.getComputedStyle ? window.getComputedStyle(document.documentElement) : null;
-    pad = rootStyle ? parseFloat(rootStyle.getPropertyValue('scroll-padding-top')) : NaN;
-  }
-  var margin = style ? parseFloat(style.scrollMarginTop) : NaN;
-  return (isFinite(pad) ? pad : 72) + (isFinite(margin) ? margin : 96);
-}
-
-function isSettingsSectionVisible(section) {
-  if (!section || section.hidden) return false;
-  if (section.style.display === 'none' || section.classList.contains('module-hidden')) return false;
-  var style = window.getComputedStyle ? window.getComputedStyle(section) : null;
-  return !style || style.display !== 'none';
-}
-
-function visibleSettingsSections() {
-  return Array.prototype.slice.call(document.querySelectorAll('#page-settings [data-settings-section]')).filter(isSettingsSectionVisible);
-}
-
-function settingsSectionScrollTarget(section) {
-  var scrollY = window.scrollY || window.pageYOffset || 0;
-  var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-  var top = section.getBoundingClientRect().top + scrollY - settingsSectionParkOffset(section);
-  return Math.min(Math.max(top, 0), maxScroll);
-}
-
-function setActiveSettingsSection(id) {
-  document.querySelectorAll('#page-settings .settings-nav-item').forEach(function(button) {
-    var isActive = button.dataset.settingsTarget === id;
-    button.classList.toggle('is-active', isActive);
-    button.setAttribute('aria-current', isActive ? 'true' : 'false');
+// Keep panels mounted so switching sections never discards a draft.
+// Availability comes from the role and module controls, separately from selection.
+function initSettingsSectionNav(requested) {
+  var root = document.getElementById('page-settings');
+  if (!root) return;
+  var picker = root.querySelector('#settingsPicker');
+  var buttons = root.querySelectorAll('[data-settings-target]');
+  var panels = root.querySelectorAll('[data-settings-section]');
+  var selected = requested || picker.value || 'personal';
+  var choices = [];
+  buttons.forEach(function(button) {
+    var key = button.dataset.settingsTarget;
+    var panel = root.querySelector('[data-settings-section="' + key + '"]');
+    button.hidden = !panel || panel.style.display === 'none' || panel.classList.contains('module-hidden');
+    if (!button.hidden) choices.push(new Option(button.textContent.trim(), key));
+    if (panel) button.setAttribute('aria-controls', panel.id);
   });
+  if (!choices.some(function(option) { return option.value === selected; })) selected = 'personal';
+  picker.replaceChildren(...choices);
+  picker.value = selected;
+  buttons.forEach(function(button) {
+    var active = button.dataset.settingsTarget === selected;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-current', active ? 'true' : 'false');
+  });
+  panels.forEach(function(panel) { panel.hidden = panel.dataset.settingsSection !== selected; });
 }
 
 function scrollToSettingsSection(id) {
-  // The nav key is data-settings-target; the matching card carries the same key
-  // in data-settings-section, whatever its element id happens to be.
-  var target = document.querySelector('#page-settings [data-settings-section="' + id + '"]');
-  if (!isSettingsSectionVisible(target)) return;
-  // Remember the entry the reader chose: the last few sections all stop at the
-  // bottom of the page and cannot be told apart by scroll position alone. The
-  // pin is only honoured once the page has reached the target and is dropped
-  // as soon as the reader scrolls away, so the highlight still follows them.
-  _settingsPinnedSection = id;
-  _settingsPinnedArrived = false;
-  setActiveSettingsSection(id);
-  var reduceMotion = (typeof isMotionLite === 'function' && isMotionLite()) || _motionReduced;
-  if (target.scrollIntoView) target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+  initSettingsSectionNav(id);
+  window.scrollTo({top: 0, behavior: 'instant'});
 }
 
-function pickActiveSettingsSection() {
-  // Only cards actually shown count: a hidden card (团队成员 for non-admins,
-  // or an optional module switched off) reports a zero rectangle at the top.
-  var sections = visibleSettingsSections();
-  if (!sections.length) return;
-  var scrollY = window.scrollY || window.pageYOffset || 0;
-  var current = sections[0].dataset.settingsSection;
-  var currentTarget = -Infinity;
-  var pinnedSection = null;
-  sections.forEach(function(section) {
-    var key = section.dataset.settingsSection;
-    // The active entry is the last section whose parked position the page has
-    // reached; this follows the scroll instead of guessing from the click. The
-    // last cards all stop at the bottom of the page (same target), so the first
-    // of them is the one that tops the viewport and owns a tie.
-    var target = settingsSectionScrollTarget(section);
-    if (target <= scrollY + 1 && target > currentTarget) {
-      current = key;
-      currentTarget = target;
-    }
-    if (_settingsPinnedSection === key) pinnedSection = section;
-  });
-  if (pinnedSection) {
-    var arrived = Math.abs(scrollY - settingsSectionScrollTarget(pinnedSection)) <= 2;
-    if (arrived) _settingsPinnedArrived = true;
-    else if (_settingsPinnedArrived) { _settingsPinnedSection = ''; pinnedSection = null; }
-  }
-  setActiveSettingsSection(pinnedSection ? _settingsPinnedSection : current);
-}
-
-function initSettingsSectionNav() {
-  var sections = document.querySelectorAll('#page-settings [data-settings-section]');
-  if (!sections.length) return;
-  // A hidden card (for example 团队成员 for non-admins) gets no dead nav entry.
-  document.querySelectorAll('#page-settings .settings-nav-item').forEach(function(button) {
-    var key = button.dataset.settingsTarget;
-    var section = document.querySelector('#page-settings [data-settings-section="' + key + '"]');
-    button.hidden = !isSettingsSectionVisible(section);
-  });
-  if (currentPage === 'settings') pickActiveSettingsSection();
-  if (_settingsSectionScrollBound) return;
-  _settingsSectionScrollBound = true;
-  window.addEventListener('scroll', function() {
-    if (currentPage !== 'settings') return;
-    if (window.requestAnimationFrame) window.requestAnimationFrame(pickActiveSettingsSection);
-    else pickActiveSettingsSection();
-  }, { passive: true });
+function markPreferenceChange() {
+  document.querySelector('#settings-section-personal .btn-primary').textContent = '保存更改';
 }
 
 function openGlobalSearch() {
@@ -7994,11 +7920,13 @@ function applyCustomerColumnVisibility() {
 }
 
 function renderPersonalSettings() {
+  var save = document.querySelector('#settings-section-personal .btn-primary');
+  if (save) save.textContent = '保存设置';
   if (!userPreferences) userPreferences = defaultUserPreferences();
   var modules = userPreferences.modules || {};
   var moduleGrid = document.getElementById('moduleSettingsGrid');
   if (moduleGrid) moduleGrid.innerHTML = Object.keys(MODULE_LABELS).map(function(key) {
-    return '<label class="module-setting"><span><strong>' + MODULE_LABELS[key][0] + '</strong></span><input type="checkbox" data-setting-module="' + key + '" ' + (modules[key] !== false ? 'checked' : '') + '></label>';
+    return '<label class="module-setting"><span><strong>' + MODULE_LABELS[key][0] + '</strong></span><input type="checkbox" role="switch" data-setting-module="' + key + '" ' + (modules[key] !== false ? 'checked' : '') + '></label>';
   }).join('');
   renderNavOrderSettings();
   var defaultPage = document.getElementById('preferenceDefaultPage');
@@ -8023,7 +7951,14 @@ function renderNavOrderSettings() {
   var container = document.getElementById('navOrderSettings');
   if (!container || !userPreferences) return;
   container.innerHTML = (userPreferences.nav_order || []).map(function(page, index) {
-    return '<div class="nav-order-item"><span>' + (NAV_LABELS[page] || page) + '</span><button type="button" title="上移" aria-label="上移" onclick="movePreferenceNav(' + index + ',-1)">' + uiIcon('up') + '</button><button type="button" title="下移" aria-label="下移" onclick="movePreferenceNav(' + index + ',1)">' + uiIcon('down') + '</button></div>';
+    var name = NAV_LABELS[page] || page;
+    function arrow(delta, label, icon) {
+      var disabled = index + delta < 0 || index + delta >= userPreferences.nav_order.length;
+      return '<button type="button" title="' + label + '" aria-label="' + label + name + '" ' +
+        (disabled ? 'disabled ' : '') + 'onclick="movePreferenceNav(' + index + ',' + delta + ')">' + uiIcon(icon) + '</button>';
+    }
+    return '<div class="nav-order-item"><span>' + name + '</span>' +
+      arrow(-1, '前移', 'left') + arrow(1, '后移', 'right') + '</div>';
   }).join('');
 }
 
@@ -8033,7 +7968,11 @@ function movePreferenceNav(index, delta) {
   if (target < 0 || target >= order.length) return;
   var item = order[index]; order[index] = order[target]; order[target] = item;
   userPreferences.nav_order = order;
+  markPreferenceChange();
   renderNavOrderSettings();
+  var arrows = document.getElementById('navOrderSettings').children[target].querySelectorAll('button');
+  var next = arrows[delta < 0 ? 0 : 1];
+  (next.disabled ? arrows[delta < 0 ? 1 : 0] : next).focus();
 }
 
 async function savePersonalSettings() {

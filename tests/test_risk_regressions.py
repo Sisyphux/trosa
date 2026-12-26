@@ -4602,7 +4602,7 @@ class ActionFeedbackRegressionTest(unittest.TestCase):
 
 
 class SettingsNavRegressionTest(unittest.TestCase):
-    """设置页左侧导航：跳转、滚动高亮跟随、底部三项各自高亮、模块开关与隐藏分区。"""
+    """设置分区切换、模块开关与隐藏入口。"""
 
     def test_settings_nav_in_a_real_dom(self):
         harness = ROOT / 'tests' / 'support' / 'settings_nav_check.cjs'
@@ -4621,9 +4621,9 @@ class SettingsNavRegressionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('settings nav check: OK', result.stdout)
 
-    def test_settings_nav_shell_has_all_nine_entries(self):
+    def test_settings_nav_shell_has_all_ten_entries(self):
         html = (ROOT / 'app' / 'static' / 'index.html').read_text(encoding='utf-8')
-        for key in ('personal', 'whats-new', 'ai', 'team', 'gmail', 'excel', 'server', 'health', 'system'):
+        for key in ('personal', 'whats-new', 'memories', 'ai', 'team', 'gmail', 'excel', 'server', 'health', 'system'):
             self.assertIn(f'data-settings-target="{key}"', html)
             self.assertIn(f'data-settings-section="{key}"', html)
 

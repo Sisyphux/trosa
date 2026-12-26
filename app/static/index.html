@@ -496,30 +496,32 @@
     <!-- ==================== SETTINGS ==================== -->
     <div class="page-section" id="page-settings">
       <h1 class="sr-only">设置</h1>
-      <div class="page-header">
-        <h2>设置</h2>
-      </div>
       <div class="page-body">
         <div class="settings-layout">
+          <label class="settings-picker-row">设置<select id="settingsPicker" aria-label="设置分区" onchange="scrollToSettingsSection(this.value)"></select></label>
           <nav class="settings-nav" aria-label="设置分区">
+            <h2>设置</h2>
             <div class="settings-nav-group">
-              <div class="settings-nav-title">日常</div>
-              <button type="button" class="settings-nav-item is-active" data-settings-target="personal" onclick="scrollToSettingsSection('personal')">账户与界面</button>
-              <button type="button" class="settings-nav-item" data-settings-target="whats-new" onclick="scrollToSettingsSection('whats-new')">新功能与教程</button>
-              <button type="button" class="settings-nav-item" data-settings-target="memories" onclick="scrollToSettingsSection('memories')">业务记忆</button>
-              <button type="button" class="settings-nav-item" data-settings-target="ai" onclick="scrollToSettingsSection('ai')">AI 接口</button>
-              <button type="button" class="settings-nav-item" data-settings-target="team" onclick="scrollToSettingsSection('team')">团队成员</button>
+              <div class="settings-nav-title">个人</div>
+              <button type="button" class="settings-nav-item is-active" data-settings-target="personal" onclick="scrollToSettingsSection('personal')"><span aria-hidden="true" class="ui-icon ui-icon-settings"></span>个人偏好</button>
+              <button type="button" class="settings-nav-item" data-settings-target="whats-new" onclick="scrollToSettingsSection('whats-new')"><span aria-hidden="true" class="ui-icon ui-icon-sparkle"></span>新功能与教程</button>
+            </div>
+            <div class="settings-nav-group">
+              <div class="settings-nav-title">工作区</div>
+              <button type="button" class="settings-nav-item" data-settings-target="memories" onclick="scrollToSettingsSection('memories')"><span aria-hidden="true" class="ui-icon ui-icon-archive"></span>业务记忆</button>
+              <button type="button" class="settings-nav-item" data-settings-target="ai" onclick="scrollToSettingsSection('ai')"><span aria-hidden="true" class="ui-icon ui-icon-link"></span>AI 接口</button>
+              <button type="button" class="settings-nav-item" data-settings-target="team" onclick="scrollToSettingsSection('team')"><span aria-hidden="true" class="ui-icon ui-icon-users"></span>团队成员</button>
             </div>
             <div class="settings-nav-group">
               <div class="settings-nav-title">数据与同步</div>
-              <button type="button" class="settings-nav-item" data-settings-target="gmail" onclick="scrollToSettingsSection('gmail')">邮件同步</button>
-              <button type="button" class="settings-nav-item" data-settings-target="excel" onclick="scrollToSettingsSection('excel')">导入与恢复</button>
+              <button type="button" class="settings-nav-item" data-settings-target="gmail" onclick="scrollToSettingsSection('gmail')"><span aria-hidden="true" class="ui-icon ui-icon-mail"></span>邮件同步</button>
+              <button type="button" class="settings-nav-item" data-settings-target="excel" onclick="scrollToSettingsSection('excel')"><span aria-hidden="true" class="ui-icon ui-icon-file"></span>导入与恢复</button>
             </div>
             <div class="settings-nav-group">
               <div class="settings-nav-title">维护</div>
-              <button type="button" class="settings-nav-item" data-settings-target="server" onclick="scrollToSettingsSection('server')">服务器</button>
-              <button type="button" class="settings-nav-item" data-settings-target="health" onclick="scrollToSettingsSection('health')">系统健康</button>
-              <button type="button" class="settings-nav-item" data-settings-target="system" onclick="scrollToSettingsSection('system')">系统信息</button>
+              <button type="button" class="settings-nav-item" data-settings-target="server" onclick="scrollToSettingsSection('server')"><span aria-hidden="true" class="ui-icon ui-icon-globe"></span>服务器</button>
+              <button type="button" class="settings-nav-item" data-settings-target="health" onclick="scrollToSettingsSection('health')"><span aria-hidden="true" class="ui-icon ui-icon-alert"></span>系统健康</button>
+              <button type="button" class="settings-nav-item" data-settings-target="system" onclick="scrollToSettingsSection('system')"><span aria-hidden="true" class="ui-icon ui-icon-info"></span>系统信息</button>
             </div>
           </nav>
           <div class="settings-sections">
@@ -527,15 +529,18 @@
           <div class="card-header"><div><h3>新功能与教程</h3></div></div>
           <div class="card-body" id="whatsNewHistory" aria-live="polite"></div>
         </div>
-        <div class="card personalization-card" data-settings-section="personal" id="settings-section-personal">
-          <div class="card-header"><div><h3>个人使用设置</h3></div><button class="btn btn-sm btn-primary" onclick="savePersonalSettings()">保存设置</button></div>
+        <div class="card personalization-card" onchange="markPreferenceChange()" data-settings-section="personal" id="settings-section-personal">
+          <div class="card-header"><div><h3>个人偏好</h3><p>仅影响你的工作界面和 Inbox 提醒。</p></div><button class="btn btn-sm btn-primary" onclick="savePersonalSettings()">保存设置</button></div>
           <div class="card-body">
+            <div class="settings-group preference-display">
+              <label class="settings-inline-field">默认打开<select id="preferenceDefaultPage"><option value="dashboard">今天</option><option value="inbox">Inbox</option><option value="customers">客户</option><option value="overview">本周工作</option></select></label>
+              <label class="settings-inline-field">界面字号<select id="preferenceFontSize" onchange="applyFontSize(this.value)"><option value="small">小</option><option value="standard">标准</option><option value="large">大</option><option value="xl">超大</option></select></label>
+            </div>
+            <div class="settings-group"><h4>主导航顺序</h4><div class="nav-order-settings" id="navOrderSettings"></div></div>
             <div class="settings-group"><h4>可选功能</h4><div class="module-settings-grid" id="moduleSettingsGrid"></div></div>
-            <div class="settings-group"><h4>主导航顺序</h4><div class="nav-order-settings" id="navOrderSettings"></div><label class="settings-inline-field">默认打开<select id="preferenceDefaultPage"><option value="dashboard">今天</option><option value="inbox">Inbox</option><option value="customers">客户</option><option value="overview">本周工作</option></select></label></div>
             <div class="settings-group"><h4>客户列表字段</h4><div class="column-settings" id="customerColumnSettings"></div></div>
-            <div class="settings-group"><h4>界面字号</h4><div class="settings-inline-field"><span>字号</span><select id="preferenceFontSize" onchange="applyFontSize(this.value)"><option value="small">小</option><option value="standard">标准</option><option value="large">大</option><option value="xl">超大</option></select></div></div>
+            <div class="settings-group"><h4>Inbox 未联系提醒</h4><div class="settings-number-grid"><label>重点客户未联系<input type="number" id="preferencePrioritySilentDays" min="7" max="365"><span>天</span></label><label>其他客户未联系<input type="number" id="preferenceRegularSilentDays" min="14" max="730"><span>天</span></label><label>最多提醒<input type="number" id="preferenceMaxReactivation" min="1" max="12"><span>位</span></label></div></div>
             <div class="settings-group"><h4>界面性能</h4><div class="settings-inline-field"><span>模式</span><select id="preferenceInterfacePerformance" onchange="previewInterfacePerformance(this.value)"><option value="auto">自动（推荐）</option><option value="full">完整视觉</option><option value="lite">轻量</option><option value="performance">性能优先</option></select></div><p class="settings-help" id="performanceProbeStatus">默认完整视觉。操作明显卡顿时自动切到轻量，持续流畅后自动恢复。</p></div>
-            <div class="settings-group"><h4>Inbox 提醒范围</h4><div class="settings-number-grid"><label>重点客户未联系<input type="number" id="preferencePrioritySilentDays" min="7" max="365"><span>天</span></label><label>其他客户未联系<input type="number" id="preferenceRegularSilentDays" min="14" max="730"><span>天</span></label><label>最多显示长期未联系客户<input type="number" id="preferenceMaxReactivation" min="1" max="12"><span>位</span></label></div></div>
           </div>
         </div>
         <div class="card ai-integration-card" id="aiIntegrationSettingsCard" data-settings-section="ai" aria-labelledby="aiIntegrationTitle">

@@ -95,19 +95,19 @@ async function main() {
     // ---- 1. Settings section navigation -----------------------------------
     await page.evaluate(() => switchPage('settings'));
     await settle(page, 900);
-    const sectionKeys = ['personal', 'ai', 'team', 'gmail', 'excel', 'server', 'health', 'system'];
+    const sectionKeys = ['personal', 'whats-new', 'memories', 'ai', 'team', 'gmail', 'excel', 'server', 'health', 'system'];
     const navProbe = await page.evaluate((keys) => keys.map((key) => {
       const button = document.querySelector(`.settings-nav-item[data-settings-target="${key}"]`);
       const section = document.querySelector(`#page-settings [data-settings-section="${key}"]`);
       return {
         key,
         button: !!button && !button.hidden,
-        section: !!section && getComputedStyle(section).display !== 'none',
+        section: !!section && button?.getAttribute('aria-controls') === section.id,
         id: section && section.id,
       };
     }), sectionKeys);
-    record('settings: 8 个导航入口都有对应分区',
-      navProbe.length === 8 && navProbe.every((item) => item.button && item.section),
+    record('settings: 10 个导航入口都有对应分区',
+      navProbe.length === 10 && navProbe.every((item) => item.button && item.section),
       JSON.stringify(navProbe));
 
     const navClicks = [];
@@ -132,7 +132,7 @@ async function main() {
         };
       }, key));
     }
-    record('settings: 每个入口滚动到对应分区且高亮一致',
+    record('settings: 每个入口切换到对应分区且高亮一致',
       navClicks.filter((item) => !item.skipped).every((item) => item.visible && item.active === item.key),
       JSON.stringify(navClicks));
     await shot(page, out, '01-settings-1440.png');

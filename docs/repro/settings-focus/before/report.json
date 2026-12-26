@@ -1,0 +1,116 @@
+{
+  "label": "run",
+  "url": "http://127.0.0.1:18361",
+  "generatedAt": "2026-12-26T17:01:17.279Z",
+  "checks": [
+    {
+      "id": "initial",
+      "title": "默认只显示个人偏好",
+      "pass": false,
+      "detail": "whats-new,personal,ai,team,gmail,excel,memories,server,health,system"
+    },
+    {
+      "id": "personal",
+      "title": "选中分区与内容一致",
+      "pass": false,
+      "detail": "whats-new,personal,ai,team,gmail,excel,memories,server,health,system"
+    },
+    {
+      "id": "whats-new",
+      "title": "选中分区与内容一致",
+      "pass": false,
+      "detail": "whats-new,personal,ai,team,gmail,excel,memories,server,health,system"
+    },
+    {
+      "id": "memories",
+      "title": "选中分区与内容一致",
+      "pass": false,
+      "detail": "whats-new,personal,ai,team,gmail,excel,memories,server,health,system"
+    },
+    {
+      "id": "ai",
+      "title": "选中分区与内容一致",
+      "pass": false,
+      "detail": "whats-new,personal,ai,team,gmail,excel,memories,server,health,system"
+    },
+    {
+      "id": "team",
+      "title": "选中分区与内容一致",
+      "pass": false,
+      "detail": "whats-new,personal,ai,team,gmail,excel,memories,server,health,system"
+    },
+    {
+      "id": "gmail",
+      "title": "选中分区与内容一致",
+      "pass": false,
+      "detail": "whats-new,personal,ai,team,gmail,excel,memories,server,health,system"
+    },
+    {
+      "id": "excel",
+      "title": "选中分区与内容一致",
+      "pass": false,
+      "detail": "whats-new,personal,ai,team,gmail,excel,memories,server,health,system"
+    },
+    {
+      "id": "server",
+      "title": "选中分区与内容一致",
+      "pass": false,
+      "detail": "whats-new,personal,ai,team,gmail,excel,memories,server,health,system"
+    },
+    {
+      "id": "health",
+      "title": "选中分区与内容一致",
+      "pass": false,
+      "detail": "whats-new,personal,ai,team,gmail,excel,memories,server,health,system"
+    },
+    {
+      "id": "system",
+      "title": "选中分区与内容一致",
+      "pass": false,
+      "detail": "whats-new,personal,ai,team,gmail,excel,memories,server,health,system"
+    },
+    {
+      "id": "draft",
+      "title": "切换分区保留输入",
+      "pass": true,
+      "detail": "53"
+    },
+    {
+      "id": "module-off-drops-nav-entry",
+      "title": "关闭「导入 Excel」模块后，导航里的「导入与恢复」和卡片一起隐藏",
+      "pass": true,
+      "detail": "{\"buttonHidden\":true,\"sectionHidden\":true}"
+    },
+    {
+      "id": "module-on-restores-nav-entry",
+      "title": "重新打开模块后「导入与恢复」入口恢复",
+      "pass": true,
+      "detail": "{\"buttonHidden\":false}"
+    },
+    {
+      "id": "mobile-picker",
+      "title": "手机分区选择",
+      "pass": false,
+      "detail": ""
+    },
+    {
+      "id": "member",
+      "title": "普通成员没有团队入口",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "measurements": {
+    "toggle": {
+      "buttonHidden": true,
+      "sectionHidden": true
+    }
+  },
+  "screenshots": [
+    "desktop.png",
+    "mobile.png"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "browser": "chromium 153.0.8010.12"
+}

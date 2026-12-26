@@ -204,8 +204,8 @@ async function runScenario(browser, options, outDir, report) {
     check('reload-no-auto-popup', '关闭后刷新页面不再自动弹出', !reopenedAfterDismiss, `open=${reopenedAfterDismiss}`);
     await shot('02-after-reload.png');
 
-    // Settings -> 日常 -> 新功能与教程 lists history and can reopen the tutorial.
-    await page.evaluate(() => switchPage('settings'));
+    // Settings -> 个人 -> 新功能与教程 lists history and can reopen the tutorial.
+    await page.evaluate(() => { switchPage('settings'); scrollToSettingsSection('whats-new'); });
     await page.waitForSelector('#settings-section-whats-new', { timeout: 10000 });
     await page.waitForSelector('#whatsNewHistory .whats-new-history-item', { timeout: 10000 });
     await settle(page);
@@ -214,7 +214,7 @@ async function runScenario(browser, options, outDir, report) {
       entries: Array.from(document.querySelectorAll('#whatsNewHistory .whats-new-history-item')).map((b) => b.innerText.replace(/\s+/g, ' ').trim()),
       cardVisible: !!document.querySelector('#settings-section-whats-new') && getComputedStyle(document.querySelector('#settings-section-whats-new')).display !== 'none',
     }));
-    check('settings-entry', '设置页「日常」分区有「新功能与教程」入口',
+    check('settings-entry', '设置页「个人」分区有「新功能与教程」入口',
       history.entry.includes('新功能与教程') && history.cardVisible,
       JSON.stringify(history.entry));
     check('history-list', '设置页列出历史更新', history.entries.length === 1 && /邮箱核验上线/.test(history.entries[0]) && /2026年12月17日/.test(history.entries[0]),
@@ -292,7 +292,7 @@ async function runScenario(browser, options, outDir, report) {
       await settle(action.page);
       // Force an unread state by using a brand-new registered user is not available;
       // instead use the settings list to open the tutorial, which still shows the action.
-      await action.page.evaluate(() => switchPage('settings'));
+      await action.page.evaluate(() => { switchPage('settings'); scrollToSettingsSection('whats-new'); });
       await action.page.waitForSelector('#whatsNewHistory .whats-new-history-item', { timeout: 10000 });
       await action.page.click('#whatsNewHistory .whats-new-history-item');
       await action.page.waitForSelector('#whatsNewModal.show', { timeout: 5000 });
@@ -322,7 +322,7 @@ async function runScenario(browser, options, outDir, report) {
       await login(mobile.page, 'hamid');
       await mobile.page.reload({ waitUntil: 'load', timeout: 30000 });
       await settle(mobile.page);
-      await mobile.page.evaluate(() => switchPage('settings'));
+      await mobile.page.evaluate(() => { switchPage('settings'); scrollToSettingsSection('whats-new'); });
       await mobile.page.waitForSelector('#whatsNewHistory .whats-new-history-item', { timeout: 10000 });
       await mobile.page.click('#whatsNewHistory .whats-new-history-item');
       await mobile.page.waitForSelector('#whatsNewModal.show', { timeout: 5000 });

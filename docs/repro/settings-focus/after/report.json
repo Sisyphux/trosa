@@ -1,0 +1,182 @@
+{
+  "label": "run",
+  "url": "http://127.0.0.1:18361",
+  "generatedAt": "2026-12-26T17:04:22.968Z",
+  "checks": [
+    {
+      "id": "initial",
+      "title": "默认只显示个人偏好",
+      "pass": true,
+      "detail": "personal"
+    },
+    {
+      "id": "personal",
+      "title": "选中分区与内容一致",
+      "pass": true,
+      "detail": "personal"
+    },
+    {
+      "id": "whats-new",
+      "title": "选中分区与内容一致",
+      "pass": true,
+      "detail": "whats-new"
+    },
+    {
+      "id": "memories",
+      "title": "选中分区与内容一致",
+      "pass": true,
+      "detail": "memories"
+    },
+    {
+      "id": "ai",
+      "title": "选中分区与内容一致",
+      "pass": true,
+      "detail": "ai"
+    },
+    {
+      "id": "team",
+      "title": "选中分区与内容一致",
+      "pass": true,
+      "detail": "team"
+    },
+    {
+      "id": "gmail",
+      "title": "选中分区与内容一致",
+      "pass": true,
+      "detail": "gmail"
+    },
+    {
+      "id": "excel",
+      "title": "选中分区与内容一致",
+      "pass": true,
+      "detail": "excel"
+    },
+    {
+      "id": "server",
+      "title": "选中分区与内容一致",
+      "pass": true,
+      "detail": "server"
+    },
+    {
+      "id": "health",
+      "title": "选中分区与内容一致",
+      "pass": true,
+      "detail": "health"
+    },
+    {
+      "id": "system",
+      "title": "选中分区与内容一致",
+      "pass": true,
+      "detail": "system"
+    },
+    {
+      "id": "draft",
+      "title": "切换分区保留输入",
+      "pass": true,
+      "detail": "53"
+    },
+    {
+      "id": "module-off-drops-nav-entry",
+      "title": "关闭「导入 Excel」模块后，导航里的「导入与恢复」和卡片一起隐藏",
+      "pass": true,
+      "detail": "{\"buttonHidden\":true,\"sectionHidden\":true}"
+    },
+    {
+      "id": "module-on-restores-nav-entry",
+      "title": "重新打开模块后「导入与恢复」入口恢复",
+      "pass": true,
+      "detail": "{\"buttonHidden\":false}"
+    },
+    {
+      "id": "mobile-save",
+      "title": "滚到底部仍可保存",
+      "pass": true,
+      "detail": "58.9375"
+    },
+    {
+      "id": "mobile-personal",
+      "title": "手机分区无横向溢出",
+      "pass": true,
+      "detail": "0"
+    },
+    {
+      "id": "mobile-whats-new",
+      "title": "手机分区无横向溢出",
+      "pass": true,
+      "detail": "0"
+    },
+    {
+      "id": "mobile-memories",
+      "title": "手机分区无横向溢出",
+      "pass": true,
+      "detail": "0"
+    },
+    {
+      "id": "mobile-ai",
+      "title": "手机分区无横向溢出",
+      "pass": true,
+      "detail": "0"
+    },
+    {
+      "id": "mobile-team",
+      "title": "手机分区无横向溢出",
+      "pass": true,
+      "detail": "0"
+    },
+    {
+      "id": "mobile-gmail",
+      "title": "手机分区无横向溢出",
+      "pass": true,
+      "detail": "0"
+    },
+    {
+      "id": "mobile-excel",
+      "title": "手机分区无横向溢出",
+      "pass": true,
+      "detail": "0"
+    },
+    {
+      "id": "mobile-server",
+      "title": "手机分区无横向溢出",
+      "pass": true,
+      "detail": "0"
+    },
+    {
+      "id": "mobile-health",
+      "title": "手机分区无横向溢出",
+      "pass": true,
+      "detail": "0"
+    },
+    {
+      "id": "mobile-system",
+      "title": "手机分区无横向溢出",
+      "pass": true,
+      "detail": "0"
+    },
+    {
+      "id": "saved",
+      "title": "刷新后保留提醒设置",
+      "pass": true,
+      "detail": "52"
+    },
+    {
+      "id": "member",
+      "title": "普通成员没有团队入口",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "measurements": {
+    "toggle": {
+      "buttonHidden": true,
+      "sectionHidden": true
+    }
+  },
+  "screenshots": [
+    "desktop.png",
+    "mobile.png"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "browser": "chromium 153.0.8010.12"
+}
