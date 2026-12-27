@@ -52,12 +52,12 @@ class Updater {
     autoUpdater.on('error', (error) => this.log(`update error ${error && error.message}`));
     autoUpdater.on('update-available', (info) => {
       this.log(`update available ${info && info.version}`);
-      this.notify('Trosa 有新版本', `${info && info.version} 正在后台下载，装好后下次打开生效。`);
+      this.notify('发现新版本', `${info && info.version} 正在后台下载，装好后下次打开生效。`);
     });
     autoUpdater.on('update-not-available', () => this.log('update not available'));
     autoUpdater.on('update-downloaded', (info) => {
       this.log(`update downloaded ${info && info.version}`);
-      this.notify('Trosa 已更新', `新版本 ${info && info.version} 已就绪，下次打开就是新版。`);
+      this.notify('更新已就绪', `新版本 ${info && info.version} 已就绪，下次打开就是新版。`);
     });
     this.check();
     this.timer = setInterval(() => this.check(), 6 * 60 * 60 * 1000);

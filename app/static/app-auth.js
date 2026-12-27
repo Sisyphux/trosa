@@ -519,6 +519,7 @@ function showLogin() {
   // 留在屏幕上（共享周报这类未登录页面也能看到）。未保存的输入会随之丢弃——保留
   // 弹窗会让它继续压住账号界面，代价更大。
   closeOverlaysForLogin();
+  if (window.trosaDesktop?.isDesktop) document.title = '操作台';
   // 兜底：关掉最后一个弹窗后 inert 已经清空，这里再确保账号界面本身可点。
   var loginOverlayEl = document.getElementById('loginOverlay');
   if (loginOverlayEl) loginOverlayEl.removeAttribute('inert');

@@ -5,303 +5,68 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>快速记录</title>
 <style>
-  :root {
-    --dl-paper: #fffdf7;
-    --dl-canvas: #efeae0;
-    --dl-ink: #24221d;
-    --dl-gold-ink: #84591d;
-    --dl-danger: #a4443a;
-    --dl-gold-soft: #f3e7d3;
-    --dl-border: rgba(36, 34, 29, .14);
-    --dl-muted: rgba(36, 34, 29, .56);
-    --dl-radius: 12px;
-  }
-  * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; }
-  body {
-    background: var(--dl-canvas);
-    color: var(--dl-ink);
-    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-    font-size: 14px;
-    -webkit-font-smoothing: antialiased;
-    overflow: hidden;
-  }
-  button, input, textarea { font: inherit; color: inherit; }
-  [hidden] { display: none !important; }
-
-  .app { display: flex; flex-direction: column; height: 100%; }
-
-  .titlebar {
-    -webkit-app-region: drag;
-    flex: none;
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 11px 14px 8px 16px;
-    user-select: none;
-  }
-  .brand-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .brand { display: flex; align-items: center; gap: 9px; }
-  .logo {
-    width: 22px; height: 22px; border-radius: 6px;
-    background: var(--dl-ink); color: var(--dl-paper);
-    display: flex; align-items: center; justify-content: center;
-    font-size: 13px; font-weight: 700;
-  }
-  .title { font-size: 14px; font-weight: 600; letter-spacing: .02em; }
-  .host {
-    min-height: 13px;
-    margin-left: 31px;
-    font-size: 11px; line-height: 1.2;
-    color: var(--dl-muted); letter-spacing: .02em;
-  }
-  .close {
-    -webkit-app-region: no-drag;
-    margin-left: auto;
-    width: 26px; height: 26px; border-radius: 8px;
-    border: 1px solid transparent; background: transparent;
-    color: var(--dl-muted); font-size: 17px; line-height: 1;
-    display: flex; align-items: center; justify-content: center;
-    cursor: pointer;
-  }
-  .close:hover { background: rgba(36, 34, 29, .06); color: var(--dl-ink); border-color: var(--dl-border); }
-
-  .form-view {
-    flex: 1; min-height: 0;
-    display: flex; flex-direction: column;
-    opacity: 1; transition: opacity .16s ease;
-  }
-  .form-view.leaving { opacity: 0; }
-
-  .banner {
-    flex: none;
-    margin: 0 16px 8px; padding: 8px 10px;
-    border-radius: 10px;
-    background: rgba(164, 68, 58, .08);
-    border: 1px solid rgba(164, 68, 58, .2);
-    color: var(--dl-danger); font-size: 12.5px; line-height: 1.4;
-  }
-
-  .scroll {
-    flex: 1; min-height: 0; overflow-y: auto;
-    padding: 2px 16px 14px;
-    display: flex; flex-direction: column; gap: 14px;
-  }
-  .scroll::-webkit-scrollbar { width: 10px; }
-  .scroll::-webkit-scrollbar-thumb {
-    background: rgba(36, 34, 29, .16); border-radius: 6px;
-    border: 3px solid var(--dl-canvas);
-  }
-
-  .field { display: flex; flex-direction: column; min-width: 0; }
-  .label {
-    font-size: 12px; font-weight: 600; letter-spacing: .03em;
-    color: var(--dl-muted); margin-bottom: 6px;
-  }
-
-  input[type="text"], input[type="date"], textarea {
-    width: 100%;
-    background: var(--dl-paper);
-    border: 1px solid var(--dl-border);
-    border-radius: 10px;
-    padding: 9px 11px;
-    font-size: 13.5px;
-    outline: none;
-    box-shadow: 0 1px 0 rgba(36, 34, 29, .03);
-    transition: border-color .15s ease;
-  }
-  input[type="text"]:focus, input[type="date"]:focus, textarea:focus {
-    border-color: var(--dl-gold-ink);
-  }
-  ::placeholder { color: rgba(36, 34, 29, .35); }
-  input[type="date"] { color-scheme: light; }
-
-  .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
-  .chip-row:empty { display: none; }
-  .chip {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 5px 6px 5px 11px;
-    border-radius: 999px;
-    background: var(--dl-gold-soft);
-    border: 1px solid rgba(132, 89, 29, .24);
-    font-size: 13px; font-weight: 500;
-  }
-  .chip-x {
-    width: 18px; height: 18px; border-radius: 50%;
-    border: none; background: rgba(36, 34, 29, .08);
-    color: var(--dl-muted); font-size: 11px; line-height: 1;
-    display: flex; align-items: center; justify-content: center;
-    cursor: pointer;
-  }
-  .chip-x:hover { background: rgba(36, 34, 29, .16); }
-
-  .results {
-    list-style: none; margin: 6px 0 0; padding: 4px;
-    background: var(--dl-paper);
-    border: 1px solid var(--dl-border);
-    border-radius: 10px;
-    box-shadow: 0 8px 20px rgba(36, 34, 29, .08);
-    max-height: 190px; overflow-y: auto;
-    display: flex; flex-direction: column; gap: 2px;
-  }
-  .results-empty {
-    padding: 8px 9px; font-size: 12px; color: var(--dl-muted);
-  }
-  .result {
-    display: flex; flex-direction: column; gap: 1px;
-    align-items: flex-start; width: 100%;
-    background: transparent; border: none; border-radius: 7px;
-    padding: 7px 9px; text-align: left; cursor: pointer;
-  }
-  .result:hover, .result:focus-visible { background: var(--dl-gold-soft); }
-  .result-name { font-size: 13px; font-weight: 500; }
-  .result-meta { font-size: 11.5px; color: var(--dl-muted); }
-
-  .hint { margin: 6px 2px 0; font-size: 12px; line-height: 1.45; color: var(--dl-muted); }
-  .hint.danger { color: var(--dl-danger); }
-  .hint.gold { color: var(--dl-gold-ink); }
-
-  .content-card {
-    background: var(--dl-paper);
-    border: 1px solid var(--dl-border);
-    border-radius: var(--dl-radius);
-    padding: 8px 8px 9px;
-    box-shadow: 0 1px 2px rgba(36, 34, 29, .04);
-    transition: border-color .15s ease, box-shadow .15s ease;
-  }
-  .content-card:focus-within {
-    border-color: rgba(132, 89, 29, .45);
-  }
-  .tools { display: flex; align-items: center; gap: 8px; padding: 0 2px 7px; }
-  .ghost {
-    border: 1px solid var(--dl-border); border-radius: 8px;
-    background: var(--dl-gold-soft); color: var(--dl-gold-ink);
-    padding: 4px 9px; font-size: 12px; cursor: pointer;
-  }
-  .ghost:hover { background: #eeddc4; }
-  .count {
-    margin-left: auto; font-size: 11.5px;
-    color: var(--dl-muted); font-variant-numeric: tabular-nums;
-  }
-  .content-card textarea {
-    border: none; background: transparent; box-shadow: none;
-    border-radius: 8px; padding: 4px 4px 2px;
-    min-height: 96px; max-height: 40vh; resize: none;
-    line-height: 1.55; overflow-y: auto;
-  }
-  .content-card textarea:focus { box-shadow: none; border-color: transparent; }
-
-  .thumb { position: relative; margin: 8px 4px 2px; width: fit-content; max-width: 100%; }
-  .thumb img {
-    display: block; max-height: 120px; max-width: 100%;
-    border-radius: 8px; border: 1px solid var(--dl-border);
-  }
-  .thumb-x {
-    position: absolute; top: -6px; right: -6px;
-    width: 20px; height: 20px; border-radius: 50%;
-    border: 1px solid var(--dl-border); background: var(--dl-paper);
-    font-size: 12px; line-height: 1; cursor: pointer;
-  }
-
-  .ai-btn {
-    width: 100%; padding: 10px;
-    border: 1px dashed rgba(132, 89, 29, .45); border-radius: 10px;
-    background: rgba(243, 231, 211, .55);
-    color: var(--dl-gold-ink);
-    font-size: 13px; font-weight: 500; cursor: pointer;
-    transition: background .15s ease;
-  }
-  .ai-btn:hover:not(:disabled) { background: var(--dl-gold-soft); }
-  .ai-btn:disabled { opacity: .6; cursor: default; }
-
-  .more-toggle {
-    align-self: flex-start;
-    background: none; border: none; padding: 0 0 1px;
-    color: var(--dl-gold-ink); font-size: 12.5px; cursor: pointer;
-    border-bottom: 1px solid transparent;
-  }
-  .more-toggle:hover { border-bottom-color: rgba(132, 89, 29, .4); }
-
-  .more {
-    display: flex; flex-direction: column; gap: 12px;
-    padding: 12px;
-    background: rgba(255, 253, 247, .5);
-    border: 1px solid var(--dl-border);
-    border-radius: var(--dl-radius);
-  }
-  .more fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
-  .more legend { padding: 0; }
-  .radios { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; font-size: 13px; }
-  .radios label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
-  .radios input { accent-color: var(--dl-gold-ink); margin: 0; }
-
-  .footer {
-    flex: none;
-    padding: 12px 16px 16px;
-    border-top: 1px solid var(--dl-border);
-    background: linear-gradient(to bottom, rgba(239, 234, 224, .72), var(--dl-canvas) 40%);
-    display: flex; flex-direction: column; gap: 7px;
-  }
-  .primary {
-    width: 100%; padding: 11px 14px;
-    border: none; border-radius: 11px;
-    background: var(--dl-ink); color: var(--dl-paper);
-    font-size: 14px; font-weight: 600; letter-spacing: .02em;
-    cursor: pointer;
-    transition: background .15s ease, transform .12s ease;
-  }
-  .primary:hover:not(:disabled) { background: #34312a; }
-  .primary:active:not(:disabled) { transform: translateY(1px); }
-  .primary:disabled { opacity: .65; cursor: default; }
-  .kbd-hint { text-align: center; font-size: 11px; color: var(--dl-muted); }
-
-  .done {
-    flex: 1; min-height: 0;
-    display: flex; flex-direction: column;
-    align-items: center; justify-content: center; gap: 16px;
-    padding: 32px 28px; text-align: center;
-  }
-  .check {
-    width: 64px; height: 64px; border-radius: 50%;
-    background: var(--dl-gold-soft); color: var(--dl-gold-ink);
-    border: 1px solid rgba(132, 89, 29, .28);
-    display: flex; align-items: center; justify-content: center;
-    font-size: 30px; line-height: 1;
-  }
-  .done-title { margin: 0; font-size: 15px; line-height: 1.55; }
-  .done-title strong { color: var(--dl-gold-ink); font-weight: 600; }
-  .done-actions { display: flex; gap: 10px; width: 100%; max-width: 280px; margin-top: 4px; }
-  .done-actions .primary { flex: 1; width: auto; }
-  .secondary {
-    flex: 1; padding: 11px 14px;
-    border: 1px solid var(--dl-border); border-radius: 11px;
-    background: var(--dl-paper); color: var(--dl-ink);
-    font-size: 14px; font-weight: 500; cursor: pointer;
-  }
-  .secondary:hover { background: #faf5e9; }
-
-  .unsupported {
-    flex: 1; display: flex; align-items: center; justify-content: center;
-    padding: 24px; text-align: center;
-    font-size: 13px; color: var(--dl-muted);
-  }
-
-  button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
-    outline: 2px solid var(--dl-gold-ink);
-    outline-offset: 2px;
-  }
+  :root { --pen:#2455d9; --line:#d7dbe2; --muted:#575e69; --wash:#eff4ff; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; color:#111; background:white; font:14px/1.5 "Hanken Grotesk","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif; }
+  button,input,textarea { font:inherit; color:inherit; }
+  button { border:0; background:none; cursor:pointer; border-radius:5px; padding:5px 8px; }
+  button:hover { background:var(--wash); color:var(--pen); }
+  button:disabled { opacity:.5; cursor:default; }
+  :focus-visible { outline:2px solid var(--pen); outline-offset:2px; }
+  .app,.form-view { display:flex; flex-direction:column; min-height:0; }
+  .app { height:100vh; }
+  .form-view { flex:1; }
+  .titlebar,.tools,.footer,.done-actions,.radios,.chip { display:flex; gap:10px; align-items:center; }
+  .titlebar { -webkit-app-region:drag; user-select:none; padding:17px 24px 14px; border-bottom:1px solid var(--line); }
+  h1 { margin:0; font-size:24px; letter-spacing:-.035em; }
+  svg { color:var(--pen); stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; fill:none; }
+  .close { -webkit-app-region:no-drag; margin-left:auto; font-size:24px; line-height:1; }
+  .scroll { flex:1; overflow:auto; padding:18px 24px; }
+  .field { min-width:0; margin-bottom:16px; }
+  .label { display:block; margin-bottom:6px; font-weight:600; }
+  input:not([type=radio]),textarea { padding:9px 11px; width:100%; background:white; border:1px solid #b8bec7; border-radius:5px; }
+  input[type=radio] { accent-color:var(--pen); }
+  ::placeholder { color:#6b727c; }
+  .chip { background:var(--wash); color:var(--pen); font-weight:600; padding:4px 10px; border-radius:5px; overflow-wrap:anywhere; }
+  .chip-x { flex:none; margin-left:auto; font-size:18px; padding:0 6px; }
+  .chip-row:not([hidden]) + input { margin-top:6px; }
+  .results { padding:4px; list-style:none; border:1px solid var(--line); max-height:172px; overflow:auto; margin:6px 0; }
+  .result { display:grid; width:100%; text-align:left; overflow-wrap:anywhere; }
+  .result-meta,.results-empty,.count,.hint,.kbd-hint { font-size:12px; color:var(--muted); }
+  .count { margin-left:auto; }
+  .hint { margin:6px 0 0; }
+  .banner,.danger { color:#ad281b; overflow-wrap:anywhere; }
+  .banner { margin:10px 24px 0; max-height:70px; overflow:auto; }
+  .content-card { border:1px solid #b8bec7; border-radius:5px; }
+  .content-card:focus-within { border-color:var(--pen); }
+  .content-card textarea { display:block; resize:none; min-height:96px; border:0; outline:none; line-height:1.65; }
+  .tools { padding:6px 10px; border-top:1px solid var(--line); gap:4px; }
+  .ghost,.ai-btn { font-size:13px; font-weight:550; }
+  .ai-btn { color:var(--pen); background:var(--wash); }
+  .thumb { position:relative; width:fit-content; max-width:90%; margin:10px; }
+  .thumb img { display:block; max-height:112px; max-width:100%; }
+  .thumb-x { position:absolute; right:-8px; top:-8px; border:1px solid var(--line); background:#fff; }
+  .more-toggle { padding-left:0; color:var(--pen); }
+  .more { padding:12px 0; }
+  .more fieldset { border:none; margin:0 0 14px; padding:0; }
+  .radios { flex-wrap:wrap; font-size:13px; }
+  .footer { border-top:1px solid var(--line); padding:14px 24px; justify-content:space-between; }
+  .primary,.secondary { padding:10px 18px; font-weight:600; border:1px solid #111; }
+  .primary { background:#111; color:#fff; }
+  .primary:hover { background:var(--pen); color:white; border-color:var(--pen); }
+  .done,.unsupported { margin:auto; text-align:center; padding:24px; overflow:auto; }
+  .done-title { font-size:19px; overflow-wrap:anywhere; }
+  .done-actions { justify-content:center; margin-top:24px; }
 </style>
 </head>
 <body>
 <div class="app">
   <header class="titlebar">
-    <div class="brand-col">
-      <div class="brand">
-        <span class="logo" aria-hidden="true">T</span>
-        <span class="title">快速记录</span>
-      </div>
-      <span class="host" id="host"></span>
-    </div>
+    <h1>快速记录</h1>
+    <svg width="43" height="34" viewBox="0 0 48 38" stroke-width="2.3" aria-hidden="true">
+      <path d="M8 29L10 21L31 3Q37 1 38 9L16 27Z M11 21L16 27M27 7L33 13M4 34Q27 31 43 33"/>
+    </svg>
     <button type="button" class="close" id="closeBtn" aria-label="关闭" title="关闭">×</button>
   </header>
 
@@ -331,22 +96,19 @@
       <section class="field">
         <label class="label" for="content">沟通内容</label>
         <div class="content-card">
-          <div class="tools">
-            <button type="button" class="ghost" id="pasteText">粘贴剪贴板</button>
-            <button type="button" class="ghost" id="pasteImage">粘贴截图</button>
-            <span class="count" id="count">0 字</span>
-          </div>
           <textarea id="content" placeholder="粘贴聊天记录、邮件或电话要点…" spellcheck="false"></textarea>
           <div class="thumb" id="thumb" hidden>
             <img id="thumbImg" alt="剪贴板截图预览">
             <button type="button" class="thumb-x" id="thumbClear" aria-label="移除截图">×</button>
           </div>
+          <div class="tools">
+            <button type="button" class="ghost" id="pasteText">粘贴文字</button>
+            <button type="button" class="ghost" id="pasteImage">粘贴截图</button>
+            <button type="button" class="ai-btn" id="analyzeBtn">AI 帮我整理</button>
+            <span class="count" id="count">0 字</span>
+          </div>
         </div>
         <p class="hint" id="clipNote" hidden></p>
-      </section>
-
-      <section class="field">
-        <button type="button" class="ai-btn" id="analyzeBtn">AI 帮我整理</button>
         <p class="hint danger" id="aiError" hidden></p>
       </section>
 
@@ -395,7 +157,9 @@
   </form>
 
   <section class="done" id="done" hidden>
-    <div class="check" aria-hidden="true">✓</div>
+    <svg width="80" height="70" viewBox="0 0 80 70" stroke-width="3" aria-hidden="true">
+      <path d="M51 8C21-5 0 32 17 54S78 62 66 23M24 33L38 46Q54 21 72 8"/>
+    </svg>
     <p class="done-title">已记入 <strong id="doneName"></strong> 的时间线</p>
     <div class="done-actions">
       <button type="button" class="primary" id="againBtn">再记一条</button>
@@ -403,7 +167,7 @@
     </div>
   </section>
 
-  <section class="unsupported" id="unsupported" hidden>请在 Trosa 桌面端里使用</section>
+  <section class="unsupported" id="unsupported" hidden>请从桌面端打开快速记录</section>
 </div>
 
 <script>
@@ -446,7 +210,6 @@
   var saveBtn = $('saveBtn');
   var doneView = $('done');
   var doneName = $('doneName');
-  var host = $('host');
   var kbdHint = $('kbdHint');
 
   var DIRECTIONS = ['unknown', 'outbound', 'inbound', 'two_way'];
@@ -458,8 +221,7 @@
     searchTimer: null,
     doneTimer: null,
     busy: false,
-    saving: false,
-    hostName: ''
+    saving: false
   };
 
   function pad2(value) {
@@ -555,10 +317,16 @@
     results.textContent = '';
   }
 
+  function customerLabel(customer) {
+    if (!customer) return '';
+    return customer.company && customer.company !== customer.name
+      ? customer.company + ' · ' + customer.name : customer.name;
+  }
+
   function showCustomer(customer, options) {
     var opts = options || {};
     state.customer = customer;
-    chipName.textContent = customer.name;
+    chipName.textContent = customerLabel(customer);
     chipRow.hidden = false;
     customerSearch.hidden = true;
     customerSearch.value = '';
@@ -771,7 +539,7 @@
   }
 
   function showDone(customer) {
-    doneName.textContent = customer ? customer.name : '';
+    doneName.textContent = customerLabel(customer);
     form.classList.add('leaving');
     if (state.doneTimer) clearTimeout(state.doneTimer);
     state.doneTimer = setTimeout(function () {
@@ -875,19 +643,6 @@
     customerSearch.focus();
   }
 
-  function configureHost() {
-    Promise.resolve()
-      .then(function () { return cap.baseUrl(); })
-      .then(function (url) {
-        var parsed = new URL(url);
-        state.hostName = parsed.host;
-        host.textContent = parsed.host;
-      })
-      .catch(function () {
-        host.textContent = '';
-      });
-  }
-
   function applySeed(seed) {
     var value = seed || {};
     var customerId = Number(value.customerId);
@@ -977,7 +732,6 @@
   // 初始化
   dateInput.value = localToday();
   kbdHint.textContent = cap.platform === 'darwin' ? '⌘↵ 保存 · Esc 关闭' : 'Ctrl+Enter 保存 · Esc 关闭';
-  configureHost();
   syncContent();
   cap.onSeed(applySeed);
   content.focus();

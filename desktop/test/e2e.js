@@ -162,7 +162,8 @@ async function login(page) {
       const found = global.__trosa.windows().find((item) => item.url.includes('/customers/'));
       return found ? found.title : '';
     });
-    check('客户窗标题可读', /Trosa/.test(title) && !/操作台/.test(title), title);
+    const company = await customerWin.locator('#customerEditTitle').innerText();
+    check('客户窗标题可读', Boolean(company) && title === company, title);
     await customerWin.close({ runBeforeUnload: false }).catch(() => {});
   }
 
@@ -197,7 +198,7 @@ async function login(page) {
   });
   await win.waitForTimeout(4000);
   const offlineTitle = await win.evaluate(() => (document.querySelector('h1') || {}).textContent || '').catch(() => '');
-  check('连不上时显示重试页', /打不开 Trosa/.test(offlineTitle), offlineTitle);
+  check('连不上时显示重试页', offlineTitle === '无法连接服务器', offlineTitle);
   await win.screenshot({ path: path.join(SHOTS, '04-offline.png') });
   await app.evaluate((_electron, base) => {
     setTimeout(() => { global.__trosa.state.win.webContents.loadURL(base + '/today').catch(() => {}); }, 0);

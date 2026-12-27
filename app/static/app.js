@@ -1,5 +1,8 @@
 // @ts-check
 // ========== 客户跟进提醒系统 - 应用逻辑 ==========
+if (window.trosaDesktop?.isDesktop) {
+  document.documentElement.dataset.desktop = window.trosaDesktop.platform || 'desktop';
+}
 // ========== Utility ==========
 /** @param {any} str @returns {string} */
 function escapeHtml(str) {

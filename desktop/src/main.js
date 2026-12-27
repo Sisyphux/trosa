@@ -30,7 +30,8 @@ const { injectSource } = require('./inject');
 const { QuickCapture } = require('./quick-capture');
 const { Updater } = require('./updater');
 
-const APP_NAME = 'Trosa';
+const APP_NAME = 'Trosa'; // Keep existing local storage and download paths.
+const DISPLAY_NAME = '操作台';
 const BASE_URL = core.resolveBaseUrl(process.env);
 const IS_E2E = process.env.TROSA_E2E === '1';
 const POLL_INTERVAL_MS = Math.max(15000, Number(process.env.TROSA_POLL_INTERVAL_MS) || 45000);
@@ -252,7 +253,7 @@ function createMainWindow({ restorePage } = {}) {
     minWidth: 960,
     minHeight: 620,
     show: false,
-    title: APP_NAME,
+    title: DISPLAY_NAME,
     backgroundColor: '#ffffff',
     icon: appIcon(),
     autoHideMenuBar: true,
@@ -285,7 +286,7 @@ function createMainWindow({ restorePage } = {}) {
   win.on('page-title-updated', (event, title) => {
     event.preventDefault();
     const clean = core.parseAppTitle(title);
-    win.setTitle(clean ? `${clean} · ${APP_NAME}` : APP_NAME);
+    win.setTitle(clean || DISPLAY_NAME);
   });
   win.webContents.on('did-finish-load', () => {
     setTimeout(injectPageHelpers, 250);
@@ -314,36 +315,36 @@ function showRetryPage(win, description, failedUrl) {
   const html = `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>${APP_NAME}</title>
+<title>连接中断</title>
 <style>
-  html, body { height: 100%; }
-  body { margin: 0; display: flex; align-items: center; justify-content: center; background: #fff;
-         color: #111; font: 15px/1.6 "Hanken Grotesk", "PingFang SC", "Microsoft YaHei UI", -apple-system, system-ui, sans-serif; }
-  main { width: min(420px, 82vw); }
-  /* 和网页同一套：白底、黑色细线、2px 直角，顶部一支红。 */
-  .mark { width: 28px; height: 28px; border-left: 4px solid #e8431f; background: transparent;
-          display: flex; align-items: flex-end; justify-content: flex-start; font-weight: 700; font-size: 17px; line-height: 1; padding-left: 10px; }
-  h1 { margin: 22px 0 8px; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
-  p { margin: 0 0 6px; color: #444; }
-  .detail { color: #595959; font-size: 13px; word-break: break-all; min-height: 18px; }
-  .row { display: flex; gap: 10px; align-items: center; margin-top: 22px; }
-  button { appearance: none; border: 1px solid #111; background: #111; color: #fff;
-           font: inherit; font-weight: 500; padding: 9px 18px; border-radius: 2px; cursor: pointer; }
-  button:hover { opacity: .85; }
-  button:focus-visible { outline: 2px solid #111; outline-offset: 2px; }
-  .quiet { border-color: rgba(17,17,17,.24); background: transparent; color: #111; }
-  .quiet:hover { background: rgba(17,17,17,.05); }
-  .status { margin-top: 14px; font-size: 13px; color: #595959; min-height: 20px; }
-  .status.online { color: #111; }
+  body { min-height:100vh; margin:0; display:grid; place-items:center; background:#fff;
+         color:#111; font:16px/1.6 "PingFang SC","Microsoft YaHei UI",system-ui,sans-serif; }
+  main { width:min(460px,82vw); padding:48px 0; }
+  svg { display:block; width:180px; stroke-linecap:round; stroke-linejoin:round; }
+  h1 { margin:26px 0 10px; font-size:36px; line-height:1.25; letter-spacing:-.04em; }
+  p { margin:0; color:#444; }
+  .detail,.status { margin-top:12px; font-size:14px; color:#565e69; overflow-wrap:anywhere; }
+  .row { display:flex; gap:12px; margin-top:26px; padding-top:20px; border-top:1px solid #d7dbe2; }
+  button { border:0; background:#111; color:#fff; font:inherit; font-weight:550;
+           padding:9px 18px; border-radius:5px; cursor:pointer; }
+  button:hover { background:#2455d9; }
+  button:focus-visible { outline:2px solid #2455d9; outline-offset:2px; }
+  .quiet { background:white; color:#111; }
+  .quiet:hover { background:#eff4ff; color:#2455d9; }
+  .status.online { color:#2455d9; }
 </style></head>
 <body><main>
-  <div class="mark" aria-hidden="true">T</div>
-  <h1>打不开 Trosa</h1>
-  <p>连不上 ${new URL(BASE_URL).host}。检查网络后重试；已经打开的页面和输入不会丢。</p>
-  <p class="detail" id="detail">${description ? String(description).slice(0, 160) : ''}</p>
+  <svg viewBox="0 0 200 93" aria-hidden="true" stroke="#111" stroke-width="3" fill="none">
+    <path d="M4 80Q27 79 42 56L30 45L52 23L84 51L63 74L42 56M61 31L75 15M76 44L90 28"/>
+    <path d="M195 11Q174 9 156 34L169 45L150 68L117 39L137 17L156 34M124 45L109 61M140 59L126 76"/>
+    <path stroke="#2455d9" d="M105 19L109 3M95 69L88 87M98 37L91 47L103 44L98 54"/>
+  </svg>
+  <h1>无法连接服务器</h1>
+  <p>请检查网络或 VPN 连接，然后重试。</p>
+  <p class="detail" id="detail">${String(description || '').slice(0, 160).replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</p>
   <div class="row">
     <button id="retry" type="button">重试</button>
-    <button id="help" class="quiet" type="button">为什么连不上</button>
+    <button id="help" class="quiet" type="button">连接帮助</button>
   </div>
   <div class="status" id="status" role="status" aria-live="polite">正在等待网络恢复…</div>
 </main>
@@ -394,7 +395,7 @@ function openCustomerWindow(customerId) {
     minWidth: 900,
     minHeight: 620,
     show: false,
-    title: `客户 ${id} · ${APP_NAME}`,
+    title: `客户 ${id}`,
     backgroundColor: '#ffffff',
     icon: appIcon(),
     autoHideMenuBar: true,
@@ -413,8 +414,8 @@ function openCustomerWindow(customerId) {
   win.on('page-title-updated', (event, title) => {
     event.preventDefault();
     const clean = core.parseAppTitle(title);
-    const hasName = Boolean(clean && clean !== '客户');
-    win.setTitle(hasName ? `${clean} · ${APP_NAME}` : `客户 ${id} · ${APP_NAME}`);
+    const hasName = Boolean(clean && clean !== '客户' && clean !== DISPLAY_NAME);
+    win.setTitle(hasName ? clean : `客户 ${id}`);
     if (hasName && clean !== seenName) {
       seenName = clean;
       win.__trosaCustomerName = clean;
@@ -572,7 +573,7 @@ function buildTrayMenu() {
   const inbox = core.inboxBadgeCount(poll.counts);
   const pinned = state.pins.list();
   const template = [
-    { label: '打开 Trosa', click: () => showMainWindow() },
+    { label: '打开操作台', click: () => showMainWindow() },
     { label: '快速记录…', accelerator: 'CommandOrControl+Shift+Space', click: () => quickCaptureItem({}) },
     { type: 'separator' },
   ];
@@ -618,7 +619,7 @@ function buildTrayMenu() {
   });
   template.push({ label: '检查更新…', click: () => state.updater && state.updater.checkManually() });
   template.push({ type: 'separator' });
-  template.push({ label: '退出 Trosa', click: () => quitApp() });
+  template.push({ label: '退出操作台', click: () => quitApp() });
   return Menu.buildFromTemplate(template);
 }
 
@@ -636,7 +637,7 @@ function rebuildTrayMenu() {
   const inbox = core.inboxBadgeCount((state.lastPoll || {}).counts);
   const reminders = ((state.lastPoll || {}).reminders || []).length;
   const total = inbox + reminders;
-  state.tray.setToolTip(`${APP_NAME}${total ? ` · 待处理 ${total}` : ''}`);
+  state.tray.setToolTip(`${DISPLAY_NAME}${total ? ` · 待处理 ${total}` : ''}`);
   if (process.platform === 'darwin') state.tray.setTitle(total > 0 ? String(total) : '');
 }
 
@@ -644,7 +645,7 @@ function createTray() {
   const image = nativeImage.createFromPath(iconPath('trayTemplate.png'));
   const trayImage = image.isEmpty() ? appIcon() : image.resize({ width: 18, height: 18 });
   state.tray = new Tray(trayImage);
-  state.tray.setToolTip(APP_NAME);
+  state.tray.setToolTip(DISPLAY_NAME);
   state.tray.setContextMenu(buildTrayMenu());
   if (process.platform !== 'darwin') state.tray.on('click', () => showMainWindow());
   state.tray.on('double-click', () => showMainWindow());
@@ -720,18 +721,18 @@ function buildApplicationMenu() {
   const isMac = process.platform === 'darwin';
   const template = [
     ...(isMac ? [{
-      label: APP_NAME,
+      label: DISPLAY_NAME,
       submenu: [
-        { role: 'about', label: `关于 ${APP_NAME}` },
+        { role: 'about', label: `关于 ${DISPLAY_NAME}` },
         { label: '检查更新…', click: () => state.updater && state.updater.checkManually() },
         { type: 'separator' },
         { label: '设置…', accelerator: 'Command+,', click: () => navigate({ kind: 'page', page: 'settings' }) },
         { type: 'separator' },
-        { role: 'hide', label: `隐藏 ${APP_NAME}` },
+        { role: 'hide', label: `隐藏 ${DISPLAY_NAME}` },
         { role: 'hideOthers', label: '隐藏其他' },
         { role: 'unhide', label: '显示全部' },
         { type: 'separator' },
-        { label: `退出 ${APP_NAME}`, accelerator: 'Command+Q', click: () => quitApp() },
+        { label: `退出 ${DISPLAY_NAME}`, accelerator: 'Command+Q', click: () => quitApp() },
       ],
     }] : [{
       label: '文件',
@@ -739,7 +740,7 @@ function buildApplicationMenu() {
         { label: '快速记录…', accelerator: 'CommandOrControl+Shift+Space', click: () => quickCaptureItem({}) },
         { label: '检查更新…', click: () => state.updater && state.updater.checkManually() },
         { type: 'separator' },
-        { label: `退出 ${APP_NAME}`, click: () => quitApp() },
+        { label: `退出 ${DISPLAY_NAME}`, click: () => quitApp() },
       ],
     }]),
     {
@@ -884,7 +885,7 @@ function registerIpc() {
   ipcMain.handle('app:open-offline-help', () => {
     dialog.showMessageBox(state.win || undefined, {
       type: 'info',
-      title: '连接不上 Trosa',
+      title: '连接帮助',
       message: '桌面端必须连上服务器才能读写客户资料。',
       detail: `请检查网络或 VPN 后点“重试”。服务器地址：${BASE_URL}`,
       buttons: ['知道了'],
@@ -923,7 +924,7 @@ async function bootstrap() {
   if (app.isPackaged) app.setAsDefaultProtocolClient('trosa');
   if (process.platform === 'darwin') {
     app.setAboutPanelOptions({
-      applicationName: APP_NAME,
+      applicationName: DISPLAY_NAME,
       applicationVersion: app.getVersion(),
       copyright: '团队内部使用',
     });
@@ -1020,7 +1021,7 @@ function deepLinkArgvPage() {
 
 app.whenReady().then(bootstrap).catch((error) => {
   log(`bootstrap failed ${error && error.stack}`);
-  if (!IS_E2E) dialog.showErrorBox('Trosa 桌面端启动失败', String(error && error.message ? error.message : error));
+  if (!IS_E2E) dialog.showErrorBox('桌面端启动失败', String(error && error.message ? error.message : error));
   app.quit();
 });
 
