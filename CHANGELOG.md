@@ -1,3 +1,10 @@
+## 2026-12-27 — 桌面端补上固定客户，Gmail 授权完成自动读回
+
+- 现象：桌面端「固定客户」只有一行派发事件的代码，网页端没监听，托盘和菜单都没有入口，点了没反应；Gmail 授权在系统浏览器结束后，服务器跳回站点首页，桌面端收不到完成信号，要手动刷新设置页。
+- 修改：新增 `desktop/src/pins.js`，固定列表存到本地 `pins.json`；应用菜单「转到 → 固定客户」和托盘菜单都列出已固定的客户，点一下直接开客户独立窗；客户窗聚焦时菜单显示「固定当前客户 / 取消固定」，重启后仍在。新增 `service.gmailStatus()`，授权发起后每 5 秒查一次状态，连上就刷新设置页（最多等 5 分钟）。顺带修掉 preload 的 `togglePin` 丢参数，列表里只剩「客户 1」。
+- 影响范围：只改 `desktop/`，不改 `app/` 与后端接口。
+- 验证：桌面端单测 35 项通过；隔离开发服务上端到端 34 项（主链路 19 + 桌面交互 15）通过。
+
 ## 2026-12-27 — 修桌面端两个上线阻塞项（签名、Windows 授权回跳）
 
 - 现象：CI 出的 dmg 里 `Trosa.app` 只有链接期 adhoc 签名，包内没有 `_CodeSignature`，`codesign --verify --strict` 报 `code has no resources but signature indicates they must be present`；Windows 上 `trosa://auth-complete`、`trosa://gmail-complete`、`trosa://login-complete` 由「再次唤起」进入时被当成普通跳页丢掉，授权完成后页面不会重新读状态。
