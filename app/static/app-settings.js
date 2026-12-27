@@ -1575,18 +1575,28 @@ function renderWhatsNewModal(item) {
   actionButton.dataset.page = action ? action.page : '';
 }
 
+var _whatsNewNextTimer = null;
+function stopWhatsNewNext() {
+  if (_whatsNewNextTimer) {
+    clearTimeout(_whatsNewNextTimer);
+    _whatsNewNextTimer = null;
+  }
+}
+
 function openWhatsNew(id) {
   var item = whatsNewById(id);
   if (!item) return;
+  stopWhatsNewNext();
   _whatsNewState.activeId = item.id;
   renderWhatsNewModal(item);
   openModal('whatsNewModal');
 }
 
-function pendingWhatsNewIds() {
+function nextUnreadWhatsNew(excludeId) {
   var seenSet = {};
   _whatsNewState.seen.forEach(function(id) { seenSet[id] = true; });
-  return _whatsNewState.updates.filter(function(item) { return !seenSet[item.id]; }).map(function(item) { return item.id; });
+  if (excludeId) seenSet[excludeId] = true;
+  return _whatsNewState.updates.find(function(item) { return !seenSet[item.id]; }) || null;
 }
 
 function checkWhatsNew() {
@@ -1598,9 +1608,7 @@ function checkWhatsNew() {
     if (!data || !currentUser) return;
     _whatsNewState.updates = Array.isArray(data.updates) ? data.updates : [];
     _whatsNewState.seen = Array.isArray(data.seen) ? data.seen : [];
-    var unread = _whatsNewState.updates.find(function(item) {
-      return _whatsNewState.seen.indexOf(item.id) < 0;
-    });
+    var unread = nextUnreadWhatsNew();
     if (!unread) return;
     _whatsNewState.activeId = unread.id;
     renderWhatsNewModal(unread);
@@ -1614,15 +1622,17 @@ function checkWhatsNew() {
 function markWhatsNewSeen(ids) {
   var targets = (ids || []).filter(function(id, index, list) { return list.indexOf(id) === index; });
   if (!targets.length) return;
+  targets.forEach(function(id) { if (_whatsNewState.seen.indexOf(id) < 0) _whatsNewState.seen.push(id); });
+  refreshWhatsNewHistory();
   api('/api/whats-new/seen', {
     method: 'POST', skipGlobalSync: true, silentError: true,
     body: JSON.stringify({ ids: targets })
   }).then(function(data) {
-    if (data && Array.isArray(data.seen)) _whatsNewState.seen = data.seen;
-    else targets.forEach(function(id) { if (_whatsNewState.seen.indexOf(id) < 0) _whatsNewState.seen.push(id); });
+    if (data && Array.isArray(data.seen)) {
+      data.seen.forEach(function(id) { if (_whatsNewState.seen.indexOf(id) < 0) _whatsNewState.seen.push(id); });
+    }
     refreshWhatsNewHistory();
   }).catch(function() {
-    targets.forEach(function(id) { if (_whatsNewState.seen.indexOf(id) < 0) _whatsNewState.seen.push(id); });
     refreshWhatsNewHistory();
   });
 }
@@ -1632,18 +1642,30 @@ function refreshWhatsNewHistory() {
   if (target && _whatsNewState.updates.length) renderWhatsNewList(target, _whatsNewState.updates, _whatsNewState.seen);
 }
 
-function closeWhatsNewModal() {
-  var ids = pendingWhatsNewIds();
+function closeWhatsNewModal(showNext) {
+  var activeId = _whatsNewState.activeId;
   stopWhatsNewDemo();
+  stopWhatsNewNext();
   closeModal('whatsNewModal', true);
-  markWhatsNewSeen(ids);
+  if (activeId) markWhatsNewSeen([activeId]);
+  if (showNext === false) return;
+  var next = nextUnreadWhatsNew(activeId);
+  if (!next) return;
+  _whatsNewNextTimer = setTimeout(function() {
+    _whatsNewNextTimer = null;
+    if (!currentUser) return;
+    var overlay = document.getElementById('whatsNewModal');
+    if (overlay && overlay.classList.contains('show')) return;
+    _whatsNewState.activeId = next.id;
+    renderWhatsNewModal(next);
+    openModal('whatsNewModal');
+  }, 260);
 }
 
 function followWhatsNewAction() {
   var button = document.getElementById('whatsNewActionButton');
   var page = button && button.dataset.page ? button.dataset.page : '';
   if (!page) return;
-  closeWhatsNewModal();
+  closeWhatsNewModal(false);
   switchPage(page);
 }
-

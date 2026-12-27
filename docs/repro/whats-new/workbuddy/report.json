@@ -1,7 +1,7 @@
 {
   "label": "after",
-  "url": "http://127.0.0.1:18193",
-  "generatedAt": "2026-12-27T13:20:11.434Z",
+  "url": "http://127.0.0.1:18194",
+  "generatedAt": "2026-12-27T14:26:36.951Z",
   "checks": [
     {
       "id": "auto-open",
@@ -59,15 +59,21 @@
     },
     {
       "id": "dismiss-marks-seen",
-      "title": "点「知道了」记录当前更新为已读",
+      "title": "点「知道了」只把当前更新标为已读",
       "pass": true,
-      "detail": "[\"customer-ai-workbuddy-2026-12-26\",\"email-verify-2026-12-17\"]"
+      "detail": "[\"customer-ai-workbuddy-2026-12-26\"]"
+    },
+    {
+      "id": "next-unread-opens",
+      "title": "关闭后自动弹出下一条未读公告（邮箱核验）",
+      "pass": true,
+      "detail": "{\"title\":\"邮箱核验上线\",\"rows\":4}"
     },
     {
       "id": "dismiss-stops-demo",
-      "title": "关闭弹窗后教学演示定时器停止",
+      "title": "关闭最后一条后教学演示定时器停止且两条都已读",
       "pass": true,
-      "detail": "null"
+      "detail": "{\"demoTimer\":null,\"seenAfterAll\":[\"customer-ai-workbuddy-2026-12-26\",\"email-verify-2026-12-17\"]}"
     },
     {
       "id": "reload-no-auto-popup",
@@ -103,11 +109,17 @@
       "id": "esc-marks-seen-and-isolates",
       "title": "Esc 也标记为已读，且不串到其他成员",
       "pass": true,
-      "detail": "{\"amySeen\":[\"customer-ai-workbuddy-2026-12-26\",\"email-verify-2026-12-17\"],\"hamidSeen\":[\"customer-ai-workbuddy-2026-12-26\",\"email-verify-2026-12-17\"]}"
+      "detail": "{\"amySeen\":[\"customer-ai-workbuddy-2026-12-26\"],\"hamidSeen\":[\"customer-ai-workbuddy-2026-12-26\",\"email-verify-2026-12-17\"]}"
+    },
+    {
+      "id": "overlay-next-unread",
+      "title": "点遮罩后自动弹出下一条未读公告",
+      "pass": true,
+      "detail": "邮箱核验上线"
     },
     {
       "id": "overlay-marks-seen",
-      "title": "点遮罩也标记为已读",
+      "title": "点遮罩也标记为已读，Esc 关掉下一条后两条都已读",
       "pass": true,
       "detail": "[\"customer-ai-workbuddy-2026-12-26\",\"email-verify-2026-12-17\"]"
     },

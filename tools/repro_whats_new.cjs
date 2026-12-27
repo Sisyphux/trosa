@@ -258,14 +258,31 @@ async function runScenario(browser, options, outDir, report) {
 
     await page.click('#whatsNewDismissButton');
     await page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });
-    await page.waitForTimeout(350);
+    await page.waitForSelector('#whatsNewModal.show', { timeout: 5000 });
+    await settle(page);
+    const nextTitle = await page.locator('#whatsNewTitle').innerText();
+    const nextRows = await page.evaluate(() => document.querySelectorAll('#whatsNewDemo .wn-row').length);
     const seenAfterDismiss = await page.evaluate(async () => {
       const res = await fetch('/api/whats-new', { credentials: 'same-origin' });
       return (await res.json()).seen;
     });
-    check('dismiss-marks-seen', '点「知道了」记录当前更新为已读', seenAfterDismiss.includes(UPDATE_ID), JSON.stringify(seenAfterDismiss));
+    check('dismiss-marks-seen', '点「知道了」只把当前更新标为已读',
+      seenAfterDismiss.includes(UPDATE_ID) && !seenAfterDismiss.includes('email-verify-2026-12-17'),
+      JSON.stringify(seenAfterDismiss));
+    check('next-unread-opens', '关闭后自动弹出下一条未读公告（邮箱核验）',
+      nextTitle === '邮箱核验上线' && nextRows === 4,
+      JSON.stringify({ title: nextTitle, rows: nextRows }));
+    await page.click('#whatsNewDismissButton');
+    await page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });
+    await page.waitForTimeout(450);
+    const seenAfterAll = await page.evaluate(async () => {
+      const res = await fetch('/api/whats-new', { credentials: 'same-origin' });
+      return (await res.json()).seen;
+    });
     const demoTimer = await page.evaluate(() => typeof _whatsNewDemoTimer === 'undefined' ? 'missing' : _whatsNewDemoTimer);
-    check('dismiss-stops-demo', '关闭弹窗后教学演示定时器停止', demoTimer === null, String(demoTimer));
+    check('dismiss-stops-demo', '关闭最后一条后教学演示定时器停止且两条都已读',
+      demoTimer === null && seenAfterAll.includes(UPDATE_ID) && seenAfterAll.includes('email-verify-2026-12-17'),
+      JSON.stringify({ demoTimer, seenAfterAll }));
 
     // Refresh the page: the modal must not auto-open again.
     await page.reload({ waitUntil: 'load', timeout: 30000 });
@@ -341,12 +358,19 @@ async function runScenario(browser, options, outDir, report) {
       await settle(kelley.page);
       await kelley.page.click('#whatsNewModal', { position: { x: 8, y: 8 } });
       await kelley.page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });
-      await kelley.page.waitForTimeout(350);
+      await kelley.page.waitForSelector('#whatsNewModal.show', { timeout: 5000 });
+      await settle(kelley.page);
+      const kelleyNextTitle = await kelley.page.locator('#whatsNewTitle').innerText();
+      check('overlay-next-unread', '点遮罩后自动弹出下一条未读公告', kelleyNextTitle === '邮箱核验上线', kelleyNextTitle);
+      await kelley.page.keyboard.press('Escape');
+      await kelley.page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });
+      await kelley.page.waitForTimeout(450);
       const overlaySeen = await kelley.page.evaluate(async () => {
         const res = await fetch('/api/whats-new', { credentials: 'same-origin' });
         return (await res.json()).seen;
       });
-      check('overlay-marks-seen', '点遮罩也标记为已读', overlaySeen.includes(UPDATE_ID), JSON.stringify(overlaySeen));
+      check('overlay-marks-seen', '点遮罩也标记为已读，Esc 关掉下一条后两条都已读',
+        overlaySeen.includes(UPDATE_ID) && overlaySeen.includes('email-verify-2026-12-17'), JSON.stringify(overlaySeen));
 
       // Reload Kelley on a non-settings page and verify no popup.
       await kelley.page.reload({ waitUntil: 'load', timeout: 30000 });
