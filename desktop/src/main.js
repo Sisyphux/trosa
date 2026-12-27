@@ -23,6 +23,7 @@ const core = require('./core');
 const service = require('./service');
 const { WindowState } = require('./window-state');
 const { Downloads } = require('./downloads');
+const { Pins } = require('./pins');
 const { Notifier } = require('./notifier');
 const { ExternalFlows } = require('./external');
 const { injectSource } = require('./inject');
@@ -61,6 +62,7 @@ const state = {
   quick: null,
   customerWindows: new Map(),
   tray: null,
+  pins: new Pins(path.join(userDataDir, 'pins.json')),
   windowState: new WindowState(path.join(userDataDir, 'window-state.json')),
   downloads: null,
   notifier: null,
@@ -79,6 +81,26 @@ if (IS_E2E) {
     log,
     core,
     windows: () => BrowserWindow.getAllWindows().map((win) => ({ title: win.getTitle(), url: win.webContents.getURL() })),
+    trayMenu: () => buildTrayMenu(),
+    /** 顶层菜单名 → 子项名，自动验证用。 */
+    menuTree: () => {
+      const menu = Menu.getApplicationMenu();
+      if (!menu) return {};
+      const tree = {};
+      for (const item of menu.items) {
+        if (!item.label) continue;
+        tree[item.label] = item.submenu
+          ? item.submenu.items.map((sub) => String(sub.label || '')).filter(Boolean)
+          : [];
+      }
+      return tree;
+    },
+    windowCount: () => BrowserWindow.getAllWindows().length,
+    closeExtraWindows: () => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (win !== state.win) win.close();
+      }
+    },
   };
 }
 
@@ -248,6 +270,8 @@ function createMainWindow({ restorePage } = {}) {
   state.win = win;
   state.windowState.track(win);
   wireWebContents(win.webContents);
+  // 从客户窗切回工作台时，「固定当前客户」要跟着变成不可用。
+  win.on('focus', rebuildApplicationMenu);
   win.once('ready-to-show', () => {
     if (!START_HIDDEN || IS_E2E) win.show();
     if (state.windowState.maximized()) win.maximize();
@@ -385,12 +409,29 @@ function openCustomerWindow(customerId) {
   state.customerWindows.set(id, win);
   wireWebContents(win.webContents, { customerWindow: true });
   win.once('ready-to-show', () => win.show());
+  let seenName = '';
   win.on('page-title-updated', (event, title) => {
     event.preventDefault();
     const clean = core.parseAppTitle(title);
-    win.setTitle(clean && clean !== '客户' ? `${clean} · ${APP_NAME}` : `客户 ${id} · ${APP_NAME}`);
+    const hasName = Boolean(clean && clean !== '客户');
+    win.setTitle(hasName ? `${clean} · ${APP_NAME}` : `客户 ${id} · ${APP_NAME}`);
+    if (hasName && clean !== seenName) {
+      seenName = clean;
+      win.__trosaCustomerName = clean;
+      // 客户名从标题里拿到了，顺手补进固定列表（只改本地缓存，不加新项）。
+      if (state.pins.has(id)) {
+        state.pins.refreshNames([{ id, name: clean }]);
+        rebuildApplicationMenu();
+        rebuildTrayMenu();
+      }
+    }
   });
-  win.on('closed', () => state.customerWindows.delete(id));
+  win.on('closed', () => {
+    state.customerWindows.delete(id);
+    rebuildApplicationMenu();
+  });
+  // 「固定当前客户」认的是聚焦窗口，焦点一换菜单就得跟着换。
+  win.on('focus', rebuildApplicationMenu);
   win.webContents.on('did-finish-load', () => {
     win.webContents.executeJavaScript(injectSource(), true).catch(() => {});
   });
@@ -483,14 +524,24 @@ function stopPolling() {
 
 /* ---------------- 托盘 / 菜单 ---------------- */
 
-async function togglePin(customerId) {
+async function togglePin(customerId, name) {
   const id = Number(customerId);
-  if (!(id > 0) || !state.win || state.win.isDestroyed()) return false;
-  await state.win.webContents.executeJavaScript(
-    `window.dispatchEvent(new CustomEvent('trosa-desktop:toggle-pin', { detail: { customerId: ${id} } })); true;`
-  ).catch(() => false);
-  setTimeout(pollOnce, 800);
-  return true;
+  if (!(id > 0)) return { ok: false, pinned: false };
+  let label = String(name || '').trim();
+  // 名字只用来在托盘里显示。前端可能没传（托盘/菜单入口就不传），自己补一次。
+  if (!label || /^客户\s*\d+$/.test(label)) {
+    const win = state.customerWindows.get(id);
+    if (win && !win.isDestroyed()) label = core.parseAppTitle(win.getTitle()) || '';
+    if (!label || /^客户\s*\d+$/.test(label)) {
+      const rows = await service.customersByIds(appSession(), BASE_URL, [id]).catch(() => []);
+      const row = rows.find((item) => item.id === id);
+      label = (row && row.name) || '';
+    }
+  }
+  const result = state.pins.toggle(id, label);
+  rebuildApplicationMenu();
+  rebuildTrayMenu();
+  return result;
 }
 
 function quickCaptureItem(seed) {
@@ -519,15 +570,28 @@ function buildTrayMenu() {
     return date && date < today;
   });
   const inbox = core.inboxBadgeCount(poll.counts);
+  const pinned = state.pins.list();
   const template = [
     { label: '打开 Trosa', click: () => showMainWindow() },
     { label: '快速记录…', accelerator: 'CommandOrControl+Shift+Space', click: () => quickCaptureItem({}) },
     { type: 'separator' },
+  ];
+  if (pinned.length) {
+    template.push({
+      label: '固定客户',
+      submenu: pinned.map((row) => ({
+        label: row.name || `客户 ${row.id}`,
+        click: () => openCustomerWindow(row.id),
+      })),
+    });
+    template.push({ type: 'separator' });
+  }
+  template.push(
     { label: `今天到期 ${due.length} 项`, enabled: false },
     { label: `已逾期 ${overdue.length} 项`, enabled: false },
     { label: `Inbox 待处理 ${inbox} 项`, enabled: false },
     { type: 'separator' },
-  ];
+  );
   const recent = (state.downloads && state.downloads.recent) || [];
   if (recent.length) {
     template.push({
@@ -556,6 +620,14 @@ function buildTrayMenu() {
   template.push({ type: 'separator' });
   template.push({ label: '退出 Trosa', click: () => quitApp() });
   return Menu.buildFromTemplate(template);
+}
+
+/**
+ * 应用菜单是全局的，「固定客户」会随焦点窗口变。只在固定列表或焦点客户变化时
+ * 重建，不要在轮询里重建——那会把用户正开着的菜单关掉。
+ */
+function rebuildApplicationMenu() {
+  Menu.setApplicationMenu(buildApplicationMenu());
 }
 
 function rebuildTrayMenu() {
@@ -611,6 +683,39 @@ function badgeOverlay(count) {
   return nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
 }
 
+/** 当前聚焦的客户窗（应用菜单是全局的，只能按焦点的窗口判断是哪个客户）。 */
+function focusedCustomerId() {
+  const win = BrowserWindow.getFocusedWindow();
+  if (!win || win.isDestroyed()) return 0;
+  for (const [id, candidate] of state.customerWindows) {
+    if (candidate === win) return id;
+  }
+  return 0;
+}
+
+/** 「固定客户」子菜单：上面是已固定的（点一下直接开窗），下面切换当前客户。 */
+function pinMenuItems() {
+  const pinned = state.pins.list();
+  const items = pinned.map((row) => ({
+    label: row.name || `客户 ${row.id}`,
+    click: () => openCustomerWindow(row.id),
+  }));
+  if (pinned.length) items.push({ type: 'separator' });
+  const activeId = focusedCustomerId();
+  if (activeId > 0) {
+    const win = state.customerWindows.get(activeId);
+    const name = (win && win.__trosaCustomerName) || '';
+    const isPinned = state.pins.has(activeId);
+    items.push({
+      label: isPinned ? `取消固定${name ? ` ${name}` : ''}` : `固定当前客户${name ? ` ${name}` : ''}`,
+      click: () => togglePin(activeId, name),
+    });
+  } else {
+    items.push({ label: '打开客户详情后再固定', enabled: false });
+  }
+  return items;
+}
+
 function buildApplicationMenu() {
   const isMac = process.platform === 'darwin';
   const template = [
@@ -656,6 +761,11 @@ function buildApplicationMenu() {
         { label: 'Inbox', accelerator: 'CommandOrControl+2', click: () => navigate({ page: 'inbox', url: '/inbox' }) },
         { label: '客户', accelerator: 'CommandOrControl+3', click: () => navigate({ page: 'customers', url: '/customers' }) },
         { label: '设置', accelerator: 'CommandOrControl+4', click: () => navigate({ page: 'settings', url: '/settings' }) },
+        { type: 'separator' },
+        {
+          label: '固定客户',
+          submenu: pinMenuItems(),
+        },
       ],
     },
     {
@@ -702,7 +812,7 @@ function registerIpc() {
     return true;
   });
   ipcMain.handle('customer:open-window', (event, id) => Boolean(openCustomerWindow(id)));
-  ipcMain.handle('customer:toggle-pin', (event, id) => togglePin(id));
+  ipcMain.handle('customer:toggle-pin', (event, id, name) => togglePin(id, name));
   ipcMain.handle('downloads:open-folder', () => state.downloads.openDirectory());
   ipcMain.handle('downloads:reveal', (event, index) => state.downloads.openRecent(index));
   ipcMain.handle('quick:open', (event, seed) => {

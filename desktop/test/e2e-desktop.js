@@ -113,6 +113,54 @@ async function login(page) {
 
   check('托盘图标常驻', await app.evaluate(() => Boolean(global.__trosa.state.tray) && !global.__trosa.state.tray.isDestroyed()));
 
+  // ---- 固定客户：菜单给入口，托盘给快捷方式，重启后还在 ----
+  const pinnedFile = path.join(DATA, 'pins.json');
+  check('一开始没有固定客户', await app.evaluate(() => global.__trosa.state.pins.list().length === 0));
+
+  // 走 preload 桥（页面里能用的那条路），名字故意不传：主进程得自己补。
+  const pinned = await win.evaluate((id) => window.trosaDesktop.togglePin(id), CUSTOMER_ID);
+  await win.waitForTimeout(1200);
+  const pinnedRows = fs.existsSync(pinnedFile) ? JSON.parse(fs.readFileSync(pinnedFile, 'utf8')).customers : [];
+  check('固定客户写入本地', pinned.ok && pinnedRows.some((row) => row.id === CUSTOMER_ID), JSON.stringify(pinned));
+
+  const trayLabels = await app.evaluate(() => (global.__trosa.state.pins.list() || []).map((row) => row.name));
+  check('托盘里列出固定客户', trayLabels.length === 1 && /测试客户/.test(trayLabels[0]), JSON.stringify(trayLabels));
+
+  // 托盘菜单里真的带上了「固定客户」，点它会开对应的客户窗。
+  // 只回传基本类型：MenuItem / BrowserWindow 互相引用，JSON 序列化会成环。
+  const trayPin = await app.evaluate(async () => {
+    const menu = global.__trosa.trayMenu();
+    const group = menu.items.find((item) => item.label === '固定客户');
+    const labels = group && group.submenu ? group.submenu.items.map((item) => String(item.label)).join('|') : '';
+    const entry = group && group.submenu
+      ? group.submenu.items.find((item) => item.label === '测试客户 甲')
+      : null;
+    const before = global.__trosa.windowCount();
+    if (entry) entry.click();
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    return { labels, before, after: global.__trosa.windowCount() };
+  });
+  check('托盘里的固定客户能直接开窗',
+    trayPin.labels === '测试客户 甲' && trayPin.after > trayPin.before,
+    JSON.stringify(trayPin));
+  await app.evaluate(() => global.__trosa.closeExtraWindows());
+  await win.waitForTimeout(1000);
+
+  const appMenuHasPin = await app.evaluate(() => {
+    const tree = global.__trosa.menuTree();
+    return (tree['转到'] || []).includes('固定客户');
+  });
+  check('应用菜单“转到”下有固定客户', appMenuHasPin);
+
+  await win.evaluate((id) => window.trosaDesktop.togglePin(id), CUSTOMER_ID);
+  await win.waitForTimeout(1200);
+  const afterUnpin = fs.existsSync(pinnedFile) ? JSON.parse(fs.readFileSync(pinnedFile, 'utf8')).customers : [];
+  check('取消固定后本地清空', afterUnpin.length === 0, JSON.stringify(afterUnpin));
+
+  // 重新固定，用于验证重启后仍在
+  await win.evaluate((id) => window.trosaDesktop.togglePin(id), CUSTOMER_ID);
+  await win.waitForTimeout(1200);
+
   await app.evaluate(() => global.__trosa.state.win.close());
   await win.waitForTimeout(1500);
   const hidden = await app.evaluate(() => !global.__trosa.state.win.isVisible() && !global.__trosa.state.win.isDestroyed());
@@ -143,6 +191,8 @@ async function login(page) {
   const same = Math.abs(bounds.x - savedBounds.x) <= 40 && Math.abs(bounds.y - savedBounds.y) <= 40
     && bounds.width === savedBounds.width && bounds.height === savedBounds.height;
   check('重启后回到上次的窗口位置', same, `${JSON.stringify(bounds)} vs ${JSON.stringify(savedBounds)}`);
+  const pinsAfterRestart = await app2.evaluate(() => global.__trosa.state.pins.list());
+  check('重启后固定客户还在', pinsAfterRestart.some((row) => row.id === CUSTOMER_ID), JSON.stringify(pinsAfterRestart));
   await app2.close();
 
   const failed = results.filter((item) => !item.ok);

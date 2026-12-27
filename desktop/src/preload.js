@@ -28,7 +28,7 @@ const api = {
 
   // 客户
   openCustomerWindow: (id) => invoke('customer:open-window', id),
-  togglePin: (id) => invoke('customer:toggle-pin', id),
+  togglePin: (id, name) => invoke('customer:toggle-pin', id, name || ''),
 
   // 下载
   openDownloadsFolder: () => invoke('downloads:open-folder'),

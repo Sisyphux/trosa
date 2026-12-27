@@ -1,6 +1,6 @@
 # Trosa 桌面客户端
 
-把 Trosa（网页版 <https://app.trosa.space>）套进一个原生窗口，给团队内部在 Mac / Windows 上用：持久登录、系统通知与角标、托盘常驻、全局快捷键快速记录、客户独立窗口、附件落本地。
+把 Trosa（网页版 <https://app.trosa.space>）套进一个原生窗口，给团队内部在 Mac / Windows 上用：持久登录、系统通知与角标、托盘常驻、全局快捷键快速记录、客户独立窗口、固定客户、附件落本地。
 
 **为什么不改网页**：网页和后端是唯一事实源，业务规则、页面、接口都在那里。桌面端只负责“把网页放进一个可靠的窗口”，不改写网页，也不做本地数据库 / 离线同步；网页更新了，桌面端自然就是新的。桌面端只在网页里注入一小段脚本（`src/inject.js`），用于拦截需要走系统浏览器的授权流程和拖拽上传。
 
@@ -130,12 +130,15 @@ desktop/
 │   ├── downloads.js        # 下载统一落到 ~/Downloads/Trosa，重名自动编号，失败清理半截文件
 │   ├── notifier.js         # 主动提醒：到期待办、逾期待办、Inbox 新问题；Dock / 任务栏角标
 │   ├── external.js         # 系统浏览器授权流程（Gmail / WorkBuddy）的 cookie 罐与状态管理
-│   ├── inject.js           # 注入网页的脚本：拦授权跳转、拖拽上传、客户独立窗 / 固定客户
+│   ├── pins.js             # 固定客户列表：存本地，托盘与「转到」菜单共用
+│   ├── inject.js           # 注入网页的脚本：拦授权跳转、拖拽上传、客户独立窗
 │   ├── updater.js          # 自动更新：Windows 走 electron-updater，Mac 提示并打开 Releases
 │   ├── quick-capture.js    # 快速记录小窗的窗口管理（定位、显示隐藏、失焦收起、忙闲）
 │   └── notifier.test.js    # notifier.js 的单测（不会打进安装包）
 └── test/
     ├── core.test.js        # core.js 的纯逻辑单测
+    ├── service.test.js     # 接口调用的单测（假 session，不联网）
+    ├── pins.test.js        # 固定客户存储的单测
     ├── e2e.js              # 端到端：主链路（Playwright + 隔离服务）
     └── e2e-desktop.js      # 端到端：拖拽 / 托盘 / 关窗 / 窗口位置 / 开机自启
 ```
@@ -144,6 +147,7 @@ desktop/
 
 - **Mac**：`~/Library/Application Support/Trosa Desktop/`
   - `window-state.json`：窗口位置 / 大小 / 最大化
+  - `pins.json`：固定的客户（id 与名字），托盘和「转到 → 固定客户」都用它
   - `auth/`：授权 cookie 罐等
   - Electron 的 `Cookies` / `Local Storage` 等会话数据也在这个目录下
 - **Windows**：`%APPDATA%\Trosa Desktop\`（同样是窗口位置、登录会话等）
