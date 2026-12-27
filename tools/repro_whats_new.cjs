@@ -154,6 +154,7 @@ async function runScenario(browser, options, outDir, report) {
         demoDots: overlay.querySelectorAll('#whatsNewDemo .wn-demo-dot').length,
         demoStep: (document.querySelector('#whatsNewDemo .wn-demo-step')?.textContent || '').trim(),
         demoText: (document.getElementById('whatsNewDemo')?.textContent || '').replace(/\s+/g, ' ').trim(),
+        demoProgress: Array.from(overlay.querySelectorAll('#whatsNewDemo [data-wn-progress]')).map((el) => el.dataset.wnProgress).join('|'),
         buttons,
         solidCount: overlay.querySelectorAll('.btn-primary, .cw-primary, .command-primary').length,
         overflow: document.documentElement.scrollWidth > window.innerWidth,
@@ -164,21 +165,23 @@ async function runScenario(browser, options, outDir, report) {
     check('auto-open', '登录进入应用后自动弹出「新功能」弹窗', modalState.visible, JSON.stringify({ title: modalState.title, date: modalState.date }));
     check('content', '展示标题、日期、更新内容与 3 步教程',
       modalState.title === '客户对话能帮你查客户了' && modalState.date === '2026年12月26日' &&
-      modalState.summary === '发它一个官网，它会自己去查：找联系人、看进度、建待办、写邮件草稿。' &&
+      modalState.summary === '发它一个官网，它会自己去查。' &&
       modalState.changes === 3 && modalState.steps === 3 && /登录 WorkBuddy/.test(modalState.body) &&
       /官网/.test(modalState.body) && /联系人/.test(modalState.body) && /待办/.test(modalState.body) && /邮件草稿/.test(modalState.body),
       JSON.stringify({ summary: modalState.summary, changes: modalState.changes, steps: modalState.steps }));
-    check('demo-present', '弹窗内展示客户对话教学演示（登录、后台电脑查官网找联系人、聊进度、值得跟进、建待办、邮件草稿）',
+    check('demo-present', '弹窗内展示客户对话教学演示（登录、发官网查客户、聊进度、值得跟进、建待办、邮件草稿）',
       modalState.demoVisible && modalState.demoScenes === 6 && modalState.demoCaptions === 6 &&
       modalState.demoDots === 6 && modalState.demoStep === '1 / 6' &&
       modalState.demoShownScenes.join(',') === '0' &&
       /登录 WorkBuddy/.test(modalState.demoText) && /acme-plastics.com/.test(modalState.demoText) &&
-      /后台电脑/.test(modalState.demoText) && /打开官网/.test(modalState.demoText) &&
       /新联系人/.test(modalState.demoText) && /保存联系人/.test(modalState.demoText) &&
       /这家最近聊到哪了/.test(modalState.demoText) && /最近有什么值得跟进的/.test(modalState.demoText) &&
       /创建待办/.test(modalState.demoText) && /邮件草稿/.test(modalState.demoText) &&
-      /复制后贴进邮箱发送/.test(modalState.demoText) && /翻沟通记录/.test(modalState.demoText) &&
-      /查客户和待办/.test(modalState.demoText) && /写邮件草稿/.test(modalState.demoText),
+      /复制正文/.test(modalState.demoText) && /复制整封/.test(modalState.demoText) &&
+      /复制后贴进邮箱发送/.test(modalState.demoText) && /已复制正文/.test(modalState.demoText) &&
+      /AI 建议/.test(modalState.demoText) &&
+      /正在看你的消息/.test(modalState.demoProgress) && /正在写回复/.test(modalState.demoProgress) &&
+      /正在查客户记录/.test(modalState.demoProgress) && /已写好回复，正在想下一步/.test(modalState.demoProgress),
       JSON.stringify({ phase: modalState.demoPhase, scenes: modalState.demoScenes, shown: modalState.demoShownScenes, captions: modalState.demoCaptions }));
     check('single-primary', '小弹窗只有一个 btn-primary，主按钮是「知道了」',
       modalState.solidCount === 1 &&
@@ -189,57 +192,78 @@ async function runScenario(browser, options, outDir, report) {
       JSON.stringify(modalState.rect));
     await shot('01-auto-modal.png');
 
-    const phaseBefore = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
-    await page.waitForFunction(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase === '1', null, { timeout: 8000 });
+    const phaseBefore = await page.evaluate(() => ({
+      phase: document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '',
+      nextText: (document.querySelector('#whatsNewDemo .wn-demo-next')?.textContent || '').trim(),
+      nextDisabled: !!document.querySelector('#whatsNewDemo .wn-demo-next')?.disabled,
+    }));
+    check('demo-manual-start', '演示停在第一步，等用户点「下一步」才继续',
+      phaseBefore.phase === '0' && phaseBefore.nextText === '下一步' && !phaseBefore.nextDisabled,
+      JSON.stringify(phaseBefore));
+    await page.waitForTimeout(2500);
+    const phaseStill = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
+    check('demo-no-auto-advance', '不点「下一步」时演示不会自己跳走', phaseStill === '0', phaseStill);
+    await page.click('#whatsNewDemoNext');
+    await page.waitForFunction(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase === '1', null, { timeout: 3000 });
     const phaseAfter = await page.evaluate(() => ({
       phase: document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '',
       shown: Array.from(document.querySelectorAll('#whatsNewDemo [data-wn-scene].is-shown')).map((el) => el.dataset.wnScene),
       step: (document.querySelector('#whatsNewDemo .wn-demo-step')?.textContent || '').trim(),
       currentDot: Array.from(document.querySelectorAll('#whatsNewDemo .wn-demo-dot')).findIndex((el) => el.classList.contains('is-current')),
+      nextDisabled: !!document.querySelector('#whatsNewDemo .wn-demo-next')?.disabled,
     }));
-    check('demo-advances', '教学演示按 5.2 秒一步自动推进，场景、圆点和步数同步',
-      phaseBefore === '0' && phaseAfter.phase === '1' && phaseAfter.shown.join(',') === '1' &&
-      phaseAfter.step === '2 / 6' && phaseAfter.currentDot === 1,
-      JSON.stringify({ before: phaseBefore, after: phaseAfter }));
+    check('demo-advances', '点「下一步」切到下一场景，圆点和步数同步，结果出来前按钮禁用',
+      phaseAfter.phase === '1' && phaseAfter.shown.join(',') === '1' &&
+      phaseAfter.step === '2 / 6' && phaseAfter.currentDot === 1 && phaseAfter.nextDisabled,
+      JSON.stringify(phaseAfter));
     const workingState = await page.evaluate(() => {
       const scene = document.querySelector('#whatsNewDemo [data-wn-scene="1"]');
       const working = scene?.querySelector('.wn-wb-working');
       const result = scene?.querySelector('.wn-wb-result');
+      const ink = working?.querySelector('.dialogue-ink');
       return {
-        workingText: (working?.textContent || '').replace(/\s+/g, ' ').trim(),
+        progressText: (working?.querySelector('.wn-wb-progress-text')?.textContent || '').trim(),
+        ink: ink?.dataset.ink || '',
+        inkPaths: ink ? ink.querySelectorAll('path').length : 0,
         workingDisplay: working ? getComputedStyle(working).display : '',
         resultDisplay: result ? getComputedStyle(result).display : '',
         ready: !!scene?.classList.contains('is-ready'),
-        pc: !!working?.querySelector('.wn-wb-pc'),
-        browser: !!working?.querySelector('.wn-wb-browser'),
-        search: !!working?.querySelector('.wn-wb-search'),
-        logItems: working?.querySelectorAll('.wn-wb-pc-log span').length || 0,
       };
     });
-    check('demo-working', '每步先显示后台电脑正在工作（打开官网、读页面、搜索、核对），再给出结果',
-      /后台电脑/.test(workingState.workingText) && /打开官网/.test(workingState.workingText) &&
-      /acme-plastics.com/.test(workingState.workingText) && /purchasing manager/.test(workingState.workingText) &&
-      workingState.workingDisplay !== 'none' && workingState.resultDisplay === 'none' && !workingState.ready &&
-      workingState.pc && workingState.browser && workingState.search && workingState.logItems === 4,
+    check('demo-working', '每步先显示真实的助手进度行（墨迹 + 正在看你的消息），再给出结果',
+      workingState.progressText === '正在看你的消息' && workingState.ink === 'read' && workingState.inkPaths > 0 &&
+      workingState.workingDisplay !== 'none' && workingState.resultDisplay === 'none' && !workingState.ready,
       JSON.stringify(workingState));
-    await page.waitForTimeout(1800);
+    await page.waitForFunction(() => (document.querySelector('#whatsNewDemo [data-wn-scene="1"] .wn-wb-progress-text')?.textContent || '') === '已处理完一步，正在想下一步', null, { timeout: 3000 });
+    const progressMid = await page.evaluate(() => {
+      const working = document.querySelector('#whatsNewDemo [data-wn-scene="1"] .wn-wb-working');
+      return { text: (working?.querySelector('.wn-wb-progress-text')?.textContent || '').trim(), ink: working?.querySelector('.dialogue-ink')?.dataset.ink || '' };
+    });
+    check('demo-progress-steps', '进度行按真实文案推进：已处理完一步，正在想下一步（思考墨迹）',
+      progressMid.text === '已处理完一步，正在想下一步' && progressMid.ink === 'think', JSON.stringify(progressMid));
+    await page.waitForFunction(() => (document.querySelector('#whatsNewDemo [data-wn-scene="1"] .wn-wb-progress-text')?.textContent || '') === '正在写回复', null, { timeout: 3000 });
     await page.screenshot({ path: path.join(outDir, '01a-demo-working.png') });
     report.screenshots.push('01a-demo-working.png');
-    await page.waitForFunction(() => document.querySelector('#whatsNewDemo [data-wn-scene="1"]')?.classList.contains('is-ready'), null, { timeout: 4000 });
+    const progressWrite = await page.evaluate(() => {
+      const working = document.querySelector('#whatsNewDemo [data-wn-scene="1"] .wn-wb-working');
+      return { text: (working?.querySelector('.wn-wb-progress-text')?.textContent || '').trim(), ink: working?.querySelector('.dialogue-ink')?.dataset.ink || '' };
+    });
+    check('demo-progress-write', '进度行继续推进到「正在写回复」（落笔墨迹）',
+      progressWrite.text === '正在写回复' && progressWrite.ink === 'write', JSON.stringify(progressWrite));
+    await page.waitForFunction(() => document.querySelector('#whatsNewDemo [data-wn-scene="1"]')?.classList.contains('is-ready'), null, { timeout: 3000 });
     await page.waitForTimeout(260);
+    const readyState = await page.evaluate(() => ({
+      nextDisabled: !!document.querySelector('#whatsNewDemo .wn-demo-next')?.disabled,
+      resultDisplay: getComputedStyle(document.querySelector('#whatsNewDemo [data-wn-scene="1"] .wn-wb-result')).display,
+      cursorOpacity: document.querySelector('#whatsNewDemo .wn-demo-cursor')?.style.opacity || '',
+    }));
+    check('demo-result-ready', '进度走完后给出结果，并启用「下一步」',
+      !readyState.nextDisabled && readyState.resultDisplay !== 'none' && readyState.cursorOpacity === '1',
+      JSON.stringify(readyState));
     await page.screenshot({ path: path.join(outDir, '01b-demo-phase.png') });
     report.screenshots.push('01b-demo-phase.png');
-    await page.hover('#whatsNewDemo .wn-demo');
-    const hoverPhase = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
-    await page.waitForTimeout(4800);
-    const hoverPhaseAfter = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
-    await page.mouse.move(10, 10);
-    await page.waitForTimeout(5600);
-    const resumedPhase = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
-    check('demo-hover-pause', '鼠标停在演示上暂停，移开后继续下一步',
-      hoverPhase === '1' && hoverPhaseAfter === '1' && resumedPhase === '2',
-      JSON.stringify({ hoverPhase, hoverPhaseAfter, resumedPhase }));
     for (const phase of ['2', '3', '4', '5']) {
+      await page.click('#whatsNewDemoNext');
       await page.waitForFunction((target) => {
         const demo = document.querySelector('#whatsNewDemo .wn-demo');
         const scene = demo?.querySelector(`[data-wn-scene="${target}"]`);
@@ -251,20 +275,31 @@ async function runScenario(browser, options, outDir, report) {
     }
     const phase5State = await page.evaluate(() => {
       const demo = document.querySelector('#whatsNewDemo .wn-demo');
-      const copy = demo?.querySelector('.wn-wb-copy');
+      const toast = demo?.querySelector('.wn-draft-toast');
       const cursor = demo?.querySelector('.wn-demo-cursor');
+      const next = demo?.querySelector('.wn-demo-next');
       return {
         phase: demo?.dataset.phase || '',
         shown: Array.from(demo?.querySelectorAll('[data-wn-scene].is-shown') || []).map((el) => el.dataset.wnScene),
-        copyIdle: copy ? getComputedStyle(copy.querySelector('.wn-wb-copy-idle')).display : '',
-        copyDone: copy ? getComputedStyle(copy.querySelector('.wn-wb-copy-done')).display : '',
+        toastDisplay: toast ? getComputedStyle(toast).display : '',
+        toastText: (toast?.textContent || '').trim(),
         cursorOpacity: cursor ? cursor.style.opacity : '',
+        nextText: (next?.textContent || '').trim(),
       };
     });
-    check('demo-draft-copy', '演示到邮件草稿阶段时显示已复制，场景与光标跟随阶段',
+    check('demo-draft-copy', '演示到邮件草稿阶段时显示「已复制正文」，最后一步按钮变成「再看一遍」',
       phase5State.phase === '5' && phase5State.shown.join(',') === '5' &&
-      phase5State.copyIdle === 'none' && phase5State.copyDone !== 'none' && phase5State.cursorOpacity === '1',
+      phase5State.toastDisplay !== 'none' && phase5State.toastText === '已复制正文' &&
+      phase5State.cursorOpacity === '1' && phase5State.nextText === '再看一遍',
       JSON.stringify(phase5State));
+    await page.click('#whatsNewDemoNext');
+    await page.waitForFunction(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase === '0', null, { timeout: 3000 });
+    const replayState = await page.evaluate(() => ({
+      phase: document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '',
+      nextText: (document.querySelector('#whatsNewDemo .wn-demo-next')?.textContent || '').trim(),
+    }));
+    check('demo-replay', '最后一步点「再看一遍」回到第一步',
+      replayState.phase === '0' && replayState.nextText === '下一步', JSON.stringify(replayState));
 
     await page.click('#whatsNewDismissButton');
     await page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });

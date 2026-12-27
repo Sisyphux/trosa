@@ -1434,15 +1434,21 @@ function renderWhatsNewDemo(item) {
 
 var _whatsNewDemoTimer = null;
 var _whatsNewWorkTimer = null;
+var _whatsNewDemoNext = null;
 function stopWhatsNewDemo() {
   if (_whatsNewDemoTimer) {
-    clearInterval(_whatsNewDemoTimer);
+    clearTimeout(_whatsNewDemoTimer);
     _whatsNewDemoTimer = null;
   }
   if (_whatsNewWorkTimer) {
     clearTimeout(_whatsNewWorkTimer);
     _whatsNewWorkTimer = null;
   }
+  _whatsNewDemoNext = null;
+}
+
+function whatsNewDemoNext() {
+  if (typeof _whatsNewDemoNext === 'function') _whatsNewDemoNext();
 }
 
 function startWhatsNewDemo(container) {
@@ -1462,19 +1468,13 @@ function startWhatsNewDemo(container) {
   var hasPhaseCursors = Object.keys(phaseCursors).length > 0;
   var dots = Array.prototype.slice.call(demo.querySelectorAll('.wn-demo-dot'));
   var stepEl = demo.querySelector('.wn-demo-step');
-  var interval = Number(demo.dataset.wnInterval) || 2200;
-  var workDelay = Number(demo.dataset.wnWorkDelay) || 1200;
-  var cursorTargets = [
-    demo.querySelector('.wn-btn:not(.is-ghost)'),
-    demo.querySelector('.wn-result'),
-    demo.querySelector('.wn-copy'),
-    demo.querySelector('.wn-btn.is-ghost')
-  ];
+  var nextButton = demo.querySelector('.wn-demo-next');
+  var progressInterval = Number(demo.dataset.wnProgressInterval) || 1000;
   var phase = 0;
   var renderedPhase = -1;
   var placeCursor = function() {
     if (!cursor || reduced) return;
-    var target = hasPhaseCursors ? phaseCursors[String(phase)] : cursorTargets[phase];
+    var target = hasPhaseCursors ? phaseCursors[String(phase)] : null;
     if (!target) { cursor.style.opacity = '0'; return; }
     var cursorBox = cursor.offsetParent || demo;
     var boxRect = cursorBox.getBoundingClientRect();
@@ -1482,10 +1482,59 @@ function startWhatsNewDemo(container) {
     if (!boxRect.width || !targetRect.width) { cursor.style.opacity = '0'; return; }
     var x = targetRect.left - boxRect.left + Math.min(targetRect.width / 2, 26);
     var y = targetRect.top - boxRect.top + targetRect.height / 2 - 2;
-    if (!hasPhaseCursors && phase === 1) { x = targetRect.left - boxRect.left + 42; y = targetRect.top - boxRect.top + 52; }
     cursor.style.left = x + 'px';
     cursor.style.top = y + 'px';
     cursor.style.opacity = '1';
+  };
+  var setNextEnabled = function(enabled) {
+    if (nextButton) nextButton.disabled = !enabled;
+  };
+  var showProgress = function(working, step) {
+    if (!working || !step) return;
+    var textEl = working.querySelector('.wn-wb-progress-text');
+    if (textEl) textEl.textContent = step.text;
+    var ink = working.querySelector('.dialogue-ink');
+    if (ink && typeof dialogueInkArt === 'function') {
+      ink.dataset.ink = step.ink;
+      ink.innerHTML = dialogueInkArt(step.ink);
+    }
+  };
+  var runProgress = function(scene, working) {
+    var spec = working.dataset.wnProgress || '';
+    var steps = spec ? spec.split('|').map(function(part) {
+      var at = part.indexOf(':');
+      return at > 0 ? { ink: part.slice(0, at), text: part.slice(at + 1) } : { ink: 'idle', text: part };
+    }) : [];
+    var finish = function() {
+      scene.classList.add('is-ready');
+      setNextEnabled(true);
+      placeCursor();
+    };
+    if (!steps.length) {
+      _whatsNewWorkTimer = setTimeout(function() {
+        _whatsNewWorkTimer = null;
+        finish();
+      }, Number(working.dataset.wnWorkDelay) || 1200);
+      return;
+    }
+    showProgress(working, steps[0]);
+    var index = 1;
+    var advance = function() {
+      if (index >= steps.length) {
+        _whatsNewDemoTimer = setTimeout(function() {
+          _whatsNewDemoTimer = null;
+          finish();
+        }, progressInterval);
+        return;
+      }
+      _whatsNewDemoTimer = setTimeout(function() {
+        _whatsNewDemoTimer = null;
+        showProgress(working, steps[index]);
+        index += 1;
+        advance();
+      }, progressInterval);
+    };
+    advance();
   };
   var apply = function(next) {
     phase = next % phaseCount;
@@ -1499,55 +1548,42 @@ function startWhatsNewDemo(container) {
       dot.classList.toggle('is-current', index === phase);
     });
     if (stepEl) stepEl.textContent = (phase + 1) + ' / ' + phaseCount;
+    if (nextButton) nextButton.textContent = phase === phaseCount - 1 ? '再看一遍' : '下一步';
     if (phaseChanged) {
+      if (_whatsNewDemoTimer) {
+        clearTimeout(_whatsNewDemoTimer);
+        _whatsNewDemoTimer = null;
+      }
       if (_whatsNewWorkTimer) {
         clearTimeout(_whatsNewWorkTimer);
         _whatsNewWorkTimer = null;
       }
+      setNextEnabled(false);
       scenes.forEach(function(scene) {
         var active = Number(scene.dataset.wnScene) === phase;
         scene.classList.toggle('is-shown', active);
         scene.classList.remove('is-ready');
         if (!active) return;
-        if (!scene.querySelector('.wn-wb-working') || reduced) {
+        var working = scene.querySelector('.wn-wb-working');
+        if (!working || reduced) {
           scene.classList.add('is-ready');
+          setNextEnabled(true);
           return;
         }
-        var sceneDelay = Number(scene.dataset.wnWorkDelay) || workDelay;
-        _whatsNewWorkTimer = setTimeout(function() {
-          _whatsNewWorkTimer = null;
-          scene.classList.add('is-ready');
-          placeCursor();
-        }, sceneDelay);
+        runProgress(scene, working);
       });
     }
     placeCursor();
   };
-  apply(reduced ? 1 : 0);
-  if (reduced || demo.hidden) return;
+  _whatsNewDemoNext = function() {
+    if (nextButton && nextButton.disabled) return;
+    apply(phase + 1);
+  };
+  apply(0);
   // 弹窗刚插入时可能还没完成布局，等一帧后再按实际位置放一次光标。
   setTimeout(function() {
-    if (demo.isConnected) apply(phase);
+    if (demo.isConnected) placeCursor();
   }, 360);
-  var pauseTimer = function() {
-    if (_whatsNewDemoTimer) {
-      clearInterval(_whatsNewDemoTimer);
-      _whatsNewDemoTimer = null;
-    }
-  };
-  var startTimer = function() {
-    pauseTimer();
-    _whatsNewDemoTimer = setInterval(function() {
-      apply(phase + 1);
-    }, interval);
-  };
-  startTimer();
-  // 鼠标停在演示上时暂停，移开再继续，方便慢慢看每一步。
-  demo.addEventListener('mouseenter', pauseTimer);
-  demo.addEventListener('mouseleave', function() {
-    var overlay = document.getElementById('whatsNewModal');
-    if (!reduced && !demo.hidden && demo.isConnected && overlay && overlay.classList.contains('show')) startTimer();
-  });
 }
 
 function renderWhatsNewModal(item) {

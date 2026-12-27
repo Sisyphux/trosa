@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18194",
-  "generatedAt": "2026-12-27T14:53:22.578Z",
+  "generatedAt": "2026-12-27T15:08:44.984Z",
   "checks": [
     {
       "id": "auto-open",
@@ -13,11 +13,11 @@
       "id": "content",
       "title": "展示标题、日期、更新内容与 3 步教程",
       "pass": true,
-      "detail": "{\"summary\":\"发它一个官网，它会自己去查：找联系人、看进度、建待办、写邮件草稿。\",\"changes\":3,\"steps\":3}"
+      "detail": "{\"summary\":\"发它一个官网，它会自己去查。\",\"changes\":3,\"steps\":3}"
     },
     {
       "id": "demo-present",
-      "title": "弹窗内展示客户对话教学演示（登录、后台电脑查官网找联系人、聊进度、值得跟进、建待办、邮件草稿）",
+      "title": "弹窗内展示客户对话教学演示（登录、发官网查客户、聊进度、值得跟进、建待办、邮件草稿）",
       "pass": true,
       "detail": "{\"phase\":\"0\",\"scenes\":6,\"shown\":[\"0\"],\"captions\":6}"
     },
@@ -25,7 +25,7 @@
       "id": "single-primary",
       "title": "小弹窗只有一个 btn-primary，主按钮是「知道了」",
       "pass": true,
-      "detail": "[{\"id\":\"modal-close\",\"text\":\"\",\"classes\":\"modal-close\",\"hidden\":false,\"solid\":false},{\"id\":\"wn-btn wn-wb-login\",\"text\":\"登录 WorkBuddy\",\"classes\":\"wn-btn wn-wb-login\",\"hidden\":false,\"solid\":false},{\"id\":\"whatsNewActionButton\",\"text\":\"去对话页登录\",\"classes\":\"btn\",\"hidden\":false,\"solid\":false},{\"id\":\"whatsNewDismissButton\",\"text\":\"知道了\",\"classes\":\"btn btn-primary\",\"hidden\":false,\"solid\":true}]"
+      "detail": "[{\"id\":\"modal-close\",\"text\":\"\",\"classes\":\"modal-close\",\"hidden\":false,\"solid\":false},{\"id\":\"wn-btn wn-wb-login\",\"text\":\"登录 WorkBuddy\",\"classes\":\"wn-btn wn-wb-login\",\"hidden\":false,\"solid\":false},{\"id\":\"whatsNewDemoNext\",\"text\":\"下一步\",\"classes\":\"wn-demo-next\",\"hidden\":false,\"solid\":false},{\"id\":\"whatsNewActionButton\",\"text\":\"去对话页登录\",\"classes\":\"btn\",\"hidden\":false,\"solid\":false},{\"id\":\"whatsNewDismissButton\",\"text\":\"知道了\",\"classes\":\"btn btn-primary\",\"hidden\":false,\"solid\":true}]"
     },
     {
       "id": "no-overflow",
@@ -34,28 +34,58 @@
       "detail": "{\"left\":410,\"right\":1030,\"width\":620,\"viewport\":1440}"
     },
     {
-      "id": "demo-advances",
-      "title": "教学演示按 5.2 秒一步自动推进，场景、圆点和步数同步",
+      "id": "demo-manual-start",
+      "title": "演示停在第一步，等用户点「下一步」才继续",
       "pass": true,
-      "detail": "{\"before\":\"0\",\"after\":{\"phase\":\"1\",\"shown\":[\"1\"],\"step\":\"2 / 6\",\"currentDot\":1}}"
+      "detail": "{\"phase\":\"0\",\"nextText\":\"下一步\",\"nextDisabled\":false}"
+    },
+    {
+      "id": "demo-no-auto-advance",
+      "title": "不点「下一步」时演示不会自己跳走",
+      "pass": true,
+      "detail": "0"
+    },
+    {
+      "id": "demo-advances",
+      "title": "点「下一步」切到下一场景，圆点和步数同步，结果出来前按钮禁用",
+      "pass": true,
+      "detail": "{\"phase\":\"1\",\"shown\":[\"1\"],\"step\":\"2 / 6\",\"currentDot\":1,\"nextDisabled\":true}"
     },
     {
       "id": "demo-working",
-      "title": "每步先显示后台电脑正在工作（打开官网、读页面、搜索、核对），再给出结果",
+      "title": "每步先显示真实的助手进度行（墨迹 + 正在看你的消息），再给出结果",
       "pass": true,
-      "detail": "{\"workingText\":\"后台电脑 · 正在工作 打开官网 acme-plastics.com/about/team AboutTeamContact Our Team Jane DoePurchasing Manager John SmithSales Manager \\\"Acme Plastics\\\" purchasing manager Jane Doe — Purchasing Managerlinkedin.com/in/janedoe Acme Plastics | Acrylic Sheetsacme-plastics.com 打开官网 读 About / Team / Contact 搜索采购负责人 核对 LinkedIn\",\"workingDisplay\":\"flex\",\"resultDisplay\":\"none\",\"ready\":false,\"pc\":true,\"browser\":true,\"search\":true,\"logItems\":4}"
+      "detail": "{\"progressText\":\"正在看你的消息\",\"ink\":\"read\",\"inkPaths\":4,\"workingDisplay\":\"flex\",\"resultDisplay\":\"none\",\"ready\":false}"
     },
     {
-      "id": "demo-hover-pause",
-      "title": "鼠标停在演示上暂停，移开后继续下一步",
+      "id": "demo-progress-steps",
+      "title": "进度行按真实文案推进：已处理完一步，正在想下一步（思考墨迹）",
       "pass": true,
-      "detail": "{\"hoverPhase\":\"1\",\"hoverPhaseAfter\":\"1\",\"resumedPhase\":\"2\"}"
+      "detail": "{\"text\":\"已处理完一步，正在想下一步\",\"ink\":\"think\"}"
+    },
+    {
+      "id": "demo-progress-write",
+      "title": "进度行继续推进到「正在写回复」（落笔墨迹）",
+      "pass": true,
+      "detail": "{\"text\":\"正在写回复\",\"ink\":\"write\"}"
+    },
+    {
+      "id": "demo-result-ready",
+      "title": "进度走完后给出结果，并启用「下一步」",
+      "pass": true,
+      "detail": "{\"nextDisabled\":false,\"resultDisplay\":\"flex\",\"cursorOpacity\":\"1\"}"
     },
     {
       "id": "demo-draft-copy",
-      "title": "演示到邮件草稿阶段时显示已复制，场景与光标跟随阶段",
+      "title": "演示到邮件草稿阶段时显示「已复制正文」，最后一步按钮变成「再看一遍」",
       "pass": true,
-      "detail": "{\"phase\":\"5\",\"shown\":[\"5\"],\"copyIdle\":\"none\",\"copyDone\":\"block\",\"cursorOpacity\":\"1\"}"
+      "detail": "{\"phase\":\"5\",\"shown\":[\"5\"],\"toastDisplay\":\"flex\",\"toastText\":\"已复制正文\",\"cursorOpacity\":\"1\",\"nextText\":\"再看一遍\"}"
+    },
+    {
+      "id": "demo-replay",
+      "title": "最后一步点「再看一遍」回到第一步",
+      "pass": true,
+      "detail": "{\"phase\":\"0\",\"nextText\":\"下一步\"}"
     },
     {
       "id": "dismiss-marks-seen",
@@ -91,7 +121,7 @@
       "id": "history-list",
       "title": "设置页列出历史更新",
       "pass": true,
-      "detail": "[\"客户对话能帮你查客户了 发它一个官网，它会自己去查：找联系人、看进度、建待办、写邮件草稿。 2026年12月26日 查看教程\",\"邮箱核验上线 粘贴多个邮箱，一次挑出能发的地址。 2026年12月17日 查看教程\"]"
+      "detail": "[\"客户对话能帮你查客户了 发它一个官网，它会自己去查。 2026年12月26日 查看教程\",\"邮箱核验上线 粘贴多个邮箱，一次挑出能发的地址。 2026年12月17日 查看教程\"]"
     },
     {
       "id": "reopen-tutorial",
