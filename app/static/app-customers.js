@@ -1831,3 +1831,14 @@ async function submitBatchComplete() {
   }
 }
 
+
+// A focused customer card opens the same workspace as its name button.
+if (window.trosaDesktop?.isDesktop) {
+  document.addEventListener('keydown', function(event) {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    var row = event.target;
+    if (!row || !row.matches || !row.matches('.customer-row-card[data-customer-id]')) return;
+    event.preventDefault();
+    openEditModal(Number(row.dataset.customerId));
+  });
+}
