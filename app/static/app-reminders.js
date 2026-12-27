@@ -657,7 +657,7 @@ function parseEmailVerifyInput(text) {
 
 function emailVerifyFriendlyError(error) {
   if (!error) return '未知错误';
-  if (error.kind === 'network') return '网络中断，无法连接 Trosa';
+  if (error.kind === 'network') return '网络中断，无法连接服务器';
   if (error.kind === 'permission' || error.status === 403) return '当前账号没有权限使用邮箱核验';
   if (error.kind === 'parse') return '服务返回的数据不完整';
   if (error.kind === 'auth' || error.status === 401) return '登录已过期，请重新登录';

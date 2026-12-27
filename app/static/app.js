@@ -2062,6 +2062,7 @@ function scheduleGlobalSearchPreview() {
 
 function openGlobalSearchResult(customerId) {
   hideGlobalSearchPreview();
+  if (window.trosaDesktop?.isDesktop) { openEditModal(customerId); return; }
   switchPage('customers');
   setTimeout(function() { openEditModal(customerId); }, 0);
 }
@@ -2070,6 +2071,7 @@ function openSearchMatchContext(customer) {
   var context = customer && customer.match_context;
   var customerId = customer && Number(customer.id);
   if (!context || !customerId) {
+    if (window.trosaDesktop?.isDesktop) { openEditModal(customerId); return; }
     switchPage('customers');
     setTimeout(function() { openEditModal(customerId); }, 0);
     return;
@@ -2086,6 +2088,7 @@ function openSearchMatchContext(customer) {
     });
     return;
   }
+  if (window.trosaDesktop?.isDesktop) { openEditModal(customerId); return; }
   switchPage('customers');
   setTimeout(function() {
     openEditModal(customerId).then(function() {
@@ -2309,7 +2312,7 @@ function customerNameOf(customer) {
 function customerAddressUrl(customer) {
   if (!customer || !customer.id) return '/customers';
   var name = customerNameOf(customer) || ('客户-' + customer.id);
-  if (name.indexOf('/') >= 0) return '/customers/' + customer.id;
+  if (window.trosaDesktop?.isDesktop || name.indexOf('/') >= 0) return '/customers/' + customer.id;
   if (/^\d+$/.test(name) || /-\d+$/.test(name)) name += '-' + customer.id;
   return '/customers/' + encodeURIComponent(name);
 }

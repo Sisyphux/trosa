@@ -210,9 +210,9 @@ function openDialogueActivity(id) {
 }
 
 function dialogueNotifyBrowser(message, threadId) {
-  if (typeof window.Notification !== 'function' || window.Notification.permission !== 'granted') return;
+  if (!dialogueNotificationsSupported() || window.Notification.permission !== 'granted') return;
   try {
-    var note = new window.Notification('Trosa 对话', { body: message, tag: 'trosa-dialogue-' + threadId });
+    var note = new window.Notification('对话动态', { body: message, tag: 'trosa-dialogue-' + threadId });
     note.onclick = function() { try { window.focus(); } catch (error) {} openDialogueActivity(threadId); try { note.close(); } catch (error) {} };
   } catch (error) { /* notification is best-effort */ }
 }
@@ -251,7 +251,7 @@ function dialogueDetectActivity(threads, quiet) {
 }
 
 function dialogueNotificationsSupported() {
-  return typeof window.Notification === 'function';
+  return typeof window.Notification === 'function' && !(window.trosaDesktop?.isDesktop && appRouteFromLocation().customerRef);
 }
 
 function syncDialogueNotifyButton() {
@@ -1411,6 +1411,10 @@ function openDialogueCustomer(event) {
 
 function openDialogueCustomerById(customerId) {
   if (!customerId) return false;
+  if (window.trosaDesktop?.isDesktop) {
+    openEditModal(customerId);
+    return false;
+  }
   switchPage('customers');
   setTimeout(function() { openEditModal(customerId); }, 0);
   return false;
@@ -1527,6 +1531,28 @@ async function pollDialogueWorkbuddyLogin(state, loginToken) {
   }
 }
 
+if (window.trosaDesktop?.isDesktop) {
+  window.addEventListener('trosa-desktop:external-login-done', function() {
+    if (!currentUser) return;
+    // 回跳只提示重新读取，授权是否成功由服务端确认。轮询已在请求中时避免重复消费 state。
+    if (dialogueWorkbuddyPollTimer) scheduleDialogueWorkbuddyPoll(1);
+    else if (!dialogueWorkbuddyLogin.busy) ensureDialogueWorkbuddyStatus(true);
+    if (currentPage === 'settings') loadGmailIntegrationStatus();
+  });
+}
+
+async function openDesktopWorkbuddyLogin(url) {
+  var result = await window.trosaDesktop.openWorkbuddyLogin?.(url);
+  if (!result?.ok) throw new Error('无法打开 WorkBuddy 授权页，请重试');
+}
+
+function reopenDesktopWorkbuddyLogin() {
+  if (!dialogueWorkbuddyLogin.busy || !dialogueWorkbuddyLogin.url) return;
+  openDesktopWorkbuddyLogin(dialogueWorkbuddyLogin.url).catch(function() {
+    showToast('无法打开 WorkBuddy 授权页，请重试', 'error');
+  });
+}
+
 async function startDialogueWorkbuddyLogin() {
   if (dialogueWorkbuddyLogin.busy) return;
   stopDialogueWorkbuddyPoll();
@@ -1546,8 +1572,13 @@ async function startDialogueWorkbuddyLogin() {
     dialogueWorkbuddyLogin.busy = true;
     dialogueWorkbuddyPollStarted = Date.now();
     rerenderAfterWorkbuddyChange();
-    var popup = window.open(started.url, '_blank');
-    if (popup) { try { popup.opener = null; } catch (ignore) {} }
+    if (window.trosaDesktop?.isDesktop) {
+      await openDesktopWorkbuddyLogin(started.url);
+      if (loginToken !== dialogueWorkbuddyLoginToken) return;
+    } else {
+      var popup = window.open(started.url, '_blank');
+      if (popup) { try { popup.opener = null; } catch (ignore) {} }
+    }
     scheduleDialogueWorkbuddyPoll(2000);
   } catch (error) {
     if (loginToken !== dialogueWorkbuddyLoginToken) return;
@@ -1611,7 +1642,9 @@ function dialogueWorkbuddyGateHtml() {
     '<button type="button" class="btn btn-sm btn-primary dialogue-wb-login" onclick="startDialogueWorkbuddyLogin()"' + (login.busy ? ' disabled' : '') + '>登录 WorkBuddy</button>';
   if (login.busy && login.url) {
     html += '<div class="dialogue-wb-gate-status"><span>等待完成授权…</span>' +
-      '<a href="' + escapeHtml(login.url) + '" target="_blank" rel="noopener">重新打开授权页</a></div>';
+      (window.trosaDesktop?.isDesktop
+        ? '<button type="button" class="text-action" onclick="reopenDesktopWorkbuddyLogin()">重新打开授权页</button>'
+        : '<a href="' + escapeHtml(login.url) + '" target="_blank" rel="noopener">重新打开授权页</a>') + '</div>';
   }
   if (login.error) html += '<div class="dialogue-wb-gate-error" role="alert">' + escapeHtml(login.error) + '</div>';
   return html + '</div>';

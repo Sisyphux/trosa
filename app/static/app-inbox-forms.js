@@ -424,6 +424,15 @@ function inboxDateLabel(value) {
   return Number(match[1]) === new Date().getFullYear() ? label : match[1] + '年' + label;
 }
 
+const captureButton = document.getElementById('desktopCapture');
+if (captureButton && window.trosaDesktop?.isDesktop && window.trosaDesktop.openQuickCapture) {
+  captureButton.hidden = false;
+  captureButton.addEventListener('click', async function() {
+    try { if (await window.trosaDesktop.openQuickCapture({}) === false) throw new Error(); }
+    catch { showToast('无法打开快速记录，请稍后重试', 'error'); }
+  });
+}
+
 function formatChineseToday(date) {
   var value = date || new Date();
   var weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];

@@ -32,26 +32,38 @@
   <div class="daylight-room__band"></div>
 </div>
 
-<!-- Account selection. The accounts themselves are the page: one colour field per
-     member, rendered from the real registry. No logo, no labels, no explainer. -->
 <div class="login-overlay" id="loginOverlay">
-  <div class="entry-fields" id="loginUsers"></div>
-  <div class="entry-launch" id="entryLaunch" aria-hidden="true">
-    <div class="entry-launch-inner">
-      <span class="entry-rule"></span>
-      <span class="entry-launch-name" id="entryLaunchName"></span>
-      <form class="entry-gate" id="loginPinForm" hidden>
-        <label class="entry-gate-label" id="loginPinLabel" for="loginPin">个人访问码</label>
-        <div class="entry-gate-row">
-          <input class="entry-gate-input" id="loginPin" type="password" autocomplete="current-password" placeholder="输入 6 位数字">
-          <button class="entry-gate-submit" id="loginPinSubmit" type="submit">进入</button>
-        </div>
-      </form>
-      <div class="entry-error" id="loginError" role="alert"></div>
+  <div class="entry-sheet">
+    <div class="entry-signature">
+      <svg viewBox="0 0 340 202" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="3">
+        <g transform="rotate(-19 131 113)">
+          <path d="M135 39C36 30 27 185 130 188C227 192 236 45 128 38"/>
+          <path d="M132 39C73 43 75 184 130 188C177 183 191 50 135 39M132 40Q126 110 131 187M57 113Q128 117 205 112M73 66Q122 90 190 67M72 159Q133 138 189 159" stroke-width="2.2"/>
+        </g>
+        <g stroke="#2455d9">
+          <path d="M68 111C-117 249 215 103 260 50" stroke-dasharray="6 8"/>
+          <path d="M235 37Q277 22 326 11Q305 40 280 79L269 52L235 37Z" fill="white"/>
+          <path d="M325 12L269 52L254 65L257 47L323 12" fill="#2455d9"/>
+          <path d="M30 64L14 56M41 49L34 34M24 80L6 81"/>
+        </g>
+      </svg>
     </div>
-    <button type="button" class="entry-launch-back" id="entryLaunchBack" aria-label="返回账号选择">
-      <span aria-hidden="true">←</span>
-    </button>
+    <div class="entry-access">
+      <div class="entry-picker">
+        <h1>选择账号</h1>
+        <div id="loginUsers" aria-live="polite"></div>
+      </div>
+      <div id="entryLaunch" aria-hidden="true">
+        <button type="button" id="entryLaunchBack" aria-label="返回账号选择">← 选择其他账号</button>
+        <h1 id="entryLaunchName"></h1>
+        <form id="loginPinForm" hidden>
+          <label id="loginPinLabel" for="loginPin">个人访问码</label>
+          <input id="loginPin" type="password" autocomplete="current-password" placeholder="输入 6 位数字">
+          <button id="loginPinSubmit" type="submit">进入</button>
+        </form>
+      </div>
+      <div id="loginError" role="alert"></div>
+    </div>
   </div>
   <button type="button" class="entry-lan" id="loginNetwork" hidden></button>
 </div>
@@ -138,36 +150,36 @@
 
     <!-- ==================== DASHBOARD ==================== -->
     <div class="page-section active" id="page-dashboard">
-      <h1 class="sr-only">今天</h1>
-      <!-- The tide room: our one day, whose working hours fall where, and the one
-           action to take. The gold "now" line runs through the chart and the table
-           below it; the chart is the page's only instrument. -->
       <div class="today-tide" id="todayRoom">
-        <div class="page-header today-page-header">
-          <div class="today-masthead">
-            <div class="today-eyebrow" id="dashDate"></div>
-            <h2>今天</h2>
-            <button type="button" class="today-dialogue-entry" id="todayDialogueEntry" onclick="openTodayDialogueEntry()" hidden>
-              <span class="today-dialogue-count tnum" id="todayDialogueCount">0</span>
-              <span class="today-dialogue-label" id="todayDialogueLabel">条对话等你回复</span>
-              <span class="today-dialogue-go" aria-hidden="true">→</span>
-            </button>
+        <header class="day-heading">
+          <div class="day-title">
+            <h1>今天</h1>
+            <svg viewBox="0 0 90 63" width="74" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" aria-hidden="true">
+              <path d="M19 45C18 16 65 13 68 43M5 46Q49 42 85 45M26 55Q43 53 59 55M10 24L16 29M24 11L29 18M45 4L44 13M65 10L61 17M80 23L74 28"/>
+            </svg>
+            <div id="dashDate"></div>
           </div>
-          <div class="command-shelf is-collapsible" aria-label="快捷操作">
-            <button class="command-icon" type="button" onclick="openGlobalSearch()" aria-label="搜索客户" title="搜索客户">
+          <button type="button" class="today-dialogue-entry" id="todayDialogueEntry" onclick="openTodayDialogueEntry()" hidden>
+            <span class="today-dialogue-count tnum" id="todayDialogueCount">0</span>
+            <span class="today-dialogue-label" id="todayDialogueLabel">条对话等你回复</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        </header>
+        <nav class="day-tools" aria-label="快捷操作">
+          <button class="day-action" type="button" onclick="openGlobalSearch()" aria-label="搜索客户" title="搜索客户">
               <svg class="hi" data-hand="search" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M12.9 3.6C7.2 1.8 2.4 6.4 3.6 11.8C5.6 20.7 19.3 17.3 16.8 8.5Q15.8 4.3 11 3.8"/></g><path class="s" pathLength="1" d="M12.9 3.6C7.2 1.8 2.4 6.4 3.6 11.8C5.6 20.7 19.3 17.3 16.8 8.5Q15.8 4.3 11 3.8"/><path class="s" pathLength="1" d="M15 15Q16.8 17.9 21.1 20.5"/></svg>
-            </button>
-            <button class="command-icon" type="button" onclick="openTodayPrimaryAction()" aria-label="记录沟通" title="记录沟通">
+            搜索客户</button>
+<button class="day-action" type="button" onclick="openTodayPrimaryAction()" aria-label="记录沟通" title="记录沟通">
               <svg class="hi" data-hand="message" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M6 16C.8 13 2 6 9.4 4.5C15.2 3.1 21.7 5.3 21 11.2C20.7 15.3 16.5 17.8 11.5 17.2Q9 19.9 5.1 20.7Q6.6 18 6 15.4"/></g><path class="s" pathLength="1" d="M6 16C.8 13 2 6 9.4 4.5C15.2 3.1 21.7 5.3 21 11.2C20.7 15.3 16.5 17.8 11.5 17.2Q9 19.9 5.1 20.7Q6.6 18 6 15.4"/><path class="s" pathLength="1" d="M7 9.7Q10.4 10 16.5 9"/><path class="s" pathLength="1" d="M8.2 13Q10 13.3 13.2 12.8"/></svg>
-            </button>
-            <button class="command-icon" type="button" onclick="arrangeOverdueReminders(this)" aria-label="整理逾期" title="整理逾期">
+            记录沟通</button>
+<button class="day-action" type="button" onclick="arrangeOverdueReminders(this)" aria-label="整理逾期" title="整理逾期">
               <svg class="hi" data-hand="tidy" viewBox="0 0 24 24" aria-hidden="true"><path class="s" pathLength="1" d="M4.61 6.57C8.05 6.89 11.47 6.6 14.9 6.38"/><path class="s" pathLength="1" d="M4.46 12.19C7.93 11.73 11.42 11.91 14.91 12.02"/><path class="s" pathLength="1" d="M4.75 17.75C6.87 17.46 9.01 17.4 11.15 17.42"/><path class="s" pathLength="1" d="M14.33 17C15.09 17.64 15.73 18.4 16.35 19.17C17.88 17.86 19.16 16.32 20.38 14.74"/></svg>
-            </button>
-            <button class="command-icon" type="button" onclick="openAddCustomerModal()" aria-label="添加客户" title="添加客户">
+            整理逾期</button>
+<button class="day-action" type="button" onclick="openAddCustomerModal()" aria-label="添加客户" title="添加客户">
               <svg class="hi" data-hand="plus" viewBox="0 0 24 24" aria-hidden="true"><path class="s" pathLength="1" d="M11.97 4.99C12.42 9.67 12.64 14.34 12.08 19.02"/><path class="s" pathLength="1" d="M5.16 11.83C9.75 12.42 14.34 12.24 18.93 11.82"/></svg>
-            </button>
-          </div>
-        </div>
+            添加客户</button>
+          <button class="day-action" type="button" id="desktopCapture" hidden>快速记录</button>
+        </nav>
 
         <div class="tide-stale-banner" id="todayStaleBanner" hidden role="status"></div>
 
@@ -175,6 +187,7 @@
           <div class="tide-main">
             <div class="tide-chart-head">
               <div class="tide-chart-title">
+                <h2>今日跟进</h2>
                 <div class="tide-caption" id="todayTideCaption" role="status" aria-live="polite">正在加载今天…</div>
               </div>
               <div class="tide-chart-tools">
@@ -504,6 +517,7 @@
             <div class="settings-nav-group">
               <div class="settings-nav-title">个人</div>
               <button type="button" class="settings-nav-item is-active" data-settings-target="personal" onclick="scrollToSettingsSection('personal')"><svg class="hi" data-hand="settings" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M10 4.8C5.3 4.4 5.4 11.1 9.6 10.8C13 10.4 13.5 5.4 9.1 4.9"/><path d="M15.6 13.2C10.9 13 11.3 19.8 15.3 19.3C19 18.8 19 13.2 14.6 13.3"/></g><path class="s" pathLength="1" d="M3 8L6.3 7.9"/><path class="s" pathLength="1" d="M10 4.8C5.3 4.4 5.4 11.1 9.6 10.8C13 10.4 13.5 5.4 9.1 4.9"/><path class="s" pathLength="1" d="M12.5 7.5Q17.4 7.7 21 6.7"/><path class="s" pathLength="1" d="M3 16.8Q7 16.1 11.8 16.5"/><path class="s" pathLength="1" d="M15.6 13.2C10.9 13 11.3 19.8 15.3 19.3C19 18.8 19 13.2 14.6 13.3"/><path class="s" pathLength="1" d="M18.3 16.1L21.1 15.9"/></svg>个人偏好</button>
+              <button type="button" class="settings-nav-item" data-settings-target="desktop" onclick="scrollToSettingsSection('desktop')" hidden><svg class="hi" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path class="s" pathLength="1" d="M3 4.7Q12 4 21.3 4.5L21 16Q12.1 15.6 3 16.2Z M11.8 16L12.1 19.8 M7.6 20Q11 19.6 16.4 20"/></svg>桌面端</button>
               <button type="button" class="settings-nav-item" data-settings-target="whats-new" onclick="scrollToSettingsSection('whats-new')"><svg class="hi" data-hand="sparkle" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M10.5 4.8C11.3 10.7 12.7 12.5 18.7 13.1Q12.3 14 11.4 21.5C10 15 8.6 14.3 2.6 13.2Q9.4 12.3 10.5 4.8"/></g><path class="s" pathLength="1" d="M10.5 4.8C11.3 10.7 12.7 12.5 18.7 13.1Q12.3 14 11.4 21.5C10 15 8.6 14.3 2.6 13.2Q9.4 12.3 10.5 4.8"/><path class="s" pathLength="1" d="M18.3 2.7L18.1 8.1"/><path class="s" pathLength="1" d="M15.6 5.7L21.1 5"/></svg>新功能与教程</button>
             </div>
             <div class="settings-nav-group">
@@ -541,6 +555,15 @@
             <div class="settings-group"><h4>客户列表字段</h4><div class="column-settings" id="customerColumnSettings"></div></div>
             <div class="settings-group"><h4>Inbox 未联系提醒</h4><div class="settings-number-grid"><label>重点客户未联系<input type="number" id="preferencePrioritySilentDays" min="7" max="365"><span>天</span></label><label>其他客户未联系<input type="number" id="preferenceRegularSilentDays" min="14" max="730"><span>天</span></label><label>最多提醒<input type="number" id="preferenceMaxReactivation" min="1" max="12"><span>位</span></label></div></div>
             <div class="settings-group"><h4>界面性能</h4><div class="settings-inline-field"><span>模式</span><select id="preferenceInterfacePerformance" onchange="previewInterfacePerformance(this.value)"><option value="auto">自动（推荐）</option><option value="full">完整视觉</option><option value="lite">轻量</option><option value="performance">性能优先</option></select></div><p class="settings-help" id="performanceProbeStatus">默认完整视觉。操作明显卡顿时自动切到轻量，持续流畅后自动恢复。</p></div>
+          </div>
+        </div>
+        <div class="card" data-settings-section="desktop" id="settings-section-desktop" style="display:none" hidden>
+          <div class="card-header"><h3>桌面端</h3></div>
+          <div class="card-body">
+            <div class="settings-row"><span>开机自动启动</span><button type="button" class="btn btn-sm" id="desktopStartup" aria-label="开机自动启动" onclick="updateDesktopStartup(true)" disabled>正在读取…</button></div>
+            <div class="settings-row"><span>待办与 Inbox 角标</span><button type="button" class="btn btn-sm" onclick="runDesktopAction(this, 'refresh')">刷新通知</button></div>
+            <div class="settings-row"><span>下载文件</span><button type="button" class="btn btn-sm" onclick="runDesktopAction(this, 'downloads')">打开下载文件夹</button></div>
+            <div class="settings-row"><span>应用版本</span><button type="button" class="btn btn-sm" onclick="runDesktopAction(this, 'updates')">检查更新</button></div>
           </div>
         </div>
         <div class="card ai-integration-card" id="aiIntegrationSettingsCard" data-settings-section="ai" aria-labelledby="aiIntegrationTitle">

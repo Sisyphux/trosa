@@ -651,8 +651,19 @@ async function loadGmailIntegrationStatus() {
   }
 }
 
-function connectGmailIntegration() {
-  window.location.assign('/api/integrations/gmail/authorize');
+async function connectGmailIntegration() {
+  if (!window.trosaDesktop?.isDesktop) {
+    window.location.assign('/api/integrations/gmail/authorize');
+    return;
+  }
+  try {
+    var result = await window.trosaDesktop.gmailAuthorize?.();
+    if (!result?.ok) {
+      showToast(result?.opened ? 'Gmail 授权未启动，请在系统浏览器查看原因' : '无法启动 Gmail 授权，请稍后重试', 'error');
+    }
+  } catch (error) {
+    showToast('无法启动 Gmail 授权，请稍后重试', 'error');
+  }
 }
 
 async function syncGmailIntegration() {
@@ -735,7 +746,61 @@ async function loadServerStatus() {
   }
 }
 
+async function updateDesktopStartup(toggle) {
+  var desktop = window.trosaDesktop;
+  var button = document.getElementById('desktopStartup');
+  if (!desktop?.isDesktop || !button || button.getAttribute('aria-busy') === 'true') return;
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  try {
+    var previous = button.getAttribute('aria-pressed');
+    // 首次读取失败时只重试读取，不猜测系统当前设置。
+    var changing = toggle && previous !== null;
+    var desired = previous !== 'true';
+    var enabled = changing ? await desktop.setOpenAtLogin(desired) : await desktop.openAtLoginStatus();
+    if (typeof enabled !== 'boolean') throw new Error();
+    button.setAttribute('aria-pressed', String(enabled));
+    button.textContent = enabled ? '已开启' : '已关闭';
+    if (changing && enabled !== desired) showToast('系统未应用更改，请检查登录项设置', 'error');
+  } catch (error) {
+    button.removeAttribute('aria-pressed');
+    button.textContent = '重新读取';
+    showToast('无法确认开机启动状态', 'error');
+  } finally {
+    button.removeAttribute('aria-busy');
+    button.disabled = false;
+  }
+}
+
+async function runDesktopAction(button, action) {
+  var desktop = window.trosaDesktop;
+  if (!desktop?.isDesktop || button.disabled) return;
+  button.disabled = true;
+  try {
+    if (action === 'downloads') {
+      // Electron shell.openPath 成功时返回空字符串。
+      if (await desktop.openDownloadsFolder()) showToast('无法打开下载文件夹', 'error');
+    } else if (action === 'updates') {
+      var result = await desktop.checkForUpdates();
+      if (!result?.ok) showToast(result?.message || '暂时无法检查更新', 'error');
+      else if (result.message) showToast(result.message, 'info');
+    } else if (action === 'refresh') {
+      await desktop.refreshNow();
+      showToast('已请求刷新通知', 'info');
+    }
+  } catch (error) {
+    showToast(button.textContent + '失败，请稍后重试', 'error');
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function loadSettings() {
+  var desktopPanel = document.getElementById('settings-section-desktop');
+  if (desktopPanel && window.trosaDesktop?.isDesktop) {
+    desktopPanel.style.display = '';
+    updateDesktopStartup(false);
+  }
   if (!userPreferences) await loadUserPreferences();
   renderPersonalSettings();
   loadWhatsNewHistory();

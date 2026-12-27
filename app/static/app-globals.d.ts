@@ -7,8 +7,40 @@ declare function handIllus(kind: string, opts?: { cls?: string }): string;
 declare const HAND_ICONS: Record<string, { i: string }>;
 declare const HAND_ILLUS: Record<string, string>;
 
+// Electron preload is absent in ordinary browsers. Older shells can expose a subset.
+interface DesktopAuthorization {
+  ok: boolean;
+  opened?: string;
+  status?: number;
+  error?: string;
+}
+interface TrosaDesktop {
+  isDesktop: boolean;
+  platform?: string;
+  ready?(): void;
+  sessionChanged?(loggedIn: boolean): void;
+  baseUrl?(): Promise<string>;
+  version?(): Promise<string>;
+  gmailAuthorize?(): Promise<DesktopAuthorization>;
+  openWorkbuddyLogin?(url: string): Promise<DesktopAuthorization>;
+  openExternal?(url: string): Promise<boolean>;
+  openCustomerWindow?(id: number): Promise<boolean>;
+  togglePin?(id: number, name?: string): Promise<{ ok: boolean; pinned?: boolean; id?: number; name?: string }>;
+  openDownloadsFolder?(): Promise<string>;
+  revealDownload?(index: number): Promise<boolean>;
+  openQuickCapture?(seed?: { customerId?: number }): Promise<boolean>;
+  closeQuickCapture?(): Promise<boolean>;
+  refreshNow?(): Promise<{ counts: Record<string, number>; reminders: number }>;
+  setOpenAtLogin?(enabled: boolean): Promise<boolean>;
+  openAtLoginStatus?(): Promise<boolean>;
+  openOfflineHelp?(): Promise<void>;
+  checkForUpdates?(): Promise<{ ok: boolean; message?: string; manual?: boolean } | null>;
+}
+
 // ---- Window expandos assigned by app.js ----
 interface Window {
+  trosaDesktop?: TrosaDesktop;
+  trosaDesktopShell?: boolean;
   HAND_ICONS: Record<string, { i: string }>;
   HAND_ILLUS: Record<string, string>;
   refreshDaylightRest?: (force?: boolean) => void;

@@ -317,6 +317,7 @@ function closeModal(id, force) {
   }
   if (id === 'customerEditModal') {
     if (!_applyingPopState) closeCustomerRouteToList();
+    if (window.trosaDesktop?.isDesktop) document.title = (ROOM_PAGE_NAMES[currentPage] || '工作台') + ' - 操作台';
     _customerWorkspaceReturn = null;
     syncCustomerWorkspaceBrand();
     _customerDetailLoadToken++;

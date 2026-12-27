@@ -209,21 +209,10 @@ function switchCustomerCompose(mode) {
   });
 }
 
-/* ========== ENTRY SURFACE (account selection) ==========
-   The accounts are the page. Choosing one grows that account's colour block
-   into the workspace; when a visit code is required the gate waits inside the
-   block instead of on a separate card. Nothing here decides identity or
-   permissions - it only drives the real /api/auth flow. */
+// Account selection and access gate.
 var _entryLaunch = { field: null, entered: false, busy: false, users: [], requiresPin: false };
-var _entryResizeTimer = null;
-
 function entryOverlayEl() { return document.getElementById('loginOverlay'); }
-function entryShellEl() { return document.getElementById('loginUsers'); }
 function entryFieldEls() { return Array.prototype.slice.call(document.querySelectorAll('#loginOverlay .entry-field')); }
-
-function entryCanHover() {
-  return !window.matchMedia || window.matchMedia('(hover: hover)').matches;
-}
 
 // Only a real colour may reach the field's custom property; anything unexpected
 // falls back to the neutral tone instead of leaving the field unstyled.
@@ -234,220 +223,60 @@ function entryTone(color) {
   return '#d9d0c3';
 }
 
-function entrySetActive(target) {
-  entryFieldEls().forEach(function(field) {
-    var active = field === target;
-    field.classList.toggle('is-active', active);
-    field.classList.toggle('is-dimmed', !!target && !active);
-    field.setAttribute('aria-pressed', active ? 'true' : 'false');
-  });
-}
-
 function entryUserFields() {
   return entryFieldEls().filter(function(field) {
     return field.hasAttribute('data-user-id') && field.style.display !== 'none';
   });
 }
 
-// Keep the account names the loudest thing on the page for any account count.
-// The widest field (the hovered one) sets the available width; a name that still
-// would not fit is shrunk individually rather than clipped.
-function entryFitNames() {
-  var overlay = entryOverlayEl();
-  var shell = entryShellEl();
-  if (!overlay || !shell) return;
-  // Only fields the user can actually see set the proportions; the weekly board
-  // is removed on non-office clients and must not reserve a column.
-  var fields = entryFieldEls().filter(function(field) { return field.style.display !== 'none'; });
-  if (!fields.length) return;
-  var stacked = window.innerWidth <= 760;
-  var count = fields.length;
-  var shellW = overlay.clientWidth || window.innerWidth;
-  var shellH = overlay.clientHeight || window.innerHeight;
-  var gutter = Math.min(35.2, Math.max(19.2, shellW * 0.024));
-  var maxSize = stacked ? 48 : 73.6;
-  var minSize = stacked ? 22 : 26;
-  var activeW = shellW * 2.4 / (count - 1 + 2.4);
-  var size = stacked
-    ? Math.min(maxSize, Math.max(minSize, (shellH / count) * 0.4))
-    : Math.min(maxSize, Math.max(minSize, activeW * 0.135));
-  overlay.style.setProperty('--entry-name', size.toFixed(1) + 'px');
-  var available = (stacked ? shellW : activeW) - 2 * gutter;
-  fields.forEach(function(field) {
-    var name = field.querySelector('.entry-name');
-    if (!name) return;
-    name.style.fontSize = '';
-  });
-  if (available > 60) {
-    fields.forEach(function(field) {
-      var name = field.querySelector('.entry-name');
-      if (!name) return;
-      var width = name.getBoundingClientRect().width;
-      if (width > available) {
-        name.style.fontSize = Math.max(minSize, size * available / width * 0.97).toFixed(1) + 'px';
-      }
-    });
-  }
-}
-
-function entryBindFields() {
-  entryFieldEls().forEach(function(field) {
-    field.addEventListener('mouseenter', function() {
-      if (_entryLaunch.entered || _entryLaunch.busy) return;
-      if (!entryCanHover()) return;
-      entrySetActive(field);
-    });
-    field.addEventListener('focus', function() {
-      if (_entryLaunch.entered || _entryLaunch.busy) return;
-      entrySetActive(field);
-    });
-    if (field.hasAttribute('data-user-id')) {
-      field.addEventListener('click', function() { entryOpen(field, null); });
-    } else if (field.hasAttribute('data-login-overview')) {
-      // The shared weekly board gets the same expand transition; it is still a
-      // different destination, so its click commits to the overview page.
-      field.addEventListener('click', function() { entryOpen(field, enterOverview); });
-    }
-  });
-  var shell = entryShellEl();
-  if (shell && shell.dataset.entryBound !== '1') {
-    shell.dataset.entryBound = '1';
-    shell.addEventListener('mouseleave', function() {
-      if (_entryLaunch.entered || _entryLaunch.busy) return;
-      if (!entryCanHover()) return;
-      entrySetActive(null);
-    });
-  }
-  // The gate is the only place with an exit, so the back control is bound once
-  // and simply does nothing while no account has been chosen.
-  var back = document.getElementById('entryLaunchBack');
-  if (back && back.dataset.entryBound !== '1') {
-    back.dataset.entryBound = '1';
-    back.addEventListener('click', function() { entryClose(); });
-  }
-}
-
 function entryReset() {
-  var overlay = entryOverlayEl();
-  if (overlay) overlay.classList.remove('is-launching');
-  var launch = document.getElementById('entryLaunch');
-  if (launch) {
-    launch.classList.remove('is-active', 'is-grown', 'is-gated');
-    launch.style.transition = 'none';
-    launch.style.left = '';
-    launch.style.top = '';
-    launch.style.width = '';
-    launch.style.height = '';
-    launch.style.removeProperty('--tone');
-    launch.style.removeProperty('--entry-name');
-    launch.setAttribute('aria-hidden', 'true');
-    // Finish the style reset before transitions are allowed back on.
-    void launch.offsetWidth;
-    launch.style.transition = '';
-  }
-  var nameEl = document.getElementById('entryLaunchName');
-  if (nameEl) { nameEl.textContent = ''; nameEl.style.fontSize = ''; }
-  var back = document.getElementById('entryLaunchBack');
-  if (back) back.blur();
-  entryFieldEls().forEach(function(field) {
-    field.classList.remove('is-hidden', 'is-active', 'is-dimmed');
-    field.removeAttribute('aria-pressed');
-  });
-  var gate = document.getElementById('loginPinForm');
-  if (gate) gate.hidden = true;
+  entryOverlayEl().classList.remove('is-launching');
+  document.getElementById('entryLaunch').setAttribute('aria-hidden', 'true');
+  document.getElementById('entryLaunchName').textContent = '';
+  document.getElementById('loginPinForm').hidden = true;
+  document.getElementById('loginPin').value = '';
+  window._selectedLoginUser = null;
   _entryLaunch.field = null;
   _entryLaunch.entered = false;
-  _entryLaunch.busy = false;
 }
 
-// The clicked field itself becomes the page: the veil starts as that field and
-// grows to full bleed while the name stays anchored to the same corner. `commit`
-// is what the click means (log in, or open the shared board); it runs once the
-// block has finished growing so the transition is never cut short.
-function entryOpen(field, commit) {
+function entryOpen(field) {
   if (!field || _entryLaunch.entered || _entryLaunch.busy) return;
-  var userId = field.getAttribute('data-user-id');
-  /** @type {{ id: any, name?: string, label?: string, color?: string, password_login?: any } | null} */
-  var user = null;
-  _entryLaunch.users.forEach(function(candidate) {
-    if (String(candidate.id) === String(userId)) user = candidate;
+  if (field.hasAttribute('data-login-overview')) { enterOverview(); return; }
+  var user = _entryLaunch.users.find(function(item) {
+    return String(item.id) === field.dataset.userId;
   });
-  if (!user && typeof commit !== 'function') return;
-  var launch = document.getElementById('entryLaunch');
-  var launchName = document.getElementById('entryLaunchName');
-  if (!launch || !launchName) return;
-  var rect = field.getBoundingClientRect();
-  var nameEl = field.querySelector('.entry-name');
+  if (!user) return;
   _entryLaunch.field = field;
   _entryLaunch.entered = true;
-  _entryLaunch.busy = true;
-  entrySetActive(field);
-  var overlay = entryOverlayEl();
-  if (overlay) overlay.classList.add('is-launching');
-  launch.style.setProperty('--tone', getComputedStyle(field).backgroundColor);
-  if (nameEl) launch.style.setProperty('--entry-name', getComputedStyle(nameEl).fontSize);
-  launchName.textContent = nameEl ? nameEl.textContent : (user ? (user.name || user.label || user.id) : '');
-  launch.setAttribute('aria-hidden', 'false');
-  launch.style.transition = 'none';
-  launch.style.left = rect.left + 'px';
-  launch.style.top = rect.top + 'px';
-  launch.style.width = rect.width + 'px';
-  launch.style.height = rect.height + 'px';
-  void launch.offsetWidth;
-  launch.style.transition = '';
-  launch.classList.add('is-active');
-  // The fields are deliberately left visible: the launch block (z-index 2) grows
-  // on top of them, so the paper background never flashes through at the edges.
-  window.requestAnimationFrame(function() {
-    window.requestAnimationFrame(function() { launch.classList.add('is-grown'); });
-  });
-  _entryLaunch.busy = false;
-  var requiresPin = _entryLaunch.requiresPin;
-  window.setTimeout(function() {
-    if (!_entryLaunch.entered) return;
-    if (typeof commit === 'function') { commit(); return; }
-    // Outside production only built-in accounts skip the gate; an invited
-    // member still signs in with the password they chose.
-    if (requiresPin || user.password_login) {
-      // The gate lives inside the grown block; the quiet back control only has a
-      // job to do while that gate is open.
-      launch.classList.add('is-gated');
-      selectLoginUser(user, true);
-    } else {
-      loginUser(user.id, '');
-    }
-  }, 620);
+  entryOverlayEl().classList.add('is-launching');
+  document.getElementById('entryLaunch').setAttribute('aria-hidden', 'false');
+  document.getElementById('entryLaunchName').textContent = user.name;
+  document.getElementById('loginError').textContent = '';
+  if (_entryLaunch.requiresPin || user.password_login) {
+    selectLoginUser(user, true);
+  } else {
+    submitEntry(loginUser(user.id, ''));
+  }
+}
+
+async function submitEntry(request) {
+  var submit = document.getElementById('loginPinSubmit');
+  var back = document.getElementById('entryLaunchBack');
+  _entryLaunch.busy = submit.disabled = back.disabled = true;
+  try { await request; }
+  finally { _entryLaunch.busy = submit.disabled = back.disabled = false; }
 }
 
 function entryClose() {
   if (!_entryLaunch.entered || _entryLaunch.busy) return;
-  var launch = document.getElementById('entryLaunch');
   var field = _entryLaunch.field;
-  if (!launch || !field) { entryReset(); entrySetActive(null); return; }
-  var rect = field.getBoundingClientRect();
-  _entryLaunch.busy = true;
-  var gate = document.getElementById('loginPinForm');
-  if (gate) gate.hidden = true;
-  window._selectedLoginUser = null;
-  var errorEl = document.getElementById('loginError');
-  if (errorEl) errorEl.textContent = '';
-  launch.style.transition = 'none';
-  launch.style.left = rect.left + 'px';
-  launch.style.top = rect.top + 'px';
-  launch.style.width = rect.width + 'px';
-  launch.style.height = rect.height + 'px';
-  void launch.offsetWidth;
-  launch.style.transition = '';
-  launch.classList.remove('is-grown', 'is-gated');
-  window.setTimeout(function() {
-    entryFieldEls().forEach(function(item) { item.classList.remove('is-hidden'); });
-  }, 320);
-  window.setTimeout(function() {
-    entryReset();
-    if (field) field.focus({ preventScroll: true });
-    entrySetActive(null);
-  }, 940);
+  entryReset();
+  document.getElementById('loginError').textContent = '';
+  if (field) field.focus({ preventScroll: true });
 }
+
+document.getElementById('entryLaunchBack').addEventListener('click', entryClose);
 
 // Other-device address. Quiet by default, stronger on hover, copied on click.
 // The endpoint returns enabled:false in production, so the chip stays away there.
@@ -455,6 +284,7 @@ function entryLoadLan() {
   var chip = document.getElementById('loginNetwork');
   if (!chip) return;
   chip.hidden = true;
+  if (window.trosaDesktop?.isDesktop) return;
   chip.classList.remove('is-copied');
   chip.textContent = '';
   chip.removeAttribute('data-address');
@@ -549,14 +379,6 @@ document.addEventListener('keydown', function(event) {
     var target = candidates[Number(event.key) - 1];
     if (target) { event.preventDefault(); entryOpen(target); }
   }
-});
-
-window.addEventListener('resize', function() {
-  if (_entryResizeTimer) window.clearTimeout(_entryResizeTimer);
-  _entryResizeTimer = window.setTimeout(function() {
-    var overlay = entryOverlayEl();
-    if (overlay && overlay.style.display !== 'none') entryFitNames();
-  }, 140);
 });
 
 // 下面这些状态都属于“当前登录身份”。身份结束（退出、切换账号、401）的那一刻必须
@@ -718,11 +540,9 @@ function showLogin() {
   userPreferences = null;
   document.getElementById('loginOverlay').style.display = 'flex';
   document.getElementById('appLayout').style.display = 'none';
-  // The workspace can send the user back here (switch account), so the expand
-  // transition from the previous visit has to be unwound before re-rendering.
   entryReset();
   var container = document.getElementById('loginUsers');
-  container.innerHTML = '';
+  container.textContent = '正在加载账号…';
   var pinInput = document.getElementById('loginPin');
   var pinForm = document.getElementById('loginPinForm');
   var errorEl = document.getElementById('loginError');
@@ -757,55 +577,36 @@ function showLogin() {
     users.sort(function(a, b) { return a.name.localeCompare(b.name); });
     _entryLaunch.users = users;
     _entryLaunch.requiresPin = requiresPin;
-    // The weekly board stays first, exactly as before. It is hidden further down
-    // unless this client is an internal viewer.
-    var entries = [{ overview: true }].concat(users);
-    container.innerHTML = entries.map(function(item) {
-      if (item.overview) {
-        return '<button type="button" class="entry-field" data-login-overview="true">' +
-          '<span class="entry-spine" aria-hidden="true">本周工作</span>' +
-          '<span class="entry-body"><span class="entry-rule"></span><span class="entry-name">本周工作</span></span>' +
-        '</button>';
-      }
-      var label = escapeHtml(item.name);
-      return '<button type="button" class="entry-field" data-user-id="' + escapeHtml(item.id) + '">' +
-        '<span class="entry-spine" aria-hidden="true">' + label + '</span>' +
-        '<span class="entry-body"><span class="entry-rule"></span><span class="entry-name">' + label + '</span></span>' +
-      '</button>';
-    }).join('');
-    entryFieldEls().forEach(function(field, index) {
-      field.style.setProperty('--entry-d', (index * 0.07).toFixed(2) + 's');
-      /** @type {{ id: any, name: string, color?: string } | null} */
-      var match = null;
-      users.forEach(function(candidate) {
-        if (String(candidate.id) === String(field.getAttribute('data-user-id'))) match = candidate;
-      });
-      // The field tone is the account's own colour, so the page never hardcodes
-      // a colour per name. entryTone keeps a malformed value out of the style.
-      if (match) field.style.setProperty('--tone', entryTone(match.color));
+    container.textContent = users.length ? '' : '暂无可用账号';
+    users.forEach(function(user, index) {
+      var field = document.createElement('button');
+      field.type = 'button';
+      field.className = 'entry-field';
+      field.dataset.userId = user.id;
+      field.style.setProperty('--tone', entryTone(user.color));
+      field.innerHTML = '<span class="entry-name">' + escapeHtml(user.name) + '</span>' +
+        (index < 9 ? '<kbd aria-hidden="true">' + (index + 1) + '</kbd>' : '');
+      field.addEventListener('click', function() { entryOpen(field); });
+      container.appendChild(field);
     });
-    entryBindFields();
-    entryFitNames();
-    // The shared weekly board is a LAN-only read-only entry. Hide its button
-    // when this client is not an internal viewer, so it cannot fail with a
-    // misleading login-expired message from outside the office network.
+    // Only offer the shared board once this client is confirmed as an internal viewer.
     fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' }).then(function(r) {
       return r.ok ? r.json() : null;
     }).then(function(me) {
       if (loginViewToken !== _loginViewToken || document.getElementById('loginOverlay').style.display === 'none') return;
-      if (!me || !me.internal_viewer) {
-        var overviewButton = container.querySelector('[data-login-overview]');
-        if (overviewButton) {
-          overviewButton.style.display = 'none';
-          // The remaining accounts now own the full width, so their names are
-          // re-fitted instead of keeping the size computed for one field more.
-          entryFitNames();
-        }
-      }
+      if (!me || !me.internal_viewer) return;
+      var board = document.createElement('button');
+      board.type = 'button';
+      board.className = 'entry-field';
+      board.dataset.loginOverview = 'true';
+      board.textContent = '本周工作 ↗';
+      board.addEventListener('click', enterOverview);
+      container.appendChild(board);
     }).catch(function() {});
   }).catch(function(error) {
     if (error && error.name === 'AbortError') return;
     if (loginViewToken !== _loginViewToken) return;
+    container.textContent = '';
     if (errorEl) errorEl.textContent = '账号列表暂时无法加载，请刷新后重试';
   });
 }
@@ -816,9 +617,6 @@ function selectLoginUser(user, requiresPin) {
     return;
   }
   window._selectedLoginUser = user;
-  document.querySelectorAll('#loginOverlay .entry-field').forEach(function(button) {
-    button.classList.toggle('is-selected', button.dataset.userId === user.id);
-  });
   var form = document.getElementById('loginPinForm');
   var pinInput = document.getElementById('loginPin');
   var errorEl = document.getElementById('loginError');
@@ -872,15 +670,14 @@ document.getElementById('loginPinForm').addEventListener('submit', function(even
   var selected = window._selectedLoginUser;
   var pin = document.getElementById('loginPin').value.trim();
   var errorEl = document.getElementById('loginError');
-  if (!selected) return;
+  if (!selected || _entryLaunch.busy) return;
+  var form = document.getElementById('loginPinForm');
   var passwordMode = form && form.dataset.mode === 'password';
   if ((!passwordMode && !/^\d{6}$/.test(pin)) || (passwordMode && pin.length < 1)) {
-    if (errorEl) errorEl.textContent = '请输入 6 位数字访问码';
+    if (errorEl) errorEl.textContent = passwordMode ? '请输入密码' : '请输入 6 位数字访问码';
     return;
   }
-  var form = document.getElementById('loginPinForm');
-  if (form && form.dataset.mode === 'setup') setupUserPin(selected.id, pin);
-  else loginUser(selected.id, pin);
+  submitEntry(form.dataset.mode === 'setup' ? setupUserPin(selected.id, pin) : loginUser(selected.id, pin));
 });
 
 function enterOverview() {
@@ -949,6 +746,6 @@ async function showApp() {
   refreshInboxBadge();
   startInboxAutoRefresh();
   refreshDialogueBadge();
-  checkWhatsNew();
+  if (!window.trosaDesktop?.isDesktop || !initialRoute.customerRef) checkWhatsNew();
 }
 

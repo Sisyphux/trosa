@@ -85,6 +85,7 @@ function updateCustomerWorkspaceIdentity(customer) {
   var meta = document.getElementById('customerWorkspaceMeta');
   var number = document.getElementById('cwMeta');
   if (title) title.textContent = customer.company || customer.name || '客户详情';
+  if (window.trosaDesktop?.isDesktop && title && customer.id) document.title = title.textContent + ' - 操作台';
   if (number) number.textContent = '客户详情' + (customer.id ? ' ' + String(customer.id).padStart(3, '0') : '');
   var aiButton = document.getElementById('customerAiInboxButton');
   if (aiButton) {
@@ -443,6 +444,59 @@ function resetCustomerWorkspaceRoom() {
   showCustomerSection('editTabOutreach');
 }
 
+// The tray is local to this computer. Its pins are separate from the web
+// priority light, and the bridge only reports the state after a toggle.
+async function runDesktopCustomerAction(action, customerId) {
+  var desktop = window.trosaDesktop;
+  var id = Number(customerId);
+  if (!desktop?.isDesktop || !currentUser?.id || !Number.isSafeInteger(id) || id <= 0) return;
+  try {
+    if (action === 'pin') {
+      var customer = _customerDetailCache;
+      var name = Number(customer?.id) === id ? customer.company || customer.name : '';
+      var result = await desktop.togglePin(id, name);
+      if (!result?.ok || typeof result.pinned !== 'boolean') throw new Error();
+      showToast(result.pinned ? '已固定到桌面托盘' : '已取消托盘固定', 'success');
+    } else if (action === 'capture') {
+      if (await desktop.openQuickCapture({ customerId: id }) === false) throw new Error();
+    } else if (await desktop.openCustomerWindow(id) === false) throw new Error();
+  } catch (error) {
+    showToast(action === 'pin' ? '未能切换托盘固定状态' :
+      action === 'capture' ? '未能打开快速记录' : '未能打开客户窗口', 'error');
+  }
+}
+
+if (window.trosaDesktop?.isDesktop) {
+  // Older shells inject a second open-customer listener after page load.
+  window.addEventListener('trosa-desktop:open-customer', function(event) {
+    event.stopImmediatePropagation();
+    runDesktopCustomerAction('open', /** @type {CustomEvent} */ (event).detail?.customerId);
+  }, true);
+  window.addEventListener('trosa-desktop:toggle-pin', function(event) {
+    runDesktopCustomerAction('pin', /** @type {CustomEvent} */ (event).detail?.customerId);
+  });
+
+  var desktopTools = document.getElementById('cwExportTools');
+  if (desktopTools) {
+    desktopTools.classList.add('cw-desktop-tools');
+    [['pin', 'bookmark', '固定到托盘或取消固定'], ['capture', 'edit', '快速记录']].forEach(function(item) {
+      if (!(item[0] === 'pin' ? window.trosaDesktop.togglePin : window.trosaDesktop.openQuickCapture)) return;
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'cw-link cw-link-ic cw-desktop-action';
+      button.title = item[2];
+      button.setAttribute('aria-label', item[2]);
+      button.innerHTML = typeof handIcon === 'function' ? handIcon(item[1], { cls: 'cw-ic' }) : uiIcon(item[1]);
+      button.onclick = async function() {
+        button.disabled = true;
+        try { await runDesktopCustomerAction(item[0], _customerDetailCache?.id); }
+        finally { button.disabled = false; }
+      };
+      desktopTools.prepend(button);
+    });
+  }
+}
+
 async function openEditModal(id, options) {
   id = Number(id);
   if (!id) return;
@@ -451,6 +505,12 @@ async function openEditModal(id, options) {
   var modal = document.getElementById('customerEditModal');
   if (!modal) return;
   var workspaceAlreadyOpen = modal.classList.contains('show');
+  // A direct route must render here, otherwise the child window opens itself.
+  // Timeline jumps need the in-page reader to locate the exact record.
+  if (window.trosaDesktop?.isDesktop && window.trosaDesktop.openCustomerWindow &&
+      !options.fromRoute && !locateKey && !workspaceAlreadyOpen) {
+    return runDesktopCustomerAction('open', id);
+  }
   if (!workspaceAlreadyOpen) {
     // Today keeps its own page underneath the workspace so closing lands back on
     // the same selected customer, scroll position and page contents.
@@ -576,8 +636,7 @@ async function openEditModal(id, options) {
     if (!c || !c.id) throw new Error('客户资料为空');
     writeCustomerWorkspaceShell(c);
     rememberRecentCustomer(c.id);
-    // The name is the address; a link written with an id (or a name that has
-    // since changed) settles on the customer's current name.
+    // Keep the numeric address in Electron for deep links and notifications.
     replaceAppRoute(customerAddressUrl(c));
     document.getElementById('editCustomerId').value = c.id;
     updateCustomerWorkspaceIdentity(c);
@@ -655,7 +714,7 @@ async function copyEmailsToClipboard(emails) {
     showToast('已复制 ' + unique.length + ' 个邮箱到剪贴板', 'success');
     return true;
   } catch (e) {
-    await showAppPrompt({ title: '复制邮箱', message: '浏览器未能直接复制，请从下方复制。', label: '邮箱地址', value: text, readonly: true, submitLabel: '完成' });
+    await showAppPrompt({ title: '复制邮箱', message: '未能自动复制，请从下方复制。', label: '邮箱地址', value: text, readonly: true, submitLabel: '完成' });
     return false;
   }
 }
@@ -2038,7 +2097,7 @@ function copyContactValue(button) {
       return true;
     }
     // 与 copyEmailsToClipboard 相同的降级：浏览器复制失败时给出只读输入框让人手动复制。
-    showAppPrompt({ title: '复制', message: '浏览器未能直接复制，请从下方复制。', label: '内容', value: text, readonly: true, submitLabel: '完成' });
+    showAppPrompt({ title: '复制', message: '未能自动复制，请从下方复制。', label: '内容', value: text, readonly: true, submitLabel: '完成' });
     return false;
   });
 }

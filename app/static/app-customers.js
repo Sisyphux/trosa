@@ -1589,7 +1589,7 @@ async function doExportEmails(customerIds) {
     await navigator.clipboard.writeText(text);
     showToast('已复制 ' + unique.length + ' 个邮箱到剪贴板', 'success');
   } catch(e) {
-    await showAppPrompt({ title: '客户邮箱', message: '浏览器未能直接复制，邮箱已整理在下方。', label: '邮箱地址', value: text, readonly: true, submitLabel: '完成' });
+    await showAppPrompt({ title: '客户邮箱', message: '未能自动复制，邮箱已整理在下方。', label: '邮箱地址', value: text, readonly: true, submitLabel: '完成' });
   }
 }
 
