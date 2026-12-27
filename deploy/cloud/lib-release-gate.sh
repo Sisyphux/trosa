@@ -238,11 +238,11 @@ release_gate_run_parallel() {
 # 分散到多个进程。具体分片计划由 release-test.sh 的 build_python_shard_plan 生成，
 # 这里只负责确定并行度。
 #
-# 默认 4 路，且不超过 CPU 数；TROSA_RELEASE_TEST_SHARDS 可显式覆盖（设为 1 即
+# 默认 8 路，且不超过 CPU 数；TROSA_RELEASE_TEST_SHARDS 可显式覆盖（设为 1 即
 # 回到单进程串行）。
 # 用法：release_gate_default_shards [<测试类数>]
 release_gate_default_shards() {
-  local groups=${1:-0} cpus n=4
+  local groups=${1:-0} cpus n=8
   if [[ -n "${TROSA_RELEASE_TEST_SHARDS:-}" ]]; then
     n="$TROSA_RELEASE_TEST_SHARDS"
   fi

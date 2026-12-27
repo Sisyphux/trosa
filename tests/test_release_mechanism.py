@@ -883,6 +883,23 @@ class ReleaseGateReuseContractTests(unittest.TestCase):
         )
         self.assertNotEqual(bad.returncode, 0)
 
+    def test_default_shard_count_is_eight_capped_by_cpus(self):
+        env = {k: v for k, v in os.environ.items()
+               if k != "TROSA_RELEASE_TEST_SHARDS"}
+        proc = subprocess.run(
+            ["bash", "-c",
+             'source "$1"; release_gate_default_shards 10',
+             "_", str(LIB_RELEASE_GATE)],
+            capture_output=True, text=True, timeout=30, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        cpus_proc = subprocess.run(
+            ["getconf", "_NPROCESSORS_ONLN"], capture_output=True, text=True,
+        )
+        raw = cpus_proc.stdout.strip()
+        cpus = int(raw) if cpus_proc.returncode == 0 and raw.isdigit() else 4
+        self.assertEqual(proc.stdout.strip(), str(min(8, cpus)))
+
 
 if __name__ == "__main__":
     unittest.main()

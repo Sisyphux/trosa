@@ -22,7 +22,7 @@
 #     --dir    指定要验证的代码树（默认：本脚本所在的树）
 #
 # 环境变量：
-#   TROSA_RELEASE_TEST_SHARDS   Python 回归的并行分片数（默认 4，上限为 CPU 数；
+#   TROSA_RELEASE_TEST_SHARDS   Python 回归的并行分片数（默认 8，上限为 CPU 数；
 #                               设为 1 即单进程串行）。用例集合不因此减少。
 set -euo pipefail
 export LC_ALL=C
@@ -276,7 +276,7 @@ print(f"PLAN\t{shards}\t{len(tests)}")
 PY
 }
 
-# Python 回归：按测试类做 LPT 分片并行执行（默认 4 路，可用
+# Python 回归：按测试类做 LPT 分片并行执行（默认 8 路，可用
 # TROSA_RELEASE_TEST_SHARDS 覆盖；1 即单进程串行）。
 #
 # 用例集合、环境变量与隔离方式都与串行门禁一致，区别只是把同一批测试分散到

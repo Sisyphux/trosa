@@ -34,6 +34,7 @@ class AgentInstructionTests(unittest.TestCase):
             "REVIEW.md",
             "docs/SYSTEM_STATE.md",
             "docs/AGENT_ACCESS.md",
+            "docs/AGENT_MAP.md",
         ):
             with self.subTest(path=rel):
                 self.assertTrue((ROOT / rel).exists(), rel)
