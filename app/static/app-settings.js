@@ -616,14 +616,14 @@ function renderGmailIntegrationStatus(status) {
   var state = status.status || (status.connected ? 'connected' : 'not_connected');
   var html = '';
   if (!status.configured) {
-    html = '<div class="gmail-integration-state gmail-integration-unavailable"><strong>尚未配置</strong><span>' + escapeHtml(status.configuration_message || '请由维护者完成 Gmail OAuth 与令牌加密配置。') + '</span></div>';
+    html = '<div class="gmail-integration-state gmail-integration-unavailable"><strong>尚未配置</strong><span>' + escapeHtml(status.configuration_message || '请联系管理员完成 Gmail 配置。') + '</span></div>';
   } else if (!status.connected) {
-    html = '<div class="gmail-integration-state"><strong>尚未连接 Gmail</strong><span>首次连接默认同步最近 90 天；之后会按新邮件增量读取。</span><button class="btn btn-sm btn-primary" type="button" onclick="connectGmailIntegration()">连接 Gmail</button></div>';
+    html = '<div class="gmail-integration-state"><strong>尚未连接 Gmail</strong><span>首次连接会同步最近 90 天的邮件，之后同步新邮件。</span><button class="btn btn-sm btn-primary" type="button" onclick="connectGmailIntegration()">连接 Gmail</button></div>';
   } else {
     var label = state === 'syncing' ? '正在同步…' : (state === 'needs_reconnect' ? '需要重新连接' : (state === 'error' ? '上次同步未完成' : '已连接'));
     var detail = [status.email || '已连接账号'];
     if (status.last_success_at) detail.push('上次同步成功于 ' + formatDate(status.last_success_at));
-    if (state === 'syncing') detail.push('邮件会在后台逐步记入时间线或 Inbox。');
+    if (state === 'syncing') detail.push('邮件正在加入沟通记录或 Inbox。');
     if (status.last_error) detail.push(status.last_error);
     var result = status.last_result || {};
     var counts = [];
@@ -659,7 +659,7 @@ async function connectGmailIntegration() {
   try {
     var result = await window.trosaDesktop.gmailAuthorize?.();
     if (!result?.ok) {
-      showToast(result?.opened ? 'Gmail 授权未启动，请在系统浏览器查看原因' : '无法启动 Gmail 授权，请稍后重试', 'error');
+      showToast(result?.opened ? 'Gmail 授权未完成，请在浏览器中查看原因' : '无法启动 Gmail 授权，请稍后重试', 'error');
     }
   } catch (error) {
     showToast('无法启动 Gmail 授权，请稍后重试', 'error');
