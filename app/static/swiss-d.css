@@ -168,7 +168,7 @@ svg.hi .s:nth-of-type(n+6){--pen-delay:315ms}
 .wait-in{animation:waitIn .01s linear .3s backwards}
 @keyframes waitIn{from{opacity:0}to{opacity:1}}
 .wait-pen{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;flex:none}
-.wait-pen path{stroke-dasharray:100 200;animation:waitScribble 1.5s cubic-bezier(.4,0,.2,1) infinite}
+.wait-pen:not(.dialogue-ink) path{stroke-dasharray:100 200;animation:waitScribble 1.5s cubic-bezier(.4,0,.2,1) infinite}
 @keyframes waitScribble{0%{stroke-dashoffset:100}50%{stroke-dashoffset:0}100%{stroke-dashoffset:-101}}
 .wait-block{gap:14px;padding:18px 0}
 .wait-paper{width:38px;height:46px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
@@ -547,31 +547,69 @@ html.motion-reduced .hand-tip{transition:none !important}
 /* 选中文字：墨底白字。旧规则沿用了 --dl-gold-soft(#f2f2f2)，落在 #f5f5f5 的焦点消息上几乎看不见，无法复制文字。 */
 html[data-type="swiss"] ::selection,#trosa ::selection{background:var(--dl-ink);color:var(--dl-paper)}
 
-/* ---- Inbox：助手正在做什么（一行小字 + 原话里画一笔）-----------------------------
-   唯一强调色橙红；没有进度时这些规则不生效，对话和以前完全一样。 */
+/* Inbox · 只在当前消息行落笔，进度文字与插画分别更新。 */
 html[data-type="swiss"]{--dl-accent:#e8431f}
-#trosa .dialogue-progress{display:none;align-items:baseline;gap:8px;font-size:var(--dl-fs-body-s);color:var(--dl-ink-2);line-height:1.6}
-#trosa .dialogue-msg--writing.has-progress .dialogue-progress{display:flex}
+#trosa .dialogue-msg--writing .dialogue-msg-body{display:flex;align-items:flex-start;gap:9px}
+#trosa .dialogue-progress{display:none;min-width:0;overflow-wrap:anywhere;color:var(--dl-ink-2);line-height:1.6}
+#trosa .dialogue-msg--writing.has-progress .dialogue-progress{display:block}
 #trosa .dialogue-msg--writing.has-progress .wait{display:none}
-#trosa .dialogue-progress-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--dl-accent,#e8431f);transform:translateY(-1px)}
-#trosa .dialogue-progress-text{animation:dlProgressIn var(--dl-dur,.28s) var(--dl-ease,ease) both}
 #trosa .dialogue-progress-text b{font-weight:700;color:var(--dl-ink)}
 #trosa .dialogue-msg--writing{scroll-margin-bottom:200px;transition:opacity var(--dl-dur,.28s) var(--dl-ease,ease)}
 #trosa .dialogue-msg--writing.is-leaving{opacity:0}
-#trosa .dialogue-mark{background:linear-gradient(var(--dl-accent,#e8431f),var(--dl-accent,#e8431f)) 0 100%/100% 1.5px no-repeat;
-  padding-bottom:2px;animation:dlMarkIn var(--dl-dur-slow,.55s) var(--dl-ease,ease) both}
-#trosa .dialogue-mark--mail{outline:1.5px solid var(--dl-accent,#e8431f);outline-offset:1px;background:none;padding-bottom:0}
-#trosa .dialogue-mark.is-erasing{animation:dlMarkOut var(--dl-dur,.28s) var(--dl-ease,ease) both}
-@keyframes dlProgressIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-@keyframes dlMarkIn{from{background-size:0 1.5px;outline-color:transparent}to{background-size:100% 1.5px}}
-@keyframes dlMarkOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-4px)}}
-@media (prefers-reduced-motion:reduce){
-  #trosa .dialogue-progress-text,#trosa .dialogue-mark,#trosa .dialogue-mark.is-erasing{animation:none !important}
-  #trosa .dialogue-mark.is-erasing{opacity:0}
-  #trosa .dialogue-msg--writing{transition:none}
+.dialogue-ink{width:46px;height:31px;margin-block:-5px;stroke-width:1.65;stroke-linejoin:round;color:var(--dl-ink);overflow:visible;
+  --ink-cycle:2.65s;--ink-pace:cubic-bezier(.36,.03,.32,1)}
+.dialogue-ink[data-ink="think"]{--ink-cycle:3.35s;--ink-lift:translate(-31px,4px)}
+.dialogue-ink[data-ink="write"]{--ink-lift:translate(-30px,3px)}
+.dialogue-ink .ink-accent{stroke:var(--dl-accent,#e8431f);stroke-width:1.95}
+.dialogue-ink .ink-faint{opacity:.34}
+.dialogue-ink .ink-nib{offset-rotate:0deg;offset-anchor:0px 0px;offset-distance:100%}
+.dialogue-ink :is(.ink-trail,.ink-read){stroke-dasharray:100 200}
+/* 提笔时从墨线之上回到起点，不倒着写，也不让笔闪灭。 */
+@keyframes dlNib{
+  0%,8%{offset-distance:0%;transform:none}
+  64%,78%{offset-distance:100%;transform:none}
+  87%{offset-distance:100%;transform:translate(-12px,-4px) rotate(-10deg)}
+  100%{offset-distance:100%;transform:var(--ink-lift,translate(-28px,1px))}
 }
-html.motion-reduced #trosa :is(.dialogue-progress-text,.dialogue-mark,.dialogue-mark.is-erasing){animation:none !important}
-html.motion-reduced #trosa .dialogue-mark.is-erasing{opacity:0}
+@keyframes dlTrail{
+  0%,8%{stroke-dashoffset:100;opacity:1}
+  64%,78%{stroke-dashoffset:0;opacity:1}
+  94%,100%{stroke-dashoffset:0;opacity:0}
+}
+@keyframes dlRead{
+  0%,8%{stroke-dashoffset:100;opacity:1}
+  30%,60%{stroke-dashoffset:0;opacity:1}
+  74%,100%{stroke-dashoffset:0;opacity:0}
+}
+@keyframes dlLens{
+  0%,100%{transform:translate(-3px,-1px)}
+  35%,45%{transform:translate(10px,-2px)}
+  68%,76%{transform:translate(4px,3px)}
+}
+@keyframes dlProgressIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+/* 批注只改变底纹，换词时原文始终可见。换行的邮箱每行独立收边。 */
+#trosa .dialogue-mark{
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 5' preserveAspectRatio='none'%3E%3Cpath d='M1 3.6Q24 1 51 2.6T99 1.6' fill='none' stroke='%23e8431f' stroke-width='1.55' stroke-linecap='round'/%3E%3C/svg%3E") left bottom/100% 5px no-repeat;
+  padding-bottom:3px;-webkit-box-decoration-break:clone;box-decoration-break:clone
+}
+#trosa .dialogue-mark--mail{
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 27' preserveAspectRatio='none'%3E%3Cpath d='M106 2C76 1 11 0 4 6C0 9 1 20 6 23C14 27 126 26 144 22C151 19 149 7 144 5C137 2 116 1 94 3' fill='none' stroke='%23e8431f' stroke-width='1.4' vector-effect='non-scaling-stroke' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-size:100% 100%;padding:5px 5px;margin-inline:-5px
+}
+@keyframes dlMarkIn{from{background-size:0 5px}}
+@keyframes dlMarkOut{to{background-size:0 5px}}
+@media (prefers-reduced-motion:no-preference){
+  html:not(.motion-reduced) .dialogue-ink .ink-trail{animation:dlTrail var(--ink-cycle) var(--ink-pace) infinite}
+  html:not(.motion-reduced) .dialogue-ink .ink-nib{animation:dlNib var(--ink-cycle) var(--ink-pace) infinite}
+  html:not(.motion-reduced) .dialogue-ink .ink-read{animation:dlRead 3s ease-in-out infinite}
+  html:not(.motion-reduced) .dialogue-ink .ink-next{animation-delay:.78s;animation-fill-mode:backwards}
+  html:not(.motion-reduced) .dialogue-ink .ink-lens{animation:dlLens 3.4s ease-in-out infinite}
+  html:not(.motion-reduced) #trosa .dialogue-progress-text{display:block;animation:dlProgressIn .25s ease-out both}
+  html:not(.motion-reduced) #trosa .dialogue-mark:not(.dialogue-mark--mail){animation:dlMarkIn .48s ease-out both}
+  html:not(.motion-reduced) #trosa .dialogue-mark.is-erasing:not(.dialogue-mark--mail){animation:dlMarkOut .25s ease both}
+}
+@media (prefers-reduced-motion:reduce){#trosa .dialogue-msg--writing{transition:none}}
+html.motion-reduced #trosa .dialogue-msg--writing{transition:none}
 /* 客户工作区可读性与点击区（2026-11-09）：版式不变，只修小字、浅字和过小的点击目标。
    “下一步”小标签原为 #8f8f8f（白底约 3.3:1），改用 --dl-mut；沟通行内操作与快捷顺延等 10px 左右的字提到 12px 以上，
    点击区不小于 36px；分区图标补足点击区；空的“当前等待”加下划线，看得出可点。 */

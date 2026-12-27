@@ -19739,13 +19739,11 @@ function dialogueFocusIndex(messages, group) {
 // 只改状态行和标记那一小块，不重绘整页。助手回话出现后整体淡出，再正常刷新对话。
 var DIALOGUE_PROGRESS_POLL_MS = 1800;
 var dialogueProgressTimer = null;
-var dialogueProgressKey = '';
 var dialogueProgressBusy = false;
 var dialogueProgressSeen = false;
 
 function dialogueProgressStop() {
   if (dialogueProgressTimer) { clearTimeout(dialogueProgressTimer); dialogueProgressTimer = null; }
-  dialogueProgressKey = '';
   dialogueProgressSeen = false;
 }
 
@@ -19784,7 +19782,7 @@ function dialogueProgressLeave() {
   var row = document.querySelector('#dialogueMessages .dialogue-msg--writing');
   if (row) row.classList.add('is-leaving');
   paintDialogueMarks([]);
-  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var reduced = _motionReduced || document.documentElement.classList.contains('motion-reduced');
   var id = dialogueSelectedId;
   setTimeout(function() { if (dialogueSelectedId === id) reloadDialogueThread(); }, reduced ? 0 : 300);
 }
@@ -19807,6 +19805,37 @@ function dialogueProgressLineHtml(text, marks) {
   return html + escapeHtml(text.slice(cursor));
 }
 
+// 只按公开进度选画，不推算进度。复合句「已查完…，正在想下一步」按末句绘制。
+function dialogueInkMode(text) {
+  if (/(^|，)正在想下一步$/.test(text)) return 'think';
+  if (/^正在(看|读)/.test(text)) return 'read';
+  if (/^正在查/.test(text)) return 'lookup';
+  if (/^正在(写|保存|记下|更新)/.test(text)) return 'write';
+  return 'idle';
+}
+
+function dialogueInkArt(mode) {
+  if (mode === 'read') {
+    return '<path d="M23 10Q16 6 5 7L5.5 26Q16 25 23 29Q32 25 41 26L41.5 7Q31 6 23 10L23 28"/>' +
+      '<path class="ink-faint" d="M9 13L19 14M9 18L17 19M27 14L37 13M27 19L35 18"/>' +
+      '<path class="ink-accent ink-read" pathLength="100" d="M9 16Q14 16 19 17"/>' +
+      '<path class="ink-accent ink-read ink-next" pathLength="100" d="M27 21Q32 20 36 20"/>';
+  }
+  if (mode === 'lookup') {
+    return '<path class="ink-faint" d="M5 10Q19 9 35 10M5 16L30 16.5M5 22Q15 21 25 22"/>' +
+      '<g class="ink-lens"><path fill="white" d="M20 6C7 4 6 23 18 23C29 23 31 8 19 6M24 21Q29 25 33 30"/>' +
+      '<path class="ink-accent" d="M14 16Q18 15 23 15"/></g>';
+  }
+  // 笔尖走的路线和纸上留下的墨迹共用一条曲线。
+  var d = mode === 'think' ? 'M2 24C11 25 21 16 16 12C11 8 7 23 17 25C26 27 32 15 26 16C21 17 21 28 33 20'
+    : mode === 'write' ? 'M2 23Q7 17 8 21T15 20Q20 14 18 22Q17 25 24 21L32 20'
+    : 'M3 22Q9 18 13 22T23 22Q27 20 31 21';
+  return '<path class="ink-trail" pathLength="100" d="' + d + '"/>' +
+    '<g class="ink-nib" style="offset-path:path(\'' + d + '\')">' +
+      '<path fill="white" d="M0 0Q1 -8 8 -13Q18 -20 14 -10Q11 -3 0 0Z"/>' +
+      '<path class="ink-accent" d="M0 0Q4 -5 10 -10"/></g>';
+}
+
 function paintDialogueProgress(progress) {
   var row = document.querySelector('#dialogueMessages .dialogue-msg--writing');
   if (!row) return;
@@ -19815,11 +19844,18 @@ function paintDialogueProgress(progress) {
   var text = progress && typeof progress.text === 'string' ? progress.text : '';
   var marks = text && Array.isArray(progress.marks) ? progress.marks.filter(function(m) { return typeof m === 'string' && m; }) : [];
   var key = text + '\u0001' + marks.join('\u0001');
-  if (key === dialogueProgressKey) return;
-  dialogueProgressKey = key;
+  // 同一条对话重新渲染时保留落笔位置，不重播同一句或重复播报。
+  if (key === line._progressKey) return;
+  line._progressKey = key;
+  var ink = row.querySelector('.dialogue-ink');
+  var mode = dialogueInkMode(text);
+  if (ink && ink.dataset.ink !== mode) {
+    ink.dataset.ink = mode;
+    ink.innerHTML = dialogueInkArt(mode);
+  }
   row.classList.toggle('has-progress', !!text);
   line.innerHTML = text
-    ? '<i class="dialogue-progress-dot" aria-hidden="true"></i><span class="dialogue-progress-text">' + dialogueProgressLineHtml(text, marks) + '</span>'
+    ? '<span class="dialogue-progress-text">' + dialogueProgressLineHtml(text, marks) + '</span>'
     : '';
   paintDialogueMarks(marks);
   // 矮屏（比如 200% 缩放）里输入框会盖住它：状态行首次出现时把它带进视野。
@@ -19842,25 +19878,25 @@ function paintDialogueMarks(marks) {
   }
   var current = target.querySelector('.dialogue-mark:not(.is-erasing)');
   if (current && wanted && current.getAttribute('data-mark') === wanted.toLowerCase()) return;
-  if (current) {
-    current.classList.add('is-erasing');
-    var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    var gone = current;
-    setTimeout(function() {
-      var parent = gone.parentNode;
-      if (!parent) return;
-      while (gone.firstChild) parent.insertBefore(gone.firstChild, gone);
-      parent.removeChild(gone);
-      parent.normalize();
-    }, reduced ? 0 : 320);
+  function unwrap(mark) {
+    var parent = mark.parentNode;
+    if (!parent) return;
+    while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+    parent.removeChild(mark);
+    parent.normalize();
   }
-  if (!wanted) return;
-  var needle = wanted.toLowerCase();
-  var walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT, {
-    acceptNode: function(node) {
-      return node.parentNode.closest && node.parentNode.closest('.is-erasing') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+  // 新旧词可能重叠（公司全称 → 简称）。先还原文本节点再找下一处。
+  if (wanted) {
+    target.querySelectorAll('.dialogue-mark').forEach(unwrap);
+  } else {
+    if (current) {
+      current.classList.add('is-erasing');
+      setTimeout(function() { unwrap(current); }, _motionReduced ? 0 : 300);
     }
-  });
+    return;
+  }
+  var needle = wanted.toLowerCase();
+  var walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
   var node;
   while ((node = walker.nextNode())) {
     var at = node.data.toLowerCase().indexOf(needle);
@@ -19953,7 +19989,9 @@ function renderDialogueThreadHtml() {
       closingSummary +
       (group === 'sela' ? '<div class="dialogue-msg dialogue-msg--writing" data-state="sela-writing">' +
         '<div class="dialogue-msg-head"><span class="dialogue-msg-who">助手</span></div>' +
-        '<div class="dialogue-msg-body">' + waitHtml('在处理…', 'inline') +
+        '<div class="dialogue-msg-body">' +
+        '<svg class="wait-pen dialogue-ink" data-ink="idle" viewBox="0 0 50 34" aria-hidden="true">' + dialogueInkArt('idle') + '</svg>' +
+        '<span class="wait" role="status">在处理…</span>' +
         '<div class="dialogue-progress" aria-live="polite"></div></div></div>' : '') +
       closedNoteHtml +
       '</div>' +
