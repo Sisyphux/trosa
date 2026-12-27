@@ -1272,7 +1272,7 @@
 </template>
 
 <template id="whatsNewDemoWorkbuddy" data-whats-new-demo="workbuddy">
-  <div class="wn-demo wn-wb-demo" data-demo="workbuddy" data-wn-interval="4200">
+  <div class="wn-demo wn-wb-demo" data-demo="workbuddy" data-wn-interval="5200" data-wn-work-delay="2000">
     <div class="wn-wb-top">
       <div class="wn-wb-gate">
         <span class="wn-wb-title">客户对话</span>
@@ -1288,13 +1288,43 @@
       <div class="wn-wb-scene" data-wn-scene="0">
         <p class="wn-wb-hint">点「登录 WorkBuddy」，在打开的页面登录；授权完回到这里就能用。不用装软件、不用填 Key。</p>
       </div>
-      <div class="wn-wb-scene" data-wn-scene="1">
-        <div class="wn-wb-working"><span class="wn-wb-dots" aria-hidden="true"><i></i><i></i><i></i></span>正在搜索客户和官网…</div>
+      <div class="wn-wb-scene" data-wn-scene="1" data-wn-work-delay="2800">
+        <div class="wn-wb-working">
+          <div class="wn-wb-pc">
+            <div class="wn-wb-pc-bar">
+              <span class="wn-wb-pc-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="wn-wb-pc-title">后台电脑 · 正在工作</span>
+              <span class="wn-wb-pc-status">打开官网</span>
+            </div>
+            <div class="wn-wb-pc-body wn-wb-research">
+              <div class="wn-wb-browser">
+                <div class="wn-wb-url">acme-plastics.com/about/team</div>
+                <div class="wn-wb-page">
+                  <div class="wn-wb-page-nav"><span>About</span><span class="is-on">Team</span><span>Contact</span></div>
+                  <div class="wn-wb-page-title">Our Team</div>
+                  <div class="wn-wb-person is-found"><b>Jane Doe</b><span>Purchasing Manager</span></div>
+                  <div class="wn-wb-person"><b>John Smith</b><span>Sales Manager</span></div>
+                </div>
+              </div>
+              <div class="wn-wb-search">
+                <div class="wn-wb-search-q">"Acme Plastics" purchasing manager</div>
+                <div class="wn-wb-search-r"><b>Jane Doe — Purchasing Manager</b><span>linkedin.com/in/janedoe</span></div>
+                <div class="wn-wb-search-r"><b>Acme Plastics | Acrylic Sheets</b><span>acme-plastics.com</span></div>
+              </div>
+            </div>
+            <div class="wn-wb-pc-log">
+              <span style="--i:0">打开官网</span>
+              <span style="--i:1">读 About / Team / Contact</span>
+              <span style="--i:2">搜索采购负责人</span>
+              <span style="--i:3">核对 LinkedIn</span>
+            </div>
+          </div>
+        </div>
         <div class="wn-wb-result">
-          <div class="wn-msg is-user"><span class="wn-bubble">这家公司该找谁？</span></div>
+          <div class="wn-msg is-user"><span class="wn-bubble">acme-plastics.com 这家帮我做下背调，找一下采购负责人</span></div>
           <div class="wn-msg is-ai">
             <div class="wn-answer">
-              <p>最该找采购负责人 <b>Jane Doe</b>，邮箱 jane@acme.com（推断）。</p>
+              <p>Acme Plastics 做亚克力板材（美国），最该找采购负责人 <b>Jane Doe</b>（Purchasing Manager）；邮箱 jane@acme.com 是按域名推断的，未核实。</p>
               <div class="wn-card wn-record" data-wn-cursor="1">
                 <span class="wn-card-title">新联系人</span>
                 <div class="wn-record-grid">
@@ -1311,7 +1341,26 @@
         </div>
       </div>
       <div class="wn-wb-scene" data-wn-scene="2">
-        <div class="wn-wb-working"><span class="wn-wb-dots" aria-hidden="true"><i></i><i></i><i></i></span>正在翻沟通记录…</div>
+        <div class="wn-wb-working">
+          <div class="wn-wb-pc">
+            <div class="wn-wb-pc-bar">
+              <span class="wn-wb-pc-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="wn-wb-pc-title">后台电脑 · 正在工作</span>
+              <span class="wn-wb-pc-status">翻沟通记录</span>
+            </div>
+            <div class="wn-wb-pc-body wn-wb-files">
+              <div class="wn-wb-file" style="--i:0"><span>11-28 报价已发出.pdf</span><span class="wn-wb-file-tag">已读</span></div>
+              <div class="wn-wb-file" style="--i:1"><span>11-20 WhatsApp 聊天记录.zip</span><span class="wn-wb-file-tag">已读</span></div>
+              <div class="wn-wb-file" style="--i:2"><span>11-12 寄样单.pdf</span><span class="wn-wb-file-tag">已读</span></div>
+              <div class="wn-wb-extract">聊天记录里客户说：样品测试结果下周出来，出来后再谈价格。</div>
+            </div>
+            <div class="wn-wb-pc-log">
+              <span style="--i:0">翻 12 条沟通记录</span>
+              <span style="--i:1">读 3 个附件</span>
+              <span style="--i:2">汇总进度</span>
+            </div>
+          </div>
+        </div>
         <div class="wn-wb-result">
           <div class="wn-msg is-user"><span class="wn-bubble">这家最近聊到哪了？</span></div>
           <div class="wn-msg is-ai">
@@ -1320,7 +1369,25 @@
         </div>
       </div>
       <div class="wn-wb-scene" data-wn-scene="3">
-        <div class="wn-wb-working"><span class="wn-wb-dots" aria-hidden="true"><i></i><i></i><i></i></span>正在思考该跟进谁…</div>
+        <div class="wn-wb-working">
+          <div class="wn-wb-pc">
+            <div class="wn-wb-pc-bar">
+              <span class="wn-wb-pc-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="wn-wb-pc-title">后台电脑 · 正在工作</span>
+              <span class="wn-wb-pc-status">查客户和待办</span>
+            </div>
+            <div class="wn-wb-pc-body wn-wb-scan">
+              <div class="wn-wb-scan-row" style="--i:0"><b>Acme Acrylics</b><span>等样品测试结果</span></div>
+              <div class="wn-wb-scan-row" style="--i:1"><b>Northwind Plastics</b><span>报价后未回复</span></div>
+              <div class="wn-wb-scan-row" style="--i:2"><b>Harbor Displays</b><span>新联系人待确认</span></div>
+            </div>
+            <div class="wn-wb-pc-log">
+              <span style="--i:0">查 48 个客户</span>
+              <span style="--i:1">看未完成待办</span>
+              <span style="--i:2">按最近沟通排序</span>
+            </div>
+          </div>
+        </div>
         <div class="wn-wb-result">
           <div class="wn-msg is-user"><span class="wn-bubble">最近有什么值得跟进的？</span></div>
           <div class="wn-msg is-ai">
@@ -1335,7 +1402,23 @@
         </div>
       </div>
       <div class="wn-wb-scene" data-wn-scene="4">
-        <div class="wn-wb-working"><span class="wn-wb-dots" aria-hidden="true"><i></i><i></i><i></i></span>正在写待办…</div>
+        <div class="wn-wb-working">
+          <div class="wn-wb-pc">
+            <div class="wn-wb-pc-bar">
+              <span class="wn-wb-pc-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="wn-wb-pc-title">后台电脑 · 正在工作</span>
+              <span class="wn-wb-pc-status">写待办</span>
+            </div>
+            <div class="wn-wb-pc-body wn-wb-form">
+              <div class="wn-wb-form-row" style="--i:0"><i>动作</i>跟进样品测试结果</div>
+              <div class="wn-wb-form-row" style="--i:1"><i>日期</i>2026-12-31（周三）</div>
+            </div>
+            <div class="wn-wb-pc-log">
+              <span style="--i:0">算日期</span>
+              <span style="--i:1">写待办</span>
+            </div>
+          </div>
+        </div>
         <div class="wn-wb-result">
           <div class="wn-msg is-user"><span class="wn-bubble">下周三提醒我跟进样品测试结果</span></div>
           <div class="wn-msg is-ai">
@@ -1354,7 +1437,23 @@
         </div>
       </div>
       <div class="wn-wb-scene" data-wn-scene="5">
-        <div class="wn-wb-working"><span class="wn-wb-dots" aria-hidden="true"><i></i><i></i><i></i></span>正在写邮件草稿…</div>
+        <div class="wn-wb-working">
+          <div class="wn-wb-pc">
+            <div class="wn-wb-pc-bar">
+              <span class="wn-wb-pc-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="wn-wb-pc-title">后台电脑 · 正在工作</span>
+              <span class="wn-wb-pc-status">写邮件草稿</span>
+            </div>
+            <div class="wn-wb-pc-body wn-wb-editor">
+              <div class="wn-wb-editor-line" style="--i:0">Hi Jane,</div>
+              <div class="wn-wb-editor-line" style="--i:1">just checking in on the sample test results…</div>
+            </div>
+            <div class="wn-wb-pc-log">
+              <span style="--i:0">看上次报价</span>
+              <span style="--i:1">写草稿</span>
+            </div>
+          </div>
+        </div>
         <div class="wn-wb-result">
           <div class="wn-msg is-user"><span class="wn-bubble">帮我写一封跟进邮件草稿</span></div>
           <div class="wn-msg is-ai">
@@ -1376,9 +1475,9 @@
         <span class="wn-demo-step tnum">1 / 6</span>
       </span>
       <span class="wn-demo-caption is-current" data-phase="0">点「登录 WorkBuddy」，登录一次就能用</span>
-      <span class="wn-demo-caption" data-phase="1">问「这家公司该找谁」，找到的新联系人确认后存进客户档案</span>
-      <span class="wn-demo-caption" data-phase="2">问「这家最近聊到哪了」</span>
-      <span class="wn-demo-caption" data-phase="3">问「最近有什么值得跟进的」</span>
+      <span class="wn-demo-caption" data-phase="1">发它一个官网，它会自己去打开网站、搜公开资料，找出该找的人</span>
+      <span class="wn-demo-caption" data-phase="2">问「这家最近聊到哪了」，它会翻沟通记录和附件</span>
+      <span class="wn-demo-caption" data-phase="3">问「最近有什么值得跟进的」，它帮你排好</span>
       <span class="wn-demo-caption" data-phase="4">说一句「下周三提醒我」，确认后直接建待办</span>
       <span class="wn-demo-caption" data-phase="5">让它写一封跟进邮件草稿</span>
     </div>

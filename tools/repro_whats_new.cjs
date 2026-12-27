@@ -163,21 +163,22 @@ async function runScenario(browser, options, outDir, report) {
     });
     check('auto-open', '登录进入应用后自动弹出「新功能」弹窗', modalState.visible, JSON.stringify({ title: modalState.title, date: modalState.date }));
     check('content', '展示标题、日期、更新内容与 3 步教程',
-      modalState.title === '客户对话能帮你问客户了' && modalState.date === '2026年12月26日' &&
-      modalState.summary === '点一下登录，就能在对话里问客户、找联系人、建待办、写邮件草稿。' &&
+      modalState.title === '客户对话能帮你查客户了' && modalState.date === '2026年12月26日' &&
+      modalState.summary === '发它一个官网，它会自己去查：找联系人、看进度、建待办、写邮件草稿。' &&
       modalState.changes === 3 && modalState.steps === 3 && /登录 WorkBuddy/.test(modalState.body) &&
-      /新联系人/.test(modalState.body) && /待办/.test(modalState.body) && /邮件草稿/.test(modalState.body),
+      /官网/.test(modalState.body) && /联系人/.test(modalState.body) && /待办/.test(modalState.body) && /邮件草稿/.test(modalState.body),
       JSON.stringify({ summary: modalState.summary, changes: modalState.changes, steps: modalState.steps }));
-    check('demo-present', '弹窗内展示客户对话教学演示（登录、找新联系人、聊进度、值得跟进、建待办、邮件草稿）',
+    check('demo-present', '弹窗内展示客户对话教学演示（登录、后台电脑查官网找联系人、聊进度、值得跟进、建待办、邮件草稿）',
       modalState.demoVisible && modalState.demoScenes === 6 && modalState.demoCaptions === 6 &&
       modalState.demoDots === 6 && modalState.demoStep === '1 / 6' &&
       modalState.demoShownScenes.join(',') === '0' &&
-      /登录 WorkBuddy/.test(modalState.demoText) && /这家公司该找谁/.test(modalState.demoText) &&
+      /登录 WorkBuddy/.test(modalState.demoText) && /acme-plastics.com/.test(modalState.demoText) &&
+      /后台电脑/.test(modalState.demoText) && /打开官网/.test(modalState.demoText) &&
       /新联系人/.test(modalState.demoText) && /保存联系人/.test(modalState.demoText) &&
       /这家最近聊到哪了/.test(modalState.demoText) && /最近有什么值得跟进的/.test(modalState.demoText) &&
       /创建待办/.test(modalState.demoText) && /邮件草稿/.test(modalState.demoText) &&
-      /复制后贴进邮箱发送/.test(modalState.demoText) && /正在搜索客户和官网/.test(modalState.demoText) &&
-      /正在思考该跟进谁/.test(modalState.demoText) && /正在写邮件草稿/.test(modalState.demoText),
+      /复制后贴进邮箱发送/.test(modalState.demoText) && /翻沟通记录/.test(modalState.demoText) &&
+      /查客户和待办/.test(modalState.demoText) && /写邮件草稿/.test(modalState.demoText),
       JSON.stringify({ phase: modalState.demoPhase, scenes: modalState.demoScenes, shown: modalState.demoShownScenes, captions: modalState.demoCaptions }));
     check('single-primary', '小弹窗只有一个 btn-primary，主按钮是「知道了」',
       modalState.solidCount === 1 &&
@@ -196,7 +197,7 @@ async function runScenario(browser, options, outDir, report) {
       step: (document.querySelector('#whatsNewDemo .wn-demo-step')?.textContent || '').trim(),
       currentDot: Array.from(document.querySelectorAll('#whatsNewDemo .wn-demo-dot')).findIndex((el) => el.classList.contains('is-current')),
     }));
-    check('demo-advances', '教学演示按 4.2 秒一步自动推进，场景、圆点和步数同步',
+    check('demo-advances', '教学演示按 5.2 秒一步自动推进，场景、圆点和步数同步',
       phaseBefore === '0' && phaseAfter.phase === '1' && phaseAfter.shown.join(',') === '1' &&
       phaseAfter.step === '2 / 6' && phaseAfter.currentDot === 1,
       JSON.stringify({ before: phaseBefore, after: phaseAfter }));
@@ -209,12 +210,21 @@ async function runScenario(browser, options, outDir, report) {
         workingDisplay: working ? getComputedStyle(working).display : '',
         resultDisplay: result ? getComputedStyle(result).display : '',
         ready: !!scene?.classList.contains('is-ready'),
+        pc: !!working?.querySelector('.wn-wb-pc'),
+        browser: !!working?.querySelector('.wn-wb-browser'),
+        search: !!working?.querySelector('.wn-wb-search'),
+        logItems: working?.querySelectorAll('.wn-wb-pc-log span').length || 0,
       };
     });
-    check('demo-working', '每步先显示 AI 正在工作（搜索、思考、写），再给出结果',
-      /正在搜索客户和官网/.test(workingState.workingText) && workingState.workingDisplay !== 'none' &&
-      workingState.resultDisplay === 'none' && !workingState.ready,
+    check('demo-working', '每步先显示后台电脑正在工作（打开官网、读页面、搜索、核对），再给出结果',
+      /后台电脑/.test(workingState.workingText) && /打开官网/.test(workingState.workingText) &&
+      /acme-plastics.com/.test(workingState.workingText) && /purchasing manager/.test(workingState.workingText) &&
+      workingState.workingDisplay !== 'none' && workingState.resultDisplay === 'none' && !workingState.ready &&
+      workingState.pc && workingState.browser && workingState.search && workingState.logItems === 4,
       JSON.stringify(workingState));
+    await page.waitForTimeout(1800);
+    await page.screenshot({ path: path.join(outDir, '01a-demo-working.png') });
+    report.screenshots.push('01a-demo-working.png');
     await page.waitForFunction(() => document.querySelector('#whatsNewDemo [data-wn-scene="1"]')?.classList.contains('is-ready'), null, { timeout: 4000 });
     await page.waitForTimeout(260);
     await page.screenshot({ path: path.join(outDir, '01b-demo-phase.png') });
@@ -224,7 +234,7 @@ async function runScenario(browser, options, outDir, report) {
     await page.waitForTimeout(4800);
     const hoverPhaseAfter = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
     await page.mouse.move(10, 10);
-    await page.waitForTimeout(4800);
+    await page.waitForTimeout(5600);
     const resumedPhase = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
     check('demo-hover-pause', '鼠标停在演示上暂停，移开后继续下一步',
       hoverPhase === '1' && hoverPhaseAfter === '1' && resumedPhase === '2',
@@ -305,7 +315,7 @@ async function runScenario(browser, options, outDir, report) {
       history.entry.includes('新功能与教程') && history.cardVisible,
       JSON.stringify(history.entry));
     check('history-list', '设置页列出历史更新',
-      history.entries.length === 2 && /客户对话能帮你问客户了/.test(history.entries[0]) && /2026年12月26日/.test(history.entries[0]) &&
+      history.entries.length === 2 && /客户对话能帮你查客户了/.test(history.entries[0]) && /2026年12月26日/.test(history.entries[0]) &&
       /邮箱核验上线/.test(history.entries[1]) && /2026年12月17日/.test(history.entries[1]),
       JSON.stringify(history.entries));
     await shot('03-settings-history.png');
@@ -332,7 +342,7 @@ async function runScenario(browser, options, outDir, report) {
       await amy.page.waitForSelector('#whatsNewModal.show', { timeout: 15000 });
       await settle(amy.page);
       const amyTitle = await amy.page.locator('#whatsNewTitle').innerText();
-      check('member-isolated', '另一成员未读状态独立，登录后仍会看到公告', amyTitle === '客户对话能帮你问客户了', amyTitle);
+      check('member-isolated', '另一成员未读状态独立，登录后仍会看到公告', amyTitle === '客户对话能帮你查客户了', amyTitle);
       await amy.page.keyboard.press('Escape');
       await amy.page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });
       await amy.page.waitForTimeout(350);

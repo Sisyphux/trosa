@@ -1,23 +1,23 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18194",
-  "generatedAt": "2026-12-27T14:26:36.951Z",
+  "generatedAt": "2026-12-27T14:53:22.578Z",
   "checks": [
     {
       "id": "auto-open",
       "title": "登录进入应用后自动弹出「新功能」弹窗",
       "pass": true,
-      "detail": "{\"title\":\"客户对话能帮你问客户了\",\"date\":\"2026年12月26日\"}"
+      "detail": "{\"title\":\"客户对话能帮你查客户了\",\"date\":\"2026年12月26日\"}"
     },
     {
       "id": "content",
       "title": "展示标题、日期、更新内容与 3 步教程",
       "pass": true,
-      "detail": "{\"summary\":\"点一下登录，就能在对话里问客户、找联系人、建待办、写邮件草稿。\",\"changes\":3,\"steps\":3}"
+      "detail": "{\"summary\":\"发它一个官网，它会自己去查：找联系人、看进度、建待办、写邮件草稿。\",\"changes\":3,\"steps\":3}"
     },
     {
       "id": "demo-present",
-      "title": "弹窗内展示客户对话教学演示（登录、找新联系人、聊进度、值得跟进、建待办、邮件草稿）",
+      "title": "弹窗内展示客户对话教学演示（登录、后台电脑查官网找联系人、聊进度、值得跟进、建待办、邮件草稿）",
       "pass": true,
       "detail": "{\"phase\":\"0\",\"scenes\":6,\"shown\":[\"0\"],\"captions\":6}"
     },
@@ -35,15 +35,15 @@
     },
     {
       "id": "demo-advances",
-      "title": "教学演示按 4.2 秒一步自动推进，场景、圆点和步数同步",
+      "title": "教学演示按 5.2 秒一步自动推进，场景、圆点和步数同步",
       "pass": true,
       "detail": "{\"before\":\"0\",\"after\":{\"phase\":\"1\",\"shown\":[\"1\"],\"step\":\"2 / 6\",\"currentDot\":1}}"
     },
     {
       "id": "demo-working",
-      "title": "每步先显示 AI 正在工作（搜索、思考、写），再给出结果",
+      "title": "每步先显示后台电脑正在工作（打开官网、读页面、搜索、核对），再给出结果",
       "pass": true,
-      "detail": "{\"workingText\":\"正在搜索客户和官网…\",\"workingDisplay\":\"flex\",\"resultDisplay\":\"none\",\"ready\":false}"
+      "detail": "{\"workingText\":\"后台电脑 · 正在工作 打开官网 acme-plastics.com/about/team AboutTeamContact Our Team Jane DoePurchasing Manager John SmithSales Manager \\\"Acme Plastics\\\" purchasing manager Jane Doe — Purchasing Managerlinkedin.com/in/janedoe Acme Plastics | Acrylic Sheetsacme-plastics.com 打开官网 读 About / Team / Contact 搜索采购负责人 核对 LinkedIn\",\"workingDisplay\":\"flex\",\"resultDisplay\":\"none\",\"ready\":false,\"pc\":true,\"browser\":true,\"search\":true,\"logItems\":4}"
     },
     {
       "id": "demo-hover-pause",
@@ -91,7 +91,7 @@
       "id": "history-list",
       "title": "设置页列出历史更新",
       "pass": true,
-      "detail": "[\"客户对话能帮你问客户了 点一下登录，就能在对话里问客户、找联系人、建待办、写邮件草稿。 2026年12月26日 查看教程\",\"邮箱核验上线 粘贴多个邮箱，一次挑出能发的地址。 2026年12月17日 查看教程\"]"
+      "detail": "[\"客户对话能帮你查客户了 发它一个官网，它会自己去查：找联系人、看进度、建待办、写邮件草稿。 2026年12月26日 查看教程\",\"邮箱核验上线 粘贴多个邮箱，一次挑出能发的地址。 2026年12月17日 查看教程\"]"
     },
     {
       "id": "reopen-tutorial",
@@ -103,7 +103,7 @@
       "id": "member-isolated",
       "title": "另一成员未读状态独立，登录后仍会看到公告",
       "pass": true,
-      "detail": "客户对话能帮你问客户了"
+      "detail": "客户对话能帮你查客户了"
     },
     {
       "id": "esc-marks-seen-and-isolates",
@@ -145,6 +145,7 @@
   "measurements": {},
   "screenshots": [
     "01-auto-modal.png",
+    "01a-demo-working.png",
     "01b-demo-phase.png",
     "01c-demo-phase-2.png",
     "01c-demo-phase-3.png",

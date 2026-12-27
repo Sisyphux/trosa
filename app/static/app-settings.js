@@ -1513,11 +1513,12 @@ function startWhatsNewDemo(container) {
           scene.classList.add('is-ready');
           return;
         }
+        var sceneDelay = Number(scene.dataset.wnWorkDelay) || workDelay;
         _whatsNewWorkTimer = setTimeout(function() {
           _whatsNewWorkTimer = null;
           scene.classList.add('is-ready');
           placeCursor();
-        }, workDelay);
+        }, sceneDelay);
       });
     }
     placeCursor();
