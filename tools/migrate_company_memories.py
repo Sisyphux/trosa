@@ -517,6 +517,8 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
+        if args.apply:
+            _assert_safe_target()
         sela_root = args.sela_root or resolve_sela_root()
         drafts = build_drafts(sela_root, args.batch)
         result = {
