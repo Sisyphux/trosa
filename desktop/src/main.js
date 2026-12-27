@@ -231,8 +231,16 @@ function wireWebContents(webContents, { customerWindow = false } = {}) {
       template.push({ label: '复制链接地址', click: () => clipboard.writeText(params.linkURL) });
     }
     if (params.isEditable) {
-      template.push({ label: '粘贴', enabled: params.editFlags.canPaste, click: () => webContents.paste() });
-      template.push({ label: '复制', enabled: params.editFlags.canCopy, click: () => webContents.copy() });
+      if (template.length) template.push({ type: 'separator' });
+      template.push(
+        { role: 'undo', label: '撤销', enabled: params.editFlags.canUndo },
+        { role: 'redo', label: '重做', enabled: params.editFlags.canRedo },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切', enabled: params.editFlags.canCut },
+        { role: 'copy', label: '复制', enabled: params.editFlags.canCopy },
+        { role: 'paste', label: '粘贴', enabled: params.editFlags.canPaste },
+        { role: 'selectAll', label: '全选', enabled: params.editFlags.canSelectAll },
+      );
     } else if (params.selectionText && params.selectionText.trim()) {
       template.push({ label: '复制', click: () => clipboard.writeText(params.selectionText) });
     }
@@ -314,17 +322,16 @@ function showRetryPage(win, description, failedUrl) {
   const retryTarget = isOurUrl(failedUrl || '') ? failedUrl : core.pageUrl(BASE_URL, 'dashboard');
   const html = `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src ${new URL(retryTarget).origin}">
 <title>连接中断</title>
 <style>
   body { min-height:100vh; margin:0; display:grid; place-items:center; background:#fff;
          color:#111; font:16px/1.6 "PingFang SC","Microsoft YaHei UI",system-ui,sans-serif; }
   main { width:min(460px,82vw); padding:48px 0; }
-  svg { display:block; width:180px; stroke-linecap:round; stroke-linejoin:round; }
-  h1 { margin:26px 0 10px; font-size:36px; line-height:1.25; letter-spacing:-.04em; }
+  h1 { margin:0 0 10px; font-size:32px; line-height:1.25; letter-spacing:-.04em; }
   p { margin:0; color:#444; }
-  .detail,.status { margin-top:12px; font-size:14px; color:#565e69; overflow-wrap:anywhere; }
-  .row { display:flex; gap:12px; margin-top:26px; padding-top:20px; border-top:1px solid #d7dbe2; }
+  .status { margin-top:18px; font-size:14px; color:#686868; }
+  .row { display:flex; gap:8px; margin-top:24px; }
   button { border:0; background:#111; color:#fff; font:inherit; font-weight:550;
            padding:9px 18px; border-radius:5px; cursor:pointer; }
   button:hover { background:#2455d9; }
@@ -334,14 +341,8 @@ function showRetryPage(win, description, failedUrl) {
   .status.online { color:#2455d9; }
 </style></head>
 <body><main>
-  <svg viewBox="0 0 200 93" aria-hidden="true" stroke="#111" stroke-width="3" fill="none">
-    <path d="M4 80Q27 79 42 56L30 45L52 23L84 51L63 74L42 56M61 31L75 15M76 44L90 28"/>
-    <path d="M195 11Q174 9 156 34L169 45L150 68L117 39L137 17L156 34M124 45L109 61M140 59L126 76"/>
-    <path stroke="#2455d9" d="M105 19L109 3M95 69L88 87M98 37L91 47L103 44L98 54"/>
-  </svg>
   <h1>无法连接服务器</h1>
   <p>请检查网络或 VPN 连接，然后重试。</p>
-  <p class="detail" id="detail">${String(description || '').slice(0, 160).replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</p>
   <div class="row">
     <button id="retry" type="button">重试</button>
     <button id="help" class="quiet" type="button">连接帮助</button>
@@ -358,8 +359,8 @@ function showRetryPage(win, description, failedUrl) {
   const tick = async () => {
     tries += 1;
     try {
-      const response = await fetch(target, { method: 'GET', credentials: 'include', cache: 'no-store' });
-      if (response.ok) {
+      const response = await fetch(target, { method: 'GET', mode: 'no-cors', credentials: 'include', cache: 'no-store' });
+      if (response.ok || response.type === 'opaque') {
         status.textContent = '已连上，正在回到工作台…';
         status.classList.add('online');
         location.href = target;
@@ -367,7 +368,7 @@ function showRetryPage(win, description, failedUrl) {
       }
     } catch (error) {}
     const delay = Math.min(15000, 3000 + tries * 1500);
-    status.textContent = '第 ' + tries + ' 次重试没有成功，' + Math.round(delay / 1000) + ' 秒后再试…';
+    status.textContent = '正在等待网络恢复…';
     setTimeout(tick, delay);
   };
   setTimeout(tick, 2000);
@@ -787,9 +788,8 @@ function buildApplicationMenu() {
       label: '窗口',
       submenu: [
         { role: 'minimize', label: '最小化' },
-        ...(isMac
-          ? [{ role: 'front', label: '前置全部窗口' }]
-          : [{ role: 'close', label: '关闭窗口' }]),
+        { role: 'close', label: '关闭窗口' },
+        ...(isMac ? [{ role: 'front', label: '前置全部窗口' }] : []),
       ],
     },
   ];
