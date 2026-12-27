@@ -442,12 +442,17 @@ function formatChineseToday(date) {
 }
 
 
-function arrangeOverdueReminders(button) {
+function overdueForRescheduling() {
   var today = localDateString();
   var overdue = (dashboardReminders || []).filter(function(item) {
     return !item.is_done && String(item.reminder_type || '').indexOf('outreach_') !== 0 &&
       String(item.remind_date || '').substring(0, 10) < today;
   });
+  return overdue;
+}
+
+function arrangeOverdueReminders(button) {
+  var overdue = overdueForRescheduling();
   if (!overdue.length) { showToast('没有需要重新安排的逾期待办', 'success'); return; }
   if (!window.confirm('将 ' + overdue.length + ' 项逾期待办按当前优先顺序，安排到未来 9 个工作日？')) return;
   if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); button.dataset.tip = '正在整理'; }
@@ -1089,6 +1094,10 @@ function renderTodayTasks(reminders) {
   // (a brand-new member has no customers at all), so the room drops them.
   var tideRoom = document.getElementById('todayRoom');
   if (tideRoom) tideRoom.classList.toggle('is-clear', isEmpty);
+  if (window.trosaDesktop?.isDesktop && tideRoom) {
+    tideRoom.classList.toggle('has-overdue', overdueForRescheduling().length > 0);
+    tideRoom.classList.toggle('has-batch', _tideActiveReminders.length > 1);
+  }
   updateTodayQueueLabel(reminders);
   if (isEmpty) {
     toggleTodayQueue(false);
@@ -1099,6 +1108,9 @@ function renderTodayTasks(reminders) {
       remEl.innerHTML = '<div class="today-clear">' + emptyIllustration('clear') +
         '<strong>今天已经处理完了</strong><span></span></div>';
       clearHint = remEl.querySelector('.today-clear > span');
+    }
+    if (window.trosaDesktop?.isDesktop) {
+      clearHint.previousElementSibling.textContent = '今天没有待跟进的客户';
     }
     clearHint.textContent = tideEmptyNextText();
     var focusEmpty = document.getElementById('todayFocus');
@@ -1146,7 +1158,7 @@ function renderTodayTasks(reminders) {
 // One last thing to look forward to, when the day itself is clear.
 function tideEmptyNextText() {
   var up = _tideUpcomingCache || [];
-  if (!up.length) return '接下来 14 天也没有安排。';
+  if (!up.length) return window.trosaDesktop?.isDesktop ? '' : '接下来 14 天也没有安排。';
   var first = up[0];
   var date = String(first.remind_date || '').substring(0, 10);
   var who = first.customer_company || first.customer_name || '客户';
@@ -1931,6 +1943,7 @@ function renderTodaySchedule(reminders, preferDate) {
       (tasks.length ? '<span class="schedule-count">' + tasks.length + ' 项</span>' : '<span class="schedule-empty">—</span>') + '</button>';
   }
   setHtmlIfChanged(grid, html, { silent: true });
+  if (window.trosaDesktop?.isDesktop) grid.closest(".tide-later").classList.toggle("no-upcoming", !firstTaskDate);
   var initialDate = preferDate || firstTaskDate || localDateString(new Date(Date.now() + 86400000));
   showTodayScheduleDetail(initialDate);
 }

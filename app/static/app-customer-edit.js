@@ -423,7 +423,10 @@ function resetCustomerWorkspaceRoom() {
   if (who) who.textContent = currentUser && (currentUser.name || currentUser.label || currentUser.id) || '';
   ['customerNextTask', 'cwFocusActions', 'cwProfileView', 'contactsList', 'customerFilesList', 'customerTasksList', 'cwWaiting', 'cwDate'].forEach(function(id) {
     var el = document.getElementById(id);
-    if (el) el.innerHTML = '';
+    if (el) {
+      if (window.trosaDesktop?.isDesktop) delete el._htmlSig;
+      el.innerHTML = '';
+    }
   });
   ['contactsList', 'customerFilesList', 'customerTasksList'].forEach(function(id) {
     var el = document.getElementById(id);
@@ -479,8 +482,9 @@ if (window.trosaDesktop?.isDesktop) {
   var desktopTools = document.getElementById('cwExportTools');
   if (desktopTools) {
     desktopTools.classList.add('cw-desktop-tools');
-    [['pin', 'bookmark', '固定到托盘或取消固定'], ['capture', 'edit', '快速记录']].forEach(function(item) {
-      if (!(item[0] === 'pin' ? window.trosaDesktop.togglePin : window.trosaDesktop.openQuickCapture)) return;
+    desktopActionMenu(desktopTools, desktopTools.querySelectorAll('button'), 'desktopCustomerActions', '客户操作');
+    [['open', 'external', '在独立窗口打开'], ['pin', 'bookmark', '固定到托盘或取消固定'], ['capture', 'edit', '快速记录']].forEach(function(item) {
+      if (!(item[0] === 'pin' ? window.trosaDesktop.togglePin : item[0] === 'capture' ? window.trosaDesktop.openQuickCapture : window.trosaDesktop.openCustomerWindow)) return;
       var button = document.createElement('button');
       button.type = 'button';
       button.className = 'cw-link cw-link-ic cw-desktop-action';
@@ -505,10 +509,25 @@ async function openEditModal(id, options) {
   var modal = document.getElementById('customerEditModal');
   if (!modal) return;
   var workspaceAlreadyOpen = modal.classList.contains('show');
+  var desktopList = !!(window.trosaDesktop?.isDesktop && currentPage === 'customers' && !options.fromRoute && !locateKey);
+  if (desktopList && workspaceAlreadyOpen && _customerDetailCache?.id === id) return;
+  if (desktopList && workspaceAlreadyOpen && Number(document.getElementById('editCustomerId').value) !== id &&
+      (contactEditIsDirty() || customerModalIsDirty('customerEditModal'))) {
+    closeModal('customerEditModal');
+    return;
+  }
+  if (desktopList) {
+    modal.classList.add('desktop-customer-reader');
+    modal.setAttribute('aria-modal', window.innerWidth >= 1100 ? 'false' : 'true');
+    if (workspaceAlreadyOpen) persistCustomerDraftNow();
+  } else if (!workspaceAlreadyOpen) {
+    modal.classList.remove('desktop-customer-reader');
+    modal.setAttribute('aria-modal', 'true');
+  }
   // A direct route must render here, otherwise the child window opens itself.
   // Timeline jumps need the in-page reader to locate the exact record.
   if (window.trosaDesktop?.isDesktop && window.trosaDesktop.openCustomerWindow &&
-      !options.fromRoute && !locateKey && !workspaceAlreadyOpen) {
+      !desktopList && !options.fromRoute && !locateKey && !workspaceAlreadyOpen) {
     return runDesktopCustomerAction('open', id);
   }
   if (!workspaceAlreadyOpen) {
@@ -2372,3 +2391,11 @@ async function deleteContact(contactId) {
   }
 }
 
+if (window.trosaDesktop?.isDesktop) {
+  window.matchMedia('(min-width: 1100px)').addEventListener('change', function(event) {
+    var reader = document.querySelector('#customerEditModal.desktop-customer-reader.show');
+    if (!reader) return;
+    reader.setAttribute('aria-modal', String(!event.matches));
+    syncModalInert();
+  });
+}

@@ -113,3 +113,30 @@ test('未登录时清空角标和已通知记录', () => {
   notifier.apply({ loggedIn: true, today: '2026-12-27', reminders: [reminder(9, '2026-12-27')], counts: {} }, visible);
   assert.equal(shown.length, 2);
 });
+
+test('只有可见、未最小化且聚焦的窗口才抑制通知', () => {
+  const { foregroundUrl } = require('./notifier');
+  const url = BASE + '/inbox';
+  const win = { isDestroyed: () => false, isVisible: () => true, isMinimized: () => false,
+    isFocused: () => true, webContents: { getURL: () => url } };
+  assert.equal(foregroundUrl(win), url);
+  for (const flag of ['isDestroyed', 'isVisible', 'isMinimized', 'isFocused']) {
+    shown.length = 0;
+    const { notifier } = makeNotifier(url);
+    const background = { ...win, [flag]: () => !win[flag]() };
+    const apply = (count, replies = 0, w = background) => notifier.apply({
+      loggedIn: true, reminders: [], counts: { actionable: count, customer_reply: replies },
+    }, () => foregroundUrl(w));
+    apply(1, 0, win);
+    apply(1);
+    assert.equal(shown.length, 0);
+    apply(3);
+    apply(3);
+    apply(2);
+    assert.equal(shown.length, 1);
+    apply(2, 1);
+    apply(0);
+    apply(2, 1);
+    assert.equal(shown.length, 3);
+  }
+});

@@ -24,7 +24,7 @@ const service = require('./service');
 const { WindowState } = require('./window-state');
 const { Downloads } = require('./downloads');
 const { Pins } = require('./pins');
-const { Notifier } = require('./notifier');
+const { Notifier, foregroundUrl } = require('./notifier');
 const { ExternalFlows } = require('./external');
 const { injectSource } = require('./inject');
 const { QuickCapture } = require('./quick-capture');
@@ -262,7 +262,7 @@ function createMainWindow({ restorePage } = {}) {
   const bounds = state.windowState.bounds();
   const win = new BrowserWindow({
     ...bounds,
-    minWidth: 960,
+    minWidth: 600,
     minHeight: 620,
     show: false,
     title: DISPLAY_NAME,
@@ -395,7 +395,7 @@ function openCustomerWindow(customerId) {
   const win = new BrowserWindow({
     width: 1180,
     height: 860,
-    minWidth: 900,
+    minWidth: 600,
     minHeight: 620,
     show: false,
     title: `客户 ${id}`,
@@ -482,8 +482,14 @@ async function pollOnce() {
   state.pollBusy = true;
   try {
     const poll = await service.pollView(appSession(), BASE_URL, core.localDateString());
+    if (!poll.ok) return;
+    // A partial failure is not a cleared queue. Keep the last successful snapshot.
+    if (poll.loggedIn && state.lastPoll?.loggedIn) {
+      if (poll.countsStatus !== 200) poll.counts = state.lastPoll.counts;
+      if (poll.reminderStatus !== 200) poll.reminders = state.lastPoll.reminders;
+    }
     state.lastPoll = poll;
-    if (poll.ok && !poll.loggedIn && state.loginKey === 'in') clearCaptureOnLogout();
+    if (!poll.loggedIn && state.loginKey === 'in') clearCaptureOnLogout();
     // 登录态变化时把会话 cookie 同步给系统浏览器，Gmail 授权打开就是已登录。
     const loginKey = poll.loggedIn ? 'in' : 'out';
     if (state.loginKey !== loginKey) {
@@ -491,7 +497,7 @@ async function pollOnce() {
       if (poll.loggedIn && state.external) state.external.syncNow();
     }
     if (state.notifier) {
-      state.notifier.apply(poll, () => (state.win && !state.win.isDestroyed() ? state.win.webContents.getURL() : ''));
+      state.notifier.apply(poll, () => foregroundUrl(state.win));
     }
     rebuildTrayMenu();
   } catch (error) {

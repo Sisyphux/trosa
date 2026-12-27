@@ -1,0 +1,91 @@
+/* The desktop customer list remains available beside its reader. */
+@media (min-width:1100px) {
+  html[data-desktop] #trosa:has(#customerEditModal.desktop-customer-reader.show) #page-customers {
+    width: 38%;
+  }
+  html[data-desktop] #trosa:has(#customerEditModal.desktop-customer-reader.show) .ld-room {
+    --ld-mw: 0px; --ld-rw: 24px;
+  }
+  html[data-desktop] #trosa:has(#customerEditModal.desktop-customer-reader.show) .ld-margin { display:none; }
+  html[data-desktop] #trosa:has(#customerEditModal.desktop-customer-reader.show) .ld-body { grid-template-columns:minmax(0,1fr) var(--ld-rw); }
+  html[data-desktop] #trosa #customerEditModal.desktop-customer-reader.show {
+    position:fixed; inset:var(--room-bar, 64px) 0 0 40%; width:60%;
+    border-left:1px solid #d7dbe2; overflow-y:auto; z-index:100;
+  }
+  html[data-desktop] #trosa #customerEditModal.desktop-customer-reader .cw-app {
+    min-height:100%; height:auto; display:flex; flex-direction:column;
+  }
+  html[data-desktop] #trosa #customerEditModal.desktop-customer-reader .cw-top {
+    position:sticky; top:0; z-index:2; height:auto; min-height:56px; padding:8px 20px !important;
+    flex-wrap:wrap; gap:8px; background:var(--dl-hi);
+  }
+  html[data-desktop] #trosa #customerEditModal.desktop-customer-reader .cw-nav { order:9; width:100%; overflow-x:auto; }
+  html[data-desktop] #trosa #customerEditModal.desktop-customer-reader .cw-room {
+    display:flex; flex-direction:column; gap:0; padding:24px; overflow:visible;
+  }
+  html[data-desktop] #trosa #customerEditModal.desktop-customer-reader :is(.cw-ident,.cw-panel,.cw-focus,.cw-readouts) {
+    position:static; transform:none; width:auto; max-width:none; max-height:none; overflow:visible;
+  }
+  html[data-desktop] #trosa #customerEditModal.desktop-customer-reader :is(.cw-focus,.cw-panel) { margin-top:24px; }
+  html[data-desktop] #trosa #customerEditModal.desktop-customer-reader .cw-pbody { overflow:visible; }
+}
+
+#trosa #page-customers .customer-command-shelf [onclick="openGlobalSearch()"],
+#trosa #page-customers .customer-page-workbar h2,
+#trosa #page-customers #ledgerDock,
+#trosa #page-customers .ld-row-acts .ld-open,
+#trosa #page-customers .ld-rh-keys,
+#trosa #customerEditModal :is(.cw-meta,.cw-who),
+#trosa #customerEditModal[data-section="editTabOutreach"] #cwPanelAction,
+#trosa #outreachList .cw-empty :is(svg,button[onclick="openCustomerFollowComposer()"]) { display:none !important }
+#trosa #page-customers .customer-command-shelf { margin-left:auto }
+#trosa #page-customers #ledgerSearch { font-size:16px !important }
+#trosa #page-customers .ld-views-row { padding-block:6px }
+#trosa #page-customers .ld-tools:empty { display:none }
+#trosa #customerEditModal .cw-h2.is-empty { font-size:16px; font-weight:400 }
+#trosa #customerEditModal #cwFocusActions:has([onclick*="create"]) .cw-primary {
+  order:2; background:none !important; color:#555 !important; border:0 !important;
+}
+#trosa #customerEditModal #cwFocusActions:has([onclick*="create"]) button:last-child {
+  background:#181818 !important; color:white !important;
+}
+#trosa #customerEditModal #cwExportTools { margin-left:auto }
+#trosa :is(#page-customers,#customerEditModal) .desktop-actions-trigger {
+  border:0; background:none; cursor:pointer; padding:8px; white-space:nowrap; color:#444; font:inherit;
+}
+#trosa .desktop-actions:not(:popover-open) { display:none !important }
+#trosa .desktop-actions:popover-open {
+  position:fixed; inset:auto; width:192px; max-height:65vh; overflow:auto; margin:0;
+  background:white; color:#222; padding:6px; border:1px solid #ddd; border-radius:6px; box-shadow:0 8px 24px #0002;
+}
+#trosa .desktop-actions .desktop-menu-item {
+  display:block; text-align:left; padding:8px 10px; width:100%; cursor:pointer;
+  font:inherit; font-size:14px; background:none; border:none; color:#222;
+}
+#trosa .desktop-actions .desktop-menu-item:hover { background:#f5f5f4 }
+#trosa .desktop-actions .desktop-menu-item[hidden] { display:none !important }
+#trosa #ledgerRoom .ld-ent { padding-right:1rem }
+#trosa #ledgerRoom .ld-row-acts { display:none }
+#trosa #ledgerRoom .ld-nx.is-none { visibility:hidden }
+#trosa #ledgerRoom .ld-ruler { visibility:hidden }
+#trosa #ledgerRoom .ld-scroll { scrollbar-width:thin }
+#trosa #ledgerRoom .ld-scroll::-webkit-scrollbar { display:block; width:5px }
+#trosa #ledgerRoom .ld-scroll::-webkit-scrollbar-thumb { background:#ccc }
+@media (min-width:1100px) {
+  #trosa #customerEditModal.desktop-customer-reader .cw-brand { display:none !important }
+  #trosa #customerEditModal.desktop-customer-reader .cw-top { padding-left:18px !important }
+  #trosa:has(.desktop-customer-reader.show) #ledgerRoom .ld-l2 {
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:6px;
+  }
+  #trosa:has(.desktop-customer-reader.show) #ledgerRoom .ld-sn { display:none }
+}
+@media (max-width:1099px) {
+  #trosa #customerEditModal.desktop-customer-reader .cw-close { display:none !important }
+}
+#trosa #ledgerRoom { --ld-hrow:3rem; --ld-erow:4.6rem; border:0 }
+#trosa #ledgerRoom .ld-body { --ld-rw:6px }
+#trosa #ledgerRoom .ld-grp { padding-right:1rem }
+#trosa #ledgerRoom .ld-head { padding-inline:0 }
+#trosa #ledgerRoom .ld-q { margin:0 }
+#trosa #page-customers.is-ld-empty :is(.ld-head,.ld-st > svg,.ld-st > p) { display:none }
+#trosa #page-customers.is-ld-empty .ld-st h3 { font-size:17px }

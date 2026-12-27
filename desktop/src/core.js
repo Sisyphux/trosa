@@ -210,13 +210,13 @@ function inboxNotification(counts) {
     return {
       key: `inbox:reply:${replies}:${others}`,
       title: replies === 1 ? '有客户回信待看' : `有 ${replies} 条客户回信待看`,
-      body: others ? `Inbox 里还有 ${others} 个问题等你确认` : '在 Inbox 里看客户说了什么、下一步做什么',
+      body: others ? `Inbox 里还有 ${others} 个问题等你确认` : '打开 Inbox 查看',
       route: { kind: 'page', page: 'inbox', url: PAGE_PATHS.inbox },
     };
   }
   return {
     key: `inbox:${questions}`,
-    title: 'Inbox 有新问题',
+    title: 'Inbox 有待确认事项',
     body: `有 ${questions} 个问题等你确认`,
     route: { kind: 'page', page: 'inbox', url: PAGE_PATHS.inbox },
   };
@@ -281,7 +281,7 @@ function clampWindowBounds(bounds, workAreas, fallback) {
   const areas = Array.isArray(workAreas) ? workAreas.filter(Boolean) : [];
   const size = { width: 1280, height: 820 };
   const candidate = Object.assign({}, size, fallback || {}, bounds || {});
-  candidate.width = Math.max(960, Math.round(Number(candidate.width) || size.width));
+  candidate.width = Math.max(600, Math.round(Number(candidate.width) || size.width));
   candidate.height = Math.max(620, Math.round(Number(candidate.height) || size.height));
   if (!areas.length) return candidate;
   const visible = areas.some((area) => {

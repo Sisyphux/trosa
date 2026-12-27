@@ -2,6 +2,12 @@
 // ========== 客户跟进提醒系统 - 应用逻辑 ==========
 if (window.trosaDesktop?.isDesktop) {
   document.documentElement.dataset.desktop = window.trosaDesktop.platform || 'desktop';
+  ['desktop', 'desktop-customers', 'desktop-inbox'].forEach(function(name) {
+    var style = document.createElement('link');
+    style.rel = 'stylesheet';
+    style.href = '/' + name + '.css' + new URL(document.currentScript.src).search;
+    document.head.appendChild(style);
+  });
 }
 // ========== Utility ==========
 /** @param {any} str @returns {string} */
@@ -516,7 +522,7 @@ function applyIconButtons(root) {
   scope.querySelectorAll('button:not([data-iconified])').forEach(function(button) {
     // 更多工具菜单已经在 HTML 中提供了同一套图标和文字标签；只在
     // 紧凑侧栏用 CSS 隐藏文字，避免动态 iconify 把菜单变成图标/文字混排。
-    if (button.closest && button.closest('.sidebar-tools-menu')) return;
+    if (button.closest && button.closest('.sidebar-tools-menu, .desktop-actions')) return;
     // 客户工作区在渲染时指定图标和操作对象，保留上下文名称。
     if (button.closest && button.closest('.cw-app')) return;
     // So does the customer ledger: 重新加载 / 清除搜索 stay readable words.
@@ -2164,6 +2170,9 @@ function initGlobalPageTools() {
 
 function switchPage(page, options) {
   options = options || {};
+  if (!options.fromRoute && document.querySelector('#customerEditModal.desktop-customer-reader.show')) {
+    if (!closeModal('customerEditModal') || page === 'customers') return;
+  }
   if (currentPage && !options.fromRoute) saveAppScrollNow();
   if (_cancelTodayTaskDrag) _cancelTodayTaskDrag();
   if (currentUser && page === 'overview' && userPreferences && userPreferences.modules && userPreferences.modules.weekly_overview === false) page = 'dashboard';
@@ -2567,6 +2576,26 @@ function setRoomIndexOpen(isOpen, options) {
   }
   if (!!isOpen === !layer.hidden) return;
   var brand = document.getElementById('roomBrand');
+  if (window.trosaDesktop?.isDesktop) {
+    if (isOpen && !currentUser) return;
+    if (isOpen) document.querySelectorAll('.desktop-actions:popover-open').forEach(function(menu) { menu.hidePopover(); });
+    brand = document.querySelector('#roomTop .room-key');
+    if (isOpen && toolsMenu.matches(':popover-open')) {
+      toolsMenu.hidePopover();
+      more.focus();
+    }
+    if (isOpen) _roomIndexReturnFocus = document.activeElement;
+    var activeDialog = document.querySelector('.modal-overlay.show:not([inert])');
+    if (isOpen && activeDialog) {
+      activeDialog.dataset.searchBlocked = 'true';
+      activeDialog.inert = true;
+    } else if (!isOpen) {
+      document.querySelectorAll('[data-search-blocked]').forEach(function(dialog) {
+        delete dialog.dataset.searchBlocked;
+        dialog.inert = false;
+      });
+    }
+  }
   layer.hidden = !isOpen;
   if (!isOpen) {
     var indexForm = layer.querySelector('.global-page-search');
@@ -2577,7 +2606,7 @@ function setRoomIndexOpen(isOpen, options) {
   }
   layer.classList.remove('is-closing');
   layer.classList.toggle('is-open', !!isOpen);
-  if (!isOpen && !_motionReduced && !isMotionLite()) {
+  if (!isOpen && !window.trosaDesktop?.isDesktop && !_motionReduced && !isMotionLite()) {
     // Keep the layer on screen for a short fade-out after hidden is set, so
     // sighted users do not see it vanish in a single frame. Pointer events and
     // focus semantics already treat it as closed.
@@ -2597,7 +2626,8 @@ function setRoomIndexOpen(isOpen, options) {
   });
   if (brand) brand.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
   if (isOpen) {
-    _roomIndexReturnFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : brand;
+    var origin = window.trosaDesktop?.isDesktop ? _roomIndexReturnFocus : document.activeElement;
+    _roomIndexReturnFocus = origin && origin !== document.body ? origin : brand;
     var input = document.getElementById('globalPageSearch');
     if (input) { input.focus(); input.select(); }
     if (!input || !input.value.trim()) {
@@ -2730,6 +2760,7 @@ function openTodayPrimaryAction() {
 }
 
 function updateSidebarIdentity() {
+  if (window.trosaDesktop?.isDesktop) document.getElementById('roomTop').classList.toggle('account-free', !currentUser);
   var name = currentUser && (currentUser.name || currentUser.label || currentUser.id) || '当前用户';
   var label = document.getElementById('sidebarUserName');
   if (label) label.textContent = name;
@@ -3527,8 +3558,73 @@ document.addEventListener('visibilitychange', function() {
 });
 
 
+// Reuse the actual buttons, including their module visibility and disabled states.
+function desktopActionMenu(parent, buttons, id, label) {
+  var trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'desktop-actions-trigger';
+  trigger.setAttribute('popovertarget', id);
+  trigger.textContent = label;
+  var menu = document.createElement('div');
+  menu.id = id;
+  menu.className = 'desktop-actions';
+  menu.setAttribute('popover', 'auto');
+  buttons.forEach(function(button) {
+    button.className = 'desktop-menu-item';
+    button.textContent = button.getAttribute('aria-label');
+    menu.appendChild(button);
+  });
+  parent.appendChild(trigger);
+  (parent.closest('.modal-overlay') || document.getElementById('appLayout')).appendChild(menu);
+  menu.addEventListener('beforetoggle', function(event) {
+    if (event.newState !== 'open') return;
+    var rect = trigger.getBoundingClientRect();
+    menu.style.top = rect.bottom + 4 + 'px';
+    menu.style.right = Math.min(window.innerWidth - 208, Math.max(8, window.innerWidth - rect.right)) + 'px';
+  });
+  menu.addEventListener('click', function(event) {
+    if (event.target.closest('button')) menu.hidePopover();
+  });
+}
+
 // Keep the desktop toolbar aligned with the page chosen through any route.
 if (window.trosaDesktop?.isDesktop) {
+  var shelf = document.querySelector('.customer-command-shelf');
+  desktopActionMenu(shelf, document.querySelectorAll('.ld-tools button, .customer-command-shelf .command-icon:not([onclick="openGlobalSearch()"])'), 'desktopListActions', '列表操作');
+  document.getElementById('ledgerSearch').placeholder = '搜索客户';
+  // Keep search reachable when an open customer dialog makes the layout inert.
+  var searchLayer = document.getElementById('roomIndex');
+  searchLayer.setAttribute('data-modal-exempt', '');
+  document.body.appendChild(searchLayer);
+  // Move the existing controls so account and module visibility remain authoritative.
+  var toolsMenu = document.querySelector('.room-index-more');
+  var searchKey = document.querySelector('#roomTop .room-key');
+  var more = document.createElement('button');
+  more.id = 'desktopMore';
+  more.type = 'button';
+  more.textContent = '更多';
+  toolsMenu.id = 'desktopTools';
+  toolsMenu.setAttribute('popover', 'auto');
+  toolsMenu.querySelector('[onclick*="settings"]').dataset.desktopPage = 'settings';
+  more.setAttribute('popovertarget', toolsMenu.id);
+  searchKey.after(more, toolsMenu);
+  toolsMenu.prepend(document.getElementById('sidebarIdentity'));
+  toolsMenu.addEventListener('click', function(event) {
+    if (event.target.closest('button')) toolsMenu.hidePopover();
+  });
+  searchKey.title = '搜索';
+  searchKey.setAttribute('aria-label', '搜索');
+  document.getElementById('roomIndexTitle').textContent = '搜索';
+  document.querySelector('.room-index-close').setAttribute('aria-label', '关闭搜索');
+  document.querySelectorAll('#settings-section-personal .settings-group > h4').forEach(function(title) {
+    var group = title.parentElement;
+    var fold = document.createElement('details');
+    var summary = document.createElement('summary');
+    summary.textContent = title.textContent;
+    title.remove();
+    group.before(fold);
+    fold.append(summary, group);
+  });
   var desktopNav = document.querySelector('.desktop-nav');
   var desktopPages = document.getElementById('roomMain');
   function syncDesktopNav() {

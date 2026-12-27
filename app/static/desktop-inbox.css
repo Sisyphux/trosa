@@ -1,0 +1,39 @@
+/* Desktop Inbox: keep the list and conversation usable as the window changes. */
+html[data-desktop] #trosa #page-dialogue .dialogue-body {
+  grid-template-columns: minmax(260px, 32%) minmax(0, 1fr);
+}
+html[data-desktop] #trosa #page-dialogue .dialogue-state-back { display: none; }
+@media (max-width: 760px) {
+  html[data-desktop] #trosa #page-dialogue .dialogue-body { grid-template-columns: minmax(0, 1fr); }
+  html[data-desktop] #trosa #page-dialogue .dialogue-state-back {
+    display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+    min-height: 44px; margin: 8px 12px;
+  }
+}
+#trosa #page-dialogue .dialogue-page-header,
+#trosa #page-dialogue .desktop-empty :is(.dialogue-list-tools,#dialogueOverview),
+#trosa #page-dialogue .desktop-empty #dialogueThreadPane > .empty-state { display:none !important }
+#trosa #page-dialogue .dialogue-stats { border-top:0; min-height:0; padding-block:6px }
+#trosa #page-dialogue .dialogue-lead-n { font-size:22px }
+#trosa #page-dialogue .desktop-empty .dialogue-stats-act { margin-left:auto }
+#trosa #dialogueWorkspace { --desk:white; border:0 }
+#trosa #dialogueWorkspace .dialogue-stats { border-bottom:1px solid var(--dl-hair); align-items:center }
+#trosa #dialogueWorkspace .dialogue-row::before,
+#trosa #dialogueWorkspace .dialogue-row-leader { display:none }
+#trosa #dialogueWorkspace .dialogue-row-time { margin-left:auto }
+#trosa #dialogueWorkspace .dialogue-rows { gap:0 }
+#trosa #dialogueWorkspace .dialogue-row {
+  margin:0; grid-template-columns:18px minmax(0,1fr); border:0; border-bottom:1px solid var(--dl-hair);
+  padding:12px 10px; box-shadow:none;
+}
+#trosa #dialogueWorkspace .dialogue-row:is(:hover,.is-selected) { background:#f2f2f0 }
+#trosa #dialogueWorkspace .dialogue-row.is-selected { box-shadow:inset 2px 0 #222 }
+#trosa #dialogueWorkspace .dialogue-row-mark { width:6px; height:6px; border-radius:50%; box-shadow:none }
+#trosa #dialogueWorkspace .dialogue-main { border:0 }
+#trosa #dialogueWorkspace .dialogue-list { padding:0; overflow:auto }
+#trosa #dialogueWorkspace .dialogue-thread-pane { padding:0; overflow:auto }
+#trosa #dialogueWorkspace .dialogue-thread { min-height:0 }
+#trosa #dialogueWorkspace .dialogue-composer-who { font-size:15px }
+@media (min-width:761px) {
+  #trosa #dialogueWorkspace .dialogue-list-pane { border-right:1px solid var(--dl-hair) }
+}

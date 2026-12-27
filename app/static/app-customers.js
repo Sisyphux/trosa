@@ -248,6 +248,7 @@ function ledgerInit() {
   scroll.addEventListener('keydown', ledgerKeydown);
   scroll.addEventListener('pointermove', function(event) {
     if (event.pointerType === 'touch' || event.pointerType === 'pen') return;
+    if (window.trosaDesktop?.isDesktop) return;
     var node = event.target.closest && event.target.closest('.ld-ent');
     if (node && Number(node.dataset.id) !== LD.cur) ledgerSetCursor(Number(node.dataset.id), { noReveal: true });
   });
@@ -260,10 +261,11 @@ function ledgerInit() {
     if (!node) return;
     ledgerSetCursor(Number(node.dataset.id), { noReveal: true });
     scroll.focus({ preventScroll: true });
+    if (window.trosaDesktop?.isDesktop) ledgerOpen(Number(node.dataset.id));
   });
   scroll.addEventListener('dblclick', function(event) {
     var node = event.target.closest('.ld-ent');
-    if (node) ledgerOpen(Number(node.dataset.id));
+    if (node && !window.trosaDesktop?.isDesktop) ledgerOpen(Number(node.dataset.id));
   });
   // 标尺在页面隐藏时可能被画在 0 宽的画布上；拿到尺寸后补画，否则会拉伸成一整块色。
   if (window.ResizeObserver) new ResizeObserver(function() { drawLedgerRuler(); }).observe(ruler);
@@ -755,6 +757,12 @@ function ledgerReveal(itemIndex) {
 
 function ledgerOpen(id) {
   if (id == null || isNaN(id)) return;
+  var reader = document.getElementById('customerEditModal');
+  if (window.trosaDesktop?.isDesktop && reader.classList.contains('show') &&
+      _customerDetailCache && Number(_customerDetailCache.id) !== Number(id) &&
+      (contactEditIsDirty() || customerModalIsDirty('customerEditModal'))) {
+    ledgerSetCursor(Number(_customerDetailCache.id), { noReveal: true });
+  }
   openEditModal(id);
 }
 

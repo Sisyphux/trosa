@@ -83,13 +83,13 @@
     <p id="autoHint" hidden></p>
     <ul id="results" role="listbox" aria-label="客户" hidden></ul>
     <div class="editor">
-      <div class="caption"><label for="content">沟通内容</label>
+      <div class="caption"><label for="content" hidden>沟通内容</label>
     <div id="done" role="status" hidden>
       <svg width="20" height="18" viewBox="0 0 22 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 9Q5 11 8 15Q14 6 20 2"/></svg>
       已保存
     </div>
       </div>
-      <textarea id="content" rows="2" spellcheck="false"></textarea>
+      <textarea id="content" placeholder="写下或粘贴沟通内容" rows="2" spellcheck="false"></textarea>
     </div>
     <div id="thumb" hidden>
       <img id="thumbImg" alt="截图预览">仅保存截图标记
@@ -580,7 +580,7 @@
       return;
     }
     if (!id || state.customer) {
-      (state.customer || dirty ? content : customerSearch).focus();
+      content.focus();
       return;
     }
     content.focus();
@@ -681,7 +681,7 @@
   dateInput.value = localToday();
   kbdHint.textContent = mac ? '⌘↵' : 'Ctrl+Enter';
   cap.onSeed(applySeed);
-  customerSearch.focus();
+  content.focus();
 })();
 </script>
 </body>

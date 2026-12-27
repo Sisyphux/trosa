@@ -203,8 +203,7 @@ function applyNavOrder(saved) {
     if (desktopNav) order.forEach(function(page) {
       var key = page === 'inbox' ? 'dialogue' : page;
       var button = desktopNav.querySelector('[data-desktop-page="' + key + '"]');
-      var settings = desktopNav.querySelector('[data-desktop-page="settings"]');
-      if (button) desktopNav.insertBefore(button, settings);
+      if (button) desktopNav.appendChild(button);
     });
   }
 }

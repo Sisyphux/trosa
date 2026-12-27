@@ -48,7 +48,10 @@ function modalNeedsUnsavedGuard(id) {
 // dialogs, e.g. the unsaved-changes prompt, sit after the composer they protect).
 function modalTopOverlay() {
   var open = Array.prototype.slice.call(document.querySelectorAll('.modal-overlay.show'));
-  return open[open.length - 1] || null;
+  var top = open[open.length - 1];
+  // A split reader leaves the customer list interactive.
+  if (top && top.matches('.desktop-customer-reader[aria-modal="false"]')) return null;
+  return top || null;
 }
 
 // Every body child except the top overlay becomes inert: the page behind a
@@ -405,6 +408,7 @@ document.querySelectorAll('.modal-overlay').forEach(function(overlay) {
 });
 document.addEventListener('keydown', function(e) {
   if (e.key !== 'Escape') return;
+  if (window.trosaDesktop?.isDesktop && document.querySelector(':popover-open')) return;
   // Open modals are kept in DOM order by openModal, so the last `.show` overlay
   // is the topmost one. Escape must dismiss what the user actually sees: the
   // unsaved-changes prompt goes back to editing, every other modal is closed
@@ -419,7 +423,7 @@ document.addEventListener('keydown', function(e) {
   }
 });
 document.addEventListener('keydown', function(e) {
-  if (e.key !== 'Tab') return;
+  if (e.key !== 'Tab' || (window.trosaDesktop?.isDesktop && isRoomIndexOpen())) return;
   // Keep keyboard focus inside the topmost dialog: tabbing past the last
   // control wraps to the first, Shift+Tab from the first wraps to the last.
   // Without this the browser hands focus to the (now inert) page behind.

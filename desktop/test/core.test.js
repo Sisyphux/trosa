@@ -85,7 +85,7 @@ test('长待办标题截断，不撑爆系统通知', () => {
 test('Inbox 计数：有未处理问题才通知、才显示角标', () => {
   assert.equal(core.inboxNotification({ actionable: 0 }), null);
   const note = core.inboxNotification({ actionable: 3 });
-  assert.equal(note.title, 'Inbox 有新问题');
+  assert.equal(note.title, 'Inbox 有待确认事项');
   assert.equal(note.route.url, '/inbox');
   assert.equal(core.inboxBadgeCount({ actionable: 3 }), 3);
   assert.equal(core.inboxBadgeCount({ all: 5 }), 5);
@@ -102,7 +102,7 @@ test('Inbox 通知：客户回信单独成句，其余问题另说', () => {
   assert.equal(many.body, 'Inbox 里还有 2 个问题等你确认');
   assert.equal(many.route.url, '/inbox');
   const noReply = core.inboxNotification({ actionable: 3, customer_reply: 0 });
-  assert.equal(noReply.title, 'Inbox 有新问题');
+  assert.equal(noReply.title, 'Inbox 有待确认事项');
 });
 
 test('快速记录请求体：内容是发生了什么，日期默认今天', () => {
@@ -164,7 +164,8 @@ test('窗口位置：显示器拔掉后回到主屏可见区域', () => {
   assert.ok(offscreen.x >= 0 && offscreen.x + offscreen.width <= 1440);
   assert.ok(offscreen.y >= 0 && offscreen.y + offscreen.height <= 900);
   const tooSmall = core.clampWindowBounds({ width: 10, height: 10 }, areas, null);
-  assert.equal(tooSmall.width, 960);
+  assert.equal(tooSmall.width, 600);
+  assert.equal(core.clampWindowBounds({ width: 680, height: 720 }, areas).width, 680);
   assert.equal(tooSmall.height, 620);
 });
 

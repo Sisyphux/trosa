@@ -12,6 +12,11 @@ const core = require('./core');
  * - 主窗口正显示对应页面时不弹通知（人已经看见了）；
  * - 点通知跳到对应页面；Dock / 任务栏角标显示仍未处理的总数。
  */
+function foregroundUrl(win) {
+  if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized() || !win.isFocused()) return '';
+  return win.webContents.getURL();
+}
+
 class Notifier {
   constructor({ app, baseUrl, badge, onClick, log }) {
     this.app = app;
@@ -21,7 +26,8 @@ class Notifier {
     this.log = log || (() => {});
     this.seen = new Set();
     this.lastBadge = null;
-    this.lastOverdue = '';
+    this.inboxCount = 0;
+    this.replyCount = 0;
     this.lastActive = '';
   }
 
@@ -45,8 +51,10 @@ class Notifier {
 
   show(note) {
     if (!note) return false;
-    if (this.seen.has(note.key)) return false;
-    this.seen.add(note.key);
+    if (!note.key.startsWith('inbox:')) {
+      if (this.seen.has(note.key)) return false;
+      this.seen.add(note.key);
+    }
     if (!this.supported()) return false;
     const notification = new Notification({
       title: note.title,
@@ -75,7 +83,8 @@ class Notifier {
       this.setBadge(0);
       this.lastBadge = 0;
       this.seen.clear();
-      this.lastOverdue = '';
+      this.inboxCount = 0;
+      this.replyCount = 0;
       this.lastActive = '';
       return;
     }
@@ -85,23 +94,23 @@ class Notifier {
       if (item && item.id != null) reminders.set(Number(item.id), item);
     }
 
-    const overdueSignature = overdueIds.slice().sort().join(',');
-    const overdueChanged = overdueSignature !== this.lastOverdue;
-    this.lastOverdue = overdueSignature;
-
-    for (const id of newIds) {
-      const note = core.reminderNotification(reminders.get(id), 'today');
-      if (!this.isVisibleRoute(getVisibleUrl, note.route)) this.show(note);
-    }
-    if (overdueChanged) {
-      for (const id of overdueIds) {
-        const note = core.reminderNotification(reminders.get(id), 'overdue');
-        if (!this.isVisibleRoute(getVisibleUrl, note.route)) this.show(note);
+    for (const [kind, ids] of [['today', newIds], ['overdue', overdueIds]]) {
+      for (const id of ids) {
+        const note = core.reminderNotification(reminders.get(id), kind);
+        if (this.isVisibleRoute(getVisibleUrl, note.route)) this.seen.add(note.key);
+        else this.show(note);
       }
     }
 
-    const inboxNote = core.inboxNotification(poll.counts);
-    if (inboxNote && !this.isVisibleRoute(getVisibleUrl, inboxNote.route)) this.show(inboxNote);
+    // Counts have no message IDs. Only increases warrant a new alert.
+    const inboxCount = core.inboxBadgeCount(poll.counts);
+    const replies = Number(poll.counts?.customer_reply) || 0;
+    if (inboxCount > this.inboxCount || replies > this.replyCount) {
+      const note = core.inboxNotification(poll.counts);
+      if (note && !this.isVisibleRoute(getVisibleUrl, note.route)) this.show(note);
+    }
+    this.inboxCount = inboxCount;
+    this.replyCount = replies;
 
     // 已经处理掉的提醒不再保留"已通知"记录，之后同一条重新出现还能再提醒一次。
     const activeSignature = activeIds.slice().sort().join(',');
@@ -112,19 +121,12 @@ class Notifier {
         alive.add(`reminder:today:${id}:`);
         alive.add(`reminder:overdue:${id}:`);
       }
-      const inboxKey = inboxNote ? inboxNote.key : '';
-      for (const key of Array.from(this.seen)) {
-        if (key === inboxKey) continue;
-        if (key.startsWith('inbox:')) {
-          if (!inboxKey) this.seen.delete(key);
-          continue;
-        }
+      for (const key of this.seen) {
         const keep = Array.from(alive).some((prefix) => key.startsWith(prefix));
         if (!keep) this.seen.delete(key);
       }
     }
 
-    const inboxCount = core.inboxBadgeCount(poll.counts);
     const total = inboxCount + activeIds.length;
     if (this.lastBadge !== total) {
       this.setBadge(total);
@@ -133,4 +135,4 @@ class Notifier {
   }
 }
 
-module.exports = { Notifier };
+module.exports = { Notifier, foregroundUrl };
