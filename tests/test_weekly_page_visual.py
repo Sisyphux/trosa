@@ -77,7 +77,8 @@ class WeeklyProfileRenderTests(unittest.TestCase):
     def test_actual_profile_render_paths_preserve_raw_data(self):
         js = (STATIC / 'app.js').read_text(encoding='utf-8')
         names = ['escapeHtml', 'renderRichText', 'richPlainText', 'weeklyDisplayText',
-                 'weeklyRecordHtml', 'weeklyDossierHeadHtml', 'refreshDossierTranslation']
+                 'uiIcon', 'rowGlyph', 'toggleWeeklyRecord', 'weeklyRecordHtml',
+                 'weeklyDossierHeadHtml', 'refreshDossierTranslation']
         # Load any new display helper as well, while exercising production renderers.
         if 'function weeklyProfileText(' in js:
             names.append('weeklyProfileText')
@@ -108,7 +109,17 @@ function verify(el, translated, label) {
     const snapshot = JSON.stringify([r,c]);
     const holder = document.createElement('div');
     holder.innerHTML = weeklyRecordHtml(r,'hamid');
-    verify(holder.querySelector('.wk-record-profile'),translated,'list');
+    const toggle = holder.querySelector('.wk-record-more');
+    global._handTipOwner = null;
+    for (const [expanded, label, icon] of [[false,'展开','down'],[true,'收起','up'],[false,'展开','down']]) {
+      assert.equal(toggle.getAttribute('aria-expanded'),String(expanded));
+      assert.equal(toggle.getAttribute('aria-label'),label);
+      assert.equal(toggle.dataset.tip,label);
+      assert.ok(toggle.querySelector('.ui-icon-'+icon));
+      assert.equal(holder.querySelector('.wk-record-text').classList.contains('is-open'),expanded);
+      verify(holder.querySelector('.wk-record-profile'),translated,'list');
+      toggleWeeklyRecord(toggle);
+    }
     holder.innerHTML = weeklyDossierHeadHtml(c);
     verify(holder.querySelector('[data-dossier-profile]'),translated,'detail');
     assert.equal(JSON.stringify([r,c]),snapshot);
