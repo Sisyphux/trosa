@@ -6,7 +6,7 @@ const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
 
-const source = fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'static', 'app.js'), 'utf8');
+const source = require('./app_scripts.cjs').readAppScripts();
 function extract(name) {
   const start = source.indexOf('function ' + name + '(');
   assert.ok(start >= 0, name + ' not found');

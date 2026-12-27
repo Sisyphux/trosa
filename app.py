@@ -730,9 +730,13 @@ def _compute_app_version():
     root = os.path.dirname(os.path.abspath(__file__))
     static_root = os.path.join(root, 'app', 'static')
     parts = []
+    app_scripts = sorted(
+        name for name in os.listdir(static_root)
+        if name.startswith('app') and name.endswith('.js')
+    ) if os.path.isdir(static_root) else []
     for path in (
         os.path.join(root, 'app.py'),
-        os.path.join(static_root, 'app.js'),
+        *[os.path.join(static_root, name) for name in app_scripts],
         os.path.join(static_root, 'index.html'),
         os.path.join(static_root, 'swiss-d.css'),
     ):

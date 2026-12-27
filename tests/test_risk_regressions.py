@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 
 import db
 from tests import pg_isolation
+from tests.app_js_source import read_app_js
 import postgres_schema_contract as postgres_contract
 from postgres_compat import _translate_sql
 import scheduler
@@ -381,7 +382,7 @@ class CalendarAndAccessTest(unittest.TestCase):
             self.assertNotIn(retired, rules)
         self.assertFalse((ROOT / 'ical_gen.py').exists())
         index = (ROOT / 'app/static/index.html').read_text(encoding='utf-8')
-        javascript = (ROOT / 'app/static/app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         for gone in ('ical-subscription', 'icalUrlInput', 'Apple 日历', 'exportCalendarICS'):
             self.assertNotIn(gone, index)
             self.assertNotIn(gone, javascript)
@@ -786,7 +787,7 @@ class CalendarAndAccessTest(unittest.TestCase):
     def test_today_frontend_keeps_customer_focus_without_development_section(self):
         """Today stays focused on explicit follow-ups and the selected customer."""
         html = (ROOT / 'app' / 'static' / 'index.html').read_text(encoding='utf-8')
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         self.assertIn('id="todayFocus"', html)
         self.assertIn('id="todayWideDetail"', html)
         self.assertNotIn('id="todayDevelopmentSection"', html)
@@ -795,7 +796,7 @@ class CalendarAndAccessTest(unittest.TestCase):
     def test_room_shell_replaces_resident_sidebar_with_summoned_index(self):
         """Navigation is a summoned index layer; there is no resident sidebar."""
         html = (ROOT / 'app' / 'static' / 'index.html').read_text(encoding='utf-8')
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         self.assertNotIn('id="sidebar"', html)
         self.assertRegex(html, r'id="roomIndex"[^>]*role="dialog"')
         self.assertIn('id="globalPageSearch"', html)
@@ -811,7 +812,7 @@ class CalendarAndAccessTest(unittest.TestCase):
     def test_customer_workspace_is_one_daylight_room(self):
         """The workspace is its own room: section bar, one next step, a quiet column."""
         html = (ROOT / 'app' / 'static' / 'index.html').read_text(encoding='utf-8')
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         v5 = (ROOT / 'app' / 'static' / 'visual-v5.css').read_text(encoding='utf-8')
         modal = html[html.index('id="customerEditModal"'):html.index('<!-- Complete Reminder Modal -->')]
         for container in ('cw-app', 'cw-top', 'cw-room', 'cw-ident', 'cw-panel', 'cw-readouts', 'cw-bot', 'cw-pool'):
@@ -865,7 +866,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         v3 = (ROOT / 'app' / 'static' / 'visual-v3.css').read_text(encoding='utf-8')
         v5 = (ROOT / 'app' / 'static' / 'visual-v5.css').read_text(encoding='utf-8')
         index = (ROOT / 'app' / 'static' / 'index.html').read_text(encoding='utf-8')
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
 
         # The quiet field language lives in visual-v5 §7 and never raises !important.
         # §9 (complete modal) and §10 (sheet shell) come later and DO repeat the
@@ -905,7 +906,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         v4 = (ROOT / 'app' / 'static' / 'visual-v4.css').read_text(encoding='utf-8')
         v5 = (ROOT / 'app' / 'static' / 'visual-v5.css').read_text(encoding='utf-8')
         index = (ROOT / 'app' / 'static' / 'index.html').read_text(encoding='utf-8')
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
 
         # visual-v5 §8 holds the container language and never raises !important.
         # §9/§10 after it intentionally repeat lower layers with !important, so the
@@ -1447,7 +1448,7 @@ class CalendarAndAccessTest(unittest.TestCase):
         self.assertEqual(items[capture_id]['contact_id'], 1)
         self.assertEqual(items[capture_id]['contact_name'], 'Capture Contact')
 
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         capture_handler = javascript[javascript.index('function recordInboxCapture'):javascript.index('async function openInboxCustomer')]
         self.assertIn("customerId: item.customer_id || ''", capture_handler)
         self.assertIn("contactId: item.contact_id || ''", capture_handler)
@@ -1534,7 +1535,7 @@ class CalendarAndAccessTest(unittest.TestCase):
 
     def test_inbox_renders_sela_identity_reviews_as_readable_decisions(self):
         """Sela identity payloads stay available without making raw JSON the primary UI."""
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         self.assertIn("identity_review: '身份待确认'", javascript)
         self.assertIn('function renderInboxQuestionHtml(question)', javascript)
         self.assertIn('为什么需要你', javascript)
@@ -2778,7 +2779,7 @@ class InputBoundaryRegressionTest(unittest.TestCase):
 
     def test_follow_history_submit_is_single_request_safe(self):
         index = (ROOT / 'app' / 'static' / 'index.html').read_text(encoding='utf-8')
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         self.assertIn('id="followHistorySubmit" onclick="addFollowHistory()"', index)
         self.assertIn('<button type="button" class="btn btn-primary cw-act cw-primary btn-sm" id="followHistorySubmit"', index)
         handler = javascript[javascript.index('async function addFollowHistory()'):javascript.index('async function saveCustomerWorkspaceAndExit()')]
@@ -2787,7 +2788,7 @@ class InputBoundaryRegressionTest(unittest.TestCase):
         self.assertIn("button.disabled = true", handler)
 
     def test_saved_communication_refreshes_its_open_workspace_and_parent_list(self):
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         handler = javascript[javascript.index('async function addFollowHistory()'):javascript.index('async function saveCustomerWorkspaceAndExit()')]
         self.assertIn('syncCustomerWorkspaceAfterCommunication(id, activity, changedKey)', handler)
         self.assertIn("if (currentPage === 'dashboard') loadDashboard();", handler)
@@ -3236,7 +3237,7 @@ class CommunicationAssistTest(unittest.TestCase):
         probe.assert_called_once_with({'backend': 'openai'})
         self.assertNotIn('customer', json.dumps(probe.call_args.args, ensure_ascii=False).lower())
 
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         html = (ROOT / 'app' / 'static' / 'index.html').read_text(encoding='utf-8')
         self.assertIn("/api/ai/config/test", javascript)
         self.assertIn('id="aiConfigApiKey"', html)
@@ -3963,7 +3964,7 @@ class ModalExitRegressionTest(unittest.TestCase):
     """Every modal keeps a working exit; the unsaved-changes prompt stays reachable."""
 
     def test_open_modal_raises_the_new_dialog_above_open_ones(self):
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         self.assertIn('function raiseModalAboveOpenDialogs(modal)', javascript)
         open_modal = javascript[javascript.index('function openModal(id) {'):javascript.index('function closeModal(id, force) {')]
         self.assertIn('raiseModalAboveOpenDialogs(modal);', open_modal)
@@ -3972,13 +3973,13 @@ class ModalExitRegressionTest(unittest.TestCase):
         self.assertIn('document.body.appendChild(modal);', raiser)
 
     def test_unsaved_prompt_is_shown_on_top_of_the_modal_it_protects(self):
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         guard = javascript[javascript.index('_pendingCustomerModalClose = id;'):javascript.index("if (id === 'customerEditModal') {")]
         self.assertIn("openModal('unsavedChangesModal');", guard)
         self.assertNotIn("document.getElementById('unsavedChangesModal').classList.add('show')", guard)
 
     def test_escape_dismisses_the_topmost_modal(self):
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         handler = javascript[javascript.index("if (e.key !== 'Escape') return;"):javascript.index("window.addEventListener('beforeunload'")]
         self.assertIn("if (top.id === 'unsavedChangesModal') continueEditingCustomerForm();", handler)
         self.assertIn('else closeModal(top.id);', handler)
@@ -4135,7 +4136,7 @@ class ModalSubmitStateRegressionTest(unittest.TestCase):
     """Footer pills hold their width and every small-window submit shows a busy state (U-05)."""
 
     def setUp(self):
-        self.js = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        self.js = read_app_js()
         self.html = (ROOT / 'app' / 'static' / 'index.html').read_text(encoding='utf-8')
         self.css = (ROOT / 'app' / 'static' / 'visual-v5.css').read_text(encoding='utf-8')
 
@@ -4170,7 +4171,7 @@ class ModalValidationRegressionTest(unittest.TestCase):
     """Small-window required fields validate inline with a dangerous line, not a toast (U-04/U-08)."""
 
     def setUp(self):
-        self.js = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        self.js = read_app_js()
         self.html = (ROOT / 'app' / 'static' / 'index.html').read_text(encoding='utf-8')
         self.css = (ROOT / 'app' / 'static' / 'visual-v5.css').read_text(encoding='utf-8')
 
@@ -4288,7 +4289,7 @@ class CustomerContextRaceRegressionTest(unittest.TestCase):
     """A late response for customer A must never paint or mutate customer B."""
 
     def test_contenteditable_fields_participate_in_the_unsaved_guard(self):
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         state_fn = javascript[javascript.index('function customerModalState(id) {'):]
         state_fn = state_fn[:state_fn.index('function markModalClean(id)')]
         self.assertIn('[contenteditable="true"]', state_fn)
@@ -4494,7 +4495,7 @@ class DialogueRenderRegressionTest(unittest.TestCase):
 
     def test_dialogue_module_has_no_per_question_type_forms(self):
         """对话界面按 S3 要求只有一种形状：不得按问题类型生成表单分支。"""
-        source = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        source = read_app_js()
         marker = 'DIALOGUE (S3: sela'
         self.assertIn(marker, source)
         module = source[source.index(marker):]
@@ -4573,7 +4574,7 @@ class ActionFeedbackRegressionTest(unittest.TestCase):
 
     def test_unified_action_status_is_wired_into_the_shell(self):
         html = (ROOT / 'app' / 'static' / 'index.html').read_text(encoding='utf-8')
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         stylesheet = (ROOT / 'app' / 'static' / 'style.css').read_text(encoding='utf-8')
         self.assertIn('id="actionStatus"', html)
         self.assertIn('id="actionStatusRetry"', html)
@@ -4583,7 +4584,7 @@ class ActionFeedbackRegressionTest(unittest.TestCase):
         self.assertIn('.action-status', stylesheet)
 
     def test_high_frequency_writes_paint_and_roll_back(self):
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         toggle = javascript[javascript.index('async function toggleReport('):javascript.index('function updateFollowHistorySaveLabel(')]
         self.assertIn('beginActionStatus(', toggle)
         self.assertIn('applyTimelineReportState(scope, recordType, id, optimistic)', toggle)

@@ -12,5 +12,5 @@
     "alwaysStrict": true,
     "skipLibCheck": true
   },
-  "include": ["app/static/app.js", "app/static/hand-icons.js", "app/static/app-globals.d.ts"]
+  "include": ["app/static/app*.js", "app/static/hand-icons.js", "app/static/app-globals.d.ts"]
 }

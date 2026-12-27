@@ -1,6 +1,6 @@
 # 前端 TypeScript 静态检查（app.js）
 
-`app/static/app.js` 仍是浏览器直接加载的原生脚本，**没有构建步骤**：`tsc` 只做
+`app/static/app*.js` 仍是浏览器直接加载的原生脚本（按 `index.html` 里的顺序加载），**没有构建步骤**：`tsc` 只做
 `--allowJs --checkJs --noEmit` 静态检查，不产出、不替换任何运行时文件。
 
 ## 怎么跑
@@ -28,7 +28,8 @@ npm run typecheck                  # 仓库根目录；使用 browser-extension 
     当表单控件或带 expando 的容器使用，DOM lib 的 `Element/HTMLElement` 没有
     `value/checked/style/...`。shim 只补齐现有代码实际用到的成员，新代码仍应
     在 JSDoc 里写具体元素类型（`HTMLInputElement` 等）。
-- `app/static/app.js` 顶部 `// @ts-check`，核心工具函数带 JSDoc 参数/返回类型。
+- 每个 `app/static/app*.js` 顶部都有 `// @ts-check`，核心工具函数带 JSDoc 参数/返回类型。
+- 新增前端脚本时：在 `index.html` 按加载顺序加 `<script>`，并同步 `tests/app_js_source.py` 与 `tests/support/app_scripts.cjs` 的文件列表。
 
 ## 新增代码
 

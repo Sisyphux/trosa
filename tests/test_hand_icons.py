@@ -8,6 +8,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "app" / "static"
 
+import sys
+sys.path.insert(0, str(ROOT))
+from tests.app_js_source import read_app_js
+
 
 @unittest.skipUnless(shutil.which("node"), "需要 node 运行生成器")
 class HandIconsTests(unittest.TestCase):
@@ -21,7 +25,7 @@ class HandIconsTests(unittest.TestCase):
     def test_ui_icon_classes_used_by_the_app_have_a_mapping(self):
         css = (STATIC / "visual-v2.css").read_text(encoding="utf-8")
         mapped = set(re.findall(r"\.ui-icon-([a-z-]+) \{ --ui-icon:", css))
-        sources = (STATIC / "app.js").read_text(encoding="utf-8") + (STATIC / "index.html").read_text(encoding="utf-8")
+        sources = read_app_js() + (STATIC / "index.html").read_text(encoding="utf-8")
         used = set(re.findall(r"ui-icon-([a-z][a-z-]*)", sources))
         used |= set(re.findall(r"uiIcon\('([a-z-]+)'", sources))
         used -= {"md", "id"}  # 档位修饰类，不是图标名

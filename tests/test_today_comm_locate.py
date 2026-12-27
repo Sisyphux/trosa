@@ -16,6 +16,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+from tests.app_js_source import read_app_js
+
 
 class TodayCommLocateRegressionTest(unittest.TestCase):
     def test_today_comm_locate_flow_in_a_real_dom(self):
@@ -36,7 +38,7 @@ class TodayCommLocateRegressionTest(unittest.TestCase):
         self.assertIn('today communication locate regression: OK', result.stdout)
 
     def test_today_customer_links_return_to_today(self):
-        javascript = (ROOT / 'app' / 'static' / 'app.js').read_text(encoding='utf-8')
+        javascript = read_app_js()
         for entry in (
             "event.stopPropagation();openEditModal(' + customerId + ',{returnTo:\\'dashboard\\'})",
             "onclick=\"openEditModal(' + Number(r.customer_id) + ',{returnTo:\\'dashboard\\'})\">查看客户</button>",

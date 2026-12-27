@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 import db
 from tests import pg_isolation
+from tests.app_js_source import read_app_js
 
 ROW_KEYS = {
     'id', 'company', 'person', 'country', 'timezone', 'timezone_source', 'field', 'source', 'website',
@@ -370,7 +371,7 @@ class CustomerLedgerContractTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         static = ROOT / 'app' / 'static'
-        cls.js = (static / 'app.js').read_text(encoding='utf-8')
+        cls.js = read_app_js()
         cls.css = (static / 'visual-v5.css').read_text(encoding='utf-8')
         cls.html = (static / 'index.html').read_text(encoding='utf-8')
         start = cls.js.index('// ========== CUSTOMER LEDGER (账页) ==========')

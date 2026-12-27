@@ -9,6 +9,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / 'app' / 'static'
 
+import sys
+sys.path.insert(0, str(ROOT))
+from tests.app_js_source import read_app_js
+
 
 def _function_source(source: str, name: str) -> str:
     start = source.index(f'function {name}(')
@@ -26,7 +30,7 @@ def _function_source(source: str, name: str) -> str:
 @unittest.skipUnless(shutil.which('node'), 'node is required')
 class WeeklyWeekBoundaryTests(unittest.TestCase):
     def _week_starts(self, now_iso: str, offset: int, tz: str) -> str:
-        js = (STATIC / 'app.js').read_text(encoding='utf-8')
+        js = read_app_js()
         script = '\n'.join([
             _function_source(js, 'localDateString'),
             _function_source(js, 'getWeekStart'),
@@ -53,7 +57,7 @@ class WeeklyWeekBoundaryTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which('node'), 'node is required')
 class WeeklyDisplayTextTests(unittest.TestCase):
     def test_only_known_metadata_is_hidden(self):
-        js = (STATIC / 'app.js').read_text(encoding='utf-8')
+        js = read_app_js()
         cases = [
             ('【客户背调 2026-11-12】\n正文 105529 元 2026-11-12 3mm 200张\n【/客户背调】',
              '\n正文 105529 元 2026-11-12 3mm 200张\n'),
@@ -75,7 +79,7 @@ class WeeklyDisplayTextTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which('node'), 'node is required')
 class WeeklyProfileRenderTests(unittest.TestCase):
     def test_actual_profile_render_paths_preserve_raw_data(self):
-        js = (STATIC / 'app.js').read_text(encoding='utf-8')
+        js = read_app_js()
         names = ['escapeHtml', 'renderRichText', 'richPlainText', 'weeklyDisplayText',
                  'uiIcon', 'rowGlyph', 'toggleWeeklyRecord', 'weeklyRecordHtml',
                  'weeklyDossierHeadHtml', 'refreshDossierTranslation']
@@ -158,7 +162,7 @@ class WeeklyStyleSourceTests(unittest.TestCase):
 
     def test_markup_and_renderer_share_the_wk_namespace(self):
         html = (STATIC / 'index.html').read_text(encoding='utf-8')
-        js = (STATIC / 'app.js').read_text(encoding='utf-8')
+        js = read_app_js()
         for token in ('wk-week-switch', 'wk-reports'):
             self.assertIn(token, html)
         for token in ('wk-week-current', 'wk-person', 'wk-record', 'wk-board', 'wk-spec', 'wk-key', 'is-lit'):

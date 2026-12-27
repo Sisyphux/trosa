@@ -27,7 +27,7 @@ function loadJsdom() {
 
 const { JSDOM } = loadJsdom();
 const html = fs.readFileSync(path.join(staticDir, 'index.html'), 'utf8').replace(/\{\{VERSION\}\}/g, 'test');
-const script = fs.readFileSync(path.join(staticDir, 'app.js'), 'utf8');
+const script = require('./app_scripts.cjs').readAppScripts();
 const dom = new JSDOM(html, { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
 const win = dom.window;
 

@@ -1,0 +1,2771 @@
+// @ts-check
+// ==================== DIALOGUE (S3: sela ↔ human) ====================
+// One text window between the user and sela: a conversation list on the left and
+// one conversation on the right with a single reply box. There are deliberately
+// no per-question-type forms — every thread has the same shape — because sela
+// decides what to ask and the human answers in one sentence. The reply goes
+// verbatim to the agent; the UI never re-interprets it.
+var dialogueThreads = [];
+var dialogueCounts = { awaiting_human: 0, awaiting_sela: 0, open: 0 };
+var dialogueSelectedId = null;
+var dialogueThread = null;
+var dialogueListError = null;
+var dialogueThreadError = null;
+var dialogueListToken = 0;
+var dialogueThreadToken = 0;
+var dialogueSending = false;
+var dialogueDraft = '';
+var dialogueAttachments = [];
+var dialogueUploading = false;
+var dialogueCustomerSuggestions = [];
+var dialogueCustomerMemories = [];
+var dialogueCustomerDrafts = [];
+var dialogueDraftSending = false;
+var dialogueDraftFollowUps = {};
+var dialogueCustomerStateError = null;
+var dialogueWorkbuddyStatus = null;
+var dialogueWorkbuddyStatusUser = '';
+var dialogueWorkbuddyStatusLoading = false;
+var dialogueWorkbuddyStatusError = null;
+var dialogueWorkbuddyStatusToken = 0;
+var dialogueWorkbuddyLogin = { realm: '', url: '', state: '', busy: false, error: '' };
+var dialogueWorkbuddyLoginToken = 0;
+var dialogueWorkbuddyPollTimer = null;
+var dialogueWorkbuddyPollStarted = 0;
+// 「和 sela 说」：人自己开一条新对话（还没有 thread），右栏显示空白输入框。
+var dialogueNoteMode = false;
+var dialogueConflictNote = null;
+var dialogueMobileView = 'list';
+// 每条对话各自留一份没发出去的草稿（文字 + 附件）；「和 sela 说」用 'note' 这个键。
+var dialogueDrafts = {};
+var dialogueSearchQuery = '';
+var dialogueSearchTimer = null;
+var dialogueFilter = 'all';
+var dialogueNextCursor = null;
+var dialogueLoadingMore = false;
+// 上次完整列表的快照：用来发现有新回话 / 刚被助手归档，并给未读做对比。
+var dialogueSeen = null;
+var dialogueReadMap = null;
+var dialogueReadScope = null;
+
+var DIALOGUE_GROUP_LABELS = { awaiting: '等你', sela: '处理中', done: '已归档' };
+// Finished conversations are archived: the group stays collapsed unless the reader opens it.
+var dialogueArchivedOpen = false;
+try { dialogueArchivedOpen = localStorage.getItem('trosa.dialogue.archivedOpen') === '1'; } catch (error) { dialogueArchivedOpen = false; }
+
+// The conversation the reader chose to collapse the archived group on; selecting a different
+// archived conversation opens the group again.
+var dialogueArchivedShutFor = null;
+
+function dialogueSearchActive() { return dialogueSearchQuery.trim() !== ''; }
+
+function dialogueDoneExpanded() {
+  return dialogueArchivedIsOpen() || dialogueSearchActive() || dialogueFilter === 'done';
+}
+
+function dialogueDoneCollapsible() {
+  return !dialogueSearchActive() && dialogueFilter !== 'done';
+}
+
+function dialogueArchivedIsOpen() {
+  if (dialogueArchivedOpen) return true;
+  if (!dialogueSelectedId || dialogueArchivedShutFor === dialogueSelectedId) return false;
+  return dialogueThreads.some(function(thread) { return thread.id === dialogueSelectedId && dialogueGroup(thread) === 'done'; });
+}
+
+// ---- 草稿：切换对话、刷新、去「和 sela 说」都不丢没发出去的话 -------------------
+function dialogueCurrentDraftKey() {
+  if (dialogueNoteMode) return 'note';
+  return dialogueSelectedId || null;
+}
+
+function dialogueStoreDraft() {
+  var key = dialogueCurrentDraftKey();
+  if (!key) return;
+  if (!dialogueDraft && !dialogueAttachments.length) { delete dialogueDrafts[key]; return; }
+  dialogueDrafts[key] = { text: String(dialogueDraft || ''), attachments: dialogueAttachments.slice() };
+}
+
+function dialogueLoadDraft(key) {
+  var entry = key ? dialogueDrafts[key] : null;
+  dialogueDraft = entry ? String(entry.text || '') : '';
+  dialogueAttachments = entry && Array.isArray(entry.attachments) ? entry.attachments.slice() : [];
+}
+
+function dialogueReleaseAttachments(list) {
+  (list || []).forEach(function(attachment) {
+    if (attachment && attachment.preview && window.URL && URL.revokeObjectURL) {
+      try { URL.revokeObjectURL(attachment.preview); } catch (error) { /* preview only */ }
+    }
+  });
+}
+
+function dialogueClearDraft(key) {
+  var entry = dialogueDrafts[key];
+  if (entry) dialogueReleaseAttachments(entry.attachments);
+  delete dialogueDrafts[key];
+  if (dialogueCurrentDraftKey() === key) {
+    dialogueDraft = '';
+    dialogueAttachments = [];
+    // 文本框本身也要清掉：否则刷新对话/切换时 captureDialogueDraftFromInput 又会把旧字读回来。
+    var input = document.getElementById('dialogueReplyInput');
+    if (input) input.value = '';
+  }
+}
+
+// 文本框里的字可能还没经过 oninput（例如脚本直接赋值）：切换前先收进当前草稿。
+function captureDialogueDraftFromInput() {
+  var key = dialogueCurrentDraftKey();
+  if (!key) return;
+  var input = document.getElementById('dialogueReplyInput');
+  if (input) dialogueDraft = input.value;
+  dialogueStoreDraft();
+}
+
+function dialogueDraftChanged(value) {
+  dialogueDraft = String(value || '');
+  dialogueStoreDraft();
+  growDialogueReply();
+}
+
+// ---- 未读 / 已读：新回话还没点开时，行上留一个记号 ----------------------------
+function dialogueReadStorageKey() {
+  var uid = currentUser && currentUser.id ? String(currentUser.id) : 'local';
+  return 'trosa.dialogue.read.v1:' + uid;
+}
+
+function dialogueEnsureReadMap() {
+  var key = dialogueReadStorageKey();
+  if (dialogueReadScope === key && dialogueReadMap) return;
+  dialogueReadScope = key;
+  var parsed = null;
+  try { parsed = JSON.parse(localStorage.getItem(key) || 'null'); } catch (error) { parsed = null; }
+  dialogueReadMap = parsed && typeof parsed === 'object' ? parsed : null;
+}
+
+function dialogueThreadSignature(thread) {
+  var preview = (thread && thread.last_message_preview) || {};
+  return [thread && thread.status, thread && thread.awaiting, thread && thread.revision,
+    preview.role || '', preview.created_at || '', thread && thread.updated_at || ''].join('|');
+}
+
+function dialogueSaveReadMap() {
+  dialogueEnsureReadMap();
+  try { localStorage.setItem(dialogueReadScope, JSON.stringify(dialogueReadMap || {})); } catch (error) { /* per-viewer convenience only */ }
+}
+
+function dialogueIsUnread(thread) {
+  if (!thread || dialogueGroup(thread) !== 'awaiting') return false;
+  if (thread.id === dialogueSelectedId) return false;
+  dialogueEnsureReadMap();
+  if (!dialogueReadMap) return false;
+  return dialogueReadMap[thread.id] !== dialogueThreadSignature(thread);
+}
+
+function dialogueMarkRead(id) {
+  if (!id) return;
+  dialogueEnsureReadMap();
+  if (!dialogueReadMap) dialogueReadMap = {};
+  var entry = null;
+  for (var i = 0; i < dialogueThreads.length; i++) {
+    if (dialogueThreads[i].id === id) { entry = dialogueThreads[i]; break; }
+  }
+  if (!entry || entry.status !== 'open' || entry.awaiting !== 'human') return;
+  var signature = dialogueThreadSignature(entry);
+  if (dialogueReadMap[id] === signature) return;
+  dialogueReadMap[id] = signature;
+  dialogueSaveReadMap();
+}
+
+// 第一次看到列表时把现有的都当作已读：之后新出现的回话才会留下未读记号。
+function dialogueSeedReadMap(threads) {
+  dialogueEnsureReadMap();
+  if (dialogueReadMap) return;
+  dialogueReadMap = {};
+  (threads || []).forEach(function(thread) {
+    if (thread && thread.status === 'open' && thread.awaiting === 'human') dialogueReadMap[thread.id] = dialogueThreadSignature(thread);
+  });
+  dialogueSaveReadMap();
+}
+
+// ---- 新回话 / 助手归档：给一句提示，点一下就把那条对话打开 ----------------------
+function dialogueSummaryState(thread) {
+  var preview = (thread && thread.last_message_preview) || {};
+  return {
+    title: (thread && (thread.title || dialogueSubjectText(thread.subject))) || '对话',
+    group: dialogueGroup(thread),
+    status: thread && thread.status,
+    awaiting: thread && thread.awaiting,
+    revision: thread && thread.revision,
+    closedBy: thread && thread.closed_by,
+    previewRole: preview.role || '',
+    previewAt: preview.created_at || ''
+  };
+}
+
+function openDialogueActivity(id) {
+  if (!id) return;
+  if (currentPage !== 'dialogue') switchPage('dialogue');
+  selectDialogueThread(id);
+}
+
+function dialogueNotifyBrowser(message, threadId) {
+  if (typeof window.Notification !== 'function' || window.Notification.permission !== 'granted') return;
+  try {
+    var note = new window.Notification('Trosa 对话', { body: message, tag: 'trosa-dialogue-' + threadId });
+    note.onclick = function() { try { window.focus(); } catch (error) {} openDialogueActivity(threadId); try { note.close(); } catch (error) {} };
+  } catch (error) { /* notification is best-effort */ }
+}
+
+function dialogueAnnounceActivity(events) {
+  if (!events || !events.length) return;
+  var lead = events[0];
+  var message = lead.kind === 'done'
+    ? '「' + lead.title + '」处理完了，已归档'
+    : '「' + lead.title + '」回话了';
+  if (events.length > 1) message += '（另有 ' + (events.length - 1) + ' 条新动态）';
+  showToastAction(message, 'info', '查看', function() { openDialogueActivity(lead.id); });
+  dialogueNotifyBrowser(message, lead.id);
+}
+
+function dialogueDetectActivity(threads, quiet) {
+  var next = {};
+  (threads || []).forEach(function(thread) { next[thread.id] = dialogueSummaryState(thread); });
+  var events = [];
+  if (dialogueSeen) {
+    (threads || []).forEach(function(thread) {
+      var now = next[thread.id];
+      var before = dialogueSeen[thread.id];
+      if (!before) return;
+      if (before.group !== 'done' && now.group === 'done' && before.status === 'open' && now.closedBy === 'sela') {
+        events.push({ id: thread.id, kind: 'done', title: now.title });
+        return;
+      }
+      if (now.status === 'open' && now.group === 'awaiting' && before.status === 'open' && before.group !== 'awaiting') {
+        events.push({ id: thread.id, kind: 'reply', title: now.title });
+      }
+    });
+  }
+  dialogueSeen = next;
+  if (!quiet) dialogueAnnounceActivity(events);
+}
+
+function dialogueNotificationsSupported() {
+  return typeof window.Notification === 'function';
+}
+
+function syncDialogueNotifyButton() {
+  var button = document.getElementById('dialogueNotifyBtn');
+  if (!button) return;
+  var supported = dialogueNotificationsSupported();
+  var permission = supported ? (window.Notification.permission || 'default') : 'denied';
+  button.hidden = !supported || permission !== 'default';
+  button.classList.toggle('is-on', supported && permission === 'granted');
+}
+
+function requestDialogueNotifications() {
+  if (!dialogueNotificationsSupported()) return;
+  try {
+    var result = window.Notification.requestPermission(function() {
+      syncDialogueNotifyButton();
+      if (window.Notification.permission === 'granted') showToast('有新回话时会提醒你', 'success');
+    });
+    if (result && typeof result.then === 'function') {
+      result.then(function(permission) {
+        syncDialogueNotifyButton();
+        if (permission === 'granted') showToast('有新回话时会提醒你', 'success');
+      }, function() {});
+    }
+  } catch (error) { /* permission is optional */ }
+}
+
+function toggleDialogueArchived() {
+  if (!dialogueDoneCollapsible()) return;
+  // Flip what the reader currently sees: a selected archived conversation holds the group open
+  // without the stored flag, so toggling the flag alone would never close it.
+  if (dialogueArchivedIsOpen()) {
+    dialogueArchivedOpen = false;
+    dialogueArchivedShutFor = dialogueSelectedId;
+  } else {
+    dialogueArchivedOpen = true;
+    dialogueArchivedShutFor = null;
+  }
+  try { localStorage.setItem('trosa.dialogue.archivedOpen', dialogueArchivedOpen ? '1' : '0'); } catch (error) { /* per-viewer convenience only */ }
+  renderDialogueList();
+}
+
+// sela 的线程键（如 prospect:…）是内部标识，不给人看；放进悬停提示里留作排障。
+function dialogueSubjectText(subject) {
+  var text = String(subject || '');
+  return /^[a-z][a-z0-9_-]*:/i.test(text) ? '' : text;
+}
+
+function isCustomerDialogueThread(thread) {
+  if (!thread) return false;
+  if (/^customer:[1-9][0-9]*$/.test(String(thread.subject || ''))) return true;
+  return thread.customer_dialogue === true && /^[1-9][0-9]*$/.test(String(thread.customer_id || ''));
+}
+
+// 人自己开的新对话（subject note:<uuid>）：和客户对话一样走成员自己的 WorkBuddy 模型。
+function isNoteDialogueThread(thread) {
+  return !!(thread && /^note:/.test(String(thread.subject || '')));
+}
+
+function dialogueCustomerIdFromSubject(thread) {
+  if (!isCustomerDialogueThread(thread)) return null;
+  var match = /^customer:([1-9][0-9]*)$/.exec(String(thread.subject || ''));
+  if (match) return match[1];
+  return /^[1-9][0-9]*$/.test(String(thread.customer_id || '')) ? String(thread.customer_id) : null;
+}
+
+async function loadDialogueCustomerState(thread, requestToken) {
+  if (requestToken !== dialogueThreadToken) return;
+  dialogueCustomerSuggestions = [];
+  dialogueCustomerMemories = [];
+  dialogueCustomerDrafts = [];
+  dialogueCustomerStateError = null;
+  if (!isCustomerDialogueThread(thread)) return;
+  var threadId = encodeURIComponent(thread.id);
+  var parts = await Promise.allSettled([
+    api('/api/inbox/customer-threads/' + threadId + '/suggestions'),
+    api('/api/inbox/customer-threads/' + threadId + '/memories'),
+    api('/api/inbox/customer-threads/' + threadId + '/drafts')
+  ]);
+  if (requestToken !== dialogueThreadToken) return;
+  if (parts[0].status === 'fulfilled') dialogueCustomerSuggestions = (parts[0].value && parts[0].value.suggestions) || [];
+  if (parts[1].status === 'fulfilled') dialogueCustomerMemories = (parts[1].value && parts[1].value.memories) || [];
+  if (parts[2].status === 'fulfilled') dialogueCustomerDrafts = (parts[2].value && parts[2].value.drafts) || [];
+  dialogueCustomerStateError = parts[0].status === 'rejected' ? parts[0].reason
+    : parts[1].status === 'rejected' ? parts[1].reason
+    : parts[2].status === 'rejected' ? parts[2].reason : null;
+}
+
+function retryDialogueCustomerState() {
+  if (dialogueThread && dialogueSelectedId) selectDialogueThread(dialogueSelectedId, { keepList: true });
+}
+
+function dialogueGroup(thread) {
+  if (!thread || thread.status === 'closed') return 'done';
+  if (thread.awaiting === 'human') return 'awaiting';
+  // open 且不是 human：还在助手那边（旧数据可能没有 awaiting）。
+  return 'sela';
+}
+
+function orderedDialogueThreads() {
+  var buckets = { awaiting: [], sela: [], done: [] };
+  (dialogueThreads || []).forEach(function(thread) { buckets[dialogueGroup(thread)].push(thread); });
+  return buckets.awaiting.concat(buckets.sela, buckets.done);
+}
+
+function dialogueNextAwaitingId(excludeId) {
+  var list = orderedDialogueThreads();
+  for (var i = 0; i < list.length; i++) {
+    if (dialogueGroup(list[i]) === 'awaiting' && list[i].id !== excludeId) return list[i].id;
+  }
+  return null;
+}
+
+function dialogueAwaitingCount() { return Number(dialogueCounts.awaiting_human || 0); }
+
+function dialogueNavBadge() {
+  var tabCount = document.getElementById('dialogueNavCount');
+  var count = dialogueAwaitingCount();
+  if (tabCount) tabCount.textContent = count ? String(count) : '';
+  updateInboxNavCount();
+}
+
+// 顶上一排读数：等你回复 / 助手处理中 / 本周已归档 / 等你最久的那条等了多久。
+/** @param {any} value @returns {{ n: number, u: string } | ''} */
+function dialogueWaitShort(value) {
+  if (!value) return '';
+  var then = new Date(value);
+  if (isNaN(then.getTime())) return '';
+  var minutes = Math.max(0, Math.round((Date.now() - then.getTime()) / 60000));
+  if (minutes < 60) return { n: minutes, u: '分' };
+  var hours = Math.round(minutes / 60);
+  if (hours < 24) return { n: hours, u: '小时' };
+  return { n: Math.round(hours / 24), u: '天' };
+}
+
+function renderDialogueOverview() {
+  var overview = document.getElementById('dialogueOverview');
+  if (!overview) return;
+  var awaiting = dialogueAwaitingCount();
+  var weekStart = new Date();
+  weekStart.setHours(0, 0, 0, 0);
+  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
+  var archived = 0;
+  var oldest = null;
+  (dialogueThreads || []).forEach(function(thread) {
+    var group = dialogueGroup(thread);
+    if (group === 'done' && thread.closed_at && new Date(thread.closed_at) >= weekStart) archived += 1;
+    if (group === 'awaiting' && thread.updated_at && (!oldest || thread.updated_at < oldest)) oldest = thread.updated_at;
+  });
+  var processing = Number(dialogueCounts.awaiting_sela || 0);
+  overview.innerHTML =
+    '<div class="dialogue-lead' + (awaiting > 0 ? ' is-on' : '') + '">' +
+      '<span class="dialogue-lead-n tnum">' + awaiting + '</span>' +
+      '<span class="dialogue-lead-t"><span class="dialogue-lead-l">' + handUnderlined('等你回复') + '</span></span>' +
+    '</div>' + dialogueRulerHtml();
+}
+
+// 候信尺：每条等你的对话按“等了多久”钉在一把尺上（开方刻度，新的在左、久的在右），点一下就打开它。
+var _RULER_STROKE = '<svg class="dialogue-ruler-stroke" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M1 5c16-3 33-2 50-1s33 1 48-2"/></svg>';
+function dialogueRulerHtml() {
+  var now = Date.now();
+  var items = (dialogueThreads || []).filter(function(thread) { return dialogueGroup(thread) === 'awaiting' && thread.updated_at; })
+    .map(function(thread) {
+      var minutes = Math.max(0, (now - new Date(thread.updated_at).getTime()) / 60000);
+      return { thread: thread, minutes: isNaN(minutes) ? 0 : minutes };
+    });
+  if (!items.length) return '';
+  var max = Math.max(1440, Math.max.apply(null, items.map(function(item) { return item.minutes; })) * 1.06);
+  var pos = function(minutes) { return Math.min(100, Math.sqrt(minutes / max) * 100); };
+  /** @type {[number, string][]} */
+  var markDefs = [[60, '1 小时'], [360, '6 小时'], [1440, '1 天'], [2880, '2 天'], [10080, '7 天']];
+  var marks = markDefs.filter(function(mark) { return mark[0] <= max; })
+    .map(function(mark) { return '<span class="dialogue-ruler-mark" style="left:' + pos(mark[0]).toFixed(1) + '%">' + mark[1] + '</span>'; }).join('');
+  var ticks = items.map(function(item) {
+    var thread = item.thread;
+    var wait = dialogueWaitShort(thread.updated_at);
+    var title = (thread.title || dialogueSubjectText(thread.subject) || '对话') + (wait ? ' · 等了 ' + wait.n + ' ' + wait.u : '');
+    return '<button type="button" class="dialogue-ruler-tick' + (thread.id === dialogueSelectedId ? ' is-selected' : '') + '"' +
+      ' style="left:' + pos(item.minutes).toFixed(1) + '%" aria-label="' + escapeHtml(title) + '" title="' + escapeHtml(title) + '"' +
+      ' onclick="selectDialogueThread(\'' + thread.id + '\')"></button>';
+  }).join('');
+  return '<div class="dialogue-ruler" role="group" aria-label="等你的对话各等了多久">' + _RULER_STROKE + marks + ticks + '</div>';
+}
+
+// 对话区占满一屏：列表与消息各自滚动，回复框始终在屏幕底部，不随页面滚走。
+var dialogueFitObserver = null;
+function watchDialogueWorkspace(workspace) {
+  if (dialogueFitObserver || typeof ResizeObserver !== 'function') return;
+  dialogueFitObserver = new ResizeObserver(function() { fitDialogueWorkspace(); });
+  dialogueFitObserver.observe(workspace);
+}
+function fitDialogueWorkspace() {
+  var workspace = document.getElementById('dialogueWorkspace');
+  var page = document.getElementById('page-dialogue');
+  if (!workspace || !page) return;
+  watchDialogueWorkspace(workspace);
+  if (window.matchMedia && window.matchMedia('(max-width: 760px)').matches) { workspace.style.height = ''; return; }
+  var rect = workspace.getBoundingClientRect();
+  // 页面还没显示（或切页过渡还没排出来）时量不到位置：等它真正出现（ResizeObserver）再量。
+  if (!rect.width) return;
+  var top = rect.top + (window.scrollY || 0);
+  var bottomBar = document.getElementById('roomBot');
+  var reserve = bottomBar && bottomBar.offsetParent !== null ? bottomBar.getBoundingClientRect().height : 0;
+  var height = Math.max(460, Math.round(window.innerHeight - top - reserve - 16)) + 'px';
+  if (workspace.style.height !== height) workspace.style.height = height;
+}
+window.addEventListener('resize', function() { fitDialogueWorkspace(); });
+
+function refreshDialogueBadge() {
+  return api('/api/inbox/threads?limit=1').then(function(data) {
+    if (!data || !data.counts) return;
+    dialogueCounts = data.counts;
+    syncDialogueNotifyButton();
+    dialogueNavBadge();
+    renderDialogueOverview();
+    updateTodayDialogueEntry();
+  }).catch(function() {});
+}
+
+async function loadDialogue(options) {
+  options = options || {};
+  var token = ++dialogueListToken;
+  var listEl = document.getElementById('dialogueList');
+  if (listEl && !dialogueThreads.length && !dialogueListError) listEl.innerHTML = loadLoadingHtml('正在加载对话…');
+  var query = dialogueSearchQuery.trim();
+  var searching = query !== '';
+  var url = '/api/inbox/threads?status=all&limit=200';
+  if (searching) url += '&q=' + encodeURIComponent(query);
+  var data;
+  try {
+    data = await api(url);
+  } catch (error) {
+    if (token !== dialogueListToken) return;
+    dialogueListError = error; renderDialogueList(); return;
+  }
+  if (token !== dialogueListToken) return;
+  if (data === null) { dialogueListError = loadAuthError(); renderDialogueList(); return; }
+  dialogueListError = null;
+  dialogueNextCursor = data.next_cursor || null;
+  dialogueThreads = Array.isArray(data.threads) ? data.threads : [];
+  dialogueCounts = data.counts || dialogueCounts;
+  if (!searching) dialogueSeedReadMap(dialogueThreads);
+  dialogueDetectActivity(dialogueThreads, searching || options.quiet);
+  dialogueMarkRead(dialogueSelectedId);
+  _pageDataLoadedAt = Date.now();
+  syncDialogueNotifyButton();
+  dialogueNavBadge();
+  renderDialogueOverview();
+  fitDialogueWorkspace();
+  if (dialogueNoteMode) { renderDialogueList(); renderDialogueThread(); return; }
+  var stillPresent = !!(dialogueSelectedId && dialogueThreads.some(function(t) { return t.id === dialogueSelectedId; }));
+  if (options.afterReply) dialogueSelectedId = dialogueNextAwaitingId(options.sentId);
+  else if (!stillPresent && !searching) dialogueSelectedId = dialogueNextAwaitingId(null) || (orderedDialogueThreads()[0] || {}).id || null;
+  renderDialogueList();
+  if (dialogueSelectedId && (stillPresent || !searching)) {
+    await selectDialogueThread(dialogueSelectedId, { keepList: true, auto: true });
+  } else if (!dialogueSelectedId) {
+    dialogueThread = null; dialogueThreadError = null; renderDialogueThread();
+  }
+}
+
+async function refreshDialogueActivity() {
+  // 不在对话页时也要知道有没有新回话 / 刚被助手归档，才能给提示和未读记号。
+  if (currentPage === 'dialogue') return;
+  var query = dialogueSearchQuery.trim();
+  var url = '/api/inbox/threads?status=all&limit=200' + (query ? '&q=' + encodeURIComponent(query) : '');
+  var data;
+  try { data = await api(url, { silentError: true, skipGlobalSync: true }); }
+  catch (error) { return; }
+  if (currentPage === 'dialogue' || !data) return;
+  dialogueNextCursor = data.next_cursor || null;
+  dialogueThreads = Array.isArray(data.threads) ? data.threads : [];
+  dialogueCounts = data.counts || dialogueCounts;
+  if (!query) dialogueSeedReadMap(dialogueThreads);
+  dialogueDetectActivity(dialogueThreads, !!query);
+  _pageDataLoadedAt = Date.now();
+  syncDialogueNotifyButton();
+  dialogueNavBadge();
+  renderDialogueOverview();
+  updateTodayDialogueEntry();
+  renderDialogueList();
+}
+
+function syncDialogueLoadMore() {
+  var host = document.getElementById('dialogueListMore');
+  if (!host) return;
+  host.hidden = !!dialogueListError || !dialogueNextCursor;
+  var button = host.querySelector('button');
+  if (button && !dialogueLoadingMore) { button.disabled = false; button.textContent = '加载更多'; }
+}
+
+async function loadMoreDialogue() {
+  if (!dialogueNextCursor || dialogueLoadingMore) return;
+  dialogueLoadingMore = true;
+  var button = document.querySelector('#dialogueListMore button');
+  if (button) { button.disabled = true; button.textContent = '正在加载…'; }
+  var token = dialogueListToken;
+  var query = dialogueSearchQuery.trim();
+  var url = '/api/inbox/threads?status=all&limit=200&cursor=' + encodeURIComponent(dialogueNextCursor) + (query ? '&q=' + encodeURIComponent(query) : '');
+  var data;
+  try {
+    data = await api(url);
+  } catch (error) {
+    dialogueLoadingMore = false;
+    syncDialogueLoadMore();
+    showToast('加载更多失败：' + ((error && error.message) || '请重试'), 'error');
+    return;
+  }
+  dialogueLoadingMore = false;
+  if (token !== dialogueListToken) return;
+  if (!data) { syncDialogueLoadMore(); return; }
+  var seen = {};
+  dialogueThreads.forEach(function(thread) { seen[thread.id] = true; });
+  (data.threads || []).forEach(function(thread) {
+    if (seen[thread.id]) return;
+    seen[thread.id] = true;
+    dialogueThreads.push(thread);
+  });
+  dialogueNextCursor = data.next_cursor || null;
+  dialogueCounts = data.counts || dialogueCounts;
+  if (!query) dialogueSeedReadMap(dialogueThreads);
+  dialogueDetectActivity(dialogueThreads, true);
+  dialogueNavBadge();
+  renderDialogueOverview();
+  renderDialogueList();
+  syncDialogueLoadMore();
+}
+
+function onDialogueSearchInput(value) {
+  dialogueSearchQuery = String(value || '');
+  var clear = document.getElementById('dialogueSearchClear');
+  if (clear) clear.hidden = !dialogueSearchQuery;
+  if (dialogueSearchTimer) clearTimeout(dialogueSearchTimer);
+  if (!dialogueSearchQuery.trim()) { dialogueSearchTimer = null; loadDialogue(); return; }
+  dialogueSearchTimer = setTimeout(function() { dialogueSearchTimer = null; loadDialogue(); }, 220);
+}
+
+function dialogueSearchKeydown(event) {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    if (dialogueSearchTimer) { clearTimeout(dialogueSearchTimer); dialogueSearchTimer = null; }
+    loadDialogue();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    clearDialogueSearch();
+  }
+}
+
+function resetDialogueSearchAndFilter() {
+  if (dialogueSearchTimer) { clearTimeout(dialogueSearchTimer); dialogueSearchTimer = null; }
+  dialogueSearchQuery = '';
+  dialogueFilter = 'all';
+  var input = document.getElementById('dialogueSearchInput');
+  if (input) input.value = '';
+  var clear = document.getElementById('dialogueSearchClear');
+  if (clear) clear.hidden = true;
+  syncDialogueFilterButtons();
+  loadDialogue();
+}
+
+function clearDialogueSearch() {
+  if (dialogueSearchTimer) { clearTimeout(dialogueSearchTimer); dialogueSearchTimer = null; }
+  dialogueSearchQuery = '';
+  var input = document.getElementById('dialogueSearchInput');
+  if (input) input.value = '';
+  var clear = document.getElementById('dialogueSearchClear');
+  if (clear) clear.hidden = true;
+  loadDialogue();
+}
+
+function syncDialogueFilterButtons() {
+  document.querySelectorAll('#dialogueFilters .dialogue-filter-btn').forEach(function(btn) {
+    var active = btn.dataset.dialogueFilter === dialogueFilter;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+}
+
+function dialogueSetFilter(filter) {
+  if (['all', 'awaiting', 'sela', 'done'].indexOf(filter) < 0) return;
+  dialogueFilter = filter;
+  syncDialogueFilterButtons();
+  renderDialogueList();
+}
+
+function dialogueGroupSectionHtml(group) {
+  if (group === 'done') {
+    var collapsible = dialogueDoneCollapsible();
+    var open = dialogueDoneExpanded();
+    return '<section class="dialogue-group dialogue-group--archived" data-group="done" data-open="' + (open ? 'true' : 'false') + '">' +
+        '<button type="button" class="dialogue-group-label dialogue-group-toggle" aria-expanded="' + (open ? 'true' : 'false') + '"' +
+          (collapsible ? '' : ' disabled') +
+          ' onclick="toggleDialogueArchived()"><span>' + DIALOGUE_GROUP_LABELS[group] + '</span></button>' +
+      '</section>';
+  }
+  return '<section class="dialogue-group" data-group="' + group + '">' +
+      (group === 'awaiting' ? '' : '<div class="dialogue-group-label"><span>' + DIALOGUE_GROUP_LABELS[group] + '</span>' +
+        '<span class="tnum"></span></div>') +
+    '</section>';
+}
+
+// A group exists while it has conversations, stays in 等你 / 处理中 / 已归档 order,
+// and carries its count and (for the archive) its open state.
+function dialogueGroupSection(listEl, group, count, open) {
+  var order = ['awaiting', 'sela', 'done'];
+  var section = listEl.querySelector(':scope > .dialogue-group[data-group="' + group + '"]');
+  if (!section) {
+    section = createElementFromHtml(dialogueGroupSectionHtml(group));
+    var following = null;
+    for (var index = order.indexOf(group) + 1; index < order.length && !following; index++) {
+      following = listEl.querySelector(':scope > .dialogue-group[data-group="' + order[index] + '"]');
+    }
+    listEl.insertBefore(section, following);
+  }
+  var countEl = section.querySelector('.dialogue-group-label .tnum');
+  if (countEl) countEl.textContent = String(count);
+  if (group === 'done') {
+    section.dataset.open = open ? 'true' : 'false';
+    var toggle = section.querySelector('.dialogue-group-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      toggle.disabled = !dialogueDoneCollapsible();
+    }
+  }
+  return section;
+}
+
+function dialogueGroupRows(section) {
+  var rows = section.querySelector(':scope > .dialogue-rows');
+  if (!rows) {
+    rows = document.createElement('div');
+    rows.className = 'dialogue-rows';
+    rows.setAttribute('role', 'list');
+    section.appendChild(rows);
+  }
+  return rows;
+}
+
+function dialogueEmptyListHtml() {
+  var narrow = !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches);
+  var filterOnly = dialogueFilter !== 'all' && !dialogueSearchActive();
+  if (dialogueSearchActive() || filterOnly) {
+    var label = dialogueSearchActive() ? '没有匹配的对话'
+      : dialogueFilter === 'awaiting' ? '没有等你回复的对话'
+      : dialogueFilter === 'sela' ? '没有处理中的对话' : '还没有已归档的对话';
+    var action = '<button type="button" class="cw-link" onclick="resetDialogueSearchAndFilter()">看全部对话</button>';
+    return narrow
+      ? emptyStateHtml('inbox', label, '', action)
+      : emptyStateHtml('inbox', label, '', action, { compact: true, noArt: true });
+  }
+  // On a phone the list is the whole page, so the desktop sidebar's text-only
+  // compact state would leave the screen blank. Keep the paper illustration,
+  // one explanation and one next step there.
+  return narrow
+    ? emptyStateHtml('inbox', '现在没有对话', '', '<button type="button" class="cw-link" onclick="switchPage(\'dashboard\')">去看今天要跟进的客户</button>')
+    : emptyStateHtml('inbox', '现在没有对话', '', '', { compact: true, noArt: true });
+}
+
+function dialogueVisibleThreads(ordered) {
+  var filter = dialogueFilter;
+  if (filter === 'all') {
+    var open = dialogueDoneExpanded();
+    return ordered.filter(function(thread) { return open || dialogueGroup(thread) !== 'done'; });
+  }
+  return ordered.filter(function(thread) { return dialogueGroup(thread) === filter; });
+}
+
+function renderDialogueList() {
+  var listEl = document.getElementById('dialogueList');
+  if (!listEl) return;
+  syncDialogueLoadMore();
+  if (dialogueListError) { replaceAfterRowsFade(listEl, '.dialogue-row', loadFailureHtml(dialogueListError, '对话列表', 'loadDialogue()')); return; }
+  if (!dialogueThreads.length) {
+    replaceAfterRowsFade(listEl, '.dialogue-row', dialogueEmptyListHtml());
+    return;
+  }
+  var ordered = orderedDialogueThreads();
+  // A selected archived conversation keeps the group open until the reader collapses it.
+  var open = dialogueDoneExpanded();
+  var visible = dialogueVisibleThreads(ordered);
+  var filtered = dialogueFilter !== 'all';
+  var sectionCounts = { awaiting: 0, sela: 0, done: 0 };
+  ordered.forEach(function(thread) {
+    var group = dialogueGroup(thread);
+    if (filtered && group !== dialogueFilter) return;
+    sectionCounts[group] += 1;
+  });
+  var anySection = sectionCounts.awaiting + sectionCounts.sela + sectionCounts.done;
+  if (!anySection) {
+    replaceAfterRowsFade(listEl, '.dialogue-row', dialogueEmptyListHtml());
+    return;
+  }
+  var visibleByGroup = { awaiting: [], sela: [], done: [] };
+  visible.forEach(function(thread) { visibleByGroup[dialogueGroup(thread)].push(thread); });
+  var motionKey = function(thread) { return thread.id; };
+  var collapsible = dialogueDoneCollapsible();
+  // First paint, or a list with no live rows at all (every conversation is in
+  // the collapsed archive): rebuild the group sections outright. The keyed
+  // refresh below assumes live rows exist and would otherwise replace the whole
+  // list with a bare row, losing its group heading.
+  if (!listEl.querySelector(':scope > .dialogue-group') || !listEl.querySelector('.dialogue-row')) {
+    // First paint stays still: nothing has changed yet, so nothing moves.
+    var htmls = visible.map(dialogueRowHtml);
+    var html = '';
+    ['awaiting', 'sela', 'done'].forEach(function(group) {
+      if (!sectionCounts[group]) return;
+      var rows = visibleByGroup[group];
+      if (group === 'done') {
+        html += '<section class="dialogue-group dialogue-group--archived" data-group="done" data-open="' + (open ? 'true' : 'false') + '">' +
+            '<button type="button" class="dialogue-group-label dialogue-group-toggle" aria-expanded="' + (open ? 'true' : 'false') + '"' +
+              (collapsible ? '' : ' disabled') +
+              ' onclick="toggleDialogueArchived()"><span>' + DIALOGUE_GROUP_LABELS[group] + '</span></button>' +
+            (open && rows.length ? '<div class="dialogue-rows" role="list">' + rows.map(dialogueRowHtml).join('') + '</div>' : '') +
+          '</section>';
+        return;
+      }
+      if (!rows.length) return;
+      html += '<section class="dialogue-group" data-group="' + group + '">' +
+          (group === 'awaiting' ? '' : '<div class="dialogue-group-label"><span>' + DIALOGUE_GROUP_LABELS[group] + '</span>' +
+            '<span class="tnum">' + rows.length + '</span></div>') +
+          '<div class="dialogue-rows" role="list">' + rows.map(dialogueRowHtml).join('') + '</div>' +
+        '</section>';
+    });
+    listEl.innerHTML = html;
+    stampKeyedRows(listEl, '.dialogue-row', visible, htmls, motionKey);
+    return;
+  }
+  // A refresh redraws by identity: a row that has not changed stays where it is,
+  // a new one appears, a removed one fades where it stood, the rest slide.
+  var restoreFocus = captureFocusWithin(listEl, '.dialogue-row');
+  var sections = {};
+  var placers = {};
+  ['awaiting', 'sela', 'done'].forEach(function(group) {
+    var count = sectionCounts[group];
+    if (!count) return;
+    sections[group] = dialogueGroupSection(listEl, group, count, open);
+    if (visibleByGroup[group].length) placers[group] = keyedRowPlacer(dialogueGroupRows(sections[group]), '.dialogue-row');
+  });
+  reconcileKeyedElements(listEl, visible, {
+    selector: '.dialogue-row',
+    keepUnchanged: true,
+    leave: true,
+    leaveDetached: true,
+    key: motionKey,
+    render: dialogueRowHtml,
+    place: function(node, thread) { placers[dialogueGroup(thread)](node); },
+    prepare: function() {
+      listEl.querySelectorAll(':scope > .dialogue-group').forEach(function(section) {
+        // Rows that left are already fading beside the list; a group without
+        // conversations goes at once.
+        if (!sections[section.dataset.group]) { section.remove(); return; }
+        var rows = section.querySelector(':scope > .dialogue-rows');
+        if (section.dataset.group === 'done' && !open && rows) rows.remove();
+      });
+    }
+  });
+  if (restoreFocus) restoreFocus(listEl);
+}
+
+function dialogueRowHtml(thread) {
+  var group = dialogueGroup(thread);
+  var wait = dialogueWaitShort(thread.updated_at);
+  var selected = thread.id === dialogueSelectedId;
+  var unread = dialogueIsUnread(thread);
+  var title = thread.title || dialogueSubjectText(thread.subject) || '对话';
+  // 一条对话是台账里的两行：第一行 标题 ……… 等了多久；第二行 最后一句话（带出处）· 国家。
+  var preview = (thread.last_message_preview && thread.last_message_preview.text) || '';
+  var line = preview.replace(/\s+/g, ' ').trim();
+  var role = (thread.last_message_preview && thread.last_message_preview.role) || '';
+  var speaker = role === 'human' ? '你' : role === 'sela' ? '助手' : '';
+  var parts = [];
+  if (thread.country) parts.push(thread.country);
+  if (!parts.length && thread.company && thread.company !== title) parts.push(thread.company);
+  if (line) parts.push((speaker ? speaker + ' · ' : '') + line);
+  var sub = parts.join(' · ');
+  return '<div class="dialogue-row dialogue-row--' + group + (selected ? ' is-selected' : '') + (unread ? ' is-unread' : '') + '" role="listitem" tabindex="-1"' +
+      ' data-dialogue-id="' + escapeHtml(thread.id) + '" aria-current="' + (selected ? 'true' : 'false') + '"' +
+      ' data-unread="' + (unread ? 'true' : 'false') + '"' +
+      ' onclick="selectDialogueThread(\'' + thread.id + '\')">' +
+      '<span class="dialogue-row-mark" aria-hidden="true"></span>' +
+      '<span class="dialogue-row-top">' +
+        '<span class="dialogue-row-title">' + escapeHtml(title) + '</span>' +
+        '<i class="dialogue-row-leader" aria-hidden="true"></i>' +
+        '<time class="dialogue-row-time tnum">' + (wait ? wait.n + ' ' + wait.u : '') + '</time>' +
+      '</span>' +
+      (sub ? '<span class="dialogue-row-sub">' + escapeHtml(sub) + '</span>' : '') +
+      (unread ? '<span class="sr-only">未读</span>' : '') +
+      '<span class="sr-only">' + DIALOGUE_GROUP_LABELS[group] + '</span>' +
+    '</div>';
+}
+
+async function selectDialogueThread(id, options) {
+  options = options || {};
+  if (!id) return;
+  // 离开当前对话前先把没发出去的字和附件收好，回来还在。
+  captureDialogueDraftFromInput();
+  dialogueStoreDraft();
+  if (dialogueNoteMode) dialogueNoteMode = false;
+  var notePage = document.getElementById('page-dialogue');
+  if (notePage) notePage.classList.remove('dialogue-note-open');
+  if (id !== dialogueSelectedId) dialogueConflictNote = null;
+  var changed = id !== dialogueSelectedId;
+  dialogueSelectedId = id;
+  dialogueLoadDraft(id);
+  dialogueMarkRead(id);
+  // 手机（单栏）上，列表加载完自动选中的那条只在右栏预备好，不替人点进去：先让人看到列表。
+  var autoOnPhone = options.auto && window.matchMedia && window.matchMedia('(max-width: 760px)').matches;
+  var page = document.getElementById('page-dialogue');
+  if (!autoOnPhone) {
+    dialogueMobileView = 'thread';
+    if (page) page.classList.add('dialogue-thread-open');
+  }
+  renderDialogueList();
+  renderDialogueOverview();
+  var token = ++dialogueThreadToken;
+  dialogueThreadError = null;
+  if (!dialogueThread || dialogueThread.id !== id) dialogueThread = null;
+  renderDialogueThread();
+  var data;
+  try {
+    data = await api('/api/inbox/threads/' + encodeURIComponent(id));
+  } catch (error) {
+    if (token !== dialogueThreadToken) return;
+    dialogueThreadError = error; renderDialogueThread(); return;
+  }
+  if (token !== dialogueThreadToken) return;
+  if (data === null) { dialogueThreadError = loadAuthError(); renderDialogueThread(); return; }
+  dialogueThread = data.thread || null;
+  if (dialogueNeedsWorkbuddy()) ensureDialogueWorkbuddyStatus();
+  if (!options.keepConflict) dialogueConflictNote = null;
+  reconcileDialogueListEntry(dialogueThread);
+  await loadDialogueCustomerState(dialogueThread, token);
+  if (token !== dialogueThreadToken) return;
+  renderDialogueThread();
+  if (changed) dialogueMarkRead(id);
+  if (options.focusList) focusDialogueRow(id);
+  else if (!options.keepList) focusDialogueReply();
+}
+
+// The list is a snapshot; the opened thread is the truth.  When sela has
+// already closed or moved a thread since the list loaded, bring the row (and
+// the counts) in line instead of showing it as "等你" next to a closed thread.
+function reconcileDialogueListEntry(thread) {
+  if (!thread || !Array.isArray(dialogueThreads)) return;
+  var entry = null;
+  for (var i = 0; i < dialogueThreads.length; i++) {
+    if (dialogueThreads[i].id === thread.id) { entry = dialogueThreads[i]; break; }
+  }
+  if (!entry) return;
+  var stateChanged = entry.status !== thread.status || entry.awaiting !== thread.awaiting;
+  var fields = ['title', 'status', 'awaiting', 'revision', 'closed_at', 'closed_by', 'closed_summary', 'updated_at'];
+  fields.forEach(function(field) { if (thread[field] !== undefined) entry[field] = thread[field]; });
+  var messages = Array.isArray(thread.messages) ? thread.messages : [];
+  var last = messages.length ? messages[messages.length - 1] : null;
+  if (last) {
+    entry.last_message_preview = { role: last.role, text: String(last.text || '').slice(0, 500), created_at: last.created_at };
+  }
+  if (!stateChanged) return;
+  renderDialogueList();
+  refreshDialogueBadge();
+}
+
+function renderDialogueWorkbuddySlot() {
+  var slot = document.getElementById('dialogueWorkbuddySlot');
+  if (!slot) return;
+  var onPhoneList = window.matchMedia && window.matchMedia('(max-width: 760px)').matches && dialogueMobileView !== 'thread';
+  var showingNote = dialogueNoteMode;
+  var showingThread = !dialogueThreadError && dialogueSelectedId && dialogueThread;
+  var html = (!onPhoneList && (showingNote || showingThread)) ? dialogueWorkbuddyTopHtml() : '';
+  slot.innerHTML = html;
+  var stats = slot.closest('.dialogue-stats');
+  if (stats) stats.classList.toggle('has-wb', !!html);
+}
+
+function renderDialogueThread() {
+  var pane = document.getElementById('dialogueThreadPane');
+  if (!pane) return;
+  renderDialogueWorkbuddySlot();
+  dialogueProgressStop();
+  if (dialogueNoteMode) { delete pane._htmlSig; pane.innerHTML = dialogueNoteHtml(); return; }
+  if (dialogueThreadError) {
+    delete pane._htmlSig;
+    pane.innerHTML = loadFailureHtml(dialogueThreadError, '对话', "selectDialogueThread('" + String(dialogueSelectedId || '') + "')");
+    return;
+  }
+  if (!dialogueSelectedId) {
+    delete pane._htmlSig;
+    pane.innerHTML = emptyStateHtml('inbox', '现在没有等你回复的对话', '');
+    return;
+  }
+  if (!dialogueThread) { delete pane._htmlSig; pane.innerHTML = loadLoadingHtml('正在打开对话…'); return; }
+  // Polling / re-selecting the same thread must not rebuild the pane under the
+  // reader: skip identical markup so the reply box keeps focus and draft.
+  setHtmlIfChanged(pane, renderDialogueThreadHtml(), { silent: true });
+  syncAllZhDateFields();
+  fitDialogueWorkspace();
+  growDialogueReply();
+  // 打开就停在要你回答的那一句（没有就停在最新一句）。
+  var settle = function() {
+    var messagesEl = document.getElementById('dialogueMessages');
+    if (!messagesEl) return;
+    var lit = messagesEl.querySelector('.dialogue-msg.is-focus');
+    messagesEl.scrollTop = lit
+      ? Math.max(0, lit.getBoundingClientRect().top - messagesEl.getBoundingClientRect().top + messagesEl.scrollTop - 24)
+      : messagesEl.scrollHeight;
+  };
+  settle();
+  if (window.requestAnimationFrame) window.requestAnimationFrame(settle);
+  dialogueProgressStart();
+}
+
+// 在“等你”的对话里，第一条（或下一条）的位置，例如 2 / 4。
+function dialogueAwaitingPosition() {
+  var awaiting = orderedDialogueThreads().filter(function(thread) { return dialogueGroup(thread) === 'awaiting'; });
+  for (var i = 0; i < awaiting.length; i++) {
+    if (awaiting[i].id === dialogueSelectedId) return { index: i + 1, total: awaiting.length };
+  }
+  return null;
+}
+
+// 要你回答的那一句：轮到你时，最后一条助手消息。整屏只点亮它。
+function dialogueFocusIndex(messages, group) {
+  if (group !== 'awaiting') return -1;
+  for (var i = messages.length - 1; i >= 0; i--) {
+    if (messages[i] && messages[i].role === 'sela') return i;
+    if (messages[i] && messages[i].role === 'human') return -1;
+  }
+  return -1;
+}
+
+// ---- sela 正在做什么：一行小字 + 原话里被用到的字面内容画一笔 ----------------------
+// 进度是临时状态：只在这条对话等着助手回话时，每 ~1.8 秒取一次很小的状态；
+// 只改状态行和标记那一小块，不重绘整页。助手回话出现后整体淡出，再正常刷新对话。
+var DIALOGUE_PROGRESS_POLL_MS = 1800;
+var dialogueProgressTimer = null;
+var dialogueProgressBusy = false;
+var dialogueProgressSeen = false;
+
+function dialogueProgressStop() {
+  if (dialogueProgressTimer) { clearTimeout(dialogueProgressTimer); dialogueProgressTimer = null; }
+  dialogueProgressSeen = false;
+}
+
+function dialogueProgressStart() {
+  dialogueProgressStop();
+  if (!dialogueThread || dialogueThread.status !== 'open' || dialogueThread.awaiting !== 'sela') return;
+  paintDialogueProgress(dialogueThread.progress || null);
+  dialogueProgressTimer = setTimeout(dialogueProgressTick, DIALOGUE_PROGRESS_POLL_MS);
+}
+
+async function dialogueProgressTick() {
+  dialogueProgressTimer = null;
+  var thread = dialogueThread;
+  if (!thread || thread.status !== 'open' || thread.awaiting !== 'sela') return;
+  var page = document.getElementById('page-dialogue');
+  var idle = document.hidden || !page || !page.classList.contains('active');
+  if (!idle && !dialogueProgressBusy) {
+    dialogueProgressBusy = true;
+    var data = null;
+    try { data = await api('/api/inbox/threads/' + encodeURIComponent(thread.id) + '?brief=1'); }
+    catch (error) { data = null; }
+    dialogueProgressBusy = false;
+    if (dialogueThread !== thread) return;
+    var brief = data && data.thread;
+    if (brief && (brief.status !== 'open' || brief.awaiting !== 'sela' || brief.revision !== thread.revision)) {
+      dialogueProgressLeave();
+      return;
+    }
+    paintDialogueProgress(brief ? brief.progress : null);
+  }
+  if (dialogueThread === thread) dialogueProgressTimer = setTimeout(dialogueProgressTick, DIALOGUE_PROGRESS_POLL_MS);
+}
+
+// 助手回话了（或对话换了状态）：状态行和标记一起淡出，然后照常刷新对话。
+function dialogueProgressLeave() {
+  var row = document.querySelector('#dialogueMessages .dialogue-msg--writing');
+  if (row) row.classList.add('is-leaving');
+  paintDialogueMarks([]);
+  var reduced = _motionReduced || document.documentElement.classList.contains('motion-reduced');
+  var id = dialogueSelectedId;
+  setTimeout(function() { if (dialogueSelectedId === id) reloadDialogueThread(); }, reduced ? 0 : 300);
+}
+
+function dialogueProgressLineHtml(text, marks) {
+  var ranges = [];
+  marks.forEach(function(mark) {
+    var at = text.indexOf(mark);
+    if (at < 0) return;
+    for (var i = 0; i < ranges.length; i++) { if (at < ranges[i][1] && at + mark.length > ranges[i][0]) return; }
+    ranges.push([at, at + mark.length]);
+  });
+  ranges.sort(function(a, b) { return a[0] - b[0]; });
+  var html = '';
+  var cursor = 0;
+  ranges.forEach(function(range) {
+    html += escapeHtml(text.slice(cursor, range[0])) + '<b>' + escapeHtml(text.slice(range[0], range[1])) + '</b>';
+    cursor = range[1];
+  });
+  return html + escapeHtml(text.slice(cursor));
+}
+
+// 只按公开进度选画，不推算进度。复合句「已查完…，正在想下一步」按末句绘制。
+function dialogueInkMode(text) {
+  if (/(^|，)正在想下一步$/.test(text)) return 'think';
+  if (/^正在(看|读)/.test(text)) return 'read';
+  if (/^正在查/.test(text)) return 'lookup';
+  if (/^正在(写|保存|记下|更新)/.test(text)) return 'write';
+  return 'idle';
+}
+
+function dialogueInkArt(mode) {
+  if (mode === 'read') {
+    return '<path d="M23 10Q16 6 5 7L5.5 26Q16 25 23 29Q32 25 41 26L41.5 7Q31 6 23 10L23 28"/>' +
+      '<path class="ink-faint" d="M9 13L19 14M9 18L17 19M27 14L37 13M27 19L35 18"/>' +
+      '<path class="ink-accent ink-read" pathLength="100" d="M9 16Q14 16 19 17"/>' +
+      '<path class="ink-accent ink-read ink-next" pathLength="100" d="M27 21Q32 20 36 20"/>';
+  }
+  if (mode === 'lookup') {
+    return '<path class="ink-faint" d="M5 10Q19 9 35 10M5 16L30 16.5M5 22Q15 21 25 22"/>' +
+      '<g class="ink-lens"><path fill="white" d="M20 6C7 4 6 23 18 23C29 23 31 8 19 6M24 21Q29 25 33 30"/>' +
+      '<path class="ink-accent" d="M14 16Q18 15 23 15"/></g>';
+  }
+  // 笔尖走的路线和纸上留下的墨迹共用一条曲线。
+  var d = mode === 'think' ? 'M2 24C11 25 21 16 16 12C11 8 7 23 17 25C26 27 32 15 26 16C21 17 21 28 33 20'
+    : mode === 'write' ? 'M2 23Q7 17 8 21T15 20Q20 14 18 22Q17 25 24 21L32 20'
+    : 'M3 22Q9 18 13 22T23 22Q27 20 31 21';
+  return '<path class="ink-trail" pathLength="100" d="' + d + '"/>' +
+    '<g class="ink-nib" style="offset-path:path(\'' + d + '\')">' +
+      '<path fill="white" d="M0 0Q1 -8 8 -13Q18 -20 14 -10Q11 -3 0 0Z"/>' +
+      '<path class="ink-accent" d="M0 0Q4 -5 10 -10"/></g>';
+}
+
+function paintDialogueProgress(progress) {
+  var row = document.querySelector('#dialogueMessages .dialogue-msg--writing');
+  if (!row) return;
+  var line = row.querySelector('.dialogue-progress');
+  if (!line) return;
+  var text = progress && typeof progress.text === 'string' ? progress.text : '';
+  var marks = text && Array.isArray(progress.marks) ? progress.marks.filter(function(m) { return typeof m === 'string' && m; }) : [];
+  var key = text + '\u0001' + marks.join('\u0001');
+  // 同一条对话重新渲染时保留落笔位置，不重播同一句或重复播报。
+  if (key === line._progressKey) return;
+  line._progressKey = key;
+  var ink = row.querySelector('.dialogue-ink');
+  var mode = dialogueInkMode(text);
+  if (ink && ink.dataset.ink !== mode) {
+    ink.dataset.ink = mode;
+    ink.innerHTML = dialogueInkArt(mode);
+  }
+  row.classList.toggle('has-progress', !!text);
+  line.innerHTML = text
+    ? '<span class="dialogue-progress-text">' + dialogueProgressLineHtml(text, marks) + '</span>'
+    : '';
+  paintDialogueMarks(marks);
+  // 矮屏（比如 200% 缩放）里输入框会盖住它：状态行首次出现时把它带进视野。
+  if (text && !dialogueProgressSeen) { dialogueProgressSeen = true; if (row.scrollIntoView) row.scrollIntoView({ block: 'nearest' }); }
+}
+
+// 只标人自己最后一条消息；只亮一处（第一个在原话里找得到的）；找不到就不画。
+function paintDialogueMarks(marks) {
+  var host = document.getElementById('dialogueMessages');
+  if (!host) return;
+  var messages = dialogueThread && dialogueThread.messages || [];
+  var last = messages[messages.length - 1];
+  var humans = host.querySelectorAll('.dialogue-msg--human');
+  var target = last && last.role === 'human' && humans.length ? humans[humans.length - 1].querySelector('.dialogue-msg-text') : null;
+  if (!target) return;
+  var wanted = '';
+  var plain = target.textContent.toLowerCase();
+  for (var i = 0; i < marks.length; i++) {
+    if (plain.indexOf(String(marks[i]).toLowerCase()) >= 0) { wanted = String(marks[i]); break; }
+  }
+  var current = target.querySelector('.dialogue-mark:not(.is-erasing)');
+  if (current && wanted && current.getAttribute('data-mark') === wanted.toLowerCase()) return;
+  function unwrap(mark) {
+    var parent = mark.parentNode;
+    if (!parent) return;
+    while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+    parent.removeChild(mark);
+    parent.normalize();
+  }
+  // 新旧词可能重叠（公司全称 → 简称）。先还原文本节点再找下一处。
+  if (wanted) {
+    target.querySelectorAll('.dialogue-mark').forEach(unwrap);
+  } else {
+    if (current) {
+      current.classList.add('is-erasing');
+      setTimeout(function() { unwrap(current); }, _motionReduced ? 0 : 300);
+    }
+    return;
+  }
+  var needle = wanted.toLowerCase();
+  var walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+  var node;
+  while ((node = walker.nextNode())) {
+    var at = /** @type {Text} */ (node).data.toLowerCase().indexOf(needle);
+    if (at < 0) continue;
+    var range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + needle.length);
+    var mark = document.createElement('span');
+    mark.className = 'dialogue-mark' + (needle.indexOf('@') >= 0 ? ' dialogue-mark--mail' : '');
+    mark.setAttribute('data-mark', needle);
+    range.surroundContents(mark);
+    return;
+  }
+}
+
+function renderDialogueThreadHtml() {
+  var thread = dialogueThread;
+  var messages = Array.isArray(thread.messages) ? thread.messages : [];
+  var closed = thread.status === 'closed';
+  var customerThread = isCustomerDialogueThread(thread);
+  var group = dialogueGroup(thread);
+  var titleCustomerId = dialogueLinkCustomerId();
+  var titleHtml = titleCustomerId
+    ? '<a href="#" class="dialogue-thread-title-link" title="打开客户详情"' +
+        ' onclick="return openDialogueCustomer(event)">' + escapeHtml(thread.title || '对话') + '</a>'
+    : escapeHtml(thread.title || '对话');
+  var position = group === 'awaiting' ? dialogueAwaitingPosition() : null;
+  var stepper = position && position.total > 1
+    ? '<div class="dialogue-stepper" role="group" aria-label="在等你回复的对话之间切换">' +
+        '<button type="button" class="dialogue-step" onclick="moveDialogueSelection(-1)" title="上一条（K）" aria-label="上一条"' +
+          (position.index === 1 ? ' disabled' : '') + '>' + uiIcon('left') + '</button>' +
+        '<span class="dialogue-step-count tnum">' + position.index + ' / ' + position.total + '</span>' +
+        '<button type="button" class="dialogue-step" onclick="moveDialogueSelection(1)" title="下一条（J）" aria-label="下一条">' + uiIcon('right') + '</button>' +
+      '</div>'
+    : '';
+  var archive = closed ? ''
+    : '<button type="button" class="dialogue-close-btn" onclick="closeDialogueThread()" title="已经处理好，不用再回复">' +
+        uiIcon('archive') + '<span>归档</span></button>';
+  var nextAwaitingId = group === 'awaiting' ? null : dialogueNextAwaitingId(thread.id);
+  var nextButton = !closed && nextAwaitingId
+    ? '<button type="button" class="dialogue-close-btn dialogue-next-btn" onclick="goToNextDialogueAwaiting()" title="去下一条等你回复的对话">' +
+        '<span>下一条等你</span>' + uiIcon('right') + '</button>'
+    : '';
+  var memoryButton = customerThread
+    ? '<button type="button" class="dialogue-close-btn" onclick="toggleDialogueMemoryPanel()" aria-expanded="false" title="查看长期记忆">' +
+        uiIcon('open') + '<span>记忆</span></button>'
+    : '';
+  var ctx = thread.context || {};
+  var place = [ctx.company, ctx.country || thread.country].filter(Boolean).join(' · ');
+  var titleInner = titleHtml;
+  var header = '<header class="dialogue-thread-head"' + (thread.subject ? ' title="' + escapeHtml(thread.subject) + '"' : '') + '>' +
+      '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回对话列表" data-tip="返回对话列表">' + uiIcon('back') + '</button>' +
+      '<div class="dialogue-thread-titles">' +
+        '<div class="dialogue-thread-kicker">' + (place ? '<span>' + escapeHtml(place) + '</span>' : '') +
+          (group === 'awaiting' ? '' : '<span class="dialogue-thread-status dialogue-thread-status--' + group + '">' + DIALOGUE_GROUP_LABELS[group] + '</span>') + '</div>' +
+        '<div class="dialogue-thread-title" role="heading" aria-level="3">' + titleInner + '</div>' +
+      '</div>' +
+      '<div class="dialogue-thread-tools">' + stepper + nextButton + memoryButton + archive + '</div>' +
+    '</header>';
+  var conflict = dialogueConflictNote
+    ? '<div class="dialogue-conflict" role="alert"><span>有新消息，请先看</span>' +
+        '<button type="button" class="btn btn-sm" onclick="reloadDialogueThread()">刷新</button></div>'
+    : '';
+  var customerStateError = customerThread && dialogueCustomerStateError
+    ? '<div class="dialogue-inline-error" role="alert">建议、草稿或记忆读取失败，请重试。<button type="button" class="dialogue-link-btn" onclick="retryDialogueCustomerState()">重新读取</button></div>'
+    : '';
+  // 助手收尾时那句总结（记了什么、排了哪天的待办）是给人看的最后一句话，不能只存不显示。
+  var lastMessage = messages[messages.length - 1];
+  var closingSummary = closed && thread.closed_by === 'sela' && thread.closed_summary
+    ? '<div class="dialogue-msg dialogue-msg--sela dialogue-msg--summary' + (lastMessage && lastMessage.role === 'sela' ? ' is-cont' : '') + '" data-role="sela">' +
+        '<div class="dialogue-msg-head"><span class="dialogue-msg-who">助手</span>' + dialogueClockHtml(thread.closed_at) + '</div>' +
+        '<div class="dialogue-msg-body"><div class="dialogue-msg-text">' + dialogueTextHtml(thread.closed_summary) + '</div></div>' +
+      '</div>'
+    : '';
+  var humanNote = '';
+  if (closed && thread.closed_by === 'human' && thread.closed_summary) {
+    humanNote = String(thread.closed_summary).replace(/^用户关闭[:：]?\s*/, '').trim();
+  }
+  var closedNoteHtml = closed
+    ? '<div class="dialogue-closed-note" role="status"><span class="dialogue-msg-head">归档</span>' +
+        '<span class="dialogue-msg-body">已归档' + (humanNote ? '<span class="dialogue-closed-reason">' + escapeHtml(humanNote) + '</span>' : '') + '</span></div>'
+    : '';
+  var focusIndex = dialogueFocusIndex(messages, group);
+  var body = '<div class="dialogue-messages" id="dialogueMessages" role="log" aria-live="polite" aria-relevant="additions">' +
+      '<div class="dialogue-stream">' +
+      (messages.length ? messages.map(function(message, index) {
+          return renderDialogueMessageHtml(message, index, messages, index === focusIndex);
+        }).join('')
+        : customerThread ? '' : '<div class="dialogue-msg dialogue-msg--system"><div class="dialogue-msg-head"><span class="dialogue-msg-who">系统</span></div><div class="dialogue-msg-body"><div class="dialogue-msg-text">这段对话还没有消息。</div></div></div>') +
+      closingSummary +
+      (group === 'sela' ? '<div class="dialogue-msg dialogue-msg--writing" data-state="sela-writing">' +
+        '<div class="dialogue-msg-head"><span class="dialogue-msg-who">助手</span></div>' +
+        '<div class="dialogue-msg-body">' +
+        '<svg class="wait-pen dialogue-ink" data-ink="idle" viewBox="0 0 50 34" aria-hidden="true">' + dialogueInkArt('idle') + '</svg>' +
+        '<span class="wait" role="status">在处理…</span>' +
+        '<div class="dialogue-progress" aria-live="polite"></div></div></div>' : '') +
+      closedNoteHtml +
+      '</div>' +
+    '</div>';
+  // 归档不等于说完：输入框照样留着，发出去就把这条对话重新打开。
+  var composer = dialogueWorkbuddyComposerHtml();
+  var memoryPanel = customerThread ? dialogueCustomerMemoryHtml() : '';
+  var dossier = dialogueDossierHtml(thread.context);
+  return '<article class="dialogue-thread' + (dossier ? ' has-dossier' : '') + '" data-thread-id="' + escapeHtml(thread.id) + '">' +
+    '<div class="dialogue-main">' + header + conflict + customerStateError + body + memoryPanel + composer + '</div>' + dossier + '</article>';
+}
+
+// ---- 卷宗：回答之前要知道这家是谁 ------------------------------------------------
+// 右栏放这家公司的底细：在哪、做什么、为什么开发它、背调、发过几封。数据随对话一起读回
+// （thread.context），没有就不出这一栏。窄屏时它收在消息上方，点开才看。
+function dialogueDossierDate(value) {
+  var text = String(value || '').slice(0, 10);
+  var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) return '';
+  var year = Number(match[1]);
+  var label = Number(match[2]) + '月' + Number(match[3]) + '日';
+  return year === new Date().getFullYear() ? label : year + '年' + label;
+}
+
+function dialogueWebsiteHtml(url) {
+  var raw = String(url || '').trim();
+  if (!raw) return '';
+  var href = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw;
+  var shown = raw.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/$/, '');
+  return '<a class="dialogue-dossier-link" href="' + escapeHtml(href) + '" target="_blank" rel="noopener">' +
+    escapeHtml(shown) + ' ↗</a>';
+}
+
+// 背调按行写成“做什么：…”“市场：…”，小标题单独一行，扫一眼就能找到要的那条。
+function dialogueKvHtml(label, html, cls) {
+  return html ? '<div class="dialogue-kv' + (cls ? ' ' + cls : '') + '"><span class="dialogue-kv-k">' + escapeHtml(label) + '</span>' +
+    '<span class="dialogue-kv-v">' + html + '</span></div>' : '';
+}
+
+// 背调按行写成“做什么：…”“市场：…”：每一行就是登记表里的一栏。
+function dialogueBackgroundRows(text) {
+  var rows = '';
+  var loose = [];
+  String(text).split(/\n+/).forEach(function(line) {
+    line = line.trim();
+    if (!line) return;
+    var match = /^([^：:]{1,10})[：:]\s*(.+)$/.exec(line);
+    if (match) rows += dialogueKvHtml(match[1], escapeHtml(match[2]));
+    else loose.push(escapeHtml(line));
+  });
+  return (loose.length ? dialogueKvHtml('背调', loose.join('<br>')) : '') + rows;
+}
+
+// sela 的节奏：首封，然后第 7、14、30、60、90 天各跟一封——六格，发过的涂黑。
+function dialogueCadenceHtml(sent) {
+  var labels = ['首封', '7', '14', '30', '60', '90'];
+  var cells = labels.map(function(label, i) {
+    return '<span class="dialogue-cad-cell' + (i < sent ? ' is-sent' : '') + '"><i></i><b>' + label + '</b></span>';
+  }).join('');
+  return '<span class="dialogue-cad" role="img" aria-label="发过 ' + sent + ' 封">' + cells + '</span>';
+}
+
+// 登记表收起时（窄一些的屏）这一行就是它的“一眼”：公司、地点、行业、联系人、发信/联系情况、状态，能放多少放多少。
+function dialogueDossierGlanceHtml(context, place) {
+  var cell = function(label, value, cls) {
+    return value ? '<span class="dialogue-glance-cell' + (cls ? ' ' + cls : '') + '">' + (label ? '<i>' + escapeHtml(label) + '</i>' : '') + '<b>' + value + '</b></span>' : '';
+  };
+  var person = [context.contact_name, context.contact_title].filter(Boolean).join(' · ');
+  var activity;
+  if (context.kind === 'prospect') {
+    var last = dialogueDossierDate(context.last_sent_at);
+    activity = cell('开发信', context.sent_count ? escapeHtml('发过 ' + context.sent_count + ' 封' + (last ? ' · 最近 ' + last : '')) : '还没发过');
+  } else {
+    var lastContact = dialogueDossierDate(context.last_contact);
+    var nextDate = dialogueDossierDate(context.next_follow_up);
+    activity = cell('上次联系', lastContact ? escapeHtml(lastContact) : '没有记录') +
+      cell('下次跟进', nextDate ? escapeHtml(nextDate) : '') + cell('级别', escapeHtml(context.level || ''));
+  }
+  var flags = [];
+  if (context.do_not_contact) flags.push('不联系');
+  if (context.bounced) flags.push('退信');
+  if (context.replied) flags.push('回过信');
+  // 基本介绍：开发理由，没有就取背调里“做什么”那一行，再没有取背调第一行。
+  var bgLines = String(context.background || '').split(/\n+/).map(function(line) { return line.trim(); }).filter(Boolean);
+  var doing = bgLines.filter(function(line) { return /^做什么[：:]/.test(line); })[0] || bgLines[0] || '';
+  var intro = context.reason || doing || '';
+  return '<span class="dialogue-glance-name">' + escapeHtml(context.company) + '</span>' +
+    '<span class="dialogue-glance-cells">' +
+      cell('', escapeHtml(place.replace(context.company + ' · ', ''))) +
+      cell('', escapeHtml(context.business_type || '')) +
+      cell('', escapeHtml(person)) +
+      cell('', escapeHtml(context.email || '')) +
+      activity +
+      (flags.length ? cell('状态', flags.map(function(f) { return escapeHtml(f); }).join('、'), 'is-flag') : '') +
+    '</span><span class="dialogue-glance-toggle" aria-hidden="true"></span>' +
+    (intro ? '<span class="dialogue-glance-intro">' + escapeHtml(intro) + '</span>' : '');
+}
+
+function dialogueDossierHtml(context) {
+  if (!context || !context.company) return '';
+  var place = [context.country, context.city].filter(Boolean).join(' · ');
+  var links = [dialogueWebsiteHtml(context.website),
+    context.customer_id
+      ? '<button type="button" class="dialogue-dossier-open" onclick="openDialogueCustomerById(\'' + escapeHtml(String(context.customer_id)) + '\')">客户资料</button>'
+      : ''].filter(Boolean).join('<span class="dialogue-dossier-dot" aria-hidden="true">·</span>');
+  var number = context.customer_id ? 'No.' + String(context.customer_id).padStart(4, '0') : '';
+  var head = '<header class="dialogue-dossier-head">' +
+      '<div class="dialogue-dossier-kicker">' + (context.kind === 'prospect' ? '开发登记' : '客户') + (number ? ' <span class="tnum">' + number + '</span>' : '') + '</div>' +
+      '<div class="dialogue-dossier-name">' + escapeHtml(context.company) + '</div>' +
+      (links ? '<div class="dialogue-dossier-links">' + links + '</div>' : '') +
+    '</header>';
+  var rows = dialogueKvHtml('国家', escapeHtml(place)) + dialogueKvHtml('行业', escapeHtml(context.business_type || ''));
+  if (context.kind === 'prospect') {
+    rows += dialogueKvHtml('开发理由', context.reason ? escapeHtml(context.reason) : '<span class="is-empty">还没写</span>', 'is-key');
+    rows += context.background ? dialogueBackgroundRows(context.background) : dialogueKvHtml('背调', '<span class="is-empty">还没做</span>');
+    var person = [context.contact_name, context.contact_title].filter(Boolean).join(' · ');
+    var routeLabel = { VERIFIED: '已验证', NO_MX: '收不了信', DNS_UNAVAILABLE: '没验证成' }[context.email_route_status] || '';
+    rows += dialogueKvHtml('联系人', person ? escapeHtml(person) : '<span class="is-empty">没有</span>');
+    rows += dialogueKvHtml('邮箱', context.email
+      ? escapeHtml(context.email) + (routeLabel ? '<span class="dialogue-kv-note">' + routeLabel + '</span>' : '')
+      : '<span class="is-empty">没有</span>');
+    var flags = [];
+    if (context.do_not_contact) flags.push('不联系');
+    if (context.bounced) flags.push('退信');
+    if (context.replied) flags.push('回过信');
+    var last = dialogueDossierDate(context.last_sent_at);
+    rows += dialogueKvHtml('开发信', dialogueCadenceHtml(Number(context.sent_count || 0)) +
+      '<span class="dialogue-cad-text">' + (context.sent_count ? '发过 ' + context.sent_count + ' 封' + (last ? '，最近 ' + last : '') : '还没发过') + '</span>');
+    if (flags.length) rows += dialogueKvHtml('状态', flags.map(function(flag) { return '<span class="dialogue-flag">' + flag + '</span>'; }).join(''));
+  } else {
+    var person2 = [context.contact_name, context.contact_title].filter(Boolean).join(' · ');
+    rows += dialogueKvHtml('联系人', person2 ? escapeHtml(person2) : '');
+    rows += dialogueKvHtml('邮箱', context.email ? escapeHtml(context.email) : '');
+    rows += dialogueKvHtml('级别', escapeHtml(context.level || ''));
+    var lastContact = dialogueDossierDate(context.last_contact);
+    rows += dialogueKvHtml('上次联系', lastContact || '<span class="is-empty">没有记录</span>');
+    rows += dialogueKvHtml('下次跟进', dialogueDossierDate(context.next_follow_up) ? escapeHtml(dialogueDossierDate(context.next_follow_up)) : '');
+  }
+  var wide = !window.matchMedia || window.matchMedia('(min-width: 1361px)').matches;
+  return '<aside class="dialogue-dossier" aria-label="这家公司">' +
+    '<details class="dialogue-dossier-fold"' + (wide ? ' open' : '') + '>' +
+      '<summary class="dialogue-dossier-summary">' + dialogueDossierGlanceHtml(context, place) + '</summary>' +
+      head + '<div class="dialogue-kvs">' + rows + '</div>' +
+    '</details>' +
+  '</aside>';
+}
+
+function dialogueLinkCustomerId() {
+  if (dialogueThread && /^\d+$/.test(String(dialogueThread.customer_id || ''))) return String(dialogueThread.customer_id);
+  return dialogueCustomerId();
+}
+
+function dialogueCustomerId() {
+  if (!dialogueThread || !Array.isArray(dialogueThread.messages)) return null;
+  for (var i = dialogueThread.messages.length - 1; i >= 0; i--) {
+    var refs = dialogueThread.messages[i].refs;
+    if (!Array.isArray(refs)) continue;
+    for (var j = 0; j < refs.length; j++) {
+      if (refs[j] && refs[j].type === 'customer' && /^\d+$/.test(String(refs[j].id))) return String(refs[j].id);
+    }
+  }
+  return null;
+}
+
+function openDialogueCustomer(event) {
+  if (event) event.preventDefault();
+  return openDialogueCustomerById(dialogueLinkCustomerId());
+}
+
+function openDialogueCustomerById(customerId) {
+  if (!customerId) return false;
+  switchPage('customers');
+  setTimeout(function() { openEditModal(customerId); }, 0);
+  return false;
+}
+
+// ---- WorkBuddy：成员自己的账号、额度和模型 ------------------------------------
+function dialogueWorkbuddyStatusForCurrentUser() {
+  if (!dialogueWorkbuddyStatus || !currentUser || !currentUser.id) return null;
+  return dialogueWorkbuddyStatusUser === currentUser.id ? dialogueWorkbuddyStatus : null;
+}
+
+function dialogueNeedsWorkbuddy() {
+  var conversation = dialogueNoteMode ||
+    (dialogueThread && (isCustomerDialogueThread(dialogueThread) || isNoteDialogueThread(dialogueThread)));
+  return !!(conversation && currentUser && currentUser.id);
+}
+
+function ensureDialogueWorkbuddyStatus(force) {
+  if (!dialogueNeedsWorkbuddy()) return;
+  if (!force && dialogueWorkbuddyStatusForCurrentUser()) return;
+  if (dialogueWorkbuddyStatusLoading) return;
+  loadDialogueWorkbuddyStatus();
+}
+
+function rerenderAfterWorkbuddyChange() {
+  if (!dialogueNeedsWorkbuddy()) return;
+  if (!dialogueNoteMode && (!dialogueThread || dialogueSelectedId !== dialogueThread.id)) return;
+  var page = document.getElementById('page-dialogue');
+  if (!page || !page.classList.contains('active')) return;
+  if (typeof captureDialogueDraftFromInput === 'function') captureDialogueDraftFromInput();
+  renderDialogueThread();
+}
+
+async function loadDialogueWorkbuddyStatus() {
+  if (!currentUser || !currentUser.id) return;
+  var user = currentUser.id;
+  var token = ++dialogueWorkbuddyStatusToken;
+  dialogueWorkbuddyStatusLoading = true;
+  dialogueWorkbuddyStatusError = null;
+  rerenderAfterWorkbuddyChange();
+  try {
+    var data = await api('/api/workbuddy/status');
+    if (token !== dialogueWorkbuddyStatusToken) return;
+    if (data && data.success) {
+      dialogueWorkbuddyStatus = data;
+      dialogueWorkbuddyStatusUser = user;
+    } else {
+      dialogueWorkbuddyStatus = null;
+      dialogueWorkbuddyStatusUser = user;
+      dialogueWorkbuddyStatusError = apiErrorText(data, 'WorkBuddy 状态读取失败');
+    }
+  } catch (error) {
+    if (token !== dialogueWorkbuddyStatusToken) return;
+    dialogueWorkbuddyStatusError = (error && error.message) || 'WorkBuddy 状态读取失败';
+  } finally {
+    if (token === dialogueWorkbuddyStatusToken) {
+      dialogueWorkbuddyStatusLoading = false;
+      rerenderAfterWorkbuddyChange();
+    }
+  }
+}
+
+function stopDialogueWorkbuddyPoll() {
+  if (dialogueWorkbuddyPollTimer) {
+    clearTimeout(dialogueWorkbuddyPollTimer);
+    dialogueWorkbuddyPollTimer = null;
+  }
+}
+
+function scheduleDialogueWorkbuddyPoll(delay) {
+  stopDialogueWorkbuddyPoll();
+  var state = dialogueWorkbuddyLogin.state;
+  var loginToken = dialogueWorkbuddyLoginToken;
+  if (!state || !dialogueWorkbuddyLogin.busy) return;
+  dialogueWorkbuddyPollTimer = setTimeout(function() { pollDialogueWorkbuddyLogin(state, loginToken); }, delay || 2000);
+}
+
+async function pollDialogueWorkbuddyLogin(state, loginToken) {
+  dialogueWorkbuddyPollTimer = null;
+  if (loginToken !== dialogueWorkbuddyLoginToken) return;
+  if (!dialogueWorkbuddyLogin.busy || dialogueWorkbuddyLogin.state !== state) return;
+  if (Date.now() - dialogueWorkbuddyPollStarted > 15 * 60 * 1000) {
+    dialogueWorkbuddyLogin.busy = false;
+    dialogueWorkbuddyLogin.url = '';
+    dialogueWorkbuddyLogin.state = '';
+    dialogueWorkbuddyLogin.error = '等待授权超时，请重新点击登录';
+    rerenderAfterWorkbuddyChange();
+    return;
+  }
+  try {
+    var data = await api('/api/workbuddy/login/poll?state=' + encodeURIComponent(state));
+    if (loginToken !== dialogueWorkbuddyLoginToken) return;
+    if (!dialogueWorkbuddyLogin.busy || dialogueWorkbuddyLogin.state !== state) return;
+    if (data && data.done) {
+      stopDialogueWorkbuddyPoll();
+      dialogueWorkbuddyLogin = { realm: '', url: '', state: '', busy: false, error: '' };
+      if (data.status && data.status.success) {
+        dialogueWorkbuddyStatus = data.status;
+        dialogueWorkbuddyStatusUser = currentUser && currentUser.id || '';
+        dialogueWorkbuddyStatusError = null;
+      }
+      showToast('WorkBuddy 已登录', 'success');
+      rerenderAfterWorkbuddyChange();
+      if (!(data.status && data.status.success)) ensureDialogueWorkbuddyStatus(true);
+      return;
+    }
+    scheduleDialogueWorkbuddyPoll(2000);
+  } catch (error) {
+    if (loginToken !== dialogueWorkbuddyLoginToken) return;
+    if (!dialogueWorkbuddyLogin.busy || dialogueWorkbuddyLogin.state !== state) return;
+    dialogueWorkbuddyLogin.busy = false;
+    dialogueWorkbuddyLogin.error = (error && error.message) || '等待授权结果失败，请重新登录';
+    rerenderAfterWorkbuddyChange();
+  }
+}
+
+async function startDialogueWorkbuddyLogin() {
+  if (dialogueWorkbuddyLogin.busy) return;
+  stopDialogueWorkbuddyPoll();
+  var loginToken = ++dialogueWorkbuddyLoginToken;
+  var chosen = 'cn';
+  dialogueWorkbuddyLogin = { realm: chosen, url: '', state: '', busy: true, error: '' };
+  rerenderAfterWorkbuddyChange();
+  try {
+    var started = await api('/api/workbuddy/login/start', {
+      method: 'POST', body: JSON.stringify({ realm: chosen })
+    });
+    if (loginToken !== dialogueWorkbuddyLoginToken) return;
+    if (!started || !started.url || !started.state) throw new Error('WorkBuddy 登录地址获取失败');
+    dialogueWorkbuddyLogin.url = started.url;
+    dialogueWorkbuddyLogin.state = started.state;
+    dialogueWorkbuddyLogin.realm = started.realm || chosen;
+    dialogueWorkbuddyLogin.busy = true;
+    dialogueWorkbuddyPollStarted = Date.now();
+    rerenderAfterWorkbuddyChange();
+    var popup = window.open(started.url, '_blank');
+    if (popup) { try { popup.opener = null; } catch (ignore) {} }
+    scheduleDialogueWorkbuddyPoll(2000);
+  } catch (error) {
+    if (loginToken !== dialogueWorkbuddyLoginToken) return;
+    dialogueWorkbuddyLogin.busy = false;
+    dialogueWorkbuddyLogin.error = (error && error.message) || 'WorkBuddy 登录启动失败，请稍后重试';
+    rerenderAfterWorkbuddyChange();
+  }
+}
+
+async function changeDialogueWorkbuddyModel(model) {
+  if (!model || !currentUser || !currentUser.id) return;
+  var user = currentUser.id;
+  try {
+    var data = await api('/api/workbuddy/model', {
+      method: 'POST', body: JSON.stringify({ model: model })
+    });
+    if (!currentUser || currentUser.id !== user) return;
+    if (data && data.status && data.status.success) {
+      dialogueWorkbuddyStatus = data.status;
+      dialogueWorkbuddyStatusUser = user;
+    } else {
+      throw new Error(apiErrorText(data, '模型切换失败'));
+    }
+    rerenderAfterWorkbuddyChange();
+  } catch (error) {
+    if (!currentUser || currentUser.id !== user) return;
+    showToast((error && error.message) || '模型切换失败', 'error');
+    rerenderAfterWorkbuddyChange();
+  }
+}
+
+function dialogueWorkbuddyView() {
+  if (!dialogueNeedsWorkbuddy()) return 'ready';
+  var status = dialogueWorkbuddyStatusForCurrentUser();
+  if (status) {
+    if (!status.configured) return 'unconfigured';
+    return status.linked ? 'ready' : 'gate';
+  }
+  return dialogueWorkbuddyStatusError ? 'error' : 'loading';
+}
+
+function dialogueWorkbuddyGateHtml() {
+  var view = dialogueWorkbuddyView();
+  if (view === 'loading') {
+    return '<div class="dialogue-wb-top">' + waitHtml('正在读取 WorkBuddy…', 'inline') + '</div>';
+  }
+  if (view === 'error') {
+    return '<div class="dialogue-wb-top dialogue-wb-gate--error" role="alert">' +
+      '<span>' + escapeHtml(dialogueWorkbuddyStatusError || 'WorkBuddy 状态读取失败') + '</span>' +
+      '<button type="button" class="btn btn-sm" onclick="loadDialogueWorkbuddyStatus()">重试</button></div>';
+  }
+  if (view === 'unconfigured') {
+    var unconfigured = dialogueWorkbuddyStatusForCurrentUser() || {};
+    return '<div class="dialogue-wb-top dialogue-wb-gate--error" role="alert">' +
+      '<span>' + escapeHtml(unconfigured.message || 'WorkBuddy 暂未配置，请联系管理员。') + '</span>' +
+      '<button type="button" class="btn btn-sm" onclick="loadDialogueWorkbuddyStatus()">重试</button></div>';
+  }
+  if (view !== 'gate') return '';
+  var login = dialogueWorkbuddyLogin;
+  var html = '<div class="dialogue-wb-top dialogue-wb-gate">' +
+    '<button type="button" class="btn btn-sm btn-primary dialogue-wb-login" onclick="startDialogueWorkbuddyLogin()"' + (login.busy ? ' disabled' : '') + '>登录 WorkBuddy</button>';
+  if (login.busy && login.url) {
+    html += '<div class="dialogue-wb-gate-status"><span>等待完成授权…</span>' +
+      '<a href="' + escapeHtml(login.url) + '" target="_blank" rel="noopener">重新打开授权页</a></div>';
+  }
+  if (login.error) html += '<div class="dialogue-wb-gate-error" role="alert">' + escapeHtml(login.error) + '</div>';
+  return html + '</div>';
+}
+
+function dialogueWorkbuddyBarHtml() {
+  if (!dialogueNeedsWorkbuddy()) return '';
+  var status = dialogueWorkbuddyStatusForCurrentUser();
+  if (!status) return '';
+  var models = Array.isArray(status.models) ? status.models : [];
+  var options = models.map(function(model) {
+    var label = String(model.label || model.id || '') + (model.note ? ' · ' + model.note : '');
+    return '<option value="' + escapeHtml(model.id) + '"' + (model.id === status.selected_model ? ' selected' : '') + '>' +
+      escapeHtml(label) + '</option>';
+  }).join('');
+  var who = status.nickname || status.uid || '已登录';
+  var credits = '';
+  if (status.credits !== null && status.credits !== undefined && status.credits !== '') {
+    credits = '<span class="dialogue-wb-credits tnum">积分 ' + escapeHtml(String(status.credits)) +
+      (status.credits_total !== null && status.credits_total !== undefined && status.credits_total !== '' ? ' / ' + escapeHtml(String(status.credits_total)) : '') + '</span>';
+  }
+  var login = dialogueWorkbuddyLogin;
+  var html = '<div class="dialogue-wb-top dialogue-wb-bar">' +
+    '<span class="dialogue-wb-who">WorkBuddy · ' + escapeHtml(who) + '</span>' +
+    credits +
+    '<label class="dialogue-wb-model"><span class="sr-only">模型</span>' +
+      '<select onchange="changeDialogueWorkbuddyModel(this.value)"' + (login.busy ? ' disabled' : '') + '>' + options + '</select>' +
+    '</label>' +
+    (login.busy && login.url ? '<a class="dialogue-wb-open" href="' + escapeHtml(login.url) + '" target="_blank" rel="noopener">打开授权页</a>' : '') +
+    (login.error ? '<span class="dialogue-wb-gate-error" role="alert">' + escapeHtml(login.error) + '</span>' : '') +
+    (status.gateway_ok === false ? '<span class="dialogue-wb-warn" role="status">WorkBuddy 网关暂时连不上，稍后重试</span>' : '') +
+  '</div>';
+  return html;
+}
+
+function dialogueWorkbuddyTopHtml() {
+  if (!dialogueNeedsWorkbuddy()) return '';
+  return dialogueWorkbuddyView() === 'ready' ? dialogueWorkbuddyBarHtml() : dialogueWorkbuddyGateHtml();
+}
+
+function dialogueWorkbuddyComposerHtml() {
+  if (!dialogueNeedsWorkbuddy()) return dialogueComposerHtml('');
+  return dialogueWorkbuddyView() === 'ready' ? dialogueComposerHtml('') : '';
+}
+
+function dialogueComposerHtml(placeholder) {
+  return dialogueComposerFormHtml({ label: '回复', rows: 1, submitLabel: '发送', placeholder: placeholder || '' });
+}
+
+// 回复框与新开对话共用一个输入框：文字、附件、发送在同一个框里。
+function dialogueComposerFormHtml(opts) {
+  return '<form class="dialogue-composer" id="dialogueComposer" onsubmit="return submitDialogueReply(event)">' +
+    '<span class="dialogue-composer-who" aria-hidden="true">答</span>' +
+    '<div class="dialogue-field">' +
+      dialogueComposerAttachmentsHtml() +
+      '<label class="sr-only" for="dialogueReplyInput">' + escapeHtml(opts.label) + '</label>' +
+      '<textarea id="dialogueReplyInput" class="dialogue-reply-input" rows="' + opts.rows + '"' +
+        ' placeholder="' + escapeHtml(opts.placeholder) + '"' +
+        ' title="回车发送，Shift+回车换行，可直接粘贴截图"' +
+        ' oninput="dialogueDraftChanged(this.value)" onkeydown="return dialogueReplyKeydown(event)" onpaste="return pasteDialogueAttachment(event)">' +
+        escapeHtml(dialogueDraft) + '</textarea>' +
+      '<div class="dialogue-composer-actions">' + dialogueAttachButtonHtml() +
+        (dialogueUploading ? '<span class="dialogue-uploading">' + waitHtml('正在上传…', 'inline') + '</span>' : '') +
+        '<button type="submit" class="btn btn-sm btn-primary dialogue-send"' + (dialogueSending || dialogueUploading ? ' disabled' : '') + '>' + escapeHtml(opts.submitLabel) + '</button>' +
+      '</div>' +
+    '</div>' +
+    '<div class="dialogue-composer-error" role="alert" hidden></div>' +
+  '</form>';
+}
+
+// 回复框随内容长高，最多约 8 行，之后框内滚动。
+// Read scrollHeight once per keystroke: the old code read → wrote → read → wrote,
+// forcing a second synchronous layout on every input event.
+function growDialogueReply() {
+  var input = document.getElementById('dialogueReplyInput');
+  if (!input || !input.style) return;
+  var max = dialogueNoteMode ? 320 : 220;
+  input.style.height = 'auto';
+  var contentHeight = input.scrollHeight;
+  var nextHeight = Math.min(max, contentHeight) + 'px';
+  var nextOverflow = contentHeight > max ? 'auto' : 'hidden';
+  if (input.style.height !== nextHeight) input.style.height = nextHeight;
+  if (input.style.overflowY !== nextOverflow) input.style.overflowY = nextOverflow;
+}
+
+function dialogueAttachButtonHtml() {
+  return '<label class="dialogue-attach-btn" title="添加截图或文件（也可以直接粘贴、拖进来）">' + uiIcon('file') +
+    '<span class="sr-only">添加附件</span>' +
+    '<input type="file" id="dialogueAttachInput" accept="image/*,.pdf,.txt,.md,.csv,.xlsx,.xls,.docx,.zip,.eml" multiple onchange="uploadDialogueAttachment(this)"></label>';
+}
+
+// 把截图或文件拖进对话区，和粘贴、点附件是同一条上传路。
+// 归档的对话也能加：发出去会重新打开它。
+function dialogueCanAttach() {
+  return dialogueNoteMode || Boolean(dialogueThread && dialogueThread.id);
+}
+
+function dialogueDragOver(event) {
+  if (!event.dataTransfer || Array.prototype.indexOf.call(event.dataTransfer.types || [], 'Files') < 0) return true;
+  if (!dialogueCanAttach()) return true;
+  event.preventDefault();
+  var pane = document.getElementById('dialogueThreadPane');
+  if (pane) pane.classList.add('is-dropping');
+  return false;
+}
+
+function dialogueDragLeave(event) {
+  var pane = document.getElementById('dialogueThreadPane');
+  if (!pane || (event.relatedTarget && pane.contains(event.relatedTarget))) return;
+  pane.classList.remove('is-dropping');
+}
+
+async function dropDialogueAttachment(event) {
+  var pane = document.getElementById('dialogueThreadPane');
+  if (pane) pane.classList.remove('is-dropping');
+  var files = Array.from((event.dataTransfer && event.dataTransfer.files) || []);
+  if (!files.length || !dialogueCanAttach()) return true;
+  event.preventDefault();
+  for (var i = 0; i < files.length; i++) await sendDialogueAttachment(files[i], null);
+  return false;
+}
+
+function dialogueComposerAttachmentsHtml() {
+  return dialogueAttachments.length
+    ? '<div class="dialogue-composer-attachments">' + dialogueAttachments.map(function(attachment, index) {
+        var name = attachment.name || '附件';
+        var remove = '<button type="button" class="dialogue-attachment-remove" aria-label="移除 ' + escapeHtml(name) + '"' +
+          ' onclick="removeDialogueAttachment(' + index + ')">' + uiIcon('close') + '</button>';
+        if (attachment.preview) {
+          return '<span class="dialogue-attachment dialogue-attachment--thumb" title="' + escapeHtml(name) + '">' +
+            '<img src="' + escapeHtml(attachment.preview) + '" alt="' + escapeHtml(name) + '">' + remove + '</span>';
+        }
+        return '<span class="dialogue-attachment">' + uiIcon('file') + '<span class="dialogue-attachment-name">' + escapeHtml(name) + '</span>' + remove + '</span>';
+      }).join('') + '</div>'
+    : '';
+}
+
+// 记录栏里的时间：今天只写时刻，别的日子写日期 + 时刻。
+function dialogueClockHtml(value) {
+  if (!value) return '';
+  var then = new Date(value);
+  if (isNaN(then.getTime())) return '';
+  var pad = function(n) { return (n < 10 ? '0' : '') + n; };
+  var clock = pad(then.getHours()) + ':' + pad(then.getMinutes());
+  var now = new Date();
+  var sameDay = then.toDateString() === now.toDateString();
+  var day = (then.getFullYear() === now.getFullYear() ? '' : then.getFullYear() + '年') + (then.getMonth() + 1) + '月' + then.getDate() + '日';
+  return '<time class="dialogue-msg-time tnum" datetime="' + escapeHtml(then.toISOString()) + '">' +
+    (sameDay ? '' : '<span>' + day + '</span>') + clock + '</time>';
+}
+
+function dialogueRichTextWithLinks(text) {
+  var escaped = renderRichText(text);
+  return escaped.replace(/(https?:\/\/[^\s<]+)/g, function(raw) {
+    var url = raw.replace(/[),.;，。；]+$/, '');
+    var tail = raw.slice(url.length);
+    return '<a class="dialogue-source-link" href="' + escapeHtml(url) + '" target="_blank" rel="noopener">' +
+      escapeHtml(url) + '</a>' + escapeHtml(tail);
+  });
+}
+
+// 每条消息是台账里的一行：左边一栏写谁、什么时候，右边是正文。轮到你回答的那一行被点亮（focus）。
+// 助手的长回复不是一整块字：空行分段，“1. …”这样的编号行变成带大号码的条目。
+function dialogueTextHtml(text, asking) {
+  var lines = String(text || '').replace(/\r/g, '').split('\n');
+  var out = '';
+  var items = [];
+  var para = [];
+  // 要你回答的那一句：整条消息最后一行若是问句，取它的最后一个分句放大成“问题”。
+  var askIndex = -1;
+  var askHead = '';
+  var askText = '';
+  if (asking) {
+    for (var k = lines.length - 1; k >= 0; k--) {
+      if (!lines[k].trim()) continue;
+      var tail = lines[k].trim();
+      if (/[？?]$/.test(tail) && !/^\d{1,2}[.、．)）]/.test(tail)) {
+        var cut = Math.max(tail.lastIndexOf('。', tail.length - 2), tail.lastIndexOf('！', tail.length - 2), tail.lastIndexOf('. ', tail.length - 2));
+        askHead = cut >= 0 ? tail.slice(0, cut + 1) : '';
+        askText = cut >= 0 ? tail.slice(cut + 1).trim() : tail;
+        if (askText.length <= 120) askIndex = k; else askHead = askText = '';
+      }
+      break;
+    }
+  }
+  function flushItems() {
+    if (!items.length) return;
+    out += '<ol class="dialogue-pts">' + items.map(function(item) {
+      return '<li><span class="dialogue-pt-n tnum">' + escapeHtml(item.n) + '</span><span class="dialogue-pt-t">' + dialogueRichTextWithLinks(item.t) + '</span></li>';
+    }).join('') + '</ol>';
+    items = [];
+  }
+  function flushPara() {
+    if (!para.length) return;
+    out += '<p class="dialogue-p">' + para.map(function(line) { return dialogueRichTextWithLinks(line); }).join('<br>') + '</p>';
+    para = [];
+  }
+  lines.forEach(function(raw, index) {
+    var line = raw.trim();
+    if (index === askIndex) {
+      if (askHead) para.push(askHead);
+      flushPara(); flushItems();
+      out += '<p class="dialogue-p dialogue-p--ask">' + dialogueRichTextWithLinks(askText) + '</p>';
+      return;
+    }
+    if (!line) { flushPara(); flushItems(); return; }
+    var m = /^(\d{1,2})[.、．)）]\s*(.+)$/.exec(line);
+    if (m) { flushPara(); items.push({ n: m[1], t: m[2] }); return; }
+    flushItems();
+    para.push(line);
+  });
+  flushPara(); flushItems();
+  return out;
+}
+
+function dialogueMessageDraftHint(message) {
+  var hints = message && message.hints;
+  if (!hints || typeof hints !== 'object') return null;
+  var draft = hints.draft;
+  if (!draft || typeof draft !== 'object') return null;
+  if (String(message.role || '') !== 'sela') return null;
+  return draft;
+}
+
+// 助手消息里的草稿块（收件人：… 起）由卡片呈现，正文只留前面的中文判断。
+function dialogueDraftIntroText(text) {
+  var lines = String(text || '').split('\n');
+  var cut = lines.length;
+  for (var i = 0; i < lines.length; i++) {
+    if (/^\s*收件人\s*[：:]/.test(lines[i])) { cut = i; break; }
+  }
+  return lines.slice(0, cut).join('\n').trim();
+}
+
+function dialogueDraftCardFor(draftId) {
+  for (var i = 0; i < dialogueCustomerDrafts.length; i++) {
+    if (dialogueCustomerDrafts[i] && dialogueCustomerDrafts[i].draft_id === draftId) return dialogueCustomerDrafts[i];
+  }
+  return null;
+}
+
+function dialogueDraftConfirmedByMessage(draftId) {
+  var messages = dialogueThread && Array.isArray(dialogueThread.messages) ? dialogueThread.messages : [];
+  for (var i = 0; i < messages.length; i++) {
+    var message = messages[i];
+    var hints = message && message.hints;
+    var confirmation = hints && typeof hints === 'object' ? hints.draft_confirmation : null;
+    if (confirmation && typeof confirmation === 'object' && confirmation.draft_id === draftId) {
+      return { message: message, confirmation: confirmation };
+    }
+  }
+  return null;
+}
+
+function dialogueDraftState(draftId, hint) {
+  var card = dialogueDraftCardFor(draftId);
+  if (card) return card;
+  var confirmed = dialogueDraftConfirmedByMessage(draftId);
+  if (confirmed) {
+    var confirmation = confirmed.confirmation;
+    return {
+      draft_id: draftId,
+      status: 'confirmed',
+      to: confirmation.to || hint.to || '',
+      subject: confirmation.subject || hint.subject || '',
+      body: confirmation.body || hint.body || '',
+      attachments: Array.isArray(confirmation.attachments) ? confirmation.attachments : (hint.attachments || []),
+      summary: hint.summary || '',
+      changed: Array.isArray(confirmation.changed) ? confirmation.changed : [],
+      edited: !!(confirmation.changed && confirmation.changed.length),
+      confirmed_at: confirmed.message.created_at || null,
+      sent_at: null,
+      timeline_recorded: false,
+      follow_up: null
+    };
+  }
+  return {
+    draft_id: draftId,
+    status: 'draft',
+    to: hint.to || '',
+    subject: hint.subject || '',
+    body: hint.body || '',
+    attachments: Array.isArray(hint.attachments) ? hint.attachments : [],
+    summary: hint.summary || '',
+    changed: [],
+    edited: false,
+    follow_up: null
+  };
+}
+
+function dialogueDraftAttachmentsText(list) {
+  return (Array.isArray(list) ? list : []).join('、');
+}
+
+function dialogueDraftFieldsTextHtml(state) {
+  var changed = Array.isArray(state.changed) ? state.changed : [];
+  var rows = [
+    ['收件人', state.to, 'to'],
+    ['主题', state.subject, 'subject'],
+    ['正文', state.body, 'body'],
+    ['附件', dialogueDraftAttachmentsText(state.attachments), 'attachments']
+  ];
+  var html = '<dl class="dialogue-draft-fields">';
+  rows.forEach(function(row) {
+    html += '<div class="dialogue-draft-row' + (changed.indexOf(row[2]) >= 0 ? ' is-edited' : '') + '">' +
+      '<dt>' + escapeHtml(row[0]) + '</dt>' +
+      '<dd class="dialogue-draft-pre">' + escapeHtml(row[1] || '无') + '</dd></div>';
+  });
+  return html + '</dl>';
+}
+
+function dialogueDraftFieldsText(state) {
+  return [
+    '收件人：' + (state.to || '无'),
+    '主题：' + (state.subject || '无'),
+    '正文：\n' + (state.body || ''),
+    '附件：' + (dialogueDraftAttachmentsText(state.attachments) || '无'),
+    '意思：' + (state.summary || '')
+  ].join('\n');
+}
+
+function dialogueDraftHintFor(draftId) {
+  var messages = dialogueThread && Array.isArray(dialogueThread.messages) ? dialogueThread.messages : [];
+  for (var i = 0; i < messages.length; i++) {
+    var hint = dialogueMessageDraftHint(messages[i]);
+    if (!hint) continue;
+    if (String(hint.draft_id || (messages[i] && messages[i].id) || '') === draftId) return hint;
+  }
+  return null;
+}
+
+async function copyDialogueDraft(draftId, full) {
+  var hint = dialogueDraftHintFor(draftId) || {};
+  var state = dialogueDraftState(draftId, hint);
+  var text = full ? dialogueDraftFieldsText(state) : String(state.body || '');
+  if (!text) { showToast('没有可复制的草稿正文', 'warning'); return; }
+  var copied = await entryCopyText(text);
+  showToast(copied ? (full ? '已复制整封草稿' : '已复制正文') : '复制失败，请手动选中复制', copied ? 'success' : 'error');
+}
+
+function dialogueDraftCardHtml(message) {
+  var hint = dialogueMessageDraftHint(message);
+  if (!hint) return '';
+  var draftId = String(hint.draft_id || message.id || '');
+  var state = dialogueDraftState(draftId, hint);
+  var status = state.status || 'draft';
+  var canSend = !!(currentUser && currentUser.id === 'hamid');
+  var html = '<div class="dialogue-draft-card dialogue-draft-card--' + escapeHtml(status) + '" data-draft-card="' + escapeHtml(draftId) + '">';
+  if (state.summary) html += '<p class="dialogue-draft-summary">' + escapeHtml(state.summary) + '</p>';
+  if (status === 'draft' && canSend) {
+    html += '<label class="dialogue-draft-field">收件人<input data-draft-field="to" type="email" value="' + escapeHtml(state.to || '') + '"></label>' +
+      '<label class="dialogue-draft-field">主题<input data-draft-field="subject" value="' + escapeHtml(state.subject || '') + '"></label>' +
+      '<label class="dialogue-draft-field">正文<textarea data-draft-field="body" rows="' + Math.min(18, Math.max(5, String(state.body || '').split('\n').length + 1)) + '">' + escapeHtml(state.body || '') + '</textarea></label>' +
+      '<label class="dialogue-draft-field">附件<input data-draft-field="attachments" value="' + escapeHtml(dialogueDraftAttachmentsText(state.attachments)) + '"></label>' +
+      '<div class="dialogue-draft-foot">' +
+        '<button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueDraftCard(\'' + escapeHtml(draftId) + '\')">发送</button>' +
+      '</div>';
+  } else if (status === 'draft') {
+    html += dialogueDraftFieldsTextHtml(state) +
+      '<div class="dialogue-draft-foot">' +
+        '<button type="button" class="btn btn-sm btn-primary" onclick="copyDialogueDraft(\'' + escapeHtml(draftId) + '\', false)">复制正文</button>' +
+        '<button type="button" class="dialogue-link-btn" onclick="copyDialogueDraft(\'' + escapeHtml(draftId) + '\', true)">复制整封</button>' +
+      '</div>';
+  } else {
+    html += dialogueDraftFieldsTextHtml(state);
+    if (status === 'confirmed') {
+      html += '<div class="dialogue-draft-foot"><span class="dialogue-draft-state">已确认，等待发出</span></div>';
+    } else {
+      var timeline = state.timeline_recorded ? '已记入时间线' : '时间线待补记';
+      var when = state.sent_at ? dialogueClockHtml(state.sent_at) : '';
+      html += '<div class="dialogue-draft-foot">' +
+        '<span class="dialogue-draft-state">已发出' + (when ? ' ' + when : '') + '</span>' +
+        '<span class="dialogue-draft-state">' + escapeHtml(timeline) + '</span>' +
+        (state.undo_token ? '<button type="button" class="dialogue-link-btn" onclick="undoDialogueDraftTimeline(\'' + escapeHtml(state.undo_token) + '\')">撤销时间线记录</button>' : '') +
+      '</div>';
+      if (state.follow_up) {
+        var done = !!dialogueDraftFollowUps[draftId];
+        html += '<div class="dialogue-draft-follow">' +
+          (done ? '<span class="dialogue-draft-state">已建跟进待办</span>'
+                : '<button type="button" class="btn btn-sm" onclick="createDialogueDraftFollowUp(\'' + escapeHtml(draftId) + '\')">建跟进待办 ' + escapeHtml(state.follow_up.due_date || '') + '</button>') +
+          '</div>';
+      }
+    }
+  }
+  return html + '</div>';
+}
+
+function renderDialogueMessageHtml(message, index, messages, focus) {
+  var role = String(message.role || 'system');
+  var who = role === 'human' ? '你' : (role === 'system' ? '系统' : '助手');
+  var refs = renderDialogueRefsHtml(message.refs);
+  var attachments = renderDialogueAttachmentsHtml(message.attachments);
+  var draftHtml = isCustomerDialogueThread(dialogueThread) ? dialogueDraftCardHtml(message) : '';
+  var suggestions = isCustomerDialogueThread(dialogueThread)
+    ? dialogueCustomerSuggestions.filter(function(item) { return item.status === 'pending' && item.source_message_id === message.id; })
+    : [];
+  var previous = Array.isArray(messages) && index > 0 ? messages[index - 1] : null;
+  var continued = previous && String(previous.role || 'system') === role && role !== 'system';
+  var messageText = draftHtml ? dialogueDraftIntroText(message.text || '') : (message.text || '');
+  return '<div class="dialogue-msg dialogue-msg--' + escapeHtml(role) + (continued ? ' is-cont' : '') + (focus ? ' is-focus' : '') + '" data-role="' + escapeHtml(role) + '">' +
+      '<div class="dialogue-msg-head"><span class="dialogue-msg-who">' + escapeHtml(who) + '</span>' +
+        dialogueClockHtml(message.created_at) +
+        (focus ? '<span class="dialogue-msg-ask">等你回答</span>' : '') + '</div>' +
+      '<div class="dialogue-msg-body">' +
+        (messageText ? '<div class="dialogue-msg-text">' + dialogueTextHtml(messageText, focus) + '</div>' : '') +
+        (draftHtml ? '<div class="dialogue-draft">' + draftHtml + '</div>' : '') +
+        (attachments ? '<div class="dialogue-msg-attachments">' + attachments + '</div>' : '') +
+        (refs ? '<div class="dialogue-msg-refs">' + refs + '</div>' : '') +
+        (suggestions.length ? '<div class="dialogue-ai-suggestions">' + renderDialogueSuggestionsHtml(suggestions) + '</div>' : '') +
+      '</div>' +
+    '</div>';
+}
+
+function dialogueDraftAttachmentList(text) {
+  return String(text || '').split(/[\n,，、;；]+/).map(function(item) { return item.trim(); }).filter(Boolean);
+}
+
+async function confirmDialogueDraftCard(draftId) {
+  if (!dialogueThread || dialogueDraftSending) return;
+  if (!currentUser || currentUser.id !== 'hamid') {
+    showToast('当前账号只支持复制邮件草稿，不能代发', 'warning');
+    return;
+  }
+  var card = document.querySelector('[data-draft-card="' + draftId + '"]');
+  if (!card) return;
+  var to = ((card.querySelector('[data-draft-field="to"]') || {}).value || '').trim();
+  var subject = ((card.querySelector('[data-draft-field="subject"]') || {}).value || '').trim();
+  var body = ((card.querySelector('[data-draft-field="body"]') || {}).value || '').trim();
+  var attachments = dialogueDraftAttachmentList((card.querySelector('[data-draft-field="attachments"]') || {}).value || '');
+  if (!to || !subject || !body) { showToast('收件人、主题和正文不能为空', 'warning'); return; }
+  var button = card.querySelector('.btn-primary');
+  if (button) { button.disabled = true; button.textContent = '正在确认…'; }
+  dialogueDraftSending = true;
+  var payload = { draft_id: draftId, to: to, subject: subject, body: body, attachments: attachments };
+  try {
+    await api('/api/inbox/threads/' + encodeURIComponent(dialogueThread.id) + '/reply', {
+      method: 'POST',
+      body: JSON.stringify({
+        text: '发送这封邮件：' + subject,
+        seen_revision: dialogueThread.revision,
+        draft: payload,
+        idempotency_key: 'customer-draft-confirm:' + draftId + ':' + dialogueHashText(JSON.stringify(payload))
+      })
+    });
+    dialogueDraftSending = false;
+    await reloadDialogueThread();
+  } catch (error) {
+    dialogueDraftSending = false;
+    if (button) { button.disabled = false; button.textContent = '发送'; }
+    if (error && error.error && error.error.code === 'thread_changed') {
+      dialogueConflictNote = true;
+      await reloadDialogueThread();
+    }
+    if (error && error.error && error.error.code === 'subject_open') {
+      var openId = error.error.details && error.error.details.thread_id;
+      showToast('这家已经有一条没归档的对话，去那条接着说', 'warning');
+      if (openId && openId !== dialogueThread.id) await selectDialogueThread(openId);
+      return;
+    }
+    showToast((error && error.message) || '确认发送失败', 'error');
+  }
+}
+
+async function undoDialogueDraftTimeline(token) {
+  try {
+    await api('/api/undo/' + encodeURIComponent(token), { method: 'POST', body: '{}' });
+    showToast('已撤销时间线记录', 'success');
+    await reloadDialogueThread();
+  } catch (error) { showToast((error && error.message) || '撤销失败', 'error'); }
+}
+
+async function createDialogueDraftFollowUp(draftId) {
+  var customerId = dialogueCustomerIdFromSubject(dialogueThread);
+  var state = dialogueDraftCardFor(draftId);
+  if (!customerId || !state || !state.follow_up) return;
+  try {
+    var result = await api('/api/customers/' + encodeURIComponent(customerId) + '/tasks', {
+      method: 'POST',
+      body: JSON.stringify({ title: state.follow_up.title, due_date: state.follow_up.due_date })
+    });
+    dialogueDraftFollowUps[draftId] = true;
+    if (result && result.undo_token) {
+      showToastAction('已建跟进待办，可撤销', 'success', '撤销', async function() {
+        try {
+          await api('/api/undo/' + encodeURIComponent(result.undo_token), { method: 'POST', body: '{}' });
+          delete dialogueDraftFollowUps[draftId];
+          showToast('已撤销跟进待办', 'success');
+          renderDialogueThread();
+        } catch (error) { showToast((error && error.message) || '撤销失败', 'error'); }
+      });
+    }
+    renderDialogueThread();
+  } catch (error) { showToast((error && error.message) || '建跟进待办失败', 'error'); }
+}
+
+var dialogueMemoryPanelOpen = false;
+
+function dialogueHashText(text) {
+  var hash = 2166136261;
+  String(text || '').split('').forEach(function(ch) {
+    hash ^= ch.charCodeAt(0);
+    hash = Math.imul(hash, 16777619);
+  });
+  return (hash >>> 0).toString(36);
+}
+
+function customerAiAttemptKey(suggestionId, action, payload) {
+  return 'customer-ai:' + suggestionId + ':' + action + ':' + dialogueHashText(JSON.stringify(payload || {}));
+}
+
+function renderDialogueSuggestionsHtml(suggestions) {
+  var memories = suggestions.filter(function(item) { return item.type === 'memory'; });
+  var others = suggestions.filter(function(item) { return item.type !== 'memory'; });
+  var html = '<div class="dialogue-ai-label">AI 建议</div>';
+  if (memories.length) {
+    html += '<div class="dialogue-suggest-group dialogue-suggest-group--memory">' + memories.map(function(item) {
+      var payload = item.payload || {};
+      return '<label class="dialogue-memory-suggestion">' +
+        '<input type="checkbox" data-memory-suggestion="' + escapeHtml(item.id) + '">' +
+        '<span><b>长期记忆</b><textarea rows="2" data-memory-content="' + escapeHtml(item.id) + '" aria-label="编辑记忆">' + escapeHtml(payload.content || '') + '</textarea></span>' +
+      '</label>';
+    }).join('') + '<button type="button" class="btn btn-sm" onclick="confirmDialogueMemoryBatch()">保存所选记忆</button></div>';
+  }
+  html += others.map(function(item) {
+    var payload = item.payload || {};
+    if (item.type === 'communication') {
+      return '<div class="dialogue-suggest-card" data-suggestion-id="' + escapeHtml(item.id) + '">' +
+        '<b>记录已发送沟通</b>' +
+        '<textarea rows="3" data-communication-content="' + escapeHtml(item.id) + '" aria-label="沟通内容">' + escapeHtml(payload.content || '') + '</textarea>' +
+        '<div class="dialogue-suggest-fields">' +
+          '<label>渠道<input data-communication-channel="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.channel || '邮件') + '"></label>' +
+          '<label>发出日期<input type="date" data-communication-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(String(payload.sent_at || '').slice(0, 10)) + '"></label>' +
+        '</div>' +
+        '<label class="dialogue-suggest-check"><input type="checkbox" data-communication-sent="' + escapeHtml(item.id) + '"> 已经实际发出</label>' +
+        '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'communication\')">保存记录</button>' +
+          '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(item.id) + '\')">忽略</button></div>' +
+      '</div>';
+    }
+    if (item.type === 'contact' || item.type === 'profile') {
+      return renderDialogueRecordCardHtml(item, payload);
+    }
+    return '<div class="dialogue-suggest-card" data-suggestion-id="' + escapeHtml(item.id) + '">' +
+      '<b>创建待办</b>' +
+      '<label>动作<input data-task-title="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.title || '') + '"></label>' +
+      '<label>日期<input type="date" data-task-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.due_date || '') + '"></label>' +
+      '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'task\')">创建待办</button>' +
+        '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(item.id) + '\')">忽略</button></div>' +
+    '</div>';
+  }).join('');
+  return html;
+}
+
+// 联系人 / 客户资料卡片：字段直接摆出来可改，确认后才写进客户档案，撤销入口在提示条上。
+function dialogueRecordFieldHtml(id, field, label, value, opts) {
+  opts = opts || {};
+  var attr = ' data-record-' + field + '="' + escapeHtml(id) + '"';
+  var inner = opts.multiline
+    ? '<textarea rows="' + (opts.rows || 3) + '"' + attr + ' aria-label="' + escapeHtml(label) + '">' + escapeHtml(value || '') + '</textarea>'
+    : '<input' + attr + ' value="' + escapeHtml(value || '') + '" aria-label="' + escapeHtml(label) + '">';
+  return '<label' + (opts.full ? ' class="is-full"' : '') + '>' + escapeHtml(label) + inner + '</label>';
+}
+
+function renderDialogueRecordCardHtml(item, payload) {
+  var id = item.id;
+  var isContact = item.type === 'contact';
+  var editing = isContact && payload.contact_id != null && payload.contact_id !== '';
+  var title = isContact ? (editing ? '更新联系人' : '新联系人') : '客户资料';
+  var fields = isContact
+    ? dialogueRecordFieldHtml(id, 'name', '姓名', payload.name) +
+      dialogueRecordFieldHtml(id, 'title', '职位', payload.title) +
+      dialogueRecordFieldHtml(id, 'email', '邮箱', payload.email) +
+      dialogueRecordFieldHtml(id, 'phone', '电话', payload.phone) +
+      dialogueRecordFieldHtml(id, 'whatsapp', 'WhatsApp', payload.whatsapp) +
+      dialogueRecordFieldHtml(id, 'linkedin', 'LinkedIn', payload.linkedin)
+    : dialogueRecordFieldHtml(id, 'company', '公司', payload.company) +
+      dialogueRecordFieldHtml(id, 'country', '国家', payload.country) +
+      dialogueRecordFieldHtml(id, 'website', '网站', payload.website) +
+      dialogueRecordFieldHtml(id, 'field', '领域', payload.field) +
+      dialogueRecordFieldHtml(id, 'industry', '行业', payload.industry) +
+      dialogueRecordFieldHtml(id, 'company_size', '规模', payload.company_size) +
+      '<label class="is-full">' + '简介' +
+        '<textarea rows="4" data-record-profile="' + escapeHtml(id) + '" aria-label="简介">' + escapeHtml(payload.profile || '') + '</textarea></label>';
+  var note = String(payload.note || '').trim();
+  return '<div class="dialogue-suggest-card dialogue-suggest-card--record" data-suggestion-id="' + escapeHtml(id) + '">' +
+    '<b>' + escapeHtml(title) + '</b>' +
+    (note ? '<p class="dialogue-record-note">' + escapeHtml(note) + '</p>' : '') +
+    '<div class="dialogue-suggest-fields dialogue-record-fields">' + fields + '</div>' +
+    '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(id) + '\', \'' + item.type + '\')">' +
+      (isContact ? (editing ? '更新联系人' : '保存联系人') : '保存资料') + '</button>' +
+      '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(id) + '\')">忽略</button></div>' +
+  '</div>';
+}
+
+function dialogueRecordPayload(id, type) {
+  var names = type === 'contact'
+    ? ['name', 'title', 'email', 'phone', 'whatsapp', 'linkedin']
+    : ['company', 'country', 'website', 'field', 'industry', 'company_size', 'profile'];
+  var data = {};
+  names.forEach(function(field) {
+    var el = document.querySelector('[data-record-' + field + '="' + id + '"]');
+    data[field] = el ? String(el.value || '').trim() : '';
+  });
+  return data;
+}
+
+function dialogueSuggestionPayload(id, type) {
+  if (type === 'communication') {
+    return {
+      content: (document.querySelector('[data-communication-content="' + id + '"]') || {}).value || '',
+      channel: (document.querySelector('[data-communication-channel="' + id + '"]') || {}).value || '',
+      sent_at: (document.querySelector('[data-communication-date="' + id + '"]') || {}).value || '',
+      direction: 'outbound',
+      sent_confirmed: !!(document.querySelector('[data-communication-sent="' + id + '"]') || {}).checked
+    };
+  }
+  if (type === 'task') {
+    return {
+      title: (document.querySelector('[data-task-title="' + id + '"]') || {}).value || '',
+      due_date: (document.querySelector('[data-task-date="' + id + '"]') || {}).value || ''
+    };
+  }
+  if (type === 'contact' || type === 'profile') return dialogueRecordPayload(id, type);
+  return { content: (document.querySelector('[data-memory-content="' + id + '"]') || {}).value || '' };
+}
+
+async function decideDialogueSuggestion(id, action, payload) {
+  if (!dialogueThread) return null;
+  var key = customerAiAttemptKey(id, action, payload);
+  var result = await api('/api/inbox/customer-threads/' + encodeURIComponent(dialogueThread.id) +
+    '/suggestions/' + encodeURIComponent(id) + '/decision', {
+    method: 'POST', body: JSON.stringify({ action: action, payload: payload, idempotency_key: key })
+  });
+  if (result && result.undo_token) {
+    showToastAction(action === 'ignore' ? '已忽略这条 AI 建议' : '已保存，可撤销', 'success', '撤销', async function() {
+      try {
+        await api('/api/undo/' + encodeURIComponent(result.undo_token), { method: 'POST', body: '{}' });
+        await reloadDialogueThread();
+        showToast('已撤销', 'success');
+      } catch (error) { showToast((error && error.message) || '撤销失败', 'error'); }
+    });
+  }
+  return result;
+}
+
+async function confirmDialogueSuggestion(id, type) {
+  var payload = dialogueSuggestionPayload(id, type);
+  var button = document.querySelector('[data-suggestion-id="' + id + '"] .btn-primary');
+  if (button) { button.disabled = true; button.textContent = '正在保存…'; }
+  try {
+    await decideDialogueSuggestion(id, 'confirm', payload);
+    await reloadDialogueThread();
+  } catch (error) {
+    showToast((error && error.message) || '保存失败，内容已保留', 'error');
+    if (button) { button.disabled = false; button.textContent = dialogueSuggestionButtonLabel(type); }
+  }
+}
+
+function dialogueSuggestionButtonLabel(type) {
+  if (type === 'task') return '创建待办';
+  if (type === 'contact') return '保存联系人';
+  if (type === 'profile') return '保存资料';
+  return '保存记录';
+}
+
+async function confirmDialogueMemoryBatch() {
+  var checked = Array.from(document.querySelectorAll('[data-memory-suggestion]:checked'));
+  if (!checked.length) { showToast('先勾选要保存的记忆', 'info'); return; }
+  for (var i = 0; i < checked.length; i++) {
+    var id = checked[i].getAttribute('data-memory-suggestion');
+    var payload = dialogueSuggestionPayload(id, 'memory');
+    try {
+      await decideDialogueSuggestion(id, 'confirm', payload);
+    } catch (error) {
+      showToast((error && error.message) || '记忆保存失败，未勾选内容不受影响', 'error');
+      await reloadDialogueThread();
+      return;
+    }
+  }
+  await reloadDialogueThread();
+}
+
+async function ignoreDialogueSuggestion(id) {
+  try {
+    await decideDialogueSuggestion(id, 'ignore', {});
+    await reloadDialogueThread();
+  } catch (error) { showToast((error && error.message) || '忽略失败', 'error'); }
+}
+
+function dialogueCustomerMemoryHtml() {
+  if (!dialogueMemoryPanelOpen) return '';
+  var active = dialogueCustomerMemories.filter(function(item) { return item.active; });
+  var rows = active.length ? active.map(function(item) {
+    return '<div class="dialogue-memory-row" data-memory-id="' + escapeHtml(item.id) + '">' +
+      '<textarea rows="2" data-memory-edit="' + escapeHtml(item.id) + '" aria-label="长期记忆">' + escapeHtml(item.content) + '</textarea>' +
+      '<div class="dialogue-memory-actions"><button type="button" class="dialogue-link-btn" onclick="saveDialogueMemory(\'' + escapeHtml(item.id) + '\')">保存修改</button>' +
+      '<button type="button" class="dialogue-link-btn" onclick="deleteDialogueMemory(\'' + escapeHtml(item.id) + '\')">删除</button></div>' +
+    '</div>';
+  }).join('') : '<p class="dialogue-memory-empty">还没有确认的长期记忆</p>';
+  return '<section class="dialogue-memory-panel" aria-label="长期记忆">' +
+    '<div class="dialogue-memory-head"><b>长期记忆</b><button type="button" class="dialogue-link-btn" onclick="toggleDialogueMemoryPanel()">收起</button></div>' +
+    (dialogueCustomerStateError ? '<div class="dialogue-inline-error" role="alert">记忆读取失败，请刷新重试。</div>' : '') +
+    '<div class="dialogue-memory-list">' + rows + '</div>' +
+    '<div class="dialogue-memory-new"><textarea id="newDialogueMemory" rows="2" aria-label="新记忆" placeholder="重要事实、偏好、承诺或关键决定"></textarea>' +
+      '<button type="button" class="btn btn-sm" onclick="createDialogueMemory()">添加记忆</button></div>' +
+  '</section>';
+}
+
+function toggleDialogueMemoryPanel() {
+  dialogueMemoryPanelOpen = !dialogueMemoryPanelOpen;
+  renderDialogueThread();
+  var button = document.querySelector('.dialogue-thread-tools [onclick="toggleDialogueMemoryPanel()"]');
+  if (button) button.setAttribute('aria-expanded', dialogueMemoryPanelOpen ? 'true' : 'false');
+}
+
+async function saveDialogueMemory(id) {
+  var content = (document.querySelector('[data-memory-edit="' + id + '"]') || {}).value || '';
+  var key = 'customer-memory:' + id + ':update:' + dialogueHashText(content);
+  try {
+    var result = await api('/api/inbox/customer-threads/' + encodeURIComponent(dialogueThread.id) +
+      '/memories/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ content: content, idempotency_key: key }) });
+    if (result && result.undo_token) showToastAction('记忆已修改，可撤销', 'success', '撤销', async function() {
+      await api('/api/undo/' + encodeURIComponent(result.undo_token), { method: 'POST', body: '{}' });
+      await reloadDialogueThread();
+    });
+    await reloadDialogueThread();
+  } catch (error) { showToast((error && error.message) || '记忆保存失败', 'error'); }
+}
+
+async function deleteDialogueMemory(id) {
+  var confirmed = await showAppConfirm({ title: '删除这条记忆？', message: '删除后可以撤销，原对话不会改变。', submitLabel: '删除记忆' });
+  if (!confirmed) return;
+  try {
+    var result = await api('/api/inbox/customer-threads/' + encodeURIComponent(dialogueThread.id) +
+      '/memories/' + encodeURIComponent(id), { method: 'DELETE', body: JSON.stringify({ idempotency_key: 'customer-memory:' + id + ':delete' }) });
+    if (result && result.undo_token) showToastAction('记忆已删除，可撤销', 'success', '撤销', async function() {
+      await api('/api/undo/' + encodeURIComponent(result.undo_token), { method: 'POST', body: '{}' });
+      await reloadDialogueThread();
+    });
+    await reloadDialogueThread();
+  } catch (error) { showToast((error && error.message) || '删除失败', 'error'); }
+}
+
+async function createDialogueMemory() {
+  var input = document.getElementById('newDialogueMemory');
+  var content = input ? input.value.trim() : '';
+  if (!content) { if (input) input.focus(); return; }
+  try {
+    var result = await api('/api/inbox/customer-threads/' + encodeURIComponent(dialogueThread.id) + '/memories', {
+      method: 'POST', body: JSON.stringify({ content: content, idempotency_key: 'customer-memory:create:' + dialogueThread.id + ':' + dialogueHashText(content) })
+    });
+    if (result && result.undo_token) showToastAction('记忆已添加，可撤销', 'success', '撤销', async function() {
+      await api('/api/undo/' + encodeURIComponent(result.undo_token), { method: 'POST', body: '{}' });
+      await reloadDialogueThread();
+    });
+    await reloadDialogueThread();
+  } catch (error) { showToast((error && error.message) || '记忆添加失败', 'error'); }
+}
+
+function renderDialogueRefsHtml(refs) {
+  if (!Array.isArray(refs) || !refs.length) return '';
+  var labels = { customer: '客户', message: '消息', action_receipt: '动作回执', file: '文件', thread: '对话' };
+  return refs.map(function(ref) {
+    // 线索就是这条对话本身（标题已写明），编号是内部键：不再单独出一个标签。
+    if (!ref || !ref.type || ref.type === 'prospect') return '';
+    var id = ref.id == null ? '' : String(ref.id);
+    if (ref.type === 'customer' && /^\d+$/.test(id)) {
+      return '<button type="button" class="dialogue-ref dialogue-ref--link" onclick="openDialogueCustomerById(\'' + id + '\')">' +
+        uiIcon('open') + '<span>打开客户</span></button>';
+    }
+    return '<span class="dialogue-ref" title="' + escapeHtml(ref.type + ' · ' + id) + '">' +
+      escapeHtml(labels[ref.type] || ref.type) + escapeHtml(' ' + id) + '</span>';
+  }).join('');
+}
+
+function renderDialogueAttachmentsHtml(list) {
+  if (!Array.isArray(list) || !list.length) return '';
+  var threadId = dialogueThread && dialogueThread.id;
+  return list.map(function(attachment) {
+    attachment = attachment || {};
+    var name = attachment.name || '附件';
+    var url = threadId && attachment.file_object_id
+      ? '/api/inbox/threads/' + encodeURIComponent(threadId) + '/attachments/' + encodeURIComponent(attachment.file_object_id)
+      : '';
+    if (url && /^image\//.test(String(attachment.mime_type || ''))) {
+      return '<a class="dialogue-attachment-image" href="' + escapeHtml(url) + '" target="_blank" rel="noopener" title="' + escapeHtml(name) + '">' +
+        '<img src="' + escapeHtml(url) + '" alt="' + escapeHtml(name) + '" loading="lazy"></a>';
+    }
+    var size = attachment.size_bytes ? ' · ' + Math.max(1, Math.round(attachment.size_bytes / 1024)) + ' KB' : '';
+    var label = escapeHtml(name) + escapeHtml(size);
+    return url
+      ? '<a class="dialogue-attachment" href="' + escapeHtml(url) + '" target="_blank" rel="noopener">' + label + '</a>'
+      : '<span class="dialogue-attachment">' + label + '</span>';
+  }).join('');
+}
+
+function startDialogueNote() {
+  if (dialogueNoteMode) { focusDialogueReply(); return; }
+  captureDialogueDraftFromInput();
+  dialogueStoreDraft();
+  dialogueNoteMode = true;
+  dialogueSelectedId = null;
+  dialogueThread = null;
+  dialogueThreadError = null;
+  dialogueConflictNote = null;
+  dialogueLoadDraft('note');
+  dialogueMobileView = 'thread';
+  var page = document.getElementById('page-dialogue');
+  if (page) { page.classList.add('dialogue-thread-open'); page.classList.add('dialogue-note-open'); }
+  renderDialogueList();
+  ensureDialogueWorkbuddyStatus();
+  renderDialogueThread();
+  focusDialogueReply();
+}
+
+function dialogueNoteComposerHtml() {
+  if (dialogueNeedsWorkbuddy() && dialogueWorkbuddyView() !== 'ready') return '';
+  return dialogueComposerFormHtml({ label: '对助手说', rows: 3, submitLabel: '发送', placeholder: '' });
+}
+
+function dialogueNoteHtml() {
+  return '<article class="dialogue-thread dialogue-thread--note">' +
+    '<header class="dialogue-thread-head">' +
+      '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回对话列表" data-tip="返回对话列表">' + uiIcon('back') + '</button>' +
+      '<div class="dialogue-thread-titles">' +
+        '<div class="dialogue-thread-title">和助手说</div>' +
+        '<div class="dialogue-thread-sub"><span>说说今天和客户聊了什么，或者要助手帮你办哪一家的事</span></div>' +
+      '</div>' +
+    '</header>' +
+    '<div class="dialogue-messages" id="dialogueMessages">' +
+      '<label class="dialogue-note-drop" for="dialogueAttachInput">' +
+        (typeof handIcon === 'function' ? handIcon('message', { cls: 'hi-id dialogue-note-art' }) : '') +
+        '<span class="dialogue-note-drop-title">粘贴、拖入或点这里选截图、文件</span>' +
+      '</label>' +
+    '</div>' +
+    dialogueNoteComposerHtml() +
+  '</article>';
+}
+
+async function submitDialogueNote() {
+  var input = document.getElementById('dialogueReplyInput');
+  if (input) dialogueDraft = input.value;
+  var text = (dialogueDraft || '').trim();
+  var attachmentIds = dialogueAttachments.map(function(a) { return a.file_object_id; }).filter(Boolean);
+  if (dialogueUploading) { showDialogueComposerError({ message: '截图还在上传，稍等一下' }); return false; }
+  if (!text && !attachmentIds.length) { if (input) input.focus(); return false; }
+  dialogueSending = true;
+  setDialogueComposerBusy(true);
+  var body = { text: text, idempotency_key: 'note-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10) };
+  if (attachmentIds.length) body.attachment_ids = attachmentIds;
+  var data;
+  try {
+    data = await api('/api/inbox/threads', { method: 'POST', body: JSON.stringify(body) });
+  } catch (error) {
+    dialogueSending = false;
+    setDialogueComposerBusy(false);
+    showDialogueComposerError(error);
+    return false;
+  }
+  dialogueSending = false;
+  // 先清草稿并复位输入框：下面 loadDialogue() 会在「和 sela 说」模式下重绘，旧字不能被读回来再显示。
+  dialogueClearDraft('note');
+  dialogueNoteMode = false;
+  var notePage = document.getElementById('page-dialogue');
+  if (notePage) notePage.classList.remove('dialogue-note-open');
+  dialogueDraft = '';
+  dialogueAttachments = [];
+  showToast('已发给助手', 'success');
+  var created = data && data.thread && data.thread.id;
+  await loadDialogue();
+  if (created) await selectDialogueThread(created, { keepList: true });
+  return false;
+}
+
+function dialogueReplyKeydown(event) {
+  // Enter that confirms a half-typed pinyin / IME candidate is not "send" (Safari reports it as keyCode 229).
+  if (event.isComposing || event.keyCode === 229) return true;
+  if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    event.preventDefault();
+    submitDialogueReply(event);
+    return false;
+  }
+  return true;
+}
+
+function setDialogueComposerBusy(busy) {
+  var form = document.getElementById('dialogueComposer');
+  if (!form) return;
+  form.querySelectorAll('button, textarea, input').forEach(function(el) { el.disabled = busy; });
+  form.classList.toggle('is-busy', busy);
+}
+
+function showDialogueComposerError(error) {
+  var form = document.getElementById('dialogueComposer');
+  if (!form) return;
+  var box = form.querySelector('.dialogue-composer-error');
+  if (!box) return;
+  box.hidden = false;
+  box.textContent = (error && error.error && error.error.message) || (error && error.message) || '发送失败，请重试';
+}
+
+async function submitDialogueReply(event) {
+  if (event && event.preventDefault) event.preventDefault();
+  if (dialogueSending) return false;
+  if (dialogueNoteMode) return submitDialogueNote();
+  if (!dialogueThread) return false;
+  if (dialogueUploading) { showDialogueComposerError({ message: '附件还在上传，稍等一下' }); return false; }
+  var input = document.getElementById('dialogueReplyInput');
+  if (input) dialogueDraft = input.value;
+  var text = (dialogueDraft || '').trim();
+  if (!text) { if (input) input.focus(); return false; }
+  var threadId = dialogueThread.id;
+  var closed = dialogueThread.status === 'closed';
+  dialogueSending = true;
+  setDialogueComposerBusy(true);
+  var body = { text: text, seen_revision: dialogueThread.revision };
+  var attachmentIds = dialogueAttachments.map(function(a) { return a.file_object_id; }).filter(Boolean);
+  if (attachmentIds.length) body.attachment_ids = attachmentIds;
+  var sent;
+  try {
+    // 已归档的对话：这一句就是重新打开它，历史留在原处，不当成新对话。
+    sent = await api('/api/inbox/threads/' + encodeURIComponent(threadId) + (closed ? '/resume' : '/reply'), { method: 'POST', body: JSON.stringify(body) });
+  } catch (error) {
+    dialogueSending = false;
+    setDialogueComposerBusy(false);
+    if (error && error.error && error.error.code === 'thread_changed') {
+      dialogueConflictNote = true;
+      await selectDialogueThread(threadId, { keepList: true, keepConflict: true });
+      showDialogueComposerError({ error: { message: '有新消息，请先看' } });
+      return false;
+    }
+    if (error && error.error && error.error.code === 'subject_open') {
+      var openId = error.error.details && error.error.details.thread_id;
+      showToast('这家已经有一条没归档的对话，去那条接着说', 'warning');
+      if (openId && openId !== threadId) await selectDialogueThread(openId);
+      return false;
+    }
+    showDialogueComposerError(error);
+    return false;
+  }
+  dialogueSending = false;
+  dialogueClearDraft(threadId);
+  // 发出去就留在这条对话里看「处理中」，不跳走；想换一条，右上角有「下一条等你」。
+  var answered = !!(sent && sent.answered);
+  if (!answered) showToast(closed ? '已重新打开，助手在处理' : '已收到', 'success');
+  if (sent && sent.thread) {
+    dialogueThread = Object.assign({}, dialogueThread, sent.thread);
+    reconcileDialogueListEntry(dialogueThread);
+  }
+  await loadDialogue({ quiet: true });
+  return false;
+}
+
+function goToNextDialogueAwaiting() {
+  var next = dialogueNextAwaitingId(dialogueSelectedId);
+  if (next) selectDialogueThread(next);
+}
+
+async function undoDialogueArchive(threadId, seenRevision) {
+  var data;
+  try {
+    data = await api('/api/inbox/threads/' + encodeURIComponent(threadId) + '/unarchive', {
+      method: 'POST',
+      body: JSON.stringify({ seen_revision: seenRevision })
+    });
+  } catch (error) {
+    var code = error && error.error && error.error.code;
+    if (code === 'thread_changed') {
+      showToast('这条对话有新变化，已刷新', 'warning');
+      await selectDialogueThread(threadId, { keepList: true });
+      return;
+    }
+    if (code === 'subject_open') {
+      var openId = error.error.details && error.error.details.thread_id;
+      showToast('这家已经有一条没归档的对话，去那条接着说', 'warning');
+      if (openId) openDialogueActivity(openId);
+      return;
+    }
+    showToast('撤销失败：' + ((error && error.error && error.error.message) || (error && error.message) || '请重试'), 'error');
+    return;
+  }
+  if (data && data.thread) {
+    if (dialogueThread && dialogueThread.id === threadId) {
+      dialogueThread = Object.assign({}, dialogueThread, data.thread);
+    }
+    reconcileDialogueListEntry(Object.assign({}, data.thread, dialogueThread && dialogueThread.id === threadId ? dialogueThread : {}));
+  }
+  showToast('已恢复，放回「等你」', 'success');
+  await loadDialogue({ quiet: true });
+  if (dialogueSelectedId === threadId) await selectDialogueThread(threadId, { keepList: true });
+}
+
+async function closeDialogueThread() {
+  if (!dialogueThread) return;
+  var threadId = dialogueThread.id;
+  var seenRevision = dialogueThread.revision;
+  var data;
+  try {
+    data = await api('/api/inbox/threads/' + encodeURIComponent(threadId) + '/close', {
+      method: 'POST',
+      body: JSON.stringify({ seen_revision: seenRevision, note: '' })
+    });
+  } catch (error) {
+    if (error && error.error && error.error.code === 'thread_changed') {
+      dialogueConflictNote = true;
+      await selectDialogueThread(threadId, { keepList: true, keepConflict: true });
+      showToast('有新消息，请先看', 'error');
+      return;
+    }
+    showToast('归档失败：' + ((error && error.error && error.error.message) || (error && error.message) || '请重试'), 'error');
+    return;
+  }
+  var returned = data && data.thread && data.thread.id === threadId ? data.thread : {};
+  var closedThread = Object.assign({}, dialogueThread, returned, {
+    status: 'closed', awaiting: 'none', closed_by: 'human',
+    closed_summary: returned.closed_summary || '用户关闭', closed_at: returned.closed_at || new Date().toISOString()
+  });
+  if (dialogueThread && dialogueThread.id === threadId) dialogueThread = closedThread;
+  reconcileDialogueListEntry(closedThread);
+  if (dialogueSeen && dialogueSeen[threadId]) dialogueSeen[threadId] = dialogueSummaryState(closedThread);
+  renderDialogueList();
+  renderDialogueThread();
+  showToastAction('已归档', 'success', '撤销', function() { undoDialogueArchive(threadId, seenRevision); });
+  await loadDialogue({ quiet: true });
+}
+
+function pasteDialogueAttachment(event) {
+  var items = (event.clipboardData && event.clipboardData.items) || [];
+  for (var i = 0; i < items.length; i++) {
+    if (items[i].kind !== 'file' || !/^image\//.test(items[i].type)) continue;
+    var file = items[i].getAsFile();
+    if (!file) continue;
+    event.preventDefault();
+    if (!file.name || file.name === 'image.png') {
+      var ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+      file = new File([file], '粘贴的图片-' + Date.now() + '.' + ext, { type: file.type });
+    }
+    sendDialogueAttachment(file, null);
+    return false;
+  }
+  return true;
+}
+
+async function uploadDialogueAttachment(input) {
+  var files = Array.from((input && input.files) || []);
+  for (var i = 0; i < files.length; i++) await sendDialogueAttachment(files[i], null);
+  if (input) input.value = '';
+}
+
+async function sendDialogueAttachment(file, input) {
+  if (!file) return;
+  var targetKey = dialogueCurrentDraftKey();
+  dialogueUploading = true;
+  if (dialogueThread || dialogueNoteMode) { renderDialogueThread(); focusDialogueReply(); }
+  var form = new FormData();
+  form.append('file', file);
+  try {
+    var response = await fetch('/api/inbox/uploads', { method: 'POST', body: form, credentials: 'same-origin' });
+    var uploaded = await response.json().catch(function() { return {}; });
+    if (!response.ok) throw new Error((uploaded && (uploaded.error || uploaded.message)) || '上传失败');
+    if (uploaded.file_object_id) {
+      var preview = '';
+      if (/^image\//.test(file.type || '') && window.URL && URL.createObjectURL) {
+        try { preview = URL.createObjectURL(file); } catch (error) { preview = ''; }
+      }
+      var attachment = { file_object_id: uploaded.file_object_id, name: uploaded.name || file.name, preview: preview };
+      // 上传期间可能已经切到别的对话：附件跟着发起上传时的那份草稿走。
+      if (targetKey && dialogueCurrentDraftKey() !== targetKey) {
+        if (!dialogueDrafts[targetKey]) dialogueDrafts[targetKey] = { text: '', attachments: [] };
+        dialogueDrafts[targetKey].attachments.push(attachment);
+      } else {
+        dialogueAttachments.push(attachment);
+        dialogueStoreDraft();
+      }
+    } else {
+      showToast('上传成功但未返回可用的附件编号。', 'error');
+    }
+  } catch (error) {
+    showToast('附件上传失败：' + ((error && error.message) || '请重试'), 'error');
+  } finally {
+    dialogueUploading = false;
+    if (input) input.value = '';
+    if (dialogueThread || dialogueNoteMode) { renderDialogueThread(); focusDialogueReply(); }
+  }
+}
+
+function removeDialogueAttachment(index) {
+  var removed = dialogueAttachments.splice(index, 1)[0];
+  if (removed && removed.preview && window.URL && URL.revokeObjectURL) URL.revokeObjectURL(removed.preview);
+  dialogueStoreDraft();
+  if (dialogueThread || dialogueNoteMode) renderDialogueThread();
+  focusDialogueReply();
+}
+
+function focusDialogueReply() { var input = document.getElementById('dialogueReplyInput'); if (input) input.focus(); }
+function focusDialogueRow(id) {
+  var row = document.querySelector('.dialogue-row[data-dialogue-id="' + id + '"]');
+  if (row) row.focus();
+}
+function focusDialogueList() {
+  var row = document.querySelector('.dialogue-row.is-selected') || document.querySelector('.dialogue-row');
+  if (row) row.focus();
+}
+function showDialogueList() {
+  dialogueMobileView = 'list';
+  var page = document.getElementById('page-dialogue');
+  if (page) page.classList.remove('dialogue-thread-open');
+  focusDialogueList();
+}
+async function reloadDialogueThread() {
+  if (!dialogueSelectedId) return;
+  dialogueConflictNote = null;
+  await selectDialogueThread(dialogueSelectedId, { keepList: true });
+}
+
+function moveDialogueSelection(delta) {
+  var list = orderedDialogueThreads();
+  if (!list.length) return;
+  var index = -1;
+  for (var i = 0; i < list.length; i++) { if (list[i].id === dialogueSelectedId) { index = i; break; } }
+  var next = index < 0 ? 0 : index + delta;
+  if (next < 0) next = 0;
+  if (next > list.length - 1) next = list.length - 1;
+  if (index >= 0 && next === index) { focusDialogueList(); return; }
+  selectDialogueThread(list[next].id, { focusList: true });
+}
+
+function dialogueKeydown(event) {
+  var page = document.getElementById('page-dialogue');
+  if (!page || !page.classList.contains('active')) return;
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (document.querySelector('.modal-overlay.show')) return;
+  if (event.key === 'Escape') {
+    if (isTypingTarget(event.target)) { event.target.blur(); event.preventDefault(); return; }
+    if (page.classList.contains('dialogue-thread-open')) { event.preventDefault(); showDialogueList(); }
+    return;
+  }
+  if (isTypingTarget(event.target)) return;
+  if (event.key === 'j' || event.key === 'J') { event.preventDefault(); moveDialogueSelection(1); return; }
+  if (event.key === 'k' || event.key === 'K') { event.preventDefault(); moveDialogueSelection(-1); return; }
+  if (event.key === 'Enter') { event.preventDefault(); focusDialogueReply(); }
+}
+document.addEventListener('keydown', dialogueKeydown);
+
+function updateTodayDialogueEntry() {
+  var entry = document.getElementById('todayDialogueEntry');
+  if (!entry) return;
+  var count = dialogueAwaitingCount();
+  var countEl = document.getElementById('todayDialogueCount');
+  var labelEl = document.getElementById('todayDialogueLabel');
+  if (countEl) setWritten(countEl, count);
+  if (labelEl) labelEl.textContent = '条对话等你回复';
+  // 没有等你回复的对话时整块不出现：没在用对话的成员看到的就是普通 CRM。
+  entry.hidden = !count;
+  entry.setAttribute('aria-label', count + ' 条对话等你回复');
+}
+
+function openTodayDialogueEntry() { switchPage('dialogue'); }

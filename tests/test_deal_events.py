@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 import db
 from tests import pg_isolation
+from tests.app_js_source import read_app_js
 import trosa_domain as domain
 
 
@@ -111,8 +112,7 @@ class DealEventsApiTest(unittest.TestCase):
     def test_no_ui_contract(self):
         """The mark is internal: forms never send it, and the API has no
         per-form detection endpoint. The server derives it on its own."""
-        with open(ROOT / 'app' / 'static' / 'app.js', encoding='utf-8') as handle:
-            script = handle.read()
+        script = read_app_js()
         self.assertNotIn('deal_events', script)
         self.assertNotIn('这次涉及', script)
         self.assertNotEqual(self.client.post('/api/deal_events/detect', json={}).status_code, 200)
