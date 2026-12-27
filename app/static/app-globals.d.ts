@@ -69,6 +69,7 @@ interface Element {
   _recentsSig?: any;
   _todaySortCleanup?: any;
   _customerSortCleanup?: any;
+  _progressKey?: any;
   _trigger?: Element;
   _outside?: (event: Event) => void;
   _returnFocus?: Element | null;
