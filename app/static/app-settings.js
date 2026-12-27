@@ -1706,18 +1706,29 @@ function checkWhatsNew() {
   _whatsNewState.autoChecked = true;
   var appEl = document.getElementById('appLayout');
   if (!appEl || appEl.style.display === 'none') { _whatsNewState.autoChecked = false; return; }
+  // If the user starts working while the announcement loads, leave it unread.
+  var viewer = currentUser;
+  var startPage = currentPage;
+  var interacted = false;
+  function noteInteraction() { interacted = true; }
+  document.addEventListener('pointerdown', noteInteraction, true);
+  document.addEventListener('keydown', noteInteraction, true);
   api('/api/whats-new').then(function(data) {
-    if (!data || !currentUser) return;
+    if (!data || currentUser !== viewer) return;
     _whatsNewState.updates = Array.isArray(data.updates) ? data.updates : [];
     _whatsNewState.seen = Array.isArray(data.seen) ? data.seen : [];
     var unread = nextUnreadWhatsNew();
-    if (!unread) return;
+    if (!unread || interacted || currentPage !== startPage || isRoomIndexOpen() ||
+        document.querySelector('.modal-overlay.show')) return;
     _whatsNewState.activeId = unread.id;
     renderWhatsNewModal(unread);
     openModal('whatsNewModal');
   }).catch(function() {
     // 网络失败时下次登录再检查，不把一次错误当成“没有新功能”。
-    _whatsNewState.autoChecked = false;
+    if (currentUser === viewer) _whatsNewState.autoChecked = false;
+  }).finally(function() {
+    document.removeEventListener('pointerdown', noteInteraction, true);
+    document.removeEventListener('keydown', noteInteraction, true);
   });
 }
 
