@@ -58,3 +58,24 @@ html[data-desktop] #trosa #roomIndex #globalSearchPreview.show {
 #trosa #settings-section-personal details > .settings-group { padding-top:12px }
 
 #trosa #roomTop.account-free :is(.desktop-nav,.room-key,#desktopCapture) { display:none !important }
+
+/* The native toolbar already occupies the top of the viewport. */
+html[data-desktop] #trosa #roomMain,
+html[data-desktop] #trosa #roomMain > .page-section.active {
+  min-height:calc(100dvh - var(--room-bar)) !important;
+}
+html[data-desktop] #trosa #roomMain #page-dialogue .dialogue-page-body { padding-bottom:12px !important }
+#trosa #roomMain #page-settings .page-body { padding-bottom:16px !important }
+#trosa #settings-section-personal > .card-header p { display:none }
+#trosa #todayRoom.is-clear .tide-body:has(.no-upcoming) { display:block }
+#trosa #todayRoom.is-clear .no-upcoming .today-more { margin-top:0 }
+#trosa #todayRoom .today-more > summary { cursor:pointer; font-size:14px }
+#trosa #roomIndex .global-search-result.is-active { background:#f1f2f2 !important; box-shadow:inset 3px 0 #222 }
+#trosa #roomIndex .global-search-result span:empty { display:none }
+#trosa #roomIndex button.global-search-preview-summary {
+  width:100%; border:0; background:white; cursor:pointer; text-align:left; padding:10px;
+}
+#trosa #todayRoom.no-timezones :is(.tide-chart-cell,.tide-grid-head,#todayTideCaption,
+  .tide-nowline,.tide-previewline,.tide-ghostline,.tide-track,.tide-c3,#todayDockClock) { display:none !important }
+#trosa #todayRoom.no-timezones .tide-row { grid-template-columns:minmax(0,1fr); min-height:0 }
+#trosa #todayRoom.no-timezones .tide-c1 { grid-column:1/-1 }

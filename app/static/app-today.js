@@ -230,6 +230,12 @@ function applyUserPreferences() {
 }
 
 function performanceModeHelpText(mode) {
+  if (window.trosaDesktop?.isDesktop) {
+    if (mode === 'full') return '始终使用完整视觉。';
+    if (mode === 'lite') return '减少模糊和循环动画，保留主要视觉效果。';
+    if (mode === 'performance') return '关闭材质效果，适合老旧电脑或远程桌面。';
+    return '卡顿时自动切换轻量模式，流畅后恢复。';
+  }
   if (mode === 'full') return '始终使用完整视觉，不做任何自动降级。';
   if (mode === 'lite') return '去掉毛玻璃、模糊和循环动画，保留光、渐变与细线阴影，外观接近完整视觉。';
   if (mode === 'performance') return '关闭光与所有材质效果，只保留层级和文字，适合老旧电脑或远程桌面。';

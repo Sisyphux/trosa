@@ -140,7 +140,7 @@ function injectSource() {
     event.preventDefault();
     event.stopPropagation();
     if (!customerOpen()) {
-      hint('先打开一个客户，再把文件拖进来，文件会存进这个客户');
+      hint('先打开客户，再拖入文件');
       return;
     }
     // 不管当前停在哪个分区，拖进来都直接切到"文件"并打开上传表单。
@@ -150,9 +150,9 @@ function injectSource() {
       Array.prototype.forEach.call(event.dataTransfer.files || [], (file) => transfer.items.add(file));
       input.files = transfer.files;
       input.dispatchEvent(new Event('change', { bubbles: true }));
-      hint('已加入 ' + transfer.files.length + ' 个文件，确认后点击“上传所选文件”');
+      hint('已加入 ' + transfer.files.length + ' 个文件，请确认并上传');
     } catch (error) {
-      hint('这个文件类型无法放进上传框，请在文件分区里手动选择');
+      hint('无法添加此文件，请在文件区手动选择');
     }
   }, true);
 

@@ -76,6 +76,25 @@ async function login(page) {
   const app = await launch();
   const win = await app.firstWindow({ timeout: 45000 });
   await login(win);
+  await win.getByText('知道了', { exact: true }).first().click({ timeout: 1200 }).catch(() => {});
+  const boundsBeforeSearch = await app.evaluate(() => global.__trosa.state.win.getBounds());
+  await app.evaluate(() => global.__trosa.state.win.setSize(600, 740));
+  await win.waitForFunction(() => innerWidth === 600);
+  check('半屏工具栏不溢出', await win.evaluate(() => {
+    const toolbar = document.getElementById('roomTop');
+    return toolbar.scrollWidth <= innerWidth && document.getElementById('desktopCapture').innerText === '记录';
+  }));
+  await win.focus('#roomTop .room-key');
+  await win.keyboard.press('Meta+k');
+  await win.waitForSelector('#globalPageSearch');
+  check('搜索浮层不重复导航', await win.evaluate(() =>
+    document.querySelector('.room-index-inner').offsetWidth < innerWidth &&
+    !document.querySelector('.room-index-nav').offsetHeight &&
+    document.activeElement.id === 'globalPageSearch'));
+  await win.keyboard.press('Escape');
+  check('关闭搜索回到原控件', await win.evaluate(() =>
+    document.getElementById('roomIndex').hidden && document.activeElement.matches('.room-key')));
+  await app.evaluate((_, bounds) => global.__trosa.state.win.setBounds(bounds), boundsBeforeSearch);
 
   await win.goto(`${BASE}/customers/${CUSTOMER_ID}`);
   await win.waitForTimeout(3000);

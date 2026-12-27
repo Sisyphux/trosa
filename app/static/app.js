@@ -5,7 +5,7 @@ if (window.trosaDesktop?.isDesktop) {
   ['desktop', 'desktop-customers', 'desktop-inbox'].forEach(function(name) {
     var style = document.createElement('link');
     style.rel = 'stylesheet';
-    style.href = '/' + name + '.css' + new URL(document.currentScript.src).search;
+    style.href = '/' + name + '.css' + new URL(document.currentScript.getAttribute('src'), document.baseURI).search;
     document.head.appendChild(style);
   });
 }
@@ -1700,7 +1700,7 @@ function renderGlobalSearchPreview(customers, total) {
   if (!_globalSearchResults.length) {
     var empty = document.createElement('div');
     empty.className = 'global-search-empty';
-    empty.textContent = '没有找到匹配客户，回车查看完整搜索结果';
+    empty.textContent = window.trosaDesktop?.isDesktop ? '未找到客户' : '没有找到匹配客户，回车查看完整搜索结果';
     preview.appendChild(empty);
   } else {
     _globalSearchResults.forEach(function(customer, index) {
@@ -1735,7 +1735,13 @@ function renderGlobalSearchPreview(customers, total) {
       preview.appendChild(button);
     });
   }
-  if (_globalSearchResults.length) {
+  if (window.trosaDesktop?.isDesktop && _globalSearchTotal > _globalSearchResults.length) {
+    var all = document.createElement('button');
+    all.type = 'submit';
+    all.className = 'global-search-preview-summary';
+    all.textContent = '查看全部 ' + _globalSearchTotal + ' 位客户';
+    preview.appendChild(all);
+  } else if (!window.trosaDesktop?.isDesktop && _globalSearchResults.length) {
     var summary = document.createElement('div');
     summary.className = 'global-search-preview-summary';
     summary.textContent = '共 ' + _globalSearchTotal + ' 个客户 · 按回车查看全部';
@@ -1757,6 +1763,7 @@ function setGlobalSearchActive(index) {
     if (active) {
       var input = document.getElementById('globalPageSearch');
       if (input) input.setAttribute('aria-activedescendant', item.id);
+      if (window.trosaDesktop?.isDesktop) item.scrollIntoView({ block: 'nearest' });
     }
   });
 }
@@ -2065,13 +2072,23 @@ function scheduleGlobalSearchPreview() {
     clearGlobalSearchPreviewBox();
   }
   // Half-typed IME syllables ("a si ta") are not a query yet; wait for compositionend.
+  if (window.trosaDesktop?.isDesktop) {
+    _globalSearchPreviewToken++;
+    clearGlobalSearchPreviewBox();
+  }
   if (input && input.dataset.composing === '1') return;
   _globalSearchPreviewTimer = setTimeout(function() { loadGlobalSearchPreview(query); }, 180);
 }
 
 function openGlobalSearchResult(customerId) {
+  if (window.trosaDesktop?.isDesktop) {
+    rememberRecentSearchTerm(getCustomerSearchQuery());
+    closeRoomIndex();
+    if (currentPage === 'customers' && LD.pos[customerId] != null) ledgerSetCursor(Number(customerId));
+    openEditModal(customerId);
+    return;
+  }
   hideGlobalSearchPreview();
-  if (window.trosaDesktop?.isDesktop) { openEditModal(customerId); return; }
   switchPage('customers');
   setTimeout(function() { openEditModal(customerId); }, 0);
 }
@@ -2109,6 +2126,10 @@ function openSearchMatchContext(customer) {
 function submitGlobalPageSearch(event) {
   if (event) event.preventDefault();
   rememberRecentSearchTerm(getCustomerSearchQuery());
+  if (window.trosaDesktop?.isDesktop) {
+    delete document.getElementById('globalPageSearch').dataset.previousQuery;
+    closeRoomIndex({ skipFocus: true });
+  }
   var customerModal = document.getElementById('customerEditModal');
   if (customerModal && customerModal.classList.contains('show') && !customerModalIsDirty('customerEditModal')) {
     closeModal('customerEditModal');
@@ -2152,7 +2173,21 @@ function initGlobalPageTools() {
       } else if (event.key === 'Enter') {
         event.preventDefault();
         if (recentsShowing && _searchRecentActiveIndex >= 0) activateSearchRecentItem(_searchRecentActiveIndex);
-        else submitGlobalPageSearch();
+        else if (window.trosaDesktop?.isDesktop && _globalSearchResults.length) {
+          openGlobalSearchResult(_globalSearchResults[_globalSearchActiveIndex].id);
+        } else if (window.trosaDesktop?.isDesktop) {
+          // Enter can beat the debounce. Only open the matching, current query.
+          var term = searchInput.value.trim();
+          if (!term || document.querySelector('#globalSearchPreview.show .global-search-empty')) return;
+          clearTimeout(_globalSearchPreviewTimer);
+          var pending = loadGlobalSearchPreview(term);
+          var token = _globalSearchPreviewToken;
+          pending.then(function() {
+            if (isRoomIndexOpen() && token === _globalSearchPreviewToken && _globalSearchResults.length) {
+              openGlobalSearchResult(_globalSearchResults[0].id);
+            }
+          });
+        } else submitGlobalPageSearch();
       } else if (event.key === 'Escape') {
         hideGlobalSearchPreview();
       }
@@ -2578,7 +2613,15 @@ function setRoomIndexOpen(isOpen, options) {
   var brand = document.getElementById('roomBrand');
   if (window.trosaDesktop?.isDesktop) {
     if (isOpen && !currentUser) return;
-    if (isOpen) document.querySelectorAll('.desktop-actions:popover-open').forEach(function(menu) { menu.hidePopover(); });
+    var field = document.getElementById('globalPageSearch');
+    if (isOpen) field.dataset.previousQuery = field.value;
+    else if (field.dataset.previousQuery !== undefined) {
+      field.value = field.dataset.previousQuery;
+      delete field.dataset.previousQuery;
+    }
+    if (isOpen) document.querySelectorAll('.desktop-actions:popover-open').forEach(function(menu) {
+      if (menu instanceof HTMLElement) menu.hidePopover();
+    });
     brand = document.querySelector('#roomTop .room-key');
     if (isOpen && toolsMenu.matches(':popover-open')) {
       toolsMenu.hidePopover();
@@ -2588,11 +2631,11 @@ function setRoomIndexOpen(isOpen, options) {
     var activeDialog = document.querySelector('.modal-overlay.show:not([inert])');
     if (isOpen && activeDialog) {
       activeDialog.dataset.searchBlocked = 'true';
-      activeDialog.inert = true;
+      activeDialog.setAttribute('inert', '');
     } else if (!isOpen) {
       document.querySelectorAll('[data-search-blocked]').forEach(function(dialog) {
         delete dialog.dataset.searchBlocked;
-        dialog.inert = false;
+        dialog.removeAttribute('inert');
       });
     }
   }
@@ -3589,6 +3632,12 @@ function desktopActionMenu(parent, buttons, id, label) {
 
 // Keep the desktop toolbar aligned with the page chosen through any route.
 if (window.trosaDesktop?.isDesktop) {
+  var noteButton = document.querySelector('.dialogue-note-btn[onclick="startDialogueNote()"]');
+  noteButton.append('问助手');
+  noteButton.setAttribute('aria-label', '问助手');
+  noteButton.removeAttribute('title');
+  noteButton.removeAttribute('data-tip');
+  document.querySelector('#todayRoom .today-more summary').textContent = '本周记录与动态';
   var shelf = document.querySelector('.customer-command-shelf');
   desktopActionMenu(shelf, document.querySelectorAll('.ld-tools button, .customer-command-shelf .command-icon:not([onclick="openGlobalSearch()"])'), 'desktopListActions', '列表操作');
   document.getElementById('ledgerSearch').placeholder = '搜索客户';
@@ -3597,7 +3646,7 @@ if (window.trosaDesktop?.isDesktop) {
   searchLayer.setAttribute('data-modal-exempt', '');
   document.body.appendChild(searchLayer);
   // Move the existing controls so account and module visibility remain authoritative.
-  var toolsMenu = document.querySelector('.room-index-more');
+  var toolsMenu = /** @type {HTMLElement} */ (document.querySelector('.room-index-more'));
   var searchKey = document.querySelector('#roomTop .room-key');
   var more = document.createElement('button');
   more.id = 'desktopMore';
@@ -3612,6 +3661,7 @@ if (window.trosaDesktop?.isDesktop) {
   toolsMenu.addEventListener('click', function(event) {
     if (event.target.closest('button')) toolsMenu.hidePopover();
   });
+  document.getElementById('globalPageSearch').setAttribute('placeholder', '搜索客户、沟通或待办');
   searchKey.title = '搜索';
   searchKey.setAttribute('aria-label', '搜索');
   document.getElementById('roomIndexTitle').textContent = '搜索';

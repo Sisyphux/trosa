@@ -427,11 +427,11 @@ function inboxDateLabel(value) {
 const captureButton = document.getElementById('desktopCapture');
 if (captureButton && window.trosaDesktop?.isDesktop && window.trosaDesktop.openQuickCapture) {
   document.querySelector('#roomTop .room-key')?.before(captureButton);
-  captureButton.title = window.trosaDesktop.platform === 'darwin' ? '快速记录 (⇧⌘空格)' : '快速记录 (Ctrl+Shift+空格)';
+  captureButton.title = window.trosaDesktop.platform === 'darwin' ? '记录 (⇧⌘空格)' : '记录 (Ctrl+Shift+空格)';
   captureButton.hidden = false;
   captureButton.addEventListener('click', async function() {
     try { if (await window.trosaDesktop.openQuickCapture({}) === false) throw new Error(); }
-    catch { showToast('无法打开快速记录，请稍后重试', 'error'); }
+    catch { showToast('无法打开记录，请稍后重试', 'error'); }
   });
 }
 
@@ -1095,6 +1095,7 @@ function renderTodayTasks(reminders) {
   var tideRoom = document.getElementById('todayRoom');
   if (tideRoom) tideRoom.classList.toggle('is-clear', isEmpty);
   if (window.trosaDesktop?.isDesktop && tideRoom) {
+    tideRoom.classList.toggle('no-timezones', !isEmpty && !reminders.some(function(item) { return item.timezone; }));
     tideRoom.classList.toggle('has-overdue', overdueForRescheduling().length > 0);
     tideRoom.classList.toggle('has-batch', _tideActiveReminders.length > 1);
   }

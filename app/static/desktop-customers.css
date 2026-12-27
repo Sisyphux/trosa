@@ -89,3 +89,21 @@
 #trosa #ledgerRoom .ld-q { margin:0 }
 #trosa #page-customers.is-ld-empty :is(.ld-head,.ld-st > svg,.ld-st > p) { display:none }
 #trosa #page-customers.is-ld-empty .ld-st h3 { font-size:17px }
+/* The section tabs already contain counts. Keep empty facts out of rows. */
+#trosa #customerEditModal .cw-readouts,
+#trosa #customerEditModal .cw-tide,
+#trosa #customerEditModal .cw-focus:has(.cw-h2.is-empty) > .cw-k,
+#trosa #ledgerRoom .ld-margin,
+#trosa #ledgerRoom .ld-lead { display:none !important }
+#trosa #ledgerRoom .ld-body { grid-template-columns:minmax(0,1fr) 6px }
+#trosa #ledgerRoom .ld-wh { margin-left:auto }
+#trosa #ledgerRoom .ld-l1 { gap:10px }
+#trosa #customerEditModal .cw-clock-item { display:flex; align-items:baseline; gap:8px }
+#trosa #customerEditModal .cw-clock-time { font-size:15px }
+#trosa #customerEditModal .cw-acts { margin-top:14px }
+#trosa #customerEditModal .cw-top { row-gap:4px }
+/* Replacing a selected row should never show the list through the reader. */
+#trosa #customerEditModal.show.desktop-customer-reader,
+#trosa #customerEditModal.show.desktop-customer-reader .cw-app {
+  background:#fff !important; animation:none !important; transition:none !important;
+}

@@ -16,7 +16,7 @@
   :focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
   header,.row,footer,.tools,#thumb,#done { display:flex; align-items:center; }
   header { height:40px; -webkit-app-region:drag; user-select:none; padding:0 4px 0 18px; }
-  h1 { margin:0; font-size:14px; font-weight:600; }
+  h1 { max-width:calc(100% - 84px); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; margin:0; font-size:14px; font-weight:600; }
   #closeBtn { margin-left:auto; -webkit-app-region:no-drag; font-size:20px; }
   .mac header { justify-content:center; padding:0; }
   .mac #closeBtn { position:absolute; left:4px; }
@@ -78,7 +78,7 @@
       <div id="chipRow" hidden>
         <button type="button" id="chipClear"><span id="chipName"></span><small>更换</small></button>
       </div>
-      <input id="customerSearch" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" autocomplete="off" placeholder="搜索客户" spellcheck="false">
+      <input id="customerSearch" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" autocomplete="off" placeholder="公司或姓名" spellcheck="false">
     </div>
     <p id="autoHint" hidden></p>
     <ul id="results" role="listbox" aria-label="客户" hidden></ul>
@@ -89,7 +89,7 @@
       已保存
     </div>
       </div>
-      <textarea id="content" placeholder="写下或粘贴沟通内容" rows="2" spellcheck="false"></textarea>
+      <textarea id="content" placeholder="写下或粘贴内容" rows="2" spellcheck="false"></textarea>
     </div>
     <div id="thumb" hidden>
       <img id="thumbImg" alt="截图预览">仅保存截图标记
@@ -99,8 +99,8 @@
     <p id="aiError" role="alert" hidden></p>
     <section id="morePanel" hidden>
       <div class="row"><label for="summary">摘要</label><input id="summary"></div>
-      <div class="row"><label for="nextTask">下一步</label><input id="nextTask"></div>
-      <div class="row"><label for="nextDate">下次跟进</label><input type="date" id="nextDate"></div>
+      <div class="row"><label for="nextTask">下一步</label><input id="nextTask" placeholder="选填"></div>
+      <div class="row"><label for="nextDate">跟进日期</label><input type="date" id="nextDate"></div>
       <div class="row"><label for="date">沟通日期</label><input type="date" id="date"></div>
       <div class="row"><label for="direction">沟通方向</label>
         <select id="direction">
@@ -302,7 +302,7 @@
     if (!customers.length) {
       var empty = document.createElement('li');
       empty.className = 'results-empty';
-      empty.textContent = payload && payload.ok === false ? '搜索失败，稍后再试' : '没有找到匹配的客户';
+      empty.textContent = payload && payload.ok === false ? '搜索失败，稍后再试' : '未找到客户';
       results.appendChild(empty);
       results.hidden = false;
       return;
@@ -480,8 +480,9 @@
   }
 
   function showMore(expanded) {
+    document.querySelector('h1').textContent = expanded && state.customer ? customerLabel(state.customer) : '记录沟通';
     moreToggle.setAttribute('aria-expanded', String(expanded));
-    moreToggle.textContent = expanded ? '返回' : '更多';
+    moreToggle.textContent = expanded ? '收起' : '更多';
     morePanel.hidden = !expanded;
     clearResults();
     scroll.scrollTop = 0;

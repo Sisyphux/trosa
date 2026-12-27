@@ -94,7 +94,7 @@ function updateCustomerWorkspaceIdentity(customer) {
   if (!meta) return;
   var site = customerWebsiteParts(customer);
   var level = customer.level ? customerLevelForDisplay(customer.level) : '';
-  var first = [customer.country, customer.industry || customer.field, level].filter(Boolean).map(escapeHtml).join(' · ');
+  var first = [window.trosaDesktop?.isDesktop ? countryDisplayName(customer.country) : customer.country, customer.industry || customer.field, level].filter(Boolean).map(escapeHtml).join(' · ');
   var second = [customer.source_detail, customerSourceLabel(customer.source)].filter(Boolean).map(escapeHtml);
   if (site.url) second.push('<a class="cw-site" href="' + escapeHtml(site.url) + '" target="_blank" rel="noopener" title="在新窗口访问 ' + escapeHtml(site.host) + '">' + escapeHtml(site.host) + '</a>');
   var aliases = (customer.aliases || []).filter(Boolean);
@@ -465,7 +465,7 @@ async function runDesktopCustomerAction(action, customerId) {
     } else if (await desktop.openCustomerWindow(id) === false) throw new Error();
   } catch (error) {
     showToast(action === 'pin' ? '未能切换托盘固定状态' :
-      action === 'capture' ? '未能打开快速记录' : '未能打开客户窗口', 'error');
+      action === 'capture' ? '无法打开记录窗口' : '未能打开客户窗口', 'error');
   }
 }
 
@@ -483,7 +483,7 @@ if (window.trosaDesktop?.isDesktop) {
   if (desktopTools) {
     desktopTools.classList.add('cw-desktop-tools');
     desktopActionMenu(desktopTools, desktopTools.querySelectorAll('button'), 'desktopCustomerActions', '客户操作');
-    [['open', 'external', '在独立窗口打开'], ['pin', 'bookmark', '固定到托盘或取消固定'], ['capture', 'edit', '快速记录']].forEach(function(item) {
+    [['open', 'external', '在独立窗口打开'], ['pin', 'bookmark', '固定到托盘或取消固定'], ['capture', 'edit', '记录']].forEach(function(item) {
       if (!(item[0] === 'pin' ? window.trosaDesktop.togglePin : item[0] === 'capture' ? window.trosaDesktop.openQuickCapture : window.trosaDesktop.openCustomerWindow)) return;
       var button = document.createElement('button');
       button.type = 'button';
@@ -1006,7 +1006,7 @@ function renderCustomerRoomCounts() {
     editTabFiles: fileCount + ' 个',
     editTabTasks: taskCount + ' 未完成'
   }[section] || '';
-  set('cwPanelMeta', meta);
+  set('cwPanelMeta', window.trosaDesktop?.isDesktop && /^0 /.test(meta) ? '' : meta);
 }
 
 function customerTaskMotionKey(task) {
@@ -1098,7 +1098,7 @@ function renderCustomerFactsBrief(customer) {
   var waitingText = customer.customer_judgment || '';
   var waitEl = document.getElementById('cwWaiting');
   if (waitEl) {
-    waitEl.textContent = waitingText || '还没写在等什么，点此填写';
+    waitEl.textContent = waitingText || (window.trosaDesktop?.isDesktop ? '填写等待事项' : '还没写在等什么，点此填写');
     waitEl.classList.toggle('is-empty', !waitingText);
   }
   var dateEl = document.getElementById('cwDate');

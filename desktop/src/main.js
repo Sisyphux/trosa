@@ -592,7 +592,7 @@ function buildTrayMenu() {
   const pinned = state.pins.list();
   const template = [
     { label: '打开操作台', click: () => showMainWindow() },
-    { label: '快速记录…', accelerator: 'CommandOrControl+Shift+Space', click: () => quickCaptureItem({}) },
+    { label: '记录…', accelerator: 'CommandOrControl+Shift+Space', click: () => quickCaptureItem({}) },
     { type: 'separator' },
   ];
   if (pinned.length) {
@@ -755,7 +755,7 @@ function buildApplicationMenu() {
     }] : [{
       label: '文件',
       submenu: [
-        { label: '快速记录…', accelerator: 'CommandOrControl+Shift+Space', click: () => quickCaptureItem({}) },
+        { label: '记录…', accelerator: 'CommandOrControl+Shift+Space', click: () => quickCaptureItem({}) },
         { label: '检查更新…', click: () => state.updater && state.updater.checkManually() },
         { type: 'separator' },
         { label: `退出 ${DISPLAY_NAME}`, click: () => quitApp() },
@@ -885,6 +885,7 @@ function registerIpc() {
     } else if (state.notifier) {
       // 退出登录：角标和已通知记录都要立刻清掉，别留上一个账号的数字。
       state.loginKey = 'out';
+      state.lastPoll = null;
       state.notifier.apply({ loggedIn: false }, () => '');
     }
   });

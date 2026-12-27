@@ -140,3 +140,14 @@ test('只有可见、未最小化且聚焦的窗口才抑制通知', () => {
     assert.equal(shown.length, 3);
   }
 });
+
+test('对话页没有展示其他事项，新回信汇总只提醒一次并打开 Inbox', () => {
+  shown.length = 0;
+  const { notifier, clicks, getVisibleUrl } = makeNotifier(BASE + '/inbox?tab=dialogue');
+  const poll = { loggedIn: true, reminders: [], counts: { actionable: 1, customer_reply: 1 } };
+  notifier.apply(poll, getVisibleUrl);
+  notifier.apply(poll, getVisibleUrl);
+  assert.equal(shown.length, 1);
+  shown[0].notification.handlers.click();
+  assert.deepEqual(clicks, [{ kind: 'page', page: 'inbox', url: '/inbox' }]);
+});

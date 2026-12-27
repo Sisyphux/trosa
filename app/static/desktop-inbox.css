@@ -37,3 +37,19 @@ html[data-desktop] #trosa #page-dialogue .dialogue-state-back { display: none; }
 @media (min-width:761px) {
   #trosa #dialogueWorkspace .dialogue-list-pane { border-right:1px solid var(--dl-hair) }
 }
+#trosa #page-dialogue .dialogue-composer { bottom:0 }
+#trosa #page-dialogue .dialogue-note-btn:not(.dialogue-notify-btn) {
+  display:flex; width:auto; min-height:32px; height:auto; gap:6px; padding:6px 10px;
+  border:0; font-size:14px;
+}
+#trosa #page-dialogue .dialogue-note-btn .ui-icon { width:17px; height:17px }
+#trosa #page-dialogue:not(.dialogue-note-open) .desktop-empty .dialogue-body {
+  grid-template-columns:minmax(0,1fr);
+}
+#trosa #page-dialogue:not(.dialogue-note-open) .desktop-empty .dialogue-list-pane { border:0 }
+#trosa #page-dialogue:not(.dialogue-note-open) .desktop-empty #dialogueThreadPane:empty { display:none }
+
+#trosa #dialogueWorkspace .dialogue-thread--note .dialogue-thread-sub,
+#trosa #dialogueWorkspace .dialogue-thread--note:not(:has(#dialogueAttachInput)) .dialogue-note-drop,
+#trosa #dialogueWorkspace .dialogue-composer-who { display:none }
+#trosa #dialogueWorkspace .dialogue-composer { grid-template-columns:minmax(0,1fr) }

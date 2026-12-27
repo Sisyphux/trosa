@@ -576,7 +576,7 @@ function ledgerGroupHtml(segment) {
   var parts = ['<b>' + segment.count + ' 家</b>'];
   if (segment.overdue) parts.push('<span class="ld-over">' + statusGlyph('alert', '逾期 ' + segment.overdue + ' 家', segment.overdue) + '</span>');
   if (segment.waiting) parts.push(statusGlyph('wait', '等待回复 ' + segment.waiting + ' 家', segment.waiting));
-  if (segment.no_next) parts.push(statusGlyph('none', '尚无下一步 ' + segment.no_next + ' 家', segment.no_next));
+  if (segment.no_next && !window.trosaDesktop?.isDesktop) parts.push(statusGlyph('none', '尚无下一步 ' + segment.no_next + ' 家', segment.no_next));
   if (segment.silent) parts.push(statusGlyph('clock', '长期未联系 ' + segment.silent + ' 家', segment.silent));
   return '<span class="ld-gl">' + escapeHtml(segment.label) + '</span><span class="ld-gr">' + parts.join(' · ') + '</span>';
 }
@@ -595,14 +595,14 @@ function ledgerRowHtml(row) {
   var company = row.company || '未命名公司';
   var what = row.days === null ? '' : (row.waiting_reply ? statusGlyph('wait', '等待回复') : (row.has_contact ? statusGlyph('done', '已有联系') : statusGlyph('none', '未获回复')));
   var shownCountry = countryDisplayName(row.country);
-  var cf = [shownCountry, row.field, customerSourceLabel(row.source)].filter(Boolean).join(' · ') || '—';
+  var cf = [shownCountry, row.field, customerSourceLabel(row.source)].filter(Boolean).join(' · ') || (window.trosaDesktop?.isDesktop ? '' : '—');
   var cfTitle = row.country && shownCountry !== String(row.country).trim() ? ' title="' + escapeHtml(row.country) + '"' : '';
   var dup = ledgerDuplicateHtml(row.id);
   var snippet;
   // A company-name hit is already shown (and marked) on the line above; say where else it matched.
   if (row.match && query && row.match.indexOf('公司名称 · ') !== 0) snippet = '命中 · ' + highlightSearchText(row.match, query);
   else if (row.activity_snippet || row.activity_kind) snippet = escapeHtml([row.activity_kind, row.activity_snippet].filter(Boolean).join(' · '));
-  else snippet = '尚无沟通记录';
+  else snippet = window.trosaDesktop?.isDesktop ? '' : '尚无沟通记录';
   var next = row.next_task_date
     ? '<span class="ld-nx ' + (due.cls === 'over' ? 'is-over' : '') + '"><em>' +
         (due.cls === 'over' ? statusGlyph('alert', due.text, (-row.next_task_days) + ' 天') : escapeHtml(due.text)) +
@@ -610,7 +610,7 @@ function ledgerRowHtml(row) {
     : '<span class="ld-nx is-none">' + statusGlyph('none', '尚无下一步') + '</span>';
   return '<i class="ld-lit"></i>' +
     '<div class="ld-l1"><span class="ld-co" title="' + escapeHtml(company) + '">' + highlightSearchText(company, query) + '</span>' + dup + '<i class="ld-lead"></i>' +
-    '<span class="ld-wh" title="' + escapeHtml(row.event_date || '尚无沟通记录') + '">' + escapeHtml(ledgerRelative(row.days)) + (what ? '<i>' + what + '</i>' : '') + '</span></div>' +
+    '<span class="ld-wh" title="' + escapeHtml(row.event_date || '尚无沟通记录') + '">' + (window.trosaDesktop?.isDesktop && row.days == null ? '' : escapeHtml(ledgerRelative(row.days))) + (what ? '<i>' + what + '</i>' : '') + '</span></div>' +
     '<div class="ld-l2"><span class="ld-cf"' + cfTitle + '>' + highlightSearchText(cf, query) + '</span><span class="ld-sn">' + snippet + '</span>' + next + '</div>' +
     '<div class="ld-row-acts"><button class="ld-open" type="button" tabindex="-1" data-ld-open="' + row.id + '">打开 <kbd>↵</kbd></button>' +
     '<button class="ld-quiet" type="button" tabindex="-1" aria-label="归档客户" data-tip="归档客户" data-ld-archive="' + row.id + '">' + rowGlyph('archive', '归档') + '</button></div>';

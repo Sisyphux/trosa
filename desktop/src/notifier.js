@@ -40,8 +40,11 @@ class Notifier {
     const visible = String((getVisibleUrl && getVisibleUrl()) || '');
     if (!visible || !route) return false;
     const base = this.baseUrl.replace(/\/+$/, '');
-    if (!visible.startsWith(base)) return false;
-    const pathname = visible.slice(base.length).split('?')[0].replace(/\/+$/, '') || '/';
+    if (!visible.startsWith(base + '/')) return false;
+    const current = new URL(visible);
+    const pathname = visible.slice(base.length).split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+    // The conversation tab does not display the separate Inbox action queue.
+    if (route.page === 'inbox' && current.searchParams.get('tab') === 'dialogue') return false;
     if (route.kind === 'customer') {
       return route.customerId > 0 && pathname === `/customers/${route.customerId}`;
     }

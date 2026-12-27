@@ -212,6 +212,8 @@ function openDialogueActivity(id) {
 
 function dialogueNotifyBrowser(message, threadId) {
   if (!dialogueNotificationsSupported() || window.Notification.permission !== 'granted') return;
+  if (window.trosaDesktop?.isDesktop && document.hasFocus() && !document.hidden &&
+      currentPage === 'dialogue' && threadId === dialogueSelectedId && dialogueMobileView === 'thread') return;
   try {
     var note = new window.Notification('对话动态', { body: message, tag: 'trosa-dialogue-' + threadId });
     note.onclick = function() { try { window.focus(); } catch (error) {} openDialogueActivity(threadId); try { note.close(); } catch (error) {} };
@@ -266,6 +268,14 @@ function syncDialogueNotifyButton() {
 
 function requestDialogueNotifications() {
   if (!dialogueNotificationsSupported()) return;
+  if (window.trosaDesktop?.isDesktop) {
+    window.Notification.requestPermission().then(function(permission) {
+      syncDialogueNotifyButton();
+      if (permission === 'granted') showToast('已开启对话通知', 'success');
+      else if (permission === 'denied') showToast('通知已关闭，可在系统设置中开启', 'info');
+    }).catch(function() { showToast('无法开启通知，请检查系统设置', 'error'); });
+    return;
+  }
   try {
     var result = window.Notification.requestPermission(function() {
       syncDialogueNotifyButton();
@@ -695,11 +705,11 @@ function dialogueGroupRows(section) {
 function dialogueEmptyListHtml() {
   var narrow = !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches);
   if (window.trosaDesktop?.isDesktop && !dialogueSearchActive() && dialogueFilter === 'all') {
-    return emptyStateHtml('inbox', '现在没有对话', '', '', { compact: true, noArt: true });
+    return emptyStateHtml('inbox', '暂无对话', '', '', { compact: true, noArt: true });
   }
   var filterOnly = dialogueFilter !== 'all' && !dialogueSearchActive();
   if (dialogueSearchActive() || filterOnly) {
-    var label = dialogueSearchActive() ? '没有匹配的对话'
+    var label = dialogueSearchActive() ? (window.trosaDesktop?.isDesktop ? '未找到对话' : '没有匹配的对话')
       : dialogueFilter === 'awaiting' ? '没有等你回复的对话'
       : dialogueFilter === 'sela' ? '没有处理中的对话' : '还没有已归档的对话';
     var action = '<button type="button" class="cw-link" onclick="resetDialogueSearchAndFilter()">看全部对话</button>';
@@ -955,7 +965,7 @@ function renderDialogueThread() {
   }
   if (!dialogueSelectedId) {
     delete pane._htmlSig;
-    pane.innerHTML = emptyStateHtml('inbox', '现在没有等你回复的对话', '');
+    pane.innerHTML = window.trosaDesktop?.isDesktop ? '' : emptyStateHtml('inbox', '现在没有等你回复的对话', '');
     return;
   }
   if (!dialogueThread) { delete pane._htmlSig; pane.innerHTML = dialogueDesktopBackHtml() + loadLoadingHtml('正在打开对话…'); return; }
@@ -1649,7 +1659,7 @@ function dialogueWorkbuddyGateHtml() {
   if (view === 'unconfigured') {
     var unconfigured = dialogueWorkbuddyStatusForCurrentUser() || {};
     return '<div class="dialogue-wb-top dialogue-wb-gate--error" role="alert">' +
-      '<span>' + escapeHtml(unconfigured.message || 'WorkBuddy 暂未配置，请联系管理员。') + '</span>' +
+      '<span>' + escapeHtml(window.trosaDesktop?.isDesktop ? '助手尚未配置，请联系管理员' : (unconfigured.message || 'WorkBuddy 暂未配置，请联系管理员。')) + '</span>' +
       '<button type="button" class="btn btn-sm" onclick="loadDialogueWorkbuddyStatus()">重试</button></div>';
   }
   if (view !== 'gate') return '';
@@ -1718,8 +1728,8 @@ function dialogueComposerFormHtml(opts) {
       dialogueComposerAttachmentsHtml() +
       '<label class="sr-only" for="dialogueReplyInput">' + escapeHtml(opts.label) + '</label>' +
       '<textarea id="dialogueReplyInput" class="dialogue-reply-input" rows="' + opts.rows + '"' +
-        ' placeholder="' + escapeHtml(opts.placeholder) + '"' +
-        ' title="回车发送，Shift+回车换行，可直接粘贴截图"' +
+        ' placeholder="' + escapeHtml(opts.placeholder || (window.trosaDesktop?.isDesktop ? opts.label : '')) + '"' +
+        ' title="' + (window.trosaDesktop?.isDesktop ? '回车发送 · Shift+回车换行 · 可粘贴截图' : '回车发送，Shift+回车换行，可直接粘贴截图') + '"' +
         ' oninput="dialogueDraftChanged(this.value)" onkeydown="return dialogueReplyKeydown(event)" onpaste="return pasteDialogueAttachment(event)">' +
         escapeHtml(dialogueDraft) + '</textarea>' +
       '<div class="dialogue-composer-actions">' + dialogueAttachButtonHtml() +
@@ -1747,7 +1757,7 @@ function growDialogueReply() {
 }
 
 function dialogueAttachButtonHtml() {
-  return '<label class="dialogue-attach-btn" title="添加截图或文件（也可以直接粘贴、拖进来）">' + uiIcon('file') +
+  return '<label class="dialogue-attach-btn" title="' + (window.trosaDesktop?.isDesktop ? '添加、粘贴或拖入附件' : '添加截图或文件（也可以直接粘贴、拖进来）') + '">' + uiIcon('file') +
     '<span class="sr-only">添加附件</span>' +
     '<input type="file" id="dialogueAttachInput" accept="image/*,.pdf,.txt,.md,.csv,.xlsx,.xls,.docx,.zip,.eml" multiple onchange="uploadDialogueAttachment(this)"></label>';
 }
@@ -2457,7 +2467,14 @@ function renderDialogueAttachmentsHtml(list) {
 }
 
 function startDialogueNote() {
-  if (dialogueNoteMode) { focusDialogueReply(); return; }
+  if (dialogueNoteMode) {
+    if (window.trosaDesktop?.isDesktop) {
+      dialogueMobileView = 'thread';
+      document.getElementById('page-dialogue').classList.add('dialogue-thread-open');
+    }
+    focusDialogueReply();
+    return;
+  }
   captureDialogueDraftFromInput();
   dialogueStoreDraft();
   dialogueNoteMode = true;
@@ -2485,14 +2502,14 @@ function dialogueNoteHtml() {
     '<header class="dialogue-thread-head">' +
       '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回对话列表" data-tip="返回对话列表">' + uiIcon('back') + '</button>' +
       '<div class="dialogue-thread-titles">' +
-        '<div class="dialogue-thread-title">和助手说</div>' +
-        '<div class="dialogue-thread-sub"><span>说说今天和客户聊了什么，或者要助手帮你办哪一家的事</span></div>' +
+        '<div class="dialogue-thread-title">' + (window.trosaDesktop?.isDesktop ? '问助手' : '和助手说') + '</div>' +
+        '<div class="dialogue-thread-sub"><span>' + (window.trosaDesktop?.isDesktop ? '记录沟通，或请助手处理客户事务' : '说说今天和客户聊了什么，或者要助手帮你办哪一家的事') + '</span></div>' +
       '</div>' +
     '</header>' +
     '<div class="dialogue-messages" id="dialogueMessages">' +
       '<label class="dialogue-note-drop" for="dialogueAttachInput">' +
         (typeof handIcon === 'function' ? handIcon('message', { cls: 'hi-id dialogue-note-art' }) : '') +
-        '<span class="dialogue-note-drop-title">粘贴、拖入或点这里选截图、文件</span>' +
+        '<span class="dialogue-note-drop-title">' + (window.trosaDesktop?.isDesktop ? '粘贴、拖入或选择附件' : '粘贴、拖入或点这里选截图、文件') + '</span>' +
       '</label>' +
     '</div>' +
     dialogueNoteComposerHtml() +
