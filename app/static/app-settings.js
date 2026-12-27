@@ -1455,6 +1455,9 @@ function startWhatsNewDemo(container) {
     phaseCursors[String(el.dataset.wnCursor)] = el;
   });
   var hasPhaseCursors = Object.keys(phaseCursors).length > 0;
+  var dots = Array.prototype.slice.call(demo.querySelectorAll('.wn-demo-dot'));
+  var stepEl = demo.querySelector('.wn-demo-step');
+  var interval = Number(demo.dataset.wnInterval) || 2200;
   var cursorTargets = [
     demo.querySelector('.wn-btn:not(.is-ghost)'),
     demo.querySelector('.wn-result'),
@@ -1471,6 +1474,10 @@ function startWhatsNewDemo(container) {
     scenes.forEach(function(scene) {
       scene.classList.toggle('is-shown', Number(scene.dataset.wnScene) === phase);
     });
+    dots.forEach(function(dot, index) {
+      dot.classList.toggle('is-current', index === phase);
+    });
+    if (stepEl) stepEl.textContent = (phase + 1) + ' / ' + phaseCount;
     if (!cursor || reduced) return;
     var target = hasPhaseCursors ? phaseCursors[String(phase)] : cursorTargets[phase];
     if (!target) { cursor.style.opacity = '0'; return; }
@@ -1491,9 +1498,19 @@ function startWhatsNewDemo(container) {
   setTimeout(function() {
     if (demo.isConnected) apply(phase);
   }, 360);
-  _whatsNewDemoTimer = setInterval(function() {
-    apply(phase + 1);
-  }, 2200);
+  var startTimer = function() {
+    stopWhatsNewDemo();
+    _whatsNewDemoTimer = setInterval(function() {
+      apply(phase + 1);
+    }, interval);
+  };
+  startTimer();
+  // 鼠标停在演示上时暂停，移开再继续，方便慢慢看每一步。
+  demo.addEventListener('mouseenter', function() { stopWhatsNewDemo(); });
+  demo.addEventListener('mouseleave', function() {
+    var overlay = document.getElementById('whatsNewModal');
+    if (!reduced && !demo.hidden && demo.isConnected && overlay && overlay.classList.contains('show')) startTimer();
+  });
 }
 
 function renderWhatsNewModal(item) {

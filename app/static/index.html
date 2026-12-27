@@ -1272,7 +1272,7 @@
 </template>
 
 <template id="whatsNewDemoWorkbuddy" data-whats-new-demo="workbuddy">
-  <div class="wn-demo wn-wb-demo" data-demo="workbuddy">
+  <div class="wn-demo wn-wb-demo" data-demo="workbuddy" data-wn-interval="3600">
     <div class="wn-wb-top">
       <div class="wn-wb-gate">
         <span class="wn-wb-title">客户对话</span>
@@ -1355,6 +1355,10 @@
     <div class="wn-demo-foot">
       <span class="wn-demo-cursor" aria-hidden="true">
         <svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.8 1.6L9.8 19 5 3z" fill="currentColor" stroke="var(--dl-paper)" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      </span>
+      <span class="wn-demo-steps">
+        <span class="wn-demo-dots" aria-hidden="true"><i class="wn-demo-dot is-current"></i><i class="wn-demo-dot"></i><i class="wn-demo-dot"></i><i class="wn-demo-dot"></i><i class="wn-demo-dot"></i><i class="wn-demo-dot"></i></span>
+        <span class="wn-demo-step tnum">1 / 6</span>
       </span>
       <span class="wn-demo-caption is-current" data-phase="0">点「登录 WorkBuddy」，登录一次就能用</span>
       <span class="wn-demo-caption" data-phase="1">问「这家公司该找谁」，找到的新联系人确认后存进客户档案</span>

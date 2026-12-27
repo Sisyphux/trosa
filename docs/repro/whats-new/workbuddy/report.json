@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18193",
-  "generatedAt": "2026-12-27T11:58:33.073Z",
+  "generatedAt": "2026-12-27T12:56:25.966Z",
   "checks": [
     {
       "id": "auto-open",
@@ -35,9 +35,15 @@
     },
     {
       "id": "demo-advances",
-      "title": "教学演示会自动推进阶段并切换场景",
+      "title": "教学演示按 3.6 秒一步自动推进，场景、圆点和步数同步",
       "pass": true,
-      "detail": "{\"before\":\"0\",\"after\":{\"phase\":\"1\",\"shown\":[\"1\"]}}"
+      "detail": "{\"before\":\"0\",\"after\":{\"phase\":\"1\",\"shown\":[\"1\"],\"step\":\"2 / 6\",\"currentDot\":1}}"
+    },
+    {
+      "id": "demo-hover-pause",
+      "title": "鼠标停在演示上暂停，移开后继续下一步",
+      "pass": true,
+      "detail": "{\"hoverPhase\":\"1\",\"hoverPhaseAfter\":\"1\",\"resumedPhase\":\"2\"}"
     },
     {
       "id": "demo-draft-copy",

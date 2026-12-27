@@ -151,6 +151,8 @@ async function runScenario(browser, options, outDir, report) {
         demoScenes: overlay.querySelectorAll('#whatsNewDemo [data-wn-scene]').length,
         demoShownScenes: Array.from(overlay.querySelectorAll('#whatsNewDemo [data-wn-scene].is-shown')).map((el) => el.dataset.wnScene),
         demoCaptions: overlay.querySelectorAll('#whatsNewDemo .wn-demo-caption').length,
+        demoDots: overlay.querySelectorAll('#whatsNewDemo .wn-demo-dot').length,
+        demoStep: (document.querySelector('#whatsNewDemo .wn-demo-step')?.textContent || '').trim(),
         demoText: (document.getElementById('whatsNewDemo')?.textContent || '').replace(/\s+/g, ' ').trim(),
         buttons,
         solidCount: overlay.querySelectorAll('.btn-primary, .cw-primary, .command-primary').length,
@@ -168,6 +170,7 @@ async function runScenario(browser, options, outDir, report) {
       JSON.stringify({ summary: modalState.summary, changes: modalState.changes, steps: modalState.steps }));
     check('demo-present', '弹窗内展示客户对话教学演示（登录、找新联系人、聊进度、值得跟进、建待办、邮件草稿）',
       modalState.demoVisible && modalState.demoScenes === 6 && modalState.demoCaptions === 6 &&
+      modalState.demoDots === 6 && modalState.demoStep === '1 / 6' &&
       modalState.demoShownScenes.join(',') === '0' &&
       /登录 WorkBuddy/.test(modalState.demoText) && /这家公司该找谁/.test(modalState.demoText) &&
       /新联系人/.test(modalState.demoText) && /保存联系人/.test(modalState.demoText) &&
@@ -185,14 +188,27 @@ async function runScenario(browser, options, outDir, report) {
     await shot('01-auto-modal.png');
 
     const phaseBefore = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
-    await page.waitForTimeout(2500);
+    await page.waitForTimeout(4200);
     const phaseAfter = await page.evaluate(() => ({
       phase: document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '',
       shown: Array.from(document.querySelectorAll('#whatsNewDemo [data-wn-scene].is-shown')).map((el) => el.dataset.wnScene),
+      step: (document.querySelector('#whatsNewDemo .wn-demo-step')?.textContent || '').trim(),
+      currentDot: Array.from(document.querySelectorAll('#whatsNewDemo .wn-demo-dot')).findIndex((el) => el.classList.contains('is-current')),
     }));
-    check('demo-advances', '教学演示会自动推进阶段并切换场景',
-      phaseBefore === '0' && phaseAfter.phase === '1' && phaseAfter.shown.join(',') === '1',
+    check('demo-advances', '教学演示按 3.6 秒一步自动推进，场景、圆点和步数同步',
+      phaseBefore === '0' && phaseAfter.phase === '1' && phaseAfter.shown.join(',') === '1' &&
+      phaseAfter.step === '2 / 6' && phaseAfter.currentDot === 1,
       JSON.stringify({ before: phaseBefore, after: phaseAfter }));
+    await page.hover('#whatsNewDemo .wn-demo');
+    const hoverPhase = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
+    await page.waitForTimeout(4200);
+    const hoverPhaseAfter = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
+    await page.mouse.move(10, 10);
+    await page.waitForTimeout(4200);
+    const resumedPhase = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
+    check('demo-hover-pause', '鼠标停在演示上暂停，移开后继续下一步',
+      hoverPhase === '1' && hoverPhaseAfter === '1' && resumedPhase === '2',
+      JSON.stringify({ hoverPhase, hoverPhaseAfter, resumedPhase }));
     await page.screenshot({ path: path.join(outDir, '01b-demo-phase.png') });
     report.screenshots.push('01b-demo-phase.png');
     for (const phase of ['2', '3', '4', '5']) {

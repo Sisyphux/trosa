@@ -1056,6 +1056,12 @@ html.motion-lite #trosa #customerEditModal .cw-nav .cw-nav-indicator{transition:
 #trosa #whatsNewModal .wn-wb-demo[data-phase="5"] .wn-wb-copy .wn-wb-copy-idle{display:none}
 #trosa #whatsNewModal .wn-wb-demo[data-phase="5"] .wn-wb-copy .wn-wb-copy-done{display:inline}
 #trosa #whatsNewModal .wn-demo.is-reduced .wn-wb-scene.is-shown{animation:none}
+#trosa #whatsNewModal .wn-wb-demo .wn-demo-foot{flex-direction:column;gap:6px}
+#trosa #whatsNewModal .wn-demo-steps{display:flex;align-items:center;gap:8px}
+#trosa #whatsNewModal .wn-demo-dots{display:flex;align-items:center;gap:5px}
+#trosa #whatsNewModal .wn-demo-dot{width:5px;height:5px;border-radius:50%;background:var(--dl-hair-strong);transition:background .25s var(--dl-ease),transform .25s var(--dl-ease)}
+#trosa #whatsNewModal .wn-demo-dot.is-current{background:var(--dl-ink);transform:scale(1.25)}
+#trosa #whatsNewModal .wn-demo-step{font-size:10.5px;color:var(--dl-ink-3)}
 @keyframes wnSceneIn{from{opacity:0}to{opacity:1}}
 #trosa .whats-new-history-list{display:flex;flex-direction:column}
 #trosa .whats-new-history-item{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;width:100%;min-height:52px;padding:12px 2px;border:0;border-bottom:1px solid var(--dl-hair-2);background:none;color:inherit;text-align:left;font:inherit;cursor:pointer}
