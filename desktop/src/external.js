@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { shell } = require('electron');
 const core = require('./core');
+const service = require('./service');
 
 /**
  * Gmail 授权 / WorkBuddy 登录这类"必须在系统浏览器里完成、回来还得是同一个
@@ -11,8 +12,9 @@ const core = require('./core');
  *
  * 做法：把服务器发回的 Set-Cookie 存进桌面端自己的 cookie 罐，再用系统浏览器
  * 打开那个授权地址；浏览器带着同一份 cookie 完成授权后，回调页判断的就是这个
- * 会话。授权后服务器会 302 回 App 首页，我们把它换成 trosa://auth-complete，
- * 浏览器问一句"打开 Trosa App 吗"就回到窗口里。
+ * 会话。服务器目前在授权结束后 302 回站点首页，不返回自定义协议，所以完成后
+ * 由主进程轮询 /api/integrations/gmail/status 判断（见 watchAuthorize）；如果
+ * 以后服务器改成回跳 trosa://auth-complete，handleCompletion 也已经接好。
  *
  * 默认在"系统浏览器"里做：Chrome 默认使用的 profile 共享 cookie，先登录网页再
  * 去浏览器完成授权时不会冲突。可用 TROSA_EXTERNAL_AUTH_BROWSER 指定浏览器：
@@ -168,6 +170,7 @@ class ExternalFlows {
       }
       this.open(url);
       this.log('gmail authorize opened');
+      this.watchAuthorize();
       return { ok: true, opened: url };
     } catch (error) {
       this.log(`authorize failed ${error && error.message}`);
@@ -186,6 +189,36 @@ class ExternalFlows {
     this.open(url);
     this.log('workbuddy authorize opened');
     return { ok: true, opened: url };
+  }
+
+  /**
+   * 等待 Gmail 连接完成。授权在系统浏览器里结束，服务器最后跳回站点首页，
+   * 桌面端收不到任何回跳信号，只能自己读 /api/integrations/gmail/status。
+   */
+  watchAuthorize() {
+    if (this._watch) clearInterval(this._watch);
+    let left = 60;
+    const tick = async () => {
+      if (left-- <= 0) return this.stopWatching();
+      const status = await service.gmailStatus(this.session, this.baseUrl);
+      if (!status.ok || !status.connected) return;
+      this.stopWatching();
+      this.log('gmail connected via system browser');
+      const win = this.getMainWindow();
+      if (!win || win.isDestroyed()) return;
+      const current = win.webContents.getURL() || '';
+      if (current.startsWith(this.baseUrl.replace(/\/+$/, '')) && /\/settings(?:[/?#]|$)/.test(current)) {
+        win.webContents.reload();
+      }
+    };
+    this._watch = setInterval(tick, 5000);
+    if (this._watch.unref) this._watch.unref();
+    tick();
+  }
+
+  stopWatching() {
+    if (this._watch) clearInterval(this._watch);
+    this._watch = null;
   }
 
   /**

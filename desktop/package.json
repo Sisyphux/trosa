@@ -12,7 +12,7 @@
   "scripts": {
     "start": "electron .",
     "dev": "TROSA_DEBUG=1 electron .",
-    "test": "node --test src/notifier.test.js test/core.test.js",
+    "test": "node --test src/notifier.test.js test/core.test.js test/service.test.js",
     "test:e2e": "node test/e2e.js && node test/e2e-desktop.js",
     "dist:mac": "electron-builder --mac dmg zip",
     "dist:win": "electron-builder --win nsis --x64",

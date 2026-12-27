@@ -166,4 +166,25 @@ async function saveFollow(session, baseUrl, customerId, payload) {
   }
 }
 
-module.exports = { pollView, fetchCustomers, customersByIds, analyzeReply, saveFollow };
+/**
+ * Gmail 授权在系统浏览器里完成，服务器最后 302 回站点首页而不是自定义协议，
+ * 桌面端拿不到"回跳"信号。这里直接读状态：连上（refresh_token 已存）就算完成。
+ */
+async function gmailStatus(session, baseUrl) {
+  try {
+    const response = await requestJson(session, `${baseUrl}/api/integrations/gmail/status`);
+    if (!response.ok || !response.payload || typeof response.payload !== 'object') {
+      return { ok: false, status: response.status };
+    }
+    return {
+      ok: true,
+      connected: response.payload.connected === true,
+      status: String(response.payload.status || ''),
+      email: String(response.payload.email || ''),
+    };
+  } catch (error) {
+    return { ok: false, error: String((error && error.message) || error) };
+  }
+}
+
+module.exports = { pollView, fetchCustomers, customersByIds, analyzeReply, saveFollow, gmailStatus };
