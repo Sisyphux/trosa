@@ -483,6 +483,7 @@ async function pollOnce() {
   try {
     const poll = await service.pollView(appSession(), BASE_URL, core.localDateString());
     state.lastPoll = poll;
+    if (poll.ok && !poll.loggedIn && state.loginKey === 'in') clearCaptureOnLogout();
     // 登录态变化时把会话 cookie 同步给系统浏览器，Gmail 授权打开就是已登录。
     const loginKey = poll.loggedIn ? 'in' : 'out';
     if (state.loginKey !== loginKey) {
@@ -546,6 +547,13 @@ async function togglePin(customerId, name) {
   rebuildApplicationMenu();
   rebuildTrayMenu();
   return result;
+}
+
+// A hidden capture still owns its draft. Never carry it into another login.
+function clearCaptureOnLogout() {
+  if (!state.quick) return;
+  state.quick.destroy();
+  state.quick = null;
 }
 
 function quickCaptureItem(seed) {
@@ -865,6 +873,7 @@ function registerIpc() {
   ipcMain.on('page:injected', () => log('page injected'));
   ipcMain.on('app:session-changed', (event, loggedIn) => {
     log(`session ${loggedIn ? 'in' : 'out'}`);
+    if (!loggedIn && event.sender === state.win?.webContents) clearCaptureOnLogout();
     if (loggedIn) {
       pollOnce();
     } else if (state.notifier) {

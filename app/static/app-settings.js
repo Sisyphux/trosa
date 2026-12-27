@@ -616,7 +616,8 @@ function renderGmailIntegrationStatus(status) {
   var state = status.status || (status.connected ? 'connected' : 'not_connected');
   var html = '';
   if (!status.configured) {
-    html = '<div class="gmail-integration-state gmail-integration-unavailable"><strong>尚未配置</strong><span>' + escapeHtml(status.configuration_message || '请联系管理员完成 Gmail 配置。') + '</span></div>';
+    var message = window.trosaDesktop?.isDesktop ? '请联系管理员配置 Gmail。' : status.configuration_message;
+    html = '<div class="gmail-integration-state gmail-integration-unavailable"><strong>尚未配置</strong><span>' + escapeHtml(message || '请联系管理员完成 Gmail 配置。') + '</span></div>';
   } else if (!status.connected) {
     html = '<div class="gmail-integration-state"><strong>尚未连接 Gmail</strong><span>首次连接会同步最近 90 天的邮件，之后同步新邮件。</span><button class="btn btn-sm btn-primary" type="button" onclick="connectGmailIntegration()">连接 Gmail</button></div>';
   } else {

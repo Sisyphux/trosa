@@ -936,7 +936,7 @@ function renderCustomerNextTask(reminders) {
   el.hidden = false;
   if (!next) {
     // A record without a next step is a normal state, not a warning.
-    setHtmlIfChanged(el, '<h2 class="cw-h2 is-empty">还没有安排下一步</h2>' + customerFollowHintHtml() + customerClockHtml(), { silent: true });
+    setHtmlIfChanged(el, '<h2 class="cw-h2 is-empty">尚无下一步</h2>' + customerFollowHintHtml() + customerClockHtml(), { silent: true });
     if (actions) setHtmlIfChanged(actions,
       '<button type="button" class="cw-act cw-primary" id="customerTaskActionButton" onclick="openCustomerTaskModal(\'create\')">安排下一步</button>' +
       '<button type="button" class="cw-act" onclick="openCustomerFollowComposer()">记录沟通</button>', { silent: true });

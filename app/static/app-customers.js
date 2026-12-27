@@ -1837,7 +1837,8 @@ if (window.trosaDesktop?.isDesktop) {
   document.addEventListener('keydown', function(event) {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     var row = event.target;
-    if (!row || !row.matches || !row.matches('.customer-row-card[data-customer-id]')) return;
+    if (event.defaultPrevented || event.isComposing || event.repeat) return;
+    if (!(row instanceof HTMLElement) || !row.matches('.customer-row-card[data-customer-id]')) return;
     event.preventDefault();
     openEditModal(Number(row.dataset.customerId));
   });
