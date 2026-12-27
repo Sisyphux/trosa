@@ -198,6 +198,15 @@ function applyNavOrder(saved) {
     order.splice(at, 0, page);
   });
   order.forEach(function(page) { container.appendChild(items[page]); });
+  if (window.trosaDesktop?.isDesktop) {
+    var desktopNav = document.querySelector('.desktop-nav');
+    if (desktopNav) order.forEach(function(page) {
+      var key = page === 'inbox' ? 'dialogue' : page;
+      var button = desktopNav.querySelector('[data-desktop-page="' + key + '"]');
+      var settings = desktopNav.querySelector('[data-desktop-page="settings"]');
+      if (button) desktopNav.insertBefore(button, settings);
+    });
+  }
 }
 
 function applyUserPreferences() {

@@ -3535,6 +3535,7 @@ if (window.trosaDesktop?.isDesktop) {
     if (!desktopNav || !desktopPages) return;
     var active = desktopPages.querySelector('.page-section.active');
     var page = active ? active.id.replace(/^page-/, '') : '';
+    if (page === 'inbox') page = 'dialogue';
     desktopNav.querySelectorAll('[data-desktop-page]').forEach(function(button) {
       if (button.dataset.desktopPage === page) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
