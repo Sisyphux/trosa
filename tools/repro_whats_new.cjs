@@ -162,16 +162,18 @@ async function runScenario(browser, options, outDir, report) {
     check('auto-open', '登录进入应用后自动弹出「新功能」弹窗', modalState.visible, JSON.stringify({ title: modalState.title, date: modalState.date }));
     check('content', '展示标题、日期、更新内容与 3 步教程',
       modalState.title === '客户对话能帮你问客户了' && modalState.date === '2026年12月26日' &&
-      modalState.summary === '点一下登录，就能在对话里问：这家该找谁、聊到哪了、最近该跟进谁。' &&
+      modalState.summary === '点一下登录，就能在对话里问客户、找联系人、建待办、写邮件草稿。' &&
       modalState.changes === 3 && modalState.steps === 3 && /登录 WorkBuddy/.test(modalState.body) &&
-      /邮件草稿/.test(modalState.body) && /聊天记录压缩包/.test(modalState.body),
+      /新联系人/.test(modalState.body) && /待办/.test(modalState.body) && /邮件草稿/.test(modalState.body),
       JSON.stringify({ summary: modalState.summary, changes: modalState.changes, steps: modalState.steps }));
-    check('demo-present', '弹窗内展示客户 AI 对话教学演示（登录、找客户、聊进度、值得跟进、邮件草稿）',
-      modalState.demoVisible && modalState.demoScenes === 5 && modalState.demoCaptions === 5 &&
+    check('demo-present', '弹窗内展示客户对话教学演示（登录、找新联系人、聊进度、值得跟进、建待办、邮件草稿）',
+      modalState.demoVisible && modalState.demoScenes === 6 && modalState.demoCaptions === 6 &&
       modalState.demoShownScenes.join(',') === '0' &&
       /登录 WorkBuddy/.test(modalState.demoText) && /这家公司该找谁/.test(modalState.demoText) &&
+      /新联系人/.test(modalState.demoText) && /保存联系人/.test(modalState.demoText) &&
       /这家最近聊到哪了/.test(modalState.demoText) && /最近有什么值得跟进的/.test(modalState.demoText) &&
-      /邮件草稿/.test(modalState.demoText) && /复制后贴进邮箱发送/.test(modalState.demoText),
+      /创建待办/.test(modalState.demoText) && /邮件草稿/.test(modalState.demoText) &&
+      /复制后贴进邮箱发送/.test(modalState.demoText),
       JSON.stringify({ phase: modalState.demoPhase, scenes: modalState.demoScenes, shown: modalState.demoShownScenes, captions: modalState.demoCaptions }));
     check('single-primary', '小弹窗只有一个 btn-primary，主按钮是「知道了」',
       modalState.solidCount === 1 &&
@@ -193,13 +195,13 @@ async function runScenario(browser, options, outDir, report) {
       JSON.stringify({ before: phaseBefore, after: phaseAfter }));
     await page.screenshot({ path: path.join(outDir, '01b-demo-phase.png') });
     report.screenshots.push('01b-demo-phase.png');
-    for (const phase of ['2', '3', '4']) {
+    for (const phase of ['2', '3', '4', '5']) {
       await page.waitForFunction((target) => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase === target, phase, { timeout: 6000 });
       await page.waitForTimeout(260);
       await page.screenshot({ path: path.join(outDir, `01c-demo-phase-${phase}.png`) });
       report.screenshots.push(`01c-demo-phase-${phase}.png`);
     }
-    const phase4State = await page.evaluate(() => {
+    const phase5State = await page.evaluate(() => {
       const demo = document.querySelector('#whatsNewDemo .wn-demo');
       const copy = demo?.querySelector('.wn-wb-copy');
       const cursor = demo?.querySelector('.wn-demo-cursor');
@@ -212,9 +214,9 @@ async function runScenario(browser, options, outDir, report) {
       };
     });
     check('demo-draft-copy', '演示到邮件草稿阶段时显示已复制，场景与光标跟随阶段',
-      phase4State.phase === '4' && phase4State.shown.join(',') === '4' &&
-      phase4State.copyIdle === 'none' && phase4State.copyDone !== 'none' && phase4State.cursorOpacity === '1',
-      JSON.stringify(phase4State));
+      phase5State.phase === '5' && phase5State.shown.join(',') === '5' &&
+      phase5State.copyIdle === 'none' && phase5State.copyDone !== 'none' && phase5State.cursorOpacity === '1',
+      JSON.stringify(phase5State));
 
     await page.click('#whatsNewDismissButton');
     await page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });

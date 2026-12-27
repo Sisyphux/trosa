@@ -74,7 +74,7 @@ class WhatsNewApiTest(unittest.TestCase):
         workbuddy = by_id['customer-ai-workbuddy-2026-12-26']
         self.assertEqual(workbuddy['date'], '2026-12-26')
         self.assertEqual(workbuddy['title'], '客户对话能帮你问客户了')
-        self.assertEqual(workbuddy['summary'], '点一下登录，就能在对话里问：这家该找谁、聊到哪了、最近该跟进谁。')
+        self.assertEqual(workbuddy['summary'], '点一下登录，就能在对话里问客户、找联系人、建待办、写邮件草稿。')
         self.assertEqual(workbuddy['demo'], 'workbuddy')
         self.assertEqual(len(workbuddy['changes']), 3)
         self.assertEqual(len(workbuddy['steps']), 3)

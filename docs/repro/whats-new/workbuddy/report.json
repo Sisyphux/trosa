@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18193",
-  "generatedAt": "2026-12-27T08:50:36.500Z",
+  "generatedAt": "2026-12-27T11:58:33.073Z",
   "checks": [
     {
       "id": "auto-open",
@@ -13,13 +13,13 @@
       "id": "content",
       "title": "展示标题、日期、更新内容与 3 步教程",
       "pass": true,
-      "detail": "{\"summary\":\"点一下登录，就能在对话里问：这家该找谁、聊到哪了、最近该跟进谁。\",\"changes\":3,\"steps\":3}"
+      "detail": "{\"summary\":\"点一下登录，就能在对话里问客户、找联系人、建待办、写邮件草稿。\",\"changes\":3,\"steps\":3}"
     },
     {
       "id": "demo-present",
-      "title": "弹窗内展示客户 AI 对话教学演示（登录、找客户、聊进度、值得跟进、邮件草稿）",
+      "title": "弹窗内展示客户对话教学演示（登录、找新联系人、聊进度、值得跟进、建待办、邮件草稿）",
       "pass": true,
-      "detail": "{\"phase\":\"0\",\"scenes\":5,\"shown\":[\"0\"],\"captions\":5}"
+      "detail": "{\"phase\":\"0\",\"scenes\":6,\"shown\":[\"0\"],\"captions\":6}"
     },
     {
       "id": "single-primary",
@@ -43,7 +43,7 @@
       "id": "demo-draft-copy",
       "title": "演示到邮件草稿阶段时显示已复制，场景与光标跟随阶段",
       "pass": true,
-      "detail": "{\"phase\":\"4\",\"shown\":[\"4\"],\"copyIdle\":\"none\",\"copyDone\":\"block\",\"cursorOpacity\":\"1\"}"
+      "detail": "{\"phase\":\"5\",\"shown\":[\"5\"],\"copyIdle\":\"none\",\"copyDone\":\"block\",\"cursorOpacity\":\"1\"}"
     },
     {
       "id": "dismiss-marks-seen",
@@ -73,7 +73,7 @@
       "id": "history-list",
       "title": "设置页列出历史更新",
       "pass": true,
-      "detail": "[\"客户对话能帮你问客户了 点一下登录，就能在对话里问：这家该找谁、聊到哪了、最近该跟进谁。 2026年12月26日 查看教程\",\"邮箱核验上线 粘贴多个邮箱，一次挑出能发的地址。 2026年12月17日 查看教程\"]"
+      "detail": "[\"客户对话能帮你问客户了 点一下登录，就能在对话里问客户、找联系人、建待办、写邮件草稿。 2026年12月26日 查看教程\",\"邮箱核验上线 粘贴多个邮箱，一次挑出能发的地址。 2026年12月17日 查看教程\"]"
     },
     {
       "id": "reopen-tutorial",
@@ -125,6 +125,7 @@
     "01c-demo-phase-2.png",
     "01c-demo-phase-3.png",
     "01c-demo-phase-4.png",
+    "01c-demo-phase-5.png",
     "02-after-reload.png",
     "03-settings-history.png",
     "04-reopened-tutorial.png",

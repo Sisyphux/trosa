@@ -1293,10 +1293,16 @@
         <div class="wn-msg is-ai">
           <div class="wn-answer">
             <p>最该找采购负责人 <b>Jane Doe</b>，邮箱 jane@acme.com（推断）。</p>
-            <div class="wn-card" data-wn-cursor="1">
-              <span class="wn-card-title">联系人 · Jane Doe</span>
-              <span class="wn-card-meta">采购负责人 · jane@acme.com</span>
-              <span class="wn-card-act">确认后存入客户档案</span>
+            <div class="wn-card wn-record" data-wn-cursor="1">
+              <span class="wn-card-title">新联系人</span>
+              <div class="wn-record-grid">
+                <span><i>姓名</i>Jane Doe</span>
+                <span><i>职位</i>采购负责人</span>
+                <span><i>邮箱</i>jane@acme.com</span>
+                <span><i>电话</i>+1 555 0100</span>
+                <span class="is-full"><i>LinkedIn</i>linkedin.com/in/janedoe</span>
+              </div>
+              <span class="wn-card-act">保存联系人</span>
             </div>
           </div>
         </div>
@@ -1320,10 +1326,26 @@
         </div>
       </div>
       <div class="wn-wb-scene" data-wn-scene="4">
+        <div class="wn-msg is-user"><span class="wn-bubble">下周三提醒我跟进样品测试结果</span></div>
+        <div class="wn-msg is-ai">
+          <div class="wn-answer">
+            <p>好，下周三提醒你跟进样品测试结果。</p>
+            <div class="wn-card wn-task" data-wn-cursor="4">
+              <span class="wn-card-title">创建待办</span>
+              <div class="wn-record-grid">
+                <span class="is-full"><i>动作</i>跟进样品测试结果</span>
+                <span class="is-full"><i>日期</i>2026-12-31（周三）</span>
+              </div>
+              <span class="wn-card-act">创建待办</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="wn-wb-scene" data-wn-scene="5">
         <div class="wn-msg is-user"><span class="wn-bubble">帮我写一封跟进邮件草稿</span></div>
         <div class="wn-msg is-ai">
           <div class="wn-draft">
-            <div class="wn-draft-head"><span>邮件草稿</span><span class="wn-wb-copy" data-wn-cursor="4"><span class="wn-wb-copy-idle">复制草稿</span><span class="wn-wb-copy-done">已复制</span></span></div>
+            <div class="wn-draft-head"><span>邮件草稿</span><span class="wn-wb-copy" data-wn-cursor="5"><span class="wn-wb-copy-idle">复制草稿</span><span class="wn-wb-copy-done">已复制</span></span></div>
             <p class="wn-draft-body">Hi Jane, just checking in on the sample test results…</p>
             <span class="wn-draft-note">复制后贴进邮箱发送</span>
           </div>
@@ -1335,10 +1357,11 @@
         <svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.8 1.6L9.8 19 5 3z" fill="currentColor" stroke="var(--dl-paper)" stroke-width="1.6" stroke-linejoin="round"/></svg>
       </span>
       <span class="wn-demo-caption is-current" data-phase="0">点「登录 WorkBuddy」，登录一次就能用</span>
-      <span class="wn-demo-caption" data-phase="1">问「这家公司该找谁」</span>
+      <span class="wn-demo-caption" data-phase="1">问「这家公司该找谁」，找到的新联系人确认后存进客户档案</span>
       <span class="wn-demo-caption" data-phase="2">问「这家最近聊到哪了」</span>
       <span class="wn-demo-caption" data-phase="3">问「最近有什么值得跟进的」</span>
-      <span class="wn-demo-caption" data-phase="4">让它写一封跟进邮件草稿</span>
+      <span class="wn-demo-caption" data-phase="4">说一句「下周三提醒我」，确认后直接建待办</span>
+      <span class="wn-demo-caption" data-phase="5">让它写一封跟进邮件草稿</span>
     </div>
   </div>
 </template>
