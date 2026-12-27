@@ -1,3 +1,9 @@
+## 2026-12-27 — 修桌面端两个上线阻塞项（签名、Windows 授权回跳）
+
+- 现象：CI 出的 dmg 里 `Trosa.app` 只有链接期 adhoc 签名，包内没有 `_CodeSignature`，`codesign --verify --strict` 报 `code has no resources but signature indicates they must be present`；Windows 上 `trosa://auth-complete`、`trosa://gmail-complete`、`trosa://login-complete` 由「再次唤起」进入时被当成普通跳页丢掉，授权完成后页面不会重新读状态。
+- 修改：`mac.identity` 由 `null` 改为 `"-"`；新增 `core.isAuthCompletionLink()`，启动参数与 `second-instance` 先认出授权回跳，交给 `external.handleCompletion()` 刷新页面。顺手把桌面端遗留的暖奶油底色统一成网页现在的白底（重试页、拖拽提示、窗口 `backgroundColor` 改为 `#ffffff`）。
+- 验证：单测 25 项通过；隔离开发服务上 Playwright Electron 端到端 27 项通过；新增探针实测普通深链跳 `/inbox` 且不刷新、授权回跳才重载；本地重出 dmg，`codesign --verify --strict` 返回 `valid on disk` 并可启动登录。
+
 ## 2026-12-27 — 新增 Mac / Windows 桌面客户端（desktop/）
 
 - 现象：团队在浏览器里用 Trosa，关掉标签页就收不到到期待办和 Inbox 新问题；Gmail 授权在嵌入窗口里会被 Google 拒绝；附件下载散落在默认下载目录。

@@ -63,7 +63,7 @@
         }
       ],
       "icon": "build/icons/icon.icns",
-      "identity": null,
+      "identity": "-",
       "hardenedRuntime": false,
       "gatekeeperAssess": false
     },

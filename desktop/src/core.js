@@ -128,6 +128,17 @@ function routeFromUrl(target, base) {
   return { kind: 'page', page: 'dashboard', url: url.pathname + url.search };
 }
 
+/**
+ * 浏览器完成授权后回跳到 App 的地址。这类链接不是"去哪个页面"，而是
+ * "刚才那次授权结束了，把结果读回来"，所以不能走 routeFromUrl。
+ * Windows 上没有 open-url 事件，只能从 second-instance 的 argv 里认出来。
+ */
+const AUTH_COMPLETION_LINK = /^trosa:\/\/(auth|gmail|login)-complete(?:[/?#]|$)/i;
+
+function isAuthCompletionLink(url) {
+  return AUTH_COMPLETION_LINK.test(String(url || '').trim());
+}
+
 function pageUrl(base, page) {
   return `${base}${PAGE_PATHS[page] || PAGE_PATHS.dashboard}`;
 }
@@ -336,6 +347,7 @@ module.exports = {
   isExternalUrl,
   isHttpUrl,
   routeFromUrl,
+  isAuthCompletionLink,
   pageUrl,
   customerUrl,
   routeUrl,

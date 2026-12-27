@@ -178,7 +178,7 @@ function wireWebContents(webContents, { customerWindow = false } = {}) {
           parent: state.win || undefined,
           width: 1200,
           height: 820,
-          backgroundColor: '#efeae0',
+          backgroundColor: '#ffffff',
           autoHideMenuBar: true,
           webPreferences: { preload: preloadPath, contextIsolation: true, sandbox: false, nodeIntegration: false },
         },
@@ -231,7 +231,7 @@ function createMainWindow({ restorePage } = {}) {
     minHeight: 620,
     show: false,
     title: APP_NAME,
-    backgroundColor: '#efeae0',
+    backgroundColor: '#ffffff',
     icon: appIcon(),
     autoHideMenuBar: true,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
@@ -293,23 +293,24 @@ function showRetryPage(win, description, failedUrl) {
 <title>${APP_NAME}</title>
 <style>
   html, body { height: 100%; }
-  body { margin: 0; display: flex; align-items: center; justify-content: center; background: #efeae0;
-         color: #24221d; font: 15px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  body { margin: 0; display: flex; align-items: center; justify-content: center; background: #fff;
+         color: #111; font: 15px/1.6 "Hanken Grotesk", "PingFang SC", "Microsoft YaHei UI", -apple-system, system-ui, sans-serif; }
   main { width: min(420px, 82vw); }
-  .mark { width: 32px; height: 32px; border-radius: 9px; background: #24221d; color: #fffdf7;
-          display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 17px; }
-  h1 { margin: 22px 0 8px; font-size: 20px; font-weight: 600; }
-  p { margin: 0 0 6px; color: #57534a; }
-  .detail { color: #68635a; font-size: 13px; word-break: break-all; min-height: 18px; }
+  /* 和网页同一套：白底、黑色细线、2px 直角，顶部一支红。 */
+  .mark { width: 28px; height: 28px; border-left: 4px solid #e8431f; background: transparent;
+          display: flex; align-items: flex-end; justify-content: flex-start; font-weight: 700; font-size: 17px; line-height: 1; padding-left: 10px; }
+  h1 { margin: 22px 0 8px; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+  p { margin: 0 0 6px; color: #444; }
+  .detail { color: #595959; font-size: 13px; word-break: break-all; min-height: 18px; }
   .row { display: flex; gap: 10px; align-items: center; margin-top: 22px; }
-  button { appearance: none; border: 1px solid #24221d; background: #24221d; color: #fffdf7;
-           font: inherit; font-weight: 600; padding: 9px 18px; border-radius: 10px; cursor: pointer; }
-  button:hover { background: #3a372f; }
-  button:focus-visible { outline: 2px solid #84591d; outline-offset: 2px; }
-  .quiet { border-color: rgba(36,34,29,.22); background: transparent; color: #24221d; font-weight: 500; }
-  .quiet:hover { background: rgba(36,34,29,.05); }
-  .status { margin-top: 14px; font-size: 13px; color: #68635a; min-height: 20px; }
-  .status.online { color: #84591d; }
+  button { appearance: none; border: 1px solid #111; background: #111; color: #fff;
+           font: inherit; font-weight: 500; padding: 9px 18px; border-radius: 2px; cursor: pointer; }
+  button:hover { opacity: .85; }
+  button:focus-visible { outline: 2px solid #111; outline-offset: 2px; }
+  .quiet { border-color: rgba(17,17,17,.24); background: transparent; color: #111; }
+  .quiet:hover { background: rgba(17,17,17,.05); }
+  .status { margin-top: 14px; font-size: 13px; color: #595959; min-height: 20px; }
+  .status.online { color: #111; }
 </style></head>
 <body><main>
   <div class="mark" aria-hidden="true">T</div>
@@ -370,7 +371,7 @@ function openCustomerWindow(customerId) {
     minHeight: 620,
     show: false,
     title: `客户 ${id} · ${APP_NAME}`,
-    backgroundColor: '#efeae0',
+    backgroundColor: '#ffffff',
     icon: appIcon(),
     autoHideMenuBar: true,
     webPreferences: {
@@ -783,8 +784,18 @@ function registerIpc() {
 }
 
 function deepLinkFromArgv(argv) {
-  const link = (argv || []).find((arg) => String(arg).startsWith('trosa://'));
+  const links = (argv || []).filter((arg) => String(arg).startsWith('trosa://'));
+  const link = links.find((arg) => !core.isAuthCompletionLink(arg));
   return link ? core.routeFromUrl(link, BASE_URL) : null;
+}
+
+/**
+ * 启动参数里带着授权回跳（Windows 上 App 没开着时，浏览器会把整个程序重新
+ * 唤起来）。只认回跳，不做跳页：授权结果由 external.handleCompletion 读回来。
+ */
+function deepLinkAuthFromArgv(argv) {
+  const link = (argv || []).find((arg) => core.isAuthCompletionLink(arg));
+  return link ? String(link) : '';
 }
 
 function quitApp() {
@@ -850,6 +861,15 @@ async function bootstrap() {
 
   const restorePage = deepLinkArgvPage();
   createMainWindow({ restorePage });
+  // App 没开着时被授权回跳唤起：窗口加载完再把结果读回来，别当成一次普通跳页。
+  const pendingAuth = deepLinkAuthFromArgv(process.argv);
+  if (pendingAuth && state.win && !state.win.isDestroyed()) {
+    state.win.webContents.once('did-finish-load', () => {
+      setTimeout(() => {
+        if (state.external) state.external.handleCompletion(pendingAuth);
+      }, 1200);
+    });
+  }
   if (!NO_TRAY) createTray();
   registerIpc();
   registerShortcuts();
@@ -870,6 +890,13 @@ async function bootstrap() {
 
   app.on('second-instance', (event, argv) => {
     showMainWindow();
+    // Windows 的授权回跳只会走这里（没有 open-url），要先认出来交给授权流程，
+    // 不能当成普通页面跳转，否则浏览器授权完 App 只会回到首页。
+    const completion = deepLinkAuthFromArgv(argv);
+    if (completion && state.external) {
+      state.external.handleCompletion(completion);
+      return;
+    }
     const route = core.routeFromUrl((argv || []).find((arg) => String(arg).startsWith('trosa://')) || '', BASE_URL);
     if (route) navigate(route);
   });

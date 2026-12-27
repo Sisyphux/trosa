@@ -68,7 +68,7 @@ npx electron-builder --mac dmg zip --arm64 --x64
 打包要点：
 
 - 图标在 `desktop/build/icons/`：`icon.png`（1024，运行时用）、`icon.icns`（Mac）、`icon.ico`（Win）、`trayTemplate.png`（Mac 状态栏模板图）。`build/**/*` 会被打进 asar，主进程运行时从 asar 内读取 `build/icons/icon.png` 和 `trayTemplate.png`。
-- Mac 不签名、不公证（没有 Apple 开发者账号）：`mac.identity: null`、`hardenedRuntime: false`、`gatekeeperAssess: false`。CI 里必须带 `CSC_IDENTITY_AUTO_DISCOVERY=false`。
+- Mac 不签名、不公证（没有 Apple 开发者账号）：`mac.identity: "-"`（显式要求 adhoc 签名，包内会有完整 `_CodeSignature`，否则 `codesign --verify --strict` 会报 `code has no resources but signature indicates they must be present`）、`hardenedRuntime: false`、`gatekeeperAssess: false`。CI 里必须带 `CSC_IDENTITY_AUTO_DISCOVERY=false`。
 - Windows 用 NSIS 安装包，发布到 GitHub Releases（`Sisyphux/trosa`），由 `electron-updater` 静默自动更新。
 - 自定义协议 `trosa://`（例如 `trosa://customer/12`、`trosa://page/inbox`）在 `build.protocols` 注册；打包后主进程才调用 `app.setAsDefaultProtocolClient('trosa')`，开发模式不抢协议。
 - `npmRebuild: false`：没有原生模块，省 CI 时间。

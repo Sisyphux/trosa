@@ -41,7 +41,7 @@ class QuickCapture {
       resizable: true,
       skipTaskbar: true,
       alwaysOnTop: true,
-      backgroundColor: '#efeae0',
+      backgroundColor: '#ffffff',
       icon: this.icon,
       webPreferences: {
         preload: path.join(__dirname, 'preload.js'),

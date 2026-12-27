@@ -191,3 +191,19 @@ test('页面地址与客户地址', () => {
   assert.equal(core.pageUrl(base, 'nope'), 'https://app.trosa.space/today');
   assert.equal(core.customerUrl(base, '12'), 'https://app.trosa.space/customers/12');
 });
+
+test('授权回跳认成授权完成，不当成跳页', () => {
+  // 浏览器授权回来走的是这几个地址；Windows 上只能从启动参数里认。
+  for (const link of ['trosa://auth-complete', 'trosa://gmail-complete', 'trosa://login-complete']) {
+    assert.equal(core.isAuthCompletionLink(link), true, link);
+    // 同一个地址给 routeFromUrl 只会得到 null，所以必须由 isAuthCompletionLink 先分流。
+    assert.equal(core.routeFromUrl(link, 'https://app.trosa.space'), null, link);
+  }
+  // 普通深链不算授权回跳，仍然按页面/客户跳转处理。
+  assert.equal(core.isAuthCompletionLink('trosa://page/inbox'), false);
+  assert.equal(core.isAuthCompletionLink('trosa://customer/12'), false);
+  assert.equal(core.isAuthCompletionLink('https://app.trosa.space/today'), false);
+  assert.equal(core.isAuthCompletionLink(''), false);
+  // 前缀相同但不是回跳的地址不能被误认。
+  assert.equal(core.isAuthCompletionLink('trosa://auth-completed'), false);
+});

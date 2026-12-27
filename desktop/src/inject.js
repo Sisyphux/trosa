@@ -71,11 +71,12 @@ function injectSource() {
     if (document.getElementById('trosaDesktopDragStyle')) return;
     const style = document.createElement('style');
     style.id = 'trosaDesktopDragStyle';
+    // 和网页现在的瑞士式一致：白底、2px 直角、纯黑与那一支红，不加阴影。
     style.textContent = 'html[data-trosa-desktop-drag]::after{content:"";position:fixed;inset:8px;z-index:120;' +
-      'border:2px dashed #84591d;border-radius:14px;background:rgba(243,231,211,.18);pointer-events:none;}' +
+      'border:1px dashed rgba(17,17,17,.4);border-radius:2px;background:rgba(255,255,255,.55);pointer-events:none;}' +
       'html[data-trosa-desktop-drag] body::after{content:"松手放进客户文件";position:fixed;z-index:121;left:50%;top:24px;' +
-      'transform:translateX(-50%);padding:8px 16px;border-radius:999px;background:#24221d;color:#fffdf7;' +
-      'font-size:13px;pointer-events:none;}';
+      'transform:translateX(-50%);padding:8px 16px;border-radius:2px;background:#111;color:#fff;' +
+      'font:500 13px/1.4 "Hanken Grotesk","PingFang SC","Microsoft YaHei UI",sans-serif;pointer-events:none;}';
     document.head.appendChild(style);
   })();
 
@@ -95,8 +96,8 @@ function injectSource() {
       node = document.createElement('div');
       node.id = 'trosaDesktopDropHint';
       node.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:130;' +
-        'padding:10px 16px;border-radius:12px;background:#24221d;color:#fffdf7;font-size:13px;' +
-        'box-shadow:0 8px 24px rgba(36,34,29,.28);pointer-events:none;';
+        'padding:10px 16px;border-radius:2px;background:#111;color:#fff;' +
+        'font:500 13px/1.4 "Hanken Grotesk","PingFang SC","Microsoft YaHei UI",sans-serif;pointer-events:none;';
       document.body.appendChild(node);
     }
     node.textContent = message;
