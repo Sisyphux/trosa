@@ -17,8 +17,13 @@ if (await page.locator('#loginUsers [data-user-id="hamid"]').count()) await page
 }
 // There is no resident navigation: summon the index layer, exactly as a user does.
 const dismissWhatsNewIfOpen = async () => {
-  const modal = page.locator('#whatsNewModal.show');
-  if (await modal.isVisible().catch(() => false)) {
+  // 多条未读公告会逐条弹出：关掉一条后等一会儿，看下一条是否接着弹出。
+  for (let round = 0; round < 8; round += 1) {
+    const modal = page.locator('#whatsNewModal.show');
+    const visible = round === 0
+      ? await modal.isVisible().catch(() => false)
+      : await modal.waitFor({state: 'visible', timeout: 700}).then(() => true, () => false);
+    if (!visible) return;
     await page.locator('#whatsNewDismissButton').click();
     await modal.waitFor({state: 'hidden', timeout: 10000});
   }

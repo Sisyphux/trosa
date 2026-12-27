@@ -39,8 +39,13 @@ function check(condition, message) {
 // 新功能公告由 /api/whats-new 在登录后异步拉起，可能正好落在第一次点击之后：
 // 点不到操作台时先把它关掉再点，而不是等满 30 秒超时。
 async function dismissWhatsNewIfOpen() {
-  const modal = page.locator('#whatsNewModal.show');
-  if (await modal.isVisible().catch(() => false)) {
+  // 多条未读公告会逐条弹出：关掉一条后等一会儿，看下一条是否接着弹出。
+  for (let round = 0; round < 8; round += 1) {
+    const modal = page.locator('#whatsNewModal.show');
+    const visible = round === 0
+      ? await modal.isVisible().catch(() => false)
+      : await modal.waitFor({state: 'visible', timeout: 700}).then(() => true, () => false);
+    if (!visible) return;
     await page.locator('#whatsNewDismissButton').click();
     await modal.waitFor({state: 'hidden', timeout: 10000});
   }
