@@ -1,0 +1,152 @@
+# Trosa 桌面客户端
+
+把 Trosa（网页版 <https://app.trosa.space>）套进一个原生窗口，给团队内部在 Mac / Windows 上用：持久登录、系统通知与角标、托盘常驻、全局快捷键快速记录、客户独立窗口、附件落本地。
+
+**为什么不改网页**：网页和后端是唯一事实源，业务规则、页面、接口都在那里。桌面端只负责“把网页放进一个可靠的窗口”，不改写网页，也不做本地数据库 / 离线同步；网页更新了，桌面端自然就是新的。桌面端只在网页里注入一小段脚本（`src/inject.js`），用于拦截需要走系统浏览器的授权流程和拖拽上传。
+
+## 本地开发
+
+依赖：Node.js 22+（Electron 45 要求 Node 22.12+）。
+
+```bash
+cd desktop
+npm install
+npm start        # 打开应用（默认连 https://app.trosa.space）
+npm run dev      # 同上，带 TROSA_DEBUG=1：输出日志并在“查看”菜单里放开开发者工具
+npm test         # 纯逻辑单测（node:test，不需要启动 Electron）
+```
+
+端到端验证用真正的 Electron + 隔离开发服务（不要连正式环境）：
+
+```bash
+cd desktop
+CRM_INTERNAL_VIEWER_CIDRS=10.255.255.255/32 \
+  ../.venv/bin/python ../tools/repro_dev_server.py --app-root .. --port 18191 --db-dir /tmp/trosa-e2e
+# 另开一个终端：
+TROSA_E2E_BASE=http://127.0.0.1:18191 npm run test:e2e
+```
+
+两个脚本共 27 项：`test/e2e.js` 覆盖登录持久化、站外链接、Gmail 授权接管与会话复用、轮询与角标、客户独立窗、下载落本地、断网重试页、快速记录写入时间线、单实例；`test/e2e-desktop.js` 覆盖拖拽上传、托盘、关窗隐藏、窗口位置记忆、开机自启。截图和 JSON 结果落在临时目录（可用 `TROSA_E2E_DIR` 指定）。没有 Playwright 或没装 Electron 时脚本会跳过，不报错。
+
+> macOS 上 `npm install` 若卡在下载 Electron 二进制（`node_modules/electron` 一直不完整），需要让安装脚本走本机代理：
+> `ELECTRON_GET_USE_PROXY=1 npm install`（同时确保 `HTTPS_PROXY` / `HTTP_PROXY` 指向本机代理端口）。
+
+常用环境变量（本地验证用，日常开发不用设）：
+
+| 变量 | 作用 |
+| --- | --- |
+| `TROSA_URL` | 覆盖服务器地址，默认 `https://app.trosa.space`；明文 `http://` 只允许 `127.0.0.1` / `localhost`，用于连隔离开发服务。 |
+| `TROSA_DATA_DIR` | 覆盖本地数据目录（登录态、窗口位置、已通知记录、授权 cookie 罐），多开验证时用来隔离数据。 |
+| `TROSA_DEBUG=1` | 打印 `[trosa]` 日志，并在菜单里显示“开发者工具”。 |
+| `TROSA_DOWNLOAD_DIR` | 覆盖下载目录，默认 `~/Downloads/Trosa`。 |
+| `TROSA_E2E=1` | 自动验证模式：不弹系统对话框、允许立即显示窗口。 |
+| `TROSA_POLL_INTERVAL_MS` | 轮询间隔，默认 45000ms（最小 15000ms）。 |
+| `TROSA_EXTERNAL_AUTH_BROWSER` | 授权用哪个浏览器，默认 `system`，也可指定 `chrome` / `edge` / `firefox` / `safari` 等。 |
+
+快速记录小窗可通过全局快捷键 `CommandOrControl+Shift+Space` 呼出（页面在 `quick-capture/index.html`）。
+
+## 打包
+
+打包配置写在 `package.json` 的 `build` 段（electron-builder 26.x）。
+
+```bash
+cd desktop
+npm run dist:mac   # macOS：dmg + zip，架构跟当前机器（arm64 机器只出 arm64），产物在 desktop/release/
+npm run dist:win   # Windows：nsis x64（本机是 macOS 时能出包但没实机验收，以 CI 为准）
+npm run dist       # mac + win 一起出（仅本机可跨平台时用；Windows 包以 CI 为准）
+npm run pack       # 只生成免安装目录（--dir），调试用
+```
+
+要在一台机器上出双架构 Mac 包，显式加 `--arm64 --x64`（CI 就是这么跑的）：
+
+```bash
+npx electron-builder --mac dmg zip --arm64 --x64
+```
+
+产物命名：`Trosa-<version>-<os>-<arch>.<ext>`，输出到 `desktop/release/`（已在 `.gitignore` 忽略）。
+
+打包要点：
+
+- 图标在 `desktop/build/icons/`：`icon.png`（1024，运行时用）、`icon.icns`（Mac）、`icon.ico`（Win）、`trayTemplate.png`（Mac 状态栏模板图）。`build/**/*` 会被打进 asar，主进程运行时从 asar 内读取 `build/icons/icon.png` 和 `trayTemplate.png`。
+- Mac 不签名、不公证（没有 Apple 开发者账号）：`mac.identity: null`、`hardenedRuntime: false`、`gatekeeperAssess: false`。CI 里必须带 `CSC_IDENTITY_AUTO_DISCOVERY=false`。
+- Windows 用 NSIS 安装包，发布到 GitHub Releases（`Sisyphux/trosa`），由 `electron-updater` 静默自动更新。
+- 自定义协议 `trosa://`（例如 `trosa://customer/12`、`trosa://page/inbox`）在 `build.protocols` 注册；打包后主进程才调用 `app.setAsDefaultProtocolClient('trosa')`，开发模式不抢协议。
+- `npmRebuild: false`：没有原生模块，省 CI 时间。
+
+## 发布流程
+
+CI 工作流：`.github/workflows/desktop.yml`，两个 job 并行（`mac` / `win`）。
+
+1. 改完代码、确认版本号（`desktop/package.json` 的 `version`）。
+2. 打 tag 并推送：
+
+   ```bash
+   git tag v1.0.0
+   git push origin v1.0.0
+   ```
+
+3. 到 GitHub 仓库 `Sisyphux/trosa` 的 **Actions** 页等 `Desktop Build` 跑完（`mac` 与 `win` 同时构建）。
+4. 到 **Releases** 页下载安装包：
+   - Mac：`Trosa-1.0.0-mac-arm64.dmg` / `Trosa-1.0.0-mac-x64.dmg`（另有同名 `.zip` 供手动下载）
+   - Windows：`Trosa-1.0.0-win-x64.exe`（以及 `latest.yml` / `.blockmap`，自动更新用）
+
+也可以手动触发：Actions 页选 `Desktop Build` → `Run workflow`；勾选 `dry_run` 时只构建并上传 workflow artifact，不创建/更新 Release。发布步骤只在 `v*` tag 上执行。
+
+安装与更新说明：
+
+- **Mac 未签名、未公证**：首次打开会被 Gatekeeper 拦。右键 App → **打开** → 再点“打开”，以后就能正常双击。如果是从网上下载、连右键打开都被拦，执行：
+
+  ```bash
+  xattr -dr com.apple.quarantine /Applications/Trosa.app
+  ```
+
+  系统若提示“已损坏，无法打开”，也是未签名导致，用上面这条命令解决即可。
+- **Mac 手动更新**：`electron-updater` 在 Mac 上不可用，菜单/托盘里的“检查更新…”会提示并打开 GitHub Releases 页，下载新的 dmg 覆盖安装。
+- **Windows 自动更新**：安装后后台按 6 小时间隔检查 GitHub Releases 的 `latest.yml`，有新版本静默下载，下次启动生效；也可以在菜单里点“检查更新…”。
+
+## 已知限制
+
+- **Windows 包需要在 Windows 机器上实机验收**：开发机是 macOS，NSIS 安装、快捷方式、`trosa://` 协议唤起、系统通知、任务栏角标和自动更新都还没有在 Windows 上实际跑过。
+- Mac 未签名，向其他人分发时对方可能需要手动放行（右键→打开，或 `xattr -dr com.apple.quarantine /Applications/Trosa.app`）。
+- Gmail 授权和 WorkBuddy 登录走系统浏览器，需要本机已登录网页版；桌面端把会话 cookie 抄进自己的 cookie 罐，让浏览器完成授权后通过 `trosa://auth-complete` 回到 App。
+- 不提供离线模式：桌面端必须能连上服务器才能读写客户资料，断网会显示重试页。
+- 快速记录里粘贴的截图只在本机预览，不会上传：保存时在内容前加一行 `[附截图]`，沟通记录本身是文字。要看图请把图片放到客户「文件」分区（拖进窗口或点击上传）。
+- 打包进 asar 的图标用于运行时（窗口、通知、托盘）；Mac 状态栏模板图目前只提供 1x 的 `trayTemplate.png`，Retina 屏上会由系统放大显示。
+
+## 目录结构
+
+```
+desktop/
+├── package.json            # 依赖、脚本、electron-builder 打包配置
+├── package-lock.json       # npm ci 用
+├── build/icons/            # 打包与运行时图标（icon.png / icon.icns / icon.ico / trayTemplate.png）
+├── quick-capture/index.html # 快速记录小窗页面
+├── src/
+│   ├── main.js             # 主进程入口：窗口、托盘、菜单、全局快捷键、IPC、单实例、深链
+│   ├── preload.js          # 预加载脚本：把桌面能力收窄成 window.trosaDesktop 交给页面
+│   ├── core.js             # 不依赖 Electron 的纯逻辑：服务器地址、路由解析、通知去重、请求体
+│   ├── service.js          # 接口调用（只走窗口自己的 session cookie）：轮询待办 / Inbox / 登录态
+│   ├── window-state.js     # 记住主窗口位置 / 大小 / 最大化，显示器变化时回收可见区域
+│   ├── downloads.js        # 下载统一落到 ~/Downloads/Trosa，重名自动编号，失败清理半截文件
+│   ├── notifier.js         # 主动提醒：到期待办、逾期待办、Inbox 新问题；Dock / 任务栏角标
+│   ├── external.js         # 系统浏览器授权流程（Gmail / WorkBuddy）的 cookie 罐与状态管理
+│   ├── inject.js           # 注入网页的脚本：拦授权跳转、拖拽上传、客户独立窗 / 固定客户
+│   ├── updater.js          # 自动更新：Windows 走 electron-updater，Mac 提示并打开 Releases
+│   ├── quick-capture.js    # 快速记录小窗的窗口管理（定位、显示隐藏、失焦收起、忙闲）
+│   └── notifier.test.js    # notifier.js 的单测（不会打进安装包）
+└── test/
+    ├── core.test.js        # core.js 的纯逻辑单测
+    ├── e2e.js              # 端到端：主链路（Playwright + 隔离服务）
+    └── e2e-desktop.js      # 端到端：拖拽 / 托盘 / 关窗 / 窗口位置 / 开机自启
+```
+
+## 数据落在哪
+
+- **Mac**：`~/Library/Application Support/Trosa Desktop/`
+  - `window-state.json`：窗口位置 / 大小 / 最大化
+  - `auth/`：授权 cookie 罐等
+  - Electron 的 `Cookies` / `Local Storage` 等会话数据也在这个目录下
+- **Windows**：`%APPDATA%\Trosa Desktop\`（同样是窗口位置、登录会话等）
+- 目录名刻意不叫 `Trosa`：服务器的部署脚本和日志一直占用 `~/Library/Application Support/Trosa` 与 `%APPDATA%\Trosa`，客户端另开一个目录，互不干扰。想换位置用 `TROSA_DATA_DIR`。
+- **下载文件**：默认 `~/Downloads/Trosa/`（Windows 为 `%USERPROFILE%\Downloads\Trosa\`），可用 `TROSA_DOWNLOAD_DIR` 覆盖。
+- **应用本身**：Mac 为 `/Applications/Trosa.app`；Windows 默认安装到用户目录（`perMachine: false`，可改安装目录），卸载时保留应用数据（`deleteAppDataOnUninstall: false`）。

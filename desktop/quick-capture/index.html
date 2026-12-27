@@ -1,0 +1,987 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>快速记录</title>
+<style>
+  :root {
+    --dl-paper: #fffdf7;
+    --dl-canvas: #efeae0;
+    --dl-ink: #24221d;
+    --dl-gold-ink: #84591d;
+    --dl-danger: #a4443a;
+    --dl-gold-soft: #f3e7d3;
+    --dl-border: rgba(36, 34, 29, .14);
+    --dl-muted: rgba(36, 34, 29, .56);
+    --dl-radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--dl-canvas);
+    color: var(--dl-ink);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  button, input, textarea { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+
+  .app { display: flex; flex-direction: column; height: 100%; }
+
+  .titlebar {
+    -webkit-app-region: drag;
+    flex: none;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 11px 14px 8px 16px;
+    user-select: none;
+  }
+  .brand-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .brand { display: flex; align-items: center; gap: 9px; }
+  .logo {
+    width: 22px; height: 22px; border-radius: 6px;
+    background: var(--dl-ink); color: var(--dl-paper);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 700;
+  }
+  .title { font-size: 14px; font-weight: 600; letter-spacing: .02em; }
+  .host {
+    min-height: 13px;
+    margin-left: 31px;
+    font-size: 11px; line-height: 1.2;
+    color: var(--dl-muted); letter-spacing: .02em;
+  }
+  .close {
+    -webkit-app-region: no-drag;
+    margin-left: auto;
+    width: 26px; height: 26px; border-radius: 8px;
+    border: 1px solid transparent; background: transparent;
+    color: var(--dl-muted); font-size: 17px; line-height: 1;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+  }
+  .close:hover { background: rgba(36, 34, 29, .06); color: var(--dl-ink); border-color: var(--dl-border); }
+
+  .form-view {
+    flex: 1; min-height: 0;
+    display: flex; flex-direction: column;
+    opacity: 1; transition: opacity .16s ease;
+  }
+  .form-view.leaving { opacity: 0; }
+
+  .banner {
+    flex: none;
+    margin: 0 16px 8px; padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(164, 68, 58, .08);
+    border: 1px solid rgba(164, 68, 58, .2);
+    color: var(--dl-danger); font-size: 12.5px; line-height: 1.4;
+  }
+
+  .scroll {
+    flex: 1; min-height: 0; overflow-y: auto;
+    padding: 2px 16px 14px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .scroll::-webkit-scrollbar { width: 10px; }
+  .scroll::-webkit-scrollbar-thumb {
+    background: rgba(36, 34, 29, .16); border-radius: 6px;
+    border: 3px solid var(--dl-canvas);
+  }
+
+  .field { display: flex; flex-direction: column; min-width: 0; }
+  .label {
+    font-size: 12px; font-weight: 600; letter-spacing: .03em;
+    color: var(--dl-muted); margin-bottom: 6px;
+  }
+
+  input[type="text"], input[type="date"], textarea {
+    width: 100%;
+    background: var(--dl-paper);
+    border: 1px solid var(--dl-border);
+    border-radius: 10px;
+    padding: 9px 11px;
+    font-size: 13.5px;
+    outline: none;
+    box-shadow: 0 1px 0 rgba(36, 34, 29, .03);
+    transition: border-color .15s ease;
+  }
+  input[type="text"]:focus, input[type="date"]:focus, textarea:focus {
+    border-color: var(--dl-gold-ink);
+  }
+  ::placeholder { color: rgba(36, 34, 29, .35); }
+  input[type="date"] { color-scheme: light; }
+
+  .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+  .chip-row:empty { display: none; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 6px 5px 11px;
+    border-radius: 999px;
+    background: var(--dl-gold-soft);
+    border: 1px solid rgba(132, 89, 29, .24);
+    font-size: 13px; font-weight: 500;
+  }
+  .chip-x {
+    width: 18px; height: 18px; border-radius: 50%;
+    border: none; background: rgba(36, 34, 29, .08);
+    color: var(--dl-muted); font-size: 11px; line-height: 1;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+  }
+  .chip-x:hover { background: rgba(36, 34, 29, .16); }
+
+  .results {
+    list-style: none; margin: 6px 0 0; padding: 4px;
+    background: var(--dl-paper);
+    border: 1px solid var(--dl-border);
+    border-radius: 10px;
+    box-shadow: 0 8px 20px rgba(36, 34, 29, .08);
+    max-height: 190px; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .results-empty {
+    padding: 8px 9px; font-size: 12px; color: var(--dl-muted);
+  }
+  .result {
+    display: flex; flex-direction: column; gap: 1px;
+    align-items: flex-start; width: 100%;
+    background: transparent; border: none; border-radius: 7px;
+    padding: 7px 9px; text-align: left; cursor: pointer;
+  }
+  .result:hover, .result:focus-visible { background: var(--dl-gold-soft); }
+  .result-name { font-size: 13px; font-weight: 500; }
+  .result-meta { font-size: 11.5px; color: var(--dl-muted); }
+
+  .hint { margin: 6px 2px 0; font-size: 12px; line-height: 1.45; color: var(--dl-muted); }
+  .hint.danger { color: var(--dl-danger); }
+  .hint.gold { color: var(--dl-gold-ink); }
+
+  .content-card {
+    background: var(--dl-paper);
+    border: 1px solid var(--dl-border);
+    border-radius: var(--dl-radius);
+    padding: 8px 8px 9px;
+    box-shadow: 0 1px 2px rgba(36, 34, 29, .04);
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  .content-card:focus-within {
+    border-color: rgba(132, 89, 29, .45);
+  }
+  .tools { display: flex; align-items: center; gap: 8px; padding: 0 2px 7px; }
+  .ghost {
+    border: 1px solid var(--dl-border); border-radius: 8px;
+    background: var(--dl-gold-soft); color: var(--dl-gold-ink);
+    padding: 4px 9px; font-size: 12px; cursor: pointer;
+  }
+  .ghost:hover { background: #eeddc4; }
+  .count {
+    margin-left: auto; font-size: 11.5px;
+    color: var(--dl-muted); font-variant-numeric: tabular-nums;
+  }
+  .content-card textarea {
+    border: none; background: transparent; box-shadow: none;
+    border-radius: 8px; padding: 4px 4px 2px;
+    min-height: 96px; max-height: 40vh; resize: none;
+    line-height: 1.55; overflow-y: auto;
+  }
+  .content-card textarea:focus { box-shadow: none; border-color: transparent; }
+
+  .thumb { position: relative; margin: 8px 4px 2px; width: fit-content; max-width: 100%; }
+  .thumb img {
+    display: block; max-height: 120px; max-width: 100%;
+    border-radius: 8px; border: 1px solid var(--dl-border);
+  }
+  .thumb-x {
+    position: absolute; top: -6px; right: -6px;
+    width: 20px; height: 20px; border-radius: 50%;
+    border: 1px solid var(--dl-border); background: var(--dl-paper);
+    font-size: 12px; line-height: 1; cursor: pointer;
+  }
+
+  .ai-btn {
+    width: 100%; padding: 10px;
+    border: 1px dashed rgba(132, 89, 29, .45); border-radius: 10px;
+    background: rgba(243, 231, 211, .55);
+    color: var(--dl-gold-ink);
+    font-size: 13px; font-weight: 500; cursor: pointer;
+    transition: background .15s ease;
+  }
+  .ai-btn:hover:not(:disabled) { background: var(--dl-gold-soft); }
+  .ai-btn:disabled { opacity: .6; cursor: default; }
+
+  .more-toggle {
+    align-self: flex-start;
+    background: none; border: none; padding: 0 0 1px;
+    color: var(--dl-gold-ink); font-size: 12.5px; cursor: pointer;
+    border-bottom: 1px solid transparent;
+  }
+  .more-toggle:hover { border-bottom-color: rgba(132, 89, 29, .4); }
+
+  .more {
+    display: flex; flex-direction: column; gap: 12px;
+    padding: 12px;
+    background: rgba(255, 253, 247, .5);
+    border: 1px solid var(--dl-border);
+    border-radius: var(--dl-radius);
+  }
+  .more fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
+  .more legend { padding: 0; }
+  .radios { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; font-size: 13px; }
+  .radios label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .radios input { accent-color: var(--dl-gold-ink); margin: 0; }
+
+  .footer {
+    flex: none;
+    padding: 12px 16px 16px;
+    border-top: 1px solid var(--dl-border);
+    background: linear-gradient(to bottom, rgba(239, 234, 224, .72), var(--dl-canvas) 40%);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .primary {
+    width: 100%; padding: 11px 14px;
+    border: none; border-radius: 11px;
+    background: var(--dl-ink); color: var(--dl-paper);
+    font-size: 14px; font-weight: 600; letter-spacing: .02em;
+    cursor: pointer;
+    transition: background .15s ease, transform .12s ease;
+  }
+  .primary:hover:not(:disabled) { background: #34312a; }
+  .primary:active:not(:disabled) { transform: translateY(1px); }
+  .primary:disabled { opacity: .65; cursor: default; }
+  .kbd-hint { text-align: center; font-size: 11px; color: var(--dl-muted); }
+
+  .done {
+    flex: 1; min-height: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px;
+    padding: 32px 28px; text-align: center;
+  }
+  .check {
+    width: 64px; height: 64px; border-radius: 50%;
+    background: var(--dl-gold-soft); color: var(--dl-gold-ink);
+    border: 1px solid rgba(132, 89, 29, .28);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 30px; line-height: 1;
+  }
+  .done-title { margin: 0; font-size: 15px; line-height: 1.55; }
+  .done-title strong { color: var(--dl-gold-ink); font-weight: 600; }
+  .done-actions { display: flex; gap: 10px; width: 100%; max-width: 280px; margin-top: 4px; }
+  .done-actions .primary { flex: 1; width: auto; }
+  .secondary {
+    flex: 1; padding: 11px 14px;
+    border: 1px solid var(--dl-border); border-radius: 11px;
+    background: var(--dl-paper); color: var(--dl-ink);
+    font-size: 14px; font-weight: 500; cursor: pointer;
+  }
+  .secondary:hover { background: #faf5e9; }
+
+  .unsupported {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    padding: 24px; text-align: center;
+    font-size: 13px; color: var(--dl-muted);
+  }
+
+  button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid var(--dl-gold-ink);
+    outline-offset: 2px;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="titlebar">
+    <div class="brand-col">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">T</span>
+        <span class="title">快速记录</span>
+      </div>
+      <span class="host" id="host"></span>
+    </div>
+    <button type="button" class="close" id="closeBtn" aria-label="关闭" title="关闭">×</button>
+  </header>
+
+  <form class="form-view" id="form" novalidate>
+    <div class="banner" id="formError" role="alert" hidden></div>
+
+    <div class="scroll">
+      <section class="field">
+        <label class="label" for="customerSearch">客户</label>
+        <div class="chip-row" id="chipRow" hidden>
+          <span class="chip">
+            <span id="chipName"></span>
+            <button type="button" class="chip-x" id="chipClear" aria-label="清除已选客户">×</button>
+          </span>
+        </div>
+        <input
+          type="text"
+          id="customerSearch"
+          placeholder="搜客户名 / 公司 / 国家"
+          autocomplete="off"
+          spellcheck="false"
+        >
+        <p class="hint gold" id="autoHint" hidden></p>
+        <ul class="results" id="results" role="listbox" aria-label="客户搜索结果" hidden></ul>
+      </section>
+
+      <section class="field">
+        <label class="label" for="content">沟通内容</label>
+        <div class="content-card">
+          <div class="tools">
+            <button type="button" class="ghost" id="pasteText">粘贴剪贴板</button>
+            <button type="button" class="ghost" id="pasteImage">粘贴截图</button>
+            <span class="count" id="count">0 字</span>
+          </div>
+          <textarea id="content" placeholder="粘贴聊天记录、邮件或电话要点…" spellcheck="false"></textarea>
+          <div class="thumb" id="thumb" hidden>
+            <img id="thumbImg" alt="剪贴板截图预览">
+            <button type="button" class="thumb-x" id="thumbClear" aria-label="移除截图">×</button>
+          </div>
+        </div>
+        <p class="hint" id="clipNote" hidden></p>
+      </section>
+
+      <section class="field">
+        <button type="button" class="ai-btn" id="analyzeBtn">AI 帮我整理</button>
+        <p class="hint danger" id="aiError" hidden></p>
+      </section>
+
+      <section class="field">
+        <label class="label" for="summary">摘要</label>
+        <input type="text" id="summary" placeholder="一句话说明这次沟通（可留空）">
+      </section>
+
+      <button
+        type="button"
+        class="more-toggle"
+        id="moreToggle"
+        aria-expanded="false"
+        aria-controls="morePanel"
+      >更多选项 ▾</button>
+
+      <section class="more" id="morePanel" hidden>
+        <fieldset>
+          <legend class="label">方向</legend>
+          <div class="radios">
+            <label><input type="radio" name="direction" value="unknown" checked> 自动</label>
+            <label><input type="radio" name="direction" value="outbound"> 我方发出</label>
+            <label><input type="radio" name="direction" value="inbound"> 客户回复</label>
+            <label><input type="radio" name="direction" value="two_way"> 双向</label>
+          </div>
+        </fieldset>
+        <div class="field">
+          <label class="label" for="date">日期</label>
+          <input type="date" id="date">
+        </div>
+        <div class="field">
+          <label class="label" for="nextTask">下一步</label>
+          <input type="text" id="nextTask" placeholder="例如：周三前发报价">
+        </div>
+        <div class="field">
+          <label class="label" for="nextDate">下一步日期</label>
+          <input type="date" id="nextDate">
+        </div>
+      </section>
+    </div>
+
+    <footer class="footer">
+      <button type="submit" class="primary" id="saveBtn">保存到客户时间线</button>
+      <span class="kbd-hint" id="kbdHint">⌘↵ 保存 · Esc 关闭</span>
+    </footer>
+  </form>
+
+  <section class="done" id="done" hidden>
+    <div class="check" aria-hidden="true">✓</div>
+    <p class="done-title">已记入 <strong id="doneName"></strong> 的时间线</p>
+    <div class="done-actions">
+      <button type="button" class="primary" id="againBtn">再记一条</button>
+      <button type="button" class="secondary" id="doneClose">完成</button>
+    </div>
+  </section>
+
+  <section class="unsupported" id="unsupported" hidden>请在 Trosa 桌面端里使用</section>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var cap = window.trosaCapture;
+
+  if (!cap) {
+    document.getElementById('form').hidden = true;
+    document.getElementById('done').hidden = true;
+    document.getElementById('unsupported').hidden = false;
+    document.getElementById('closeBtn').hidden = true;
+    return;
+  }
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  var form = $('form');
+  var formError = $('formError');
+  var customerSearch = $('customerSearch');
+  var chipRow = $('chipRow');
+  var chipName = $('chipName');
+  var chipClear = $('chipClear');
+  var autoHint = $('autoHint');
+  var results = $('results');
+  var content = $('content');
+  var count = $('count');
+  var clipNote = $('clipNote');
+  var thumb = $('thumb');
+  var thumbImg = $('thumbImg');
+  var summary = $('summary');
+  var analyzeBtn = $('analyzeBtn');
+  var aiError = $('aiError');
+  var moreToggle = $('moreToggle');
+  var morePanel = $('morePanel');
+  var dateInput = $('date');
+  var nextTask = $('nextTask');
+  var nextDate = $('nextDate');
+  var saveBtn = $('saveBtn');
+  var doneView = $('done');
+  var doneName = $('doneName');
+  var host = $('host');
+  var kbdHint = $('kbdHint');
+
+  var DIRECTIONS = ['unknown', 'outbound', 'inbound', 'two_way'];
+
+  var state = {
+    customer: null,
+    image: '',
+    searchSeq: 0,
+    searchTimer: null,
+    doneTimer: null,
+    busy: false,
+    saving: false,
+    hostName: ''
+  };
+
+  function pad2(value) {
+    return String(value).padStart(2, '0');
+  }
+
+  function localToday() {
+    var now = new Date();
+    return now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(now.getDate());
+  }
+
+  function setError(message) {
+    if (!message) {
+      formError.hidden = true;
+      formError.textContent = '';
+      return;
+    }
+    formError.textContent = message;
+    formError.hidden = false;
+  }
+
+  function setBusy(value) {
+    state.busy = Boolean(value);
+    if (state.busy) {
+      document.body.dataset.busy = '1';
+    } else {
+      delete document.body.dataset.busy;
+    }
+  }
+
+  function clearClipNote() {
+    clipNote.hidden = true;
+    clipNote.textContent = '';
+  }
+
+  function showClipNote(message) {
+    clipNote.textContent = message;
+    clipNote.hidden = false;
+  }
+
+  function clearAiError() {
+    aiError.hidden = true;
+    aiError.textContent = '';
+  }
+
+  function showAiError(message) {
+    aiError.textContent = message;
+    aiError.hidden = false;
+  }
+
+  function autosize() {
+    var max = Math.round(window.innerHeight * 0.4);
+    content.style.height = 'auto';
+    var next = Math.min(content.scrollHeight, max);
+    content.style.height = Math.max(next, 96) + 'px';
+    content.style.overflowY = content.scrollHeight > max ? 'auto' : 'hidden';
+  }
+
+  function updateCount() {
+    var length = content.value.length;
+    count.textContent = length + ' 字';
+  }
+
+  function syncContent() {
+    updateCount();
+    autosize();
+  }
+
+  /**
+   * 截图只用于在界面上提示"这次沟通带了图"，不会上传：
+   * 保存 / 整理时只在内容前加一行 [附截图]，图片本身不进入请求。
+   */
+  function contentForRequest() {
+    var text = content.value.trim();
+    if (!state.image) return text;
+    return text ? '[附截图]\n' + text : '[附截图]';
+  }
+
+  function selectedDirection() {
+    var checked = form.querySelector('input[name="direction"]:checked');
+    var value = checked ? checked.value : 'unknown';
+    return DIRECTIONS.indexOf(value) >= 0 ? value : 'unknown';
+  }
+
+  function setDirection(value) {
+    if (DIRECTIONS.indexOf(value) < 0) return;
+    var input = form.querySelector('input[name="direction"][value="' + value + '"]');
+    if (input) input.checked = true;
+  }
+
+  function clearResults() {
+    results.hidden = true;
+    results.textContent = '';
+  }
+
+  function showCustomer(customer, options) {
+    var opts = options || {};
+    state.customer = customer;
+    chipName.textContent = customer.name;
+    chipRow.hidden = false;
+    customerSearch.hidden = true;
+    customerSearch.value = '';
+    clearResults();
+    if (opts.auto) {
+      autoHint.textContent = '按内容判断可能是 ' + customer.name + '，已自动选中';
+      autoHint.hidden = false;
+    } else {
+      autoHint.hidden = true;
+      autoHint.textContent = '';
+    }
+    setError('');
+  }
+
+  function clearCustomer() {
+    state.customer = null;
+    chipRow.hidden = true;
+    chipName.textContent = '';
+    customerSearch.hidden = false;
+    customerSearch.value = '';
+    autoHint.hidden = true;
+    autoHint.textContent = '';
+    clearResults();
+    customerSearch.focus();
+  }
+
+  function renderResults(term, payload) {
+    results.textContent = '';
+    var customers = payload && Array.isArray(payload.customers) ? payload.customers : [];
+    if (!customers.length) {
+      var empty = document.createElement('li');
+      empty.className = 'results-empty';
+      empty.textContent = payload && payload.ok === false ? '搜索失败，稍后再试' : '没有找到匹配的客户';
+      results.appendChild(empty);
+      results.hidden = false;
+      return;
+    }
+    customers.forEach(function (customer) {
+      var item = document.createElement('li');
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'result';
+      button.setAttribute('role', 'option');
+      button.dataset.id = String(customer.id);
+
+      var name = document.createElement('span');
+      name.className = 'result-name';
+      name.textContent = customer.name || customer.company || ('客户 ' + customer.id);
+
+      var meta = document.createElement('span');
+      meta.className = 'result-meta';
+      meta.textContent = [customer.company, customer.country, customer.contact]
+        .filter(function (part) { return part && part !== customer.name; })
+        .join(' · ');
+
+      button.appendChild(name);
+      if (meta.textContent) button.appendChild(meta);
+      button.addEventListener('click', function () {
+        showCustomer(customer, {});
+        content.focus();
+      });
+      item.appendChild(button);
+      results.appendChild(item);
+    });
+    results.hidden = false;
+  }
+
+  function searchCustomers(term) {
+    state.searchTimer = null;
+    var value = String(term || '').trim();
+    if (!value) {
+      clearResults();
+      return;
+    }
+    var seq = ++state.searchSeq;
+    Promise.resolve()
+      .then(function () { return cap.customers(value); })
+      .then(function (payload) {
+        if (seq !== state.searchSeq) return;
+        if (state.customer) return;
+        renderResults(value, payload);
+      })
+      .catch(function () {
+        if (seq !== state.searchSeq) return;
+        renderResults(value, { ok: false, customers: [] });
+      });
+  }
+
+  function scheduleSearch() {
+    if (state.searchTimer) clearTimeout(state.searchTimer);
+    state.searchTimer = setTimeout(function () {
+      searchCustomers(customerSearch.value);
+    }, 220);
+  }
+
+  function pickFirstResult() {
+    if (results.hidden) return false;
+    var first = results.querySelector('.result');
+    if (!first) return false;
+    first.click();
+    return true;
+  }
+
+  function appendClipboardText() {
+    clearClipNote();
+    Promise.resolve()
+      .then(function () { return cap.readClipboardText(); })
+      .then(function (text) {
+        var value = String(text || '');
+        if (!value.trim()) {
+          showClipNote('剪贴板里没有文字');
+          return;
+        }
+        var current = content.value;
+        content.value = current && !/\n$/.test(current) ? current + '\n' + value : current + value;
+        syncContent();
+        content.focus();
+        content.setSelectionRange(content.value.length, content.value.length);
+      })
+      .catch(function () {
+        showClipNote('读取剪贴板失败');
+      });
+  }
+
+  function pasteClipboardImage() {
+    clearClipNote();
+    Promise.resolve()
+      .then(function () { return cap.readClipboardImage(); })
+      .then(function (dataUrl) {
+        if (!dataUrl) {
+          showClipNote('剪贴板里没有图片');
+          return;
+        }
+        state.image = dataUrl;
+        thumbImg.src = dataUrl;
+        thumb.hidden = false;
+      })
+      .catch(function () {
+        showClipNote('读取剪贴板失败');
+      });
+  }
+
+  function removeImage() {
+    state.image = '';
+    thumbImg.removeAttribute('src');
+    thumb.hidden = true;
+  }
+
+  function analyze() {
+    if (state.busy) return;
+    clearAiError();
+    setError('');
+    var text = content.value.trim();
+    if (!text) {
+      setError('先写点内容，再让 AI 整理');
+      content.focus();
+      return;
+    }
+
+    setBusy(true);
+    analyzeBtn.disabled = true;
+    analyzeBtn.textContent = '整理中…';
+
+    Promise.resolve()
+      .then(function () {
+        return cap.analyze({
+          content: contentForRequest(),
+          direction: 'auto',
+          customer_id: state.customer ? state.customer.id : null
+        });
+      })
+      .then(function (payload) {
+        if (!payload || !payload.ok) {
+          showAiError('AI 暂时不可用，手动写也行');
+          return;
+        }
+        var analysis = payload.analysis || {};
+        if (analysis.ai_available === false) {
+          showAiError('AI 暂时不可用，手动写也行');
+        }
+        if (analysis.summary) summary.value = String(analysis.summary);
+        if (analysis.suggested_next_action) nextTask.value = String(analysis.suggested_next_action);
+        if (DIRECTIONS.indexOf(analysis.direction) >= 0) setDirection(analysis.direction);
+        var messageDate = String(analysis.message_date || '').slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(messageDate)) dateInput.value = messageDate;
+
+        var candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
+        var top = candidates[0];
+        if (!state.customer && top && Number(top.score) >= 70) {
+          return Promise.resolve()
+            .then(function () { return cap.customersByIds([top.id]); })
+            .then(function (found) {
+              var customer = found && found[0];
+              if (customer && !state.customer) showCustomer(customer, { auto: true });
+            })
+            .catch(function () {
+              // 自动选中只是锦上添花，拿不到客户名就留给用户自己搜。
+            });
+        }
+        return null;
+      })
+      .catch(function () {
+        showAiError('AI 暂时不可用，手动写也行');
+      })
+      .then(function () {
+        setBusy(false);
+        analyzeBtn.disabled = false;
+        analyzeBtn.textContent = 'AI 帮我整理';
+      });
+  }
+
+  function showDone(customer) {
+    doneName.textContent = customer ? customer.name : '';
+    form.classList.add('leaving');
+    if (state.doneTimer) clearTimeout(state.doneTimer);
+    state.doneTimer = setTimeout(function () {
+      state.doneTimer = null;
+      form.hidden = true;
+      form.classList.remove('leaving');
+      doneView.hidden = false;
+      $('againBtn').focus();
+    }, 160);
+  }
+
+  function save() {
+    if (state.saving) return;
+    setError('');
+
+    if (!state.customer) {
+      setError('请先选择客户');
+      customerSearch.focus();
+      return;
+    }
+    if (!content.value.trim()) {
+      setError('请先粘贴或写下沟通内容');
+      content.focus();
+      return;
+    }
+
+    state.saving = true;
+    setBusy(true);
+    saveBtn.disabled = true;
+    saveBtn.textContent = '保存中…';
+
+    var customer = state.customer;
+
+    Promise.resolve()
+      .then(function () {
+        return cap.save({
+          customerId: customer.id,
+          content: contentForRequest(),
+          result: summary.value.trim(),
+          direction: selectedDirection(),
+          date: dateInput.value || localToday(),
+          nextTask: nextTask.value.trim(),
+          nextDate: nextDate.value || ''
+        });
+      })
+      .then(function (payload) {
+        if (!payload || !payload.ok) {
+          setError((payload && payload.error) || '保存失败，请稍后重试');
+          return;
+        }
+        showDone(customer);
+      })
+      .catch(function () {
+        setError('保存失败，请检查网络后重试');
+      })
+      .then(function () {
+        state.saving = false;
+        setBusy(false);
+        saveBtn.disabled = false;
+        saveBtn.textContent = '保存到客户时间线';
+      });
+  }
+
+  function resetForm() {
+    state.customer = null;
+    state.image = '';
+    state.searchSeq += 1;
+    if (state.searchTimer) {
+      clearTimeout(state.searchTimer);
+      state.searchTimer = null;
+    }
+    if (state.doneTimer) {
+      clearTimeout(state.doneTimer);
+      state.doneTimer = null;
+    }
+    form.reset();
+    content.value = '';
+    summary.value = '';
+    nextTask.value = '';
+    nextDate.value = '';
+    dateInput.value = localToday();
+    setDirection('unknown');
+    removeImage();
+    chipRow.hidden = true;
+    chipName.textContent = '';
+    customerSearch.hidden = false;
+    customerSearch.value = '';
+    autoHint.hidden = true;
+    autoHint.textContent = '';
+    clearResults();
+    clearClipNote();
+    clearAiError();
+    setError('');
+    morePanel.hidden = true;
+    moreToggle.setAttribute('aria-expanded', 'false');
+    moreToggle.textContent = '更多选项 ▾';
+    syncContent();
+    doneView.hidden = true;
+    form.hidden = false;
+    form.classList.remove('leaving');
+    customerSearch.focus();
+  }
+
+  function configureHost() {
+    Promise.resolve()
+      .then(function () { return cap.baseUrl(); })
+      .then(function (url) {
+        var parsed = new URL(url);
+        state.hostName = parsed.host;
+        host.textContent = parsed.host;
+      })
+      .catch(function () {
+        host.textContent = '';
+      });
+  }
+
+  function applySeed(seed) {
+    var value = seed || {};
+    var customerId = Number(value.customerId);
+    // 保存成功后再按快捷键呼出，应该回到空白表单，而不是停在成功页。
+    if (!doneView.hidden) resetForm();
+    if (!(customerId > 0)) {
+      content.focus();
+      return;
+    }
+    Promise.resolve()
+      .then(function () { return cap.customersByIds([customerId]); })
+      .then(function (found) {
+        var customer = found && found[0];
+        if (customer && !state.customer) showCustomer(customer, {});
+        content.focus();
+      })
+      .catch(function () {
+        content.focus();
+      });
+  }
+
+  // 标题栏 / 关闭
+  $('closeBtn').addEventListener('click', function () { cap.close(); });
+  $('doneClose').addEventListener('click', function () { cap.close(); });
+  $('againBtn').addEventListener('click', resetForm);
+
+  // 客户搜索
+  customerSearch.addEventListener('input', function () {
+    autoHint.hidden = true;
+    setError('');
+    scheduleSearch();
+  });
+  customerSearch.addEventListener('focus', function () {
+    if (customerSearch.value.trim()) scheduleSearch();
+  });
+  chipClear.addEventListener('click', clearCustomer);
+
+  // 内容
+  content.addEventListener('input', function () {
+    clearClipNote();
+    setError('');
+    syncContent();
+  });
+  $('pasteText').addEventListener('click', appendClipboardText);
+  $('pasteImage').addEventListener('click', pasteClipboardImage);
+  $('thumbClear').addEventListener('click', removeImage);
+
+  // AI 整理
+  analyzeBtn.addEventListener('click', analyze);
+
+  // 更多选项
+  moreToggle.addEventListener('click', function () {
+    var expanded = moreToggle.getAttribute('aria-expanded') === 'true';
+    var next = !expanded;
+    moreToggle.setAttribute('aria-expanded', next ? 'true' : 'false');
+    moreToggle.textContent = next ? '更多选项 ▴' : '更多选项 ▾';
+    morePanel.hidden = !next;
+  });
+
+  // 保存
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    save();
+  });
+
+  form.addEventListener('keydown', function (event) {
+    if (event.key !== 'Enter' || event.metaKey || event.ctrlKey) return;
+    if (event.target.tagName !== 'INPUT') return;
+    event.preventDefault();
+    if (event.target === customerSearch) pickFirstResult();
+  });
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      cap.close();
+      return;
+    }
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      if (!form.hidden) save();
+    }
+  });
+
+  window.addEventListener('resize', autosize);
+
+  // 初始化
+  dateInput.value = localToday();
+  kbdHint.textContent = cap.platform === 'darwin' ? '⌘↵ 保存 · Esc 关闭' : 'Ctrl+Enter 保存 · Esc 关闭';
+  configureHost();
+  syncContent();
+  cap.onSeed(applySeed);
+  content.focus();
+})();
+</script>
+</body>
+</html>

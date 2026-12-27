@@ -1,0 +1,123 @@
+{
+  "name": "trosa-desktop",
+  "productName": "Trosa",
+  "version": "1.0.0",
+  "description": "Trosa 桌面客户端",
+  "private": true,
+  "main": "src/main.js",
+  "author": {
+    "name": "Trosa"
+  },
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "dev": "TROSA_DEBUG=1 electron .",
+    "test": "node --test src/notifier.test.js test/core.test.js",
+    "test:e2e": "node test/e2e.js && node test/e2e-desktop.js",
+    "dist:mac": "electron-builder --mac dmg zip",
+    "dist:win": "electron-builder --win nsis --x64",
+    "dist": "electron-builder --mac dmg zip --win nsis",
+    "pack": "electron-builder --dir"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "space.trosa.desktop",
+    "productName": "Trosa",
+    "copyright": "Copyright © 2026 Trosa",
+    "asar": true,
+    "npmRebuild": false,
+    "files": [
+      "src/**/*",
+      "!src/*.test.js",
+      "quick-capture/**/*",
+      "build/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "buildResources": "build",
+      "output": "release"
+    },
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "mac": {
+      "category": "public.app-category.business",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icons/icon.icns",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "dmg": {
+      "title": "${productName} ${version}",
+      "contents": [
+        {
+          "x": 140,
+          "y": 220
+        },
+        {
+          "x": 400,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icons/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Trosa",
+      "deleteAppDataOnUninstall": false,
+      "differentialPackage": true
+    },
+    "protocols": [
+      {
+        "name": "Trosa",
+        "schemes": [
+          "trosa"
+        ]
+      }
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Sisyphux",
+        "repo": "trosa",
+        "releaseType": "release"
+      }
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+node_modules/
+dist/
+release/
+# 打包图标（build/icons）必须进版本库；根 .gitignore 的 build/ 规则会被它重新排除。
+!build/

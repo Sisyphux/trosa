@@ -1,0 +1,156 @@
+'use strict';
+/**
+ * 端到端验证（桌面交互）：拖文件上传、托盘常驻、关窗只隐藏、窗口位置记忆、
+ * 开机自启开关、重启后回到上次位置。
+ *
+ * 前置条件与 `e2e.js` 相同（隔离服务 + `npm install`）。默认读取 e2e.js 留下的
+ * 同一个临时数据目录；单独跑时也会自己新建。
+ *
+ *   node desktop/test/e2e-desktop.js
+ */
+
+const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+
+const ROOT = path.join(__dirname, '..');
+const BASE = String(process.env.TROSA_E2E_BASE || 'http://127.0.0.1:18191').replace(/\/+$/, '');
+const USER = process.env.TROSA_E2E_USER || 'hamid';
+const PIN = process.env.TROSA_E2E_PIN || '123456';
+const CUSTOMER_ID = Number(process.env.TROSA_E2E_CUSTOMER || 1);
+const SCRATCH = process.env.TROSA_E2E_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'trosa-e2e-'));
+const DATA = path.join(SCRATCH, 'data');
+const SHOTS = path.join(SCRATCH, 'shots');
+const EXE = path.join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron');
+
+function loadPlaywright() {
+  for (const id of ['playwright', path.join(ROOT, '..', 'browser-extension', 'node_modules', 'playwright')]) {
+    try { return require(id); } catch (error) { /* 继续找 */ }
+  }
+  return null;
+}
+
+const playwright = loadPlaywright();
+if (!playwright) {
+  console.log('跳过端到端：没有找到 playwright');
+  process.exit(0);
+}
+if (!fs.existsSync(EXE)) {
+  console.log('跳过端到端：没有找到 Electron（先在 desktop/ 里 npm install）');
+  process.exit(0);
+}
+fs.mkdirSync(SHOTS, { recursive: true });
+
+const results = [];
+function check(name, ok, detail) {
+  results.push({ name, ok: Boolean(ok), detail: detail === undefined ? '' : String(detail) });
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`);
+}
+
+function launch() {
+  return playwright._electron.launch({
+    cwd: ROOT,
+    executablePath: EXE,
+    args: ['.'],
+    env: { ...process.env, TROSA_URL: BASE, TROSA_DATA_DIR: DATA, TROSA_E2E: '1', TROSA_POLL_INTERVAL_MS: '60000' },
+    timeout: 60000,
+  });
+}
+
+async function login(page) {
+  await page.waitForTimeout(1500);
+  if (await page.locator('#loginOverlay').isVisible().catch(() => false) === false) return;
+  const visible = await page.evaluate(() => getComputedStyle(document.getElementById('loginOverlay')).display !== 'none');
+  if (!visible) return;
+  await page.locator(`[data-user-id="${USER}"]`).first().click({ timeout: 15000 });
+  await page.waitForTimeout(800);
+  if (await page.locator('#loginPin').isVisible().catch(() => false)) {
+    await page.locator('#loginPin').fill(PIN);
+    await page.locator('#loginPinSubmit').click();
+  }
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('loginOverlay')).display === 'none', null, { timeout: 20000 });
+  await page.waitForTimeout(2000);
+}
+
+(async () => {
+  const app = await launch();
+  const win = await app.firstWindow({ timeout: 45000 });
+  await login(win);
+
+  await win.goto(`${BASE}/customers/${CUSTOMER_ID}`);
+  await win.waitForTimeout(3000);
+  // 停在“最近沟通”分区，拖进来的文件应该自动切到“文件”分区
+  const startSection = await win.evaluate(() => document.getElementById('customerEditModal').dataset.section);
+  const dropped = await win.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['drag e2e content'], '拖拽测试.txt', { type: 'text/plain' }));
+    document.body.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    const input = document.getElementById('customerFileInput');
+    const modal = document.getElementById('customerEditModal');
+    return {
+      files: input ? input.files.length : 0,
+      names: input ? Array.from(input.files).map((file) => file.name) : [],
+      section: modal.dataset.section,
+      formOpen: !document.getElementById('customerFileCompose').hidden,
+      zoneRects: document.getElementById('customerFileDropzone').getClientRects().length,
+    };
+  });
+  check('拖文件到任意位置自动切到文件分区', dropped.section === 'editTabFiles' && dropped.formOpen && dropped.zoneRects > 0,
+    `起始分区 ${startSection} → ${dropped.section}`);
+  check('拖文件后进入上传框', dropped.files === 1, JSON.stringify(dropped.names));
+
+  const uploadBtn = win.locator('#customerFileUploadBtn');
+  if (await uploadBtn.isVisible().catch(() => false)) {
+    await uploadBtn.click();
+    await win.waitForTimeout(4000);
+    const files = await win.evaluate(({ base, id }) => fetch(`${base}/api/customers/${id}/files`, { credentials: 'include' })
+      .then((r) => r.json()), { base: BASE, id: CUSTOMER_ID });
+    check('拖进来的文件真的上传成功', JSON.stringify(files).includes('拖拽测试.txt'), JSON.stringify(files).slice(0, 160));
+  } else {
+    check('拖进来的文件真的上传成功', false, '上传按钮不可见');
+  }
+  await win.screenshot({ path: path.join(SHOTS, '08-drag-upload.png') });
+
+  check('托盘图标常驻', await app.evaluate(() => Boolean(global.__trosa.state.tray) && !global.__trosa.state.tray.isDestroyed()));
+
+  await app.evaluate(() => global.__trosa.state.win.close());
+  await win.waitForTimeout(1500);
+  const hidden = await app.evaluate(() => !global.__trosa.state.win.isVisible() && !global.__trosa.state.win.isDestroyed());
+  check('关窗只是隐藏，进程还在', hidden && await app.evaluate(() => !global.__trosa.state.quitting));
+  await app.evaluate(() => global.__trosa.state.win.show());
+
+  await app.evaluate(() => {
+    global.__trosa.state.win.setBounds({ x: 220, y: 160, width: 1180, height: 760 });
+  });
+  await win.waitForTimeout(1500);
+  const savedBounds = JSON.parse(fs.readFileSync(path.join(DATA, 'window-state.json'), 'utf8')).bounds;
+  check('窗口位置写入本地', savedBounds && savedBounds.width === 1180 && savedBounds.height === 760, JSON.stringify(savedBounds));
+
+  const loginItem = await win.evaluate(async () => {
+    const before = await window.trosaDesktop.openAtLoginStatus();
+    const after = await window.trosaDesktop.setOpenAtLogin(!before);
+    await window.trosaDesktop.setOpenAtLogin(before);
+    return { before, after };
+  });
+  check('开机自启开关可读写', loginItem.after === !loginItem.before, JSON.stringify(loginItem));
+
+  await app.close();
+  const app2 = await launch();
+  await app2.firstWindow({ timeout: 45000 });
+  await new Promise((resolve) => setTimeout(resolve, 4000));
+  const bounds = await app2.evaluate(() => global.__trosa.state.win.getBounds());
+  // macOS 开着台前调度时会自己挪窗口，位置允许 40px 内偏移，尺寸必须一致。
+  const same = Math.abs(bounds.x - savedBounds.x) <= 40 && Math.abs(bounds.y - savedBounds.y) <= 40
+    && bounds.width === savedBounds.width && bounds.height === savedBounds.height;
+  check('重启后回到上次的窗口位置', same, `${JSON.stringify(bounds)} vs ${JSON.stringify(savedBounds)}`);
+  await app2.close();
+
+  const failed = results.filter((item) => !item.ok);
+  fs.writeFileSync(path.join(SHOTS, 'results2.json'), JSON.stringify(results, null, 2));
+  console.log(`\n${results.length - failed.length}/${results.length} passed（截图在 ${SHOTS}）`);
+  process.exit(failed.length ? 1 : 0);
+})().catch((error) => {
+  console.error('E2E2 crashed:', (error && error.stack) || error);
+  fs.writeFileSync(path.join(SHOTS, 'results2.json'), JSON.stringify(results, null, 2));
+  process.exit(2);
+});

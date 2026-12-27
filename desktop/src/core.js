@@ -1,0 +1,353 @@
+'use strict';
+
+/**
+ * 桌面端纯逻辑：不依赖 Electron，便于用 node:test 直接验证。
+ *
+ * 这里只放"能被单独证明对错"的规则：服务器地址、路由解析、通知去重、
+ * 客户快速记录的请求体。窗口、托盘、系统调用留在各自的模块里。
+ */
+
+const DEFAULT_BASE_URL = 'https://app.trosa.space';
+
+// 页面路径与前端 app.js 的 APP_PAGE_PATHS 保持一致（单一事实源在网页里，
+// 这里只是桌面端通知跳转需要的映射）。
+const PAGE_PATHS = {
+  dashboard: '/today',
+  inbox: '/inbox',
+  dialogue: '/inbox?tab=dialogue',
+  customers: '/customers',
+  calendar: '/calendar',
+  history: '/history',
+  logs: '/logs',
+  overview: '/weekly',
+  settings: '/settings',
+};
+
+const DIRECTIONS = ['outbound', 'inbound', 'two_way', 'unknown'];
+
+function isLoopbackHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.localhost');
+}
+
+/**
+ * 解析要打开的服务地址。
+ *
+ * 默认固定正式地址；只有显式给 TROSA_URL 才换服务器（本地隔离开发服务）。
+ * 明文 http 只允许回环地址，避免有人把正式账号会话发到不加密的地址上。
+ */
+function normalizeBaseUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return DEFAULT_BASE_URL;
+  let url;
+  try {
+    url = new URL(raw);
+  } catch (error) {
+    return DEFAULT_BASE_URL;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return DEFAULT_BASE_URL;
+  if (url.protocol === 'http:' && !isLoopbackHost(url.hostname)) return DEFAULT_BASE_URL;
+  url.username = '';
+  url.password = '';
+  url.hash = '';
+  url.search = '';
+  url.pathname = '/';
+  return url.href.replace(/\/+$/, '');
+}
+
+function resolveBaseUrl(env) {
+  return normalizeBaseUrl((env || {}).TROSA_URL);
+}
+
+function sameOrigin(target, base) {
+  const raw = String(target || '').trim();
+  // 空串会被 URL 解析成 base 自身；对"要不要在当前窗口打开"来说那是没有地址。
+  if (!raw) return false;
+  try {
+    return new URL(raw, base).origin === new URL(base).origin;
+  } catch (error) {
+    return false;
+  }
+}
+
+/** 系统浏览器才能打开的东西：外站、mailto、tel、非 http(s) 协议。 */
+function isExternalUrl(target, base) {
+  const raw = String(target || '').trim();
+  if (!raw) return false;
+  let url;
+  try {
+    url = new URL(raw, base);
+  } catch (error) {
+    return false;
+  }
+  if (url.protocol === 'mailto:' || url.protocol === 'tel:') return true;
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return true;
+  return url.origin !== new URL(base).origin;
+}
+
+/**
+ * 把通知 / 思维链接里的地址解析成 App 内路由。
+ * 支持 App 自己的 /customers/<id> 和 trosa://customer/<id> 两种写法。
+ */
+function routeFromUrl(target, base) {
+  const raw = String(target || '').trim();
+  if (!raw) return null;
+  let url;
+  try {
+    url = new URL(raw, base);
+  } catch (error) {
+    return null;
+  }
+  if (url.protocol === 'trosa:') {
+    const parts = url.pathname.replace(/^\/+/, '').split('/').filter(Boolean);
+    const kind = (url.hostname || parts.shift() || '').toLowerCase();
+    const value = parts[0] || '';
+    if (kind === 'customer' && /^\d+$/.test(value)) {
+      return { kind: 'customer', customerId: Number(value), url: `/customers/${value}` };
+    }
+    if (kind === 'page' && PAGE_PATHS[value]) {
+      return { kind: 'page', page: value, url: PAGE_PATHS[value] };
+    }
+    return null;
+  }
+  if (url.origin !== new URL(base).origin) return null;
+  const customerMatch = /^\/customers\/([^/]+)\/?$/.exec(url.pathname);
+  if (customerMatch) {
+    const segment = decodeURIComponent(customerMatch[1]);
+    // 客户地址既可能用数字 id，也可能用客户名；通知只用数字 id。
+    if (/^\d+$/.test(segment)) {
+      return { kind: 'customer', customerId: Number(segment), url: url.pathname };
+    }
+    return { kind: 'customer', customerId: 0, customerRef: segment, url: url.pathname };
+  }
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+  const page = Object.keys(PAGE_PATHS).find((key) => PAGE_PATHS[key].split('?')[0] === path);
+  if (page) {
+    return { kind: 'page', page, url: url.pathname + url.search };
+  }
+  return { kind: 'page', page: 'dashboard', url: url.pathname + url.search };
+}
+
+function pageUrl(base, page) {
+  return `${base}${PAGE_PATHS[page] || PAGE_PATHS.dashboard}`;
+}
+
+function customerUrl(base, customerId) {
+  return `${base}/customers/${Number(customerId)}`;
+}
+
+function localDateString(date) {
+  const value = date || new Date();
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, '0');
+  const day = String(value.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * 通知跳转地址。交给 pageUrl 之前先把路由定死：route 只带 page 时用映射表，
+ * 别让 notification 的 route.url 和 page 打架。
+ */
+function routeUrl(base, route) {
+  const value = route || {};
+  if (value.kind === 'customer' && Number(value.customerId) > 0) {
+    return customerUrl(base, value.customerId);
+  }
+  return pageUrl(base, value.page || 'dashboard');
+}
+
+/** 到期待办（含逾期）里，哪些是这次才出现的、哪些已经逾期。 */
+function diffReminderNotifications(reminders, today) {
+  const list = Array.isArray(reminders) ? reminders : [];
+  const newIds = [];
+  const overdueIds = [];
+  const activeIds = [];
+  for (const item of list) {
+    if (!item || item.id == null) continue;
+    const id = Number(item.id);
+    if (!Number.isFinite(id)) continue;
+    activeIds.push(id);
+    const date = String(item.remind_date || '').slice(0, 10);
+    if (date && today && date === today) newIds.push(id);
+    if (date && today && date < today) overdueIds.push(id);
+  }
+  return { newIds, overdueIds, activeIds };
+}
+
+function reminderNotification(reminder, kind) {
+  const item = reminder || {};
+  const customer = String(item.customer_name || item.customer || '').trim();
+  const title = String(item.title || item.content || '到期待办').trim();
+  const date = String(item.remind_date || '').slice(0, 10);
+  const head = kind === 'overdue' ? '逾期未处理' : '今天到期';
+  return {
+    key: `reminder:${kind}:${item.id}:${date}`,
+    title: `${head} · ${customer || '待办'}`,
+    body: title.length > 120 ? `${title.slice(0, 117)}…` : title,
+    route: { kind: 'page', page: 'dashboard', url: PAGE_PATHS.dashboard },
+  };
+}
+
+function inboxNotification(counts) {
+  const data = counts || {};
+  const questions = Math.max(0, Number(data.actionable ?? data.all ?? 0) || 0);
+  if (!questions) return null;
+  // 客户回信是最要紧的一类：单独说清楚有几条回信，其余问题合起来说。
+  const replies = Math.max(0, Number(data.customer_reply || 0) || 0);
+  if (replies) {
+    const others = questions - Math.min(replies, questions);
+    return {
+      key: `inbox:reply:${replies}:${others}`,
+      title: replies === 1 ? '有客户回信待看' : `有 ${replies} 条客户回信待看`,
+      body: others ? `Inbox 里还有 ${others} 个问题等你确认` : '在 Inbox 里看客户说了什么、下一步做什么',
+      route: { kind: 'page', page: 'inbox', url: PAGE_PATHS.inbox },
+    };
+  }
+  return {
+    key: `inbox:${questions}`,
+    title: 'Inbox 有新问题',
+    body: `有 ${questions} 个问题等你确认`,
+    route: { kind: 'page', page: 'inbox', url: PAGE_PATHS.inbox },
+  };
+}
+
+function inboxBadgeCount(counts) {
+  const value = (counts || {}).actionable ?? (counts || {}).all ?? 0;
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.floor(number) : 0;
+}
+
+/**
+ * 快速记录保存时的请求体。
+ *
+ * 落在客户的时间线上，必须经过 /api/customers/<id>/follow_history：
+ * 内容是"发生了什么"，结果是"这次沟通的结论/下一步"；只有同时给了日期
+ * 才创建待办，服务端就是这个约定（_communication_next_step）。
+ */
+function buildFollowPayload(input) {
+  const data = input || {};
+  const content = String(data.content || '').trim();
+  if (!content) throw new Error('请先粘贴或写下这次沟通的内容');
+  const direction = DIRECTIONS.includes(data.direction) ? data.direction : 'unknown';
+  const payload = {
+    activity_content: content,
+    activity_result: String(data.result || '').trim(),
+    direction,
+    follow_date: String(data.date || '').slice(0, 10) || localDateString(),
+    source: 'desktop_quick_capture',
+  };
+  const nextTask = String(data.nextTask || '').trim();
+  const nextDate = String(data.nextDate || '').slice(0, 10);
+  if (nextTask && nextDate) {
+    payload.next_task = nextTask;
+    payload.next_follow_up = nextDate;
+    if (!payload.activity_result) payload.activity_result = nextTask;
+  } else if (nextTask) {
+    // 只有下一步、没有日期时留作时间线上的说明，不伪造任务。
+    payload.next_plan = nextTask;
+    if (!payload.activity_result) payload.activity_result = nextTask;
+  }
+  return payload;
+}
+
+/** 从 analyze-reply 的返回里取默认值，全部可被用户改写。 */
+function analysisDraft(analysis) {
+  const value = analysis || {};
+  const needs = Array.isArray(value.needs) ? value.needs.filter(Boolean) : [];
+  const facts = Array.isArray(value.key_facts) ? value.key_facts.filter(Boolean) : [];
+  return {
+    summary: String(value.summary || '').trim(),
+    result: String(value.suggested_next_action || '').trim(),
+    direction: DIRECTIONS.includes(value.direction) ? value.direction : 'unknown',
+    date: String(value.message_date || '').slice(0, 10),
+    needs,
+    facts,
+    aiAvailable: value.ai_available !== false,
+  };
+}
+
+function clampWindowBounds(bounds, workAreas, fallback) {
+  const areas = Array.isArray(workAreas) ? workAreas.filter(Boolean) : [];
+  const size = { width: 1280, height: 820 };
+  const candidate = Object.assign({}, size, fallback || {}, bounds || {});
+  candidate.width = Math.max(960, Math.round(Number(candidate.width) || size.width));
+  candidate.height = Math.max(620, Math.round(Number(candidate.height) || size.height));
+  if (!areas.length) return candidate;
+  const visible = areas.some((area) => {
+    const overlapX = Math.min(candidate.x + candidate.width, area.x + area.width) - Math.max(candidate.x, area.x);
+    const overlapY = Math.min(candidate.y + candidate.height, area.y + area.height) - Math.max(candidate.y, area.y);
+    return overlapX >= 160 && overlapY >= 120;
+  });
+  if (visible) return candidate;
+  const primary = areas[0];
+  return {
+    x: primary.x + Math.round((primary.width - candidate.width) / 2),
+    y: primary.y + Math.round((primary.height - candidate.height) / 2),
+    width: Math.min(candidate.width, primary.width),
+    height: Math.min(candidate.height, primary.height),
+  };
+}
+
+function fileNameFromDisposition(header) {
+  const raw = String(header || '');
+  const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(raw);
+  if (utf8) {
+    try {
+      return decodeURIComponent(utf8[1].trim());
+    } catch (error) {
+      return utf8[1].trim();
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(raw);
+  return plain ? plain[1].trim() : '';
+}
+
+function nextAvailableName(fileName, taken) {
+  const name = String(fileName || '').trim() || '下载文件';
+  const used = new Set((taken || []).map((item) => String(item).toLowerCase()));
+  if (!used.has(name.toLowerCase())) return name;
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  for (let index = 2; index < 10000; index += 1) {
+    const candidate = `${stem} (${index})${ext}`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+  return `${stem}-${Date.now()}${ext}`;
+}
+
+function isHttpUrl(target) {
+  return /^https?:\/\//i.test(String(target || '').trim());
+}
+
+function parseAppTitle(title) {
+  const text = String(title || '').trim();
+  if (!text) return '';
+  return text.replace(/\s*-\s*操作台\s*$/, '');
+}
+
+module.exports = {
+  DEFAULT_BASE_URL,
+  PAGE_PATHS,
+  isLoopbackHost,
+  normalizeBaseUrl,
+  resolveBaseUrl,
+  sameOrigin,
+  isExternalUrl,
+  isHttpUrl,
+  routeFromUrl,
+  pageUrl,
+  customerUrl,
+  routeUrl,
+  localDateString,
+  diffReminderNotifications,
+  reminderNotification,
+  inboxNotification,
+  inboxBadgeCount,
+  buildFollowPayload,
+  analysisDraft,
+  clampWindowBounds,
+  fileNameFromDisposition,
+  nextAvailableName,
+  parseAppTitle,
+};

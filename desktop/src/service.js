@@ -1,0 +1,169 @@
+'use strict';
+
+/**
+ * 桌面端用到的接口调用。
+ *
+ * 只走窗口自己的 session cookie（就是网页登录的那一份），不经过渲染进程，
+ * 因此注入脚本不需要拿到任何凭据。所有 GET 失败都当"这次没数据"处理，
+ * 后续轮询会再试；登录态确认失效才返回 loggedIn:false，交给主进程决定
+ * 是否把人带回登录页。
+ */
+
+const core = require('./core');
+
+const POLL_TIMEOUT_MS = 15000;
+
+async function requestJson(session, url, options) {
+  const opts = Object.assign({ timeout: POLL_TIMEOUT_MS, credentials: 'include' }, options || {});
+  const response = await session.fetch(url, opts);
+  let payload = null;
+  const text = await response.text();
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch (error) {
+      payload = null;
+    }
+  }
+  return { status: response.status, ok: response.ok, payload, text };
+}
+
+function jsonRequest(body, timeout) {
+  return {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    timeout,
+  };
+}
+
+async function pollView(session, baseUrl, today) {
+  const result = {
+    ok: false,
+    loggedIn: false,
+    reminders: [],
+    counts: null,
+    reminderStatus: null,
+    countsStatus: null,
+    today,
+  };
+  try {
+    const me = await requestJson(session, `${baseUrl}/api/auth/me`);
+    if (me.status === 401 || (me.payload && me.payload.logged_in === false)) {
+      return Object.assign(result, { ok: true, loggedIn: false });
+    }
+    if (!me.ok) return result;
+    result.loggedIn = true;
+  } catch (error) {
+    return result;
+  }
+  const [reminders, counts] = await Promise.all([
+    requestJson(session, `${baseUrl}/api/reminders/today`).catch((error) => ({ error })),
+    requestJson(session, `${baseUrl}/api/inbox/counts`).catch((error) => ({ error })),
+  ]);
+  if (reminders && Array.isArray(reminders.payload)) {
+    result.reminders = reminders.payload;
+    result.reminderStatus = reminders.status;
+  }
+  if (counts && counts.payload && typeof counts.payload === 'object') {
+    result.counts = counts.payload;
+    result.countsStatus = counts.status;
+  }
+  result.ok = result.reminderStatus === 200 || result.countsStatus === 200;
+  return result;
+}
+
+async function fetchCustomers(session, baseUrl, search, limit) {
+  const term = String(search || '').trim();
+  if (!term) return { ok: true, customers: [] };
+  const url = new URL('/api/customers', baseUrl);
+  url.searchParams.set('search', term);
+  url.searchParams.set('per_page', String(Math.min(20, Math.max(5, Number(limit) || 8))));
+  try {
+    const response = await requestJson(session, url.href);
+    if (response.status !== 200 || !response.payload) {
+      return { ok: false, status: response.status, customers: [] };
+    }
+    const rows = Array.isArray(response.payload.customers) ? response.payload.customers : [];
+    return {
+      ok: true,
+      total: Number(response.payload.total || rows.length),
+      customers: rows.map((row) => ({
+        id: Number(row.id),
+        name: String(row.name || row.company || `客户 ${row.id}`),
+        company: String(row.company || ''),
+        country: String(row.country || ''),
+        level: String(row.level || ''),
+        stage: String(row.business_stage || row.status || ''),
+        contact: String(row.contact_name || row.primary_contact || ''),
+      })),
+    };
+  } catch (error) {
+    return { ok: false, customers: [], error: String(error && error.message ? error.message : error) };
+  }
+}
+
+async function customersByIds(session, baseUrl, ids) {
+  const unique = Array.from(new Set((ids || []).map((id) => Number(id)).filter((id) => id > 0))).slice(0, 5);
+  const found = [];
+  for (const id of unique) {
+    try {
+      const response = await requestJson(session, `${baseUrl}/api/customers/${id}`);
+      if (response.status === 200 && response.payload) {
+        // 客户详情是扁平对象（id/name/company/contacts...），不是 {customer: ...}。
+        const row = response.payload.customer || response.payload;
+        const contacts = Array.isArray(row.contacts) ? row.contacts : [];
+        const primary = contacts.find((item) => item && (item.is_primary || Number(item.is_primary) === 1)) || contacts[0] || {};
+        found.push({
+          id: Number(row.id || id),
+          name: String(row.name || row.company || `客户 ${id}`),
+          company: String(row.company || ''),
+          country: String(row.country || ''),
+          level: String(row.level || ''),
+          contact: String(primary.name || ''),
+        });
+      }
+    } catch (error) {
+      // 读失败就当候选不存在，用户在保存前会再选一次。
+    }
+  }
+  return found;
+}
+
+async function analyzeReply(session, baseUrl, body) {
+  try {
+    const response = await requestJson(
+      session,
+      `${baseUrl}/api/inbox/analyze-reply`,
+      jsonRequest(body || {}, 45000)
+    );
+    if (!response.ok || !response.payload) {
+      const detail = (response.payload && (response.payload.error || response.payload.message)) || '整理失败';
+      return { ok: false, status: response.status, error: String(detail) };
+    }
+    return { ok: true, analysis: response.payload.analysis || {}, candidates: response.payload.candidates || [] };
+  } catch (error) {
+    return { ok: false, error: 'AI 整理暂时不可用，请手动填写', detail: String(error && error.message ? error.message : error) };
+  }
+}
+
+async function saveFollow(session, baseUrl, customerId, payload) {
+  const id = Number(customerId);
+  if (!id) return { ok: false, error: '请先选择客户' };
+  try {
+    const response = await requestJson(
+      session,
+      `${baseUrl}/api/customers/${id}/follow_history`,
+      jsonRequest(payload, 30000)
+    );
+    if (!response.ok) {
+      const detail = (response.payload && (response.payload.error || response.payload.message)) || '保存失败';
+      return { ok: false, status: response.status, error: String(detail) };
+    }
+    return { ok: true, result: response.payload || {} };
+  } catch (error) {
+    return { ok: false, error: '保存失败，请检查网络后重试', detail: String(error && error.message ? error.message : error) };
+  }
+}
+
+module.exports = { pollView, fetchCustomers, customersByIds, analyzeReply, saveFollow };
