@@ -140,7 +140,7 @@ svg.hi .s{stroke-dasharray:1 2}
   100%{stroke-dashoffset:0;opacity:1}
 }
 svg.hi-draw .s,
-:is(.command-icon,.command-primary,.nav-item,.cw-tab,.cw-link-ic):is(:hover,:focus-visible) svg.hi[data-hand] .s,
+:is(.command-icon,.command-primary,.nav-item,.cw-tab,.cw-link-ic,.room-key,.cw-close):is(:hover,:focus-visible) svg.hi[data-hand] .s,
 :is(.nav-item.active,.cw-tab[aria-selected="true"],.settings-nav-item.is-active,.ld-q:focus-within) svg.hi .s{
   animation:hiDraw var(--pen-time,320ms) cubic-bezier(.32,.04,.24,1) var(--pen-delay,0ms) backwards
 }
@@ -1635,4 +1635,33 @@ html.motion-reduced #trosa :is(.ui-menu-trigger,.ld-ghost,.room-act,.customer-pi
 
   #trosa #page-settings :is(.btn,summary,#memoryTaskChecks label) { min-height: 44px; }
   #trosa #page-settings .memory-item-foot { gap: 4px; }
+}
+
+/* 「一笔」常用操作。目录保留名称，行内线稿静止，避免扫过列表时连续闪动。 */
+#trosa .room-index .room-index-more button:not([hidden]){display:inline-flex;align-items:center;gap:6px;min-height:36px}
+#trosa .room-index .room-index-more button .ui-icon{display:inline-block;width:17px;height:17px}
+#trosa :is(.ld-tools,.ld-quiet,.ld-clear,.dialogue-back,.wk-record-more,.cw-back,.cw-row-acts,.schedule-detail-item,.timeline-actions) .ui-icon{
+  width:18px;height:18px;vertical-align:middle;pointer-events:none
+}
+#trosa .ld-tools .ld-ghost,#trosa #customerEditModal .cw-row-acts .cw-link,
+#trosa #customerEditModal .cw-back,#trosa .ld-q.has-text .ld-clear,#trosa .wk-record-more:not([hidden]){
+  display:inline-flex;align-items:center;justify-content:center;min-width:36px;min-height:36px;padding:0 .36rem
+}
+#trosa .ld-tools .ld-ghost{color:var(--dl-ink-2)}
+#trosa #customerEditModal .cw-row-acts{align-items:center;gap:1px}
+#trosa #customerEditModal .cw-copy{justify-content:center;vertical-align:middle;width:26px;min-height:26px;padding:0}
+#trosa #customerEditModal .cw-copy .ui-icon{width:15px;height:15px;pointer-events:none}
+#trosa #customerEditModal .cw-row-acts .cw-link:is(:hover,:focus-visible),
+#trosa .wk-record-more:is(:hover,:focus-visible){background:var(--dl-ink-wash);color:var(--dl-ink)}
+@media (pointer:coarse){
+  #trosa .ld-tools .ld-ghost,#trosa #customerEditModal .cw-row-acts .cw-link,
+  #trosa #customerEditModal .cw-back,#trosa .ld-q.has-text .ld-clear,#trosa .wk-record-more:not([hidden]){min-width:44px;min-height:44px}
+  #trosa #customerEditModal .cw-copy{width:36px;min-height:36px}
+  #trosa .ld-tools .ld-ghost .sr-only{position:static;clip:auto;width:auto;height:auto;margin:0 0 0 5px}
+}
+
+#trosa .room-top .room-key{justify-content:center;min-width:40px;padding-inline:.5rem}
+#trosa #customerEditModal .cw-close svg{vertical-align:middle}
+@media (hover:hover) and (min-width:1025px){
+  #trosa #customerEditModal .cw-prow:is(.is-lit,:focus-within):has(.cw-row-acts) > time{visibility:hidden}
 }

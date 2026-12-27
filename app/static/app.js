@@ -509,7 +509,7 @@ function applyIconButtons(root) {
     // 更多工具菜单已经在 HTML 中提供了同一套图标和文字标签；只在
     // 紧凑侧栏用 CSS 隐藏文字，避免动态 iconify 把菜单变成图标/文字混排。
     if (button.closest && button.closest('.sidebar-tools-menu')) return;
-    // The customer workspace names its quiet actions in words (编辑 · 删除).
+    // 客户工作区在渲染时指定图标和操作对象，保留上下文名称。
     if (button.closest && button.closest('.cw-app')) return;
     // So does the customer ledger: 重新加载 / 清除搜索 stay readable words.
     if (button.closest && button.closest('.ld-room')) return;
@@ -2735,6 +2735,10 @@ function syncAccountButton() {
   button.title = text;
   var label = button.querySelector('.sidebar-tool-label');
   if (label) label.textContent = text;
+  button.dataset.tip = text;
+  var icon = button.querySelector('.ui-icon');
+  if (icon) icon.remove();
+  if (currentUser) button.insertAdjacentHTML('afterbegin', uiIcon('sign-out'));
 }
 
 async function accountButtonAction() {
@@ -6086,8 +6090,7 @@ function arrangeOverdueReminders(button) {
   });
   if (!overdue.length) { showToast('没有需要重新安排的逾期待办', 'success'); return; }
   if (!window.confirm('将 ' + overdue.length + ' 项逾期待办按当前优先顺序，安排到未来 9 个工作日？')) return;
-  var original = button && button.textContent;
-  if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); button.title = '正在整理'; }
+  if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); button.dataset.tip = '正在整理'; }
   var nextDate = new Date();
   var businessDates = [];
   while (businessDates.length < Math.ceil(overdue.length / 5)) {
@@ -6109,12 +6112,12 @@ function arrangeOverdueReminders(button) {
         failed.push(item.customer_company || item.customer_name || ('#' + item.id));
       }
     }
-    if (button) { button.disabled = false; button.removeAttribute('aria-busy'); button.title = '整理逾期'; button.textContent = original; }
+    if (button) { button.disabled = false; button.removeAttribute('aria-busy'); button.dataset.tip = '整理逾期'; }
     await loadDashboard();
     if (failed.length) showToast('已安排 ' + changed + ' 项，' + failed.length + ' 项因客户匹配冲突保留待处理', 'warning');
     else showToast('已按工作日安排 ' + changed + ' 项逾期待办', 'success');
   })().catch(function() {
-    if (button) { button.disabled = false; button.removeAttribute('aria-busy'); button.title = '整理逾期'; button.textContent = original; }
+    if (button) { button.disabled = false; button.removeAttribute('aria-busy'); button.dataset.tip = '整理逾期'; }
     showToast('批量安排未完成，请重新加载后重试', 'error');
   });
 }
@@ -7587,7 +7590,7 @@ function showTodayScheduleDetail(dateStr) {
   }
   var html = '<strong>' + formatChineseDate(dateStr) + '</strong><div class="schedule-detail-items">';
   tasks.forEach(function(r) {
-    html += '<div class="schedule-detail-item"><span><b>' + escapeHtml(r.customer_company || r.customer_name || '客户') + '</b>' + escapeHtml(' · ' + (r.task_title || r.title || r.content || '联系客户')) + '</span><button class="text-action" onclick="openCompleteModal(' + r.id + ')">记录</button></div>';
+    html += '<div class="schedule-detail-item"><span><b>' + escapeHtml(r.customer_company || r.customer_name || '客户') + '</b>' + escapeHtml(' · ' + (r.task_title || r.title || r.content || '联系客户')) + '</span><button class="text-action" onclick="openCompleteModal(' + r.id + ')" aria-label="记录沟通" data-tip="记录沟通">' + rowGlyph('message', '记录') + '</button></div>';
   });
   setHtmlIfChanged(el, html + '</div>');
 }
@@ -8885,7 +8888,7 @@ function ledgerRowHtml(row) {
     '<span class="ld-wh" title="' + escapeHtml(row.event_date || '尚无沟通记录') + '">' + escapeHtml(ledgerRelative(row.days)) + (what ? '<i>' + what + '</i>' : '') + '</span></div>' +
     '<div class="ld-l2"><span class="ld-cf"' + cfTitle + '>' + highlightSearchText(cf, query) + '</span><span class="ld-sn">' + snippet + '</span>' + next + '</div>' +
     '<div class="ld-row-acts"><button class="ld-open" type="button" tabindex="-1" data-ld-open="' + row.id + '">打开 <kbd>↵</kbd></button>' +
-    '<button class="ld-quiet" type="button" tabindex="-1" data-ld-archive="' + row.id + '">归档</button></div>';
+    '<button class="ld-quiet" type="button" tabindex="-1" aria-label="归档客户" data-tip="归档客户" data-ld-archive="' + row.id + '">' + rowGlyph('archive', '归档') + '</button></div>';
 }
 
 function ledgerRenderItem(itemIndex) {
@@ -9110,7 +9113,7 @@ function ledgerDockUpdate() {
   var due = ledgerDue(row);
   dock.innerHTML = '<div class="ld-dock-n"><b>' + escapeHtml(row.company || '未命名公司') + '</b><span>' +
     escapeHtml([countryDisplayName(row.country), ledgerRelative(row.days), due.text].filter(Boolean).join(' · ')) + '</span></div>' +
-    '<button class="ld-quiet" type="button" data-ld-act="archive" data-id="' + row.id + '">归档</button>' +
+    '<button class="ld-quiet" type="button" aria-label="归档客户" data-tip="归档客户" data-ld-act="archive" data-id="' + row.id + '">' + rowGlyph('archive', '归档') + '</button>' +
     '<button class="ld-open ld-open-dock" type="button" data-ld-act="open" data-id="' + row.id + '">打开客户</button>';
 }
 
@@ -11049,9 +11052,9 @@ function customerTaskHtml(task) {
   var id = Number(task.id) || 0;
   var sub = [escapeHtml(formatChineseDate(date) || '未安排日期'), isNext ? '下一步' : '', overdue ? statusGlyph('alert', '已逾期') : ''].filter(Boolean).join(' · ');
   var acts = done || !id ? '' : '<span class="cw-row-acts">' +
-    '<button type="button" class="cw-link" onclick="completeCustomerNextTask(this, ' + id + ')">完成</button><i>·</i>' +
-    '<button type="button" class="cw-link" onclick="postponeCustomerNextTask(1, this, ' + id + ')">明天</button><i>·</i>' +
-    '<button type="button" class="cw-link" onclick="openCustomerTaskModal(\'edit\', ' + id + ')">编辑</button></span>';
+    '<button type="button" class="cw-link" onclick="completeCustomerNextTask(this, ' + id + ')" data-tip="完成待办" aria-label="完成待办" data-ink-action="done">' + rowGlyph('done', '完成') + '</button>' +
+    '<button type="button" class="cw-link" onclick="postponeCustomerNextTask(1, this, ' + id + ')">明天</button>' +
+    '<button type="button" class="cw-link" onclick="openCustomerTaskModal(\'edit\', ' + id + ')" data-tip="编辑待办" aria-label="编辑待办">' + rowGlyph('edit', '编辑') + '</button></span>';
   return '<div class="cw-prow lit-row' + (done ? ' is-done' : '') + (overdue ? ' is-overdue' : '') + '" tabindex="0">' +
     '<div class="cw-pmain"><b>' + escapeHtml(task.title || task.content || '待办') + '</b>' +
     '<span class="cw-sm">' + sub + '</span>' +
@@ -11694,6 +11697,7 @@ function setActionFeedback(button, state, label) {
   else button.removeAttribute('aria-busy');
   button.classList.toggle('is-pending', state === 'pending');
   button.classList.toggle('is-confirmed', state === 'success');
+  if (button.dataset.inkAction && label) button.setAttribute('aria-label', label);
   button.textContent = label || original;
   // 处理中是笔在写，成功是画出来的勾（按钮里只有线，不加浅灰片）。
   if (state === 'pending') button.insertAdjacentHTML('afterbegin', _WAIT_PEN.replace('class="wait-pen"', 'class="wait-pen wait-pen-btn"'));
@@ -11703,7 +11707,10 @@ function setActionFeedback(button, state, label) {
       button.disabled = false;
       button.removeAttribute('aria-busy');
       button.classList.remove('is-pending', 'is-confirmed');
-      button.textContent = original;
+      if (button.dataset.inkAction) {
+        button.innerHTML = rowGlyph(button.dataset.inkAction, original);
+        button.setAttribute('aria-label', button.dataset.tip);
+      } else button.textContent = original;
     }, delay || 0);
   };
 }
@@ -12116,10 +12123,15 @@ function linkedinLinkUrl(value) {
   }
 }
 
+// 列表里的重复操作共用静态线稿；保留短名称，按钮另外标出作用对象。
+function rowGlyph(icon, label) {
+  return uiIcon(icon) + '<span class="sr-only">' + escapeHtml(label) + '</span>';
+}
+
 function contactCopyButtonHtml(value, label) {
   var text = String(value || '').trim();
   if (!text) return '';
-  return '<button type="button" class="cw-copy" data-copy="' + escapeHtml(text) + '" aria-label="复制' + escapeHtml(label) + '" title="复制' + escapeHtml(label) + '">复制</button>';
+  return '<button type="button" class="cw-copy" data-copy="' + escapeHtml(text) + '" aria-label="复制' + escapeHtml(label) + '" title="复制' + escapeHtml(label) + '">' + rowGlyph('copy', '复制') + '</button>';
 }
 
 function copyContactValue(button) {
@@ -12186,8 +12198,8 @@ function renderContacts(contacts) {
     html += '<div class="cw-prow lit-row' + (c.email ? ' has-email' : '') + '" data-contact-id="' + contactId + '" tabindex="0"><div class="cw-pmain"><b>' + displayName + '</b>' +
       (sub ? '<span class="cw-sm">' + sub + '</span>' : '') +
       (channels ? '<span class="cw-sm2">' + channels + '</span>' : '') +
-      '<span class="cw-row-acts"><button class="cw-link" type="button" onclick="startContactEdit(' + contactId + ')" aria-label="编辑联系人 ' + displayName + '">编辑</button><i>·</i>' +
-      '<button class="cw-link" type="button" onclick="deleteContact(' + contactId + ')" aria-label="删除联系人 ' + displayName + '">删除</button></span></div>' +
+      '<span class="cw-row-acts"><button class="cw-link" type="button" onclick="startContactEdit(' + contactId + ')" aria-label="编辑联系人 ' + displayName + '" data-tip="编辑联系人">' + rowGlyph('edit', '编辑') + '</button>' +
+      '<button class="cw-link" type="button" onclick="deleteContact(' + contactId + ')" aria-label="删除联系人 ' + displayName + '" data-tip="删除联系人">' + rowGlyph('trash', '删除') + '</button></span></div>' +
       emailBlock + '</div>';
   });
   setHtmlIfChanged(el, html, { silent: true });
@@ -12450,9 +12462,9 @@ function renderCustomerFiles(files) {
     var sub = [f.category, customerFileSizeText(f.file_size), f.uploaded_by ? '由 ' + f.uploaded_by + ' 上传' : '', f.missing ? '文件本体缺失' : ''].filter(Boolean).map(escapeHtml).join(' · ');
     var open = f.missing ? '' : 'openCustomerFile(' + f.id + ',\'' + mode + '\')';
     var acts = '<span class="cw-row-acts">' +
-      (mode === 'preview' && !f.missing ? '<button class="cw-link" type="button" onclick="event.stopPropagation();openCustomerFile(' + f.id + ',\'preview\')">预览</button><i>·</i>' : '') +
-      (!f.missing ? '<button class="cw-link" type="button" onclick="event.stopPropagation();downloadCustomerFile(' + f.id + ')">下载</button><i>·</i>' : '') +
-      '<button class="cw-link" type="button" onclick="event.stopPropagation();deleteCustomerFile(' + f.id + ')">删除</button></span>';
+      (mode !== 'download' ? '<button class="cw-link" type="button" onclick="event.stopPropagation();' + open + '" aria-label="预览文件" data-tip="预览文件">' + rowGlyph('eye', '预览') + '</button>' : '') +
+      (!f.missing ? '<button class="cw-link" type="button" onclick="event.stopPropagation();downloadCustomerFile(' + f.id + ')" data-tip="下载文件" aria-label="下载文件">' + rowGlyph('export', '下载') + '</button>' : '') +
+      '<button class="cw-link" type="button" onclick="event.stopPropagation();deleteCustomerFile(' + f.id + ')" data-tip="删除文件" aria-label="删除文件">' + rowGlyph('trash', '删除') + '</button></span>';
     return '<div class="cw-prow lit-row' + (f.missing ? ' is-missing' : '') + '" role="button" tabindex="0" title="' + (f.missing ? '文件本体缺失' : (mode === 'download' ? '点击下载文件' : '点击预览文件')) + '"' +
       ' onclick="' + open + '" onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();' + open + '}">' +
       '<div class="cw-pmain"><b title="' + escapeHtml(f.original_name) + '">' + escapeHtml(f.original_name) + '</b>' +
@@ -12962,9 +12974,9 @@ function timelineItemHtml(item) {
   else if (item.activity_type !== 'task_completed') tail = escapeHtml(CW_DIRECTION_LABELS[item.direction] || communicationDirectionLabel(item.direction));
   var richAttrs = !isEmail && !item.collapsed ? ' data-rich-log-id="' + item.id + '" data-rich-field="' + (item.content ? 'content' : 'result') + '"' : '';
   var acts = '<span class="cw-row-acts">' +
-    (!isEmail ? '<button type="button" class="cw-link" onclick="openFollowEditModal(' + item.id + ')">编辑</button><i>·</i>' : '') +
-    '<button type="button" class="cw-link" onclick="toggleReport(\'' + reportType + '\',' + item.id + ')" aria-pressed="' + (item.is_reported ? 'true' : 'false') + '">' + reportLabel + '</button><i>·</i>' +
-    '<button type="button" class="cw-link" onclick="' + (isEmail ? 'deleteOutreach(' : 'deleteFollowLog(') + item.id + ')">删除</button></span>';
+    (!isEmail ? '<button type="button" class="cw-link" onclick="openFollowEditModal(' + item.id + ')" data-tip="编辑沟通记录" aria-label="编辑沟通记录">' + rowGlyph('edit', '编辑') + '</button>' : '') +
+    '<button type="button" class="cw-link" onclick="toggleReport(\'' + reportType + '\',' + item.id + ')" aria-pressed="' + (item.is_reported ? 'true' : 'false') + '">' + reportLabel + '</button>' +
+    '<button type="button" class="cw-link" onclick="' + (isEmail ? 'deleteOutreach(' : 'deleteFollowLog(') + item.id + ')" data-tip="删除记录" aria-label="删除记录">' + rowGlyph('trash', '删除') + '</button></span>';
   return '<div class="cw-row lit-row" tabindex="0">' +
     '<span class="cw-dt tnum">' + escapeHtml(cwMonthDay(item.date)) + '</span>' +
     '<div class="cw-rmain"><div class="cw-tx"' + richAttrs + '>' + renderRichText(item.title) + '</div>' +
@@ -15178,8 +15190,8 @@ async function loadHistory() {
         (h.result ? '<div class="timeline-desc" style="margin-top:2px;"><strong>结果：</strong> <span data-rich-log-id="' + h.id + '" data-rich-field="result">' + renderRichText(h.result) + '</span></div>' : '') +
         (h.next_plan ? '<div class="timeline-desc" style="margin-top:2px;"><strong>下一步：</strong> <span data-rich-log-id="' + h.id + '" data-rich-field="next_plan">' + renderRichText(h.next_plan) + '</span></div>' : '') +
         '<div class="timeline-actions">' +
-          '<button class="btn btn-sm" onclick="openFollowEditModal(' + h.id + ')">' + uiIcon('edit') + '编辑</button>' +
-          '<button class="btn btn-sm btn-danger" onclick="deleteFollowLog(' + h.id + ')" style="font-size:0.72rem;">删除</button>' +
+          '<button class="btn-icon" data-iconified="true" aria-label="编辑沟通记录" data-tip="编辑沟通记录" onclick="openFollowEditModal(' + h.id + ')">' + rowGlyph('edit', '编辑') + '</button>' +
+          '<button class="btn-icon" data-iconified="true" aria-label="移除沟通记录" data-tip="移除沟通记录" onclick="deleteFollowLog(' + h.id + ')">' + rowGlyph('trash', '删除') + '</button>' +
         '</div></div>';
     });
     html += '</div>';
@@ -17056,7 +17068,7 @@ function switchCustomerSection(tabId, options) {
 }
 
 // Forms never sit on the first screen. A text action opens one in place of the
-// section's rows (with "← 返回"); the fields and their ids are unchanged.
+// section's rows (with a back arrow); the fields and their ids are unchanged.
 function setCwForm(id, open) {
   var form = document.getElementById(id);
   if (!form) return;
@@ -18346,14 +18358,19 @@ function weeklyRecordHtml(r, uid) {
     (r.customer_profile ? '<p class="wk-record-profile"' + (r.customer_profile_zh ? ' title="原文：' + escapeHtml(weeklyProfileText(r.customer_profile)) + '"' : '') + '>' + escapeHtml(weeklyProfileText(r.customer_profile_zh || r.customer_profile)) + '</p>' : '') +
     weeklyCustomerFacts(r) +
     '<div class="wk-record-text">' + weeklyTextLines(weeklyCustomerText(r, 'actual_work')) + '</div>' +
-    '<button type="button" class="wk-record-more" hidden onclick="toggleWeeklyRecord(this)">展开</button>' +
+    '<button type="button" class="wk-record-more" hidden onclick="toggleWeeklyRecord(this)" aria-expanded="false" aria-label="展开" data-tip="展开">' + rowGlyph('down', '展开') + '</button>' +
     (r.next_step ? '<p class="wk-record-next"><span>下一步</span>' + renderRichText(weeklyDisplayText(r.next_step)) + '</p>' : '') + '</article>';
 }
 
 function toggleWeeklyRecord(button) {
   var text = button.parentNode.querySelector('.wk-record-text');
   var open = text.classList.toggle('is-open');
-  button.textContent = open ? '收起' : '展开';
+  var label = open ? '收起' : '展开';
+  button.setAttribute('aria-expanded', String(open));
+  button.setAttribute('aria-label', label);
+  button.dataset.tip = label;
+  button.innerHTML = rowGlyph(open ? 'up' : 'down', label);
+  if (button === _handTipOwner) showHandTip(button);
 }
 
 // Long entries are clamped; only those that really overflow get the 展开 button.
@@ -19948,7 +19965,7 @@ function renderDialogueThreadHtml() {
   var place = [ctx.company, ctx.country || thread.country].filter(Boolean).join(' · ');
   var titleInner = titleHtml;
   var header = '<header class="dialogue-thread-head"' + (thread.subject ? ' title="' + escapeHtml(thread.subject) + '"' : '') + '>' +
-      '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回对话列表">← 列表</button>' +
+      '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回对话列表" data-tip="返回对话列表">' + uiIcon('back') + '</button>' +
       '<div class="dialogue-thread-titles">' +
         '<div class="dialogue-thread-kicker">' + (place ? '<span>' + escapeHtml(place) + '</span>' : '') +
           (group === 'awaiting' ? '' : '<span class="dialogue-thread-status dialogue-thread-status--' + group + '">' + DIALOGUE_GROUP_LABELS[group] + '</span>') + '</div>' +
@@ -21186,7 +21203,7 @@ function dialogueNoteComposerHtml() {
 function dialogueNoteHtml() {
   return '<article class="dialogue-thread dialogue-thread--note">' +
     '<header class="dialogue-thread-head">' +
-      '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回对话列表">← 列表</button>' +
+      '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回对话列表" data-tip="返回对话列表">' + uiIcon('back') + '</button>' +
       '<div class="dialogue-thread-titles">' +
         '<div class="dialogue-thread-title">和助手说</div>' +
         '<div class="dialogue-thread-sub"><span>说说今天和客户聊了什么，或者要助手帮你办哪一家的事</span></div>' +

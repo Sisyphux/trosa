@@ -89,7 +89,7 @@
     <button type="button" class="room-brand" id="roomBrand" onclick="openRoomIndex()" aria-haspopup="dialog" aria-expanded="false" aria-controls="roomIndex" aria-label="打开导航与搜索" title="导航与搜索">操作台</button>
     <span class="room-page" id="roomPageName" aria-live="polite">今天</span>
     <span class="room-top-spacer"></span>
-    <button type="button" class="room-key" onclick="openRoomIndex()" aria-label="搜索与导航" title="搜索与导航"><span class="room-key-label">搜索与导航</span><kbd id="roomKeyHint">Ctrl K</kbd></button>
+    <button type="button" class="room-key" onclick="openRoomIndex()" aria-label="搜索与导航" title="搜索与导航"><svg class="hi" data-hand="search" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M6.45 5.88C8.54 4.1 11.77 4.13 14.01 5.68C16.25 7.23 17.64 10.06 16.63 12.81C15.63 15.55 12.83 17.06 10.01 16.79C7.19 16.53 5.12 14.25 4.68 11.56C4.25 8.87 5.5 6.05 8.09 4.91"/></g><path class="s" pathLength="1" d="M6.45 5.88C8.54 4.1 11.77 4.13 14.01 5.68C16.25 7.23 17.64 10.06 16.63 12.81C15.63 15.55 12.83 17.06 10.01 16.79C7.19 16.53 5.12 14.25 4.68 11.56C4.25 8.87 5.5 6.05 8.09 4.91"/><path class="s" pathLength="1" d="M15.47 15.37C16.84 17.16 18.44 18.74 20.12 20.23"/></svg><kbd id="roomKeyHint">Ctrl K</kbd></button>
     <span class="room-who" id="sidebarIdentity"><i aria-hidden="true"></i><span id="sidebarUserName">当前用户</span></span>
   </header>
 
@@ -122,11 +122,11 @@
           </div>
         </div>
         <div class="sidebar-tools-menu room-index-more">
-          <button type="button" data-module="weekly_overview" onclick="switchPage('overview')" aria-label="打开本周工作" title="打开本周工作"><span class="sidebar-tool-label">本周工作</span></button>
-          <button type="button" class="room-personal-tool" data-module="calendar_sync" onclick="switchPage('calendar')" aria-label="打开完整日历" title="打开完整日历"><span class="sidebar-tool-label">完整日历</span></button>
-          <button type="button" class="room-personal-tool" onclick="switchPage('history')" aria-label="打开沟通记录" title="打开沟通记录"><span class="sidebar-tool-label">沟通记录</span></button>
-          <button type="button" class="room-personal-tool" onclick="switchPage('logs')" aria-label="打开操作日志" title="打开操作日志"><span class="sidebar-tool-label">操作日志</span></button>
-          <button type="button" class="room-personal-tool" onclick="switchPage('settings')" aria-label="设置" title="设置"><span class="sidebar-tool-label">设置</span></button>
+          <button type="button" data-module="weekly_overview" onclick="switchPage('overview')" aria-label="打开本周工作" title="打开本周工作"><span class="ui-icon ui-icon-week" aria-hidden="true"></span><span class="sidebar-tool-label">本周工作</span></button>
+          <button type="button" class="room-personal-tool" data-module="calendar_sync" onclick="switchPage('calendar')" aria-label="打开完整日历" title="打开完整日历"><span class="ui-icon ui-icon-calendar" aria-hidden="true"></span><span class="sidebar-tool-label">完整日历</span></button>
+          <button type="button" class="room-personal-tool" onclick="switchPage('history')" aria-label="打开沟通记录" title="打开沟通记录"><span class="ui-icon ui-icon-message" aria-hidden="true"></span><span class="sidebar-tool-label">沟通记录</span></button>
+          <button type="button" class="room-personal-tool" onclick="switchPage('logs')" aria-label="打开操作日志" title="打开操作日志"><span class="ui-icon ui-icon-list" aria-hidden="true"></span><span class="sidebar-tool-label">操作日志</span></button>
+          <button type="button" class="room-personal-tool" onclick="switchPage('settings')" aria-label="设置" title="设置"><span class="ui-icon ui-icon-settings" aria-hidden="true"></span><span class="sidebar-tool-label">设置</span></button>
           <button type="button" id="accountButton" onclick="accountButtonAction()" aria-label="登录" title="登录"><span class="sidebar-tool-label">登录</span></button>
         </div>
       </nav>
@@ -342,15 +342,15 @@
               <svg class="hi" data-hand="search" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M6.45 5.88C8.54 4.1 11.77 4.13 14.01 5.68C16.25 7.23 17.64 10.06 16.63 12.81C15.63 15.55 12.83 17.06 10.01 16.79C7.19 16.53 5.12 14.25 4.68 11.56C4.25 8.87 5.5 6.05 8.09 4.91"/></g><path class="s" pathLength="1" d="M6.45 5.88C8.54 4.1 11.77 4.13 14.01 5.68C16.25 7.23 17.64 10.06 16.63 12.81C15.63 15.55 12.83 17.06 10.01 16.79C7.19 16.53 5.12 14.25 4.68 11.56C4.25 8.87 5.5 6.05 8.09 4.91"/><path class="s" pathLength="1" d="M15.47 15.37C16.84 17.16 18.44 18.74 20.12 20.23"/></svg>
               <span class="ld-sr">搜索客户</span>
               <input id="ledgerSearch" class="ld-q-input" type="search" autocomplete="off" placeholder="公司、联系人、国家、行业、邮箱…" aria-label="搜索客户">
-              <button class="ld-clear" id="ledgerSearchClear" type="button">清除</button>
+              <button class="ld-clear" id="ledgerSearchClear" type="button" aria-label="清除搜索" data-tip="清除搜索"><span class="ui-icon ui-icon-close" aria-hidden="true"></span><span class="sr-only">清除</span></button>
             </label>
             <div class="ld-views-row">
               <nav class="ld-views" id="ledgerViews" role="group" aria-label="动态视图"></nav>
               <div class="ld-tools">
-                <button class="ld-ghost" type="button" onclick="toggleCustomerFilters()">更多筛选</button>
-                <button class="ld-ghost" type="button" onclick="saveCurrentCustomerView()">保存当前视图</button>
-                <button class="ld-ghost" type="button" onclick="setCustomerView('priority')">手动排序</button>
-                <button class="ld-ghost" type="button" onclick="setCustomerView('archived')">已归档</button>
+                <button class="ld-ghost" type="button" onclick="toggleCustomerFilters()" aria-label="更多筛选" data-tip="更多筛选"><span class="ui-icon ui-icon-filter" aria-hidden="true"></span><span class="sr-only">更多筛选</span></button>
+                <button class="ld-ghost" type="button" onclick="saveCurrentCustomerView()" aria-label="保存当前视图" data-tip="保存当前视图"><span class="ui-icon ui-icon-bookmark" aria-hidden="true"></span><span class="sr-only">保存当前视图</span></button>
+                <button class="ld-ghost" type="button" onclick="setCustomerView('priority')" aria-label="手动排序" data-tip="手动排序"><span class="ui-icon ui-icon-sort" aria-hidden="true"></span><span class="sr-only">手动排序</span></button>
+                <button class="ld-ghost" type="button" onclick="setCustomerView('archived')" aria-label="查看已归档客户" data-tip="查看已归档客户"><span class="ui-icon ui-icon-archive" aria-hidden="true"></span><span class="sr-only">已归档</span></button>
               </div>
             </div>
           </div>
@@ -761,10 +761,10 @@
         <button type="button" id="customerAiInboxButton" class="cw-link cw-link-ic" onclick="openCustomerAiInbox()" title="打开客户对话" aria-label="打开客户对话" hidden><svg class="hi cw-ic" data-hand="message" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M4.16 5.36C9.48 5.71 14.79 5.51 20.09 4.95C19.52 8.45 19.67 11.97 19.75 15.48C17.36 15.59 14.98 15.59 12.6 15.31C10.93 16.52 9.37 17.84 7.99 19.36C7.94 18.07 8.03 16.79 8.27 15.51C6.93 15.26 5.57 15.16 4.21 15.25C3.78 11.92 3.56 8.59 3.75 5.25"/></g><path class="s" pathLength="1" d="M4.16 5.36C9.48 5.71 14.79 5.51 20.09 4.95C19.52 8.45 19.67 11.97 19.75 15.48C17.36 15.59 14.98 15.59 12.6 15.31C10.93 16.52 9.37 17.84 7.99 19.36C7.94 18.07 8.03 16.79 8.27 15.51C6.93 15.26 5.57 15.16 4.21 15.25C3.78 11.92 3.56 8.59 3.75 5.25"/><path class="s" pathLength="1" d="M7.95 9.03C10.68 8.67 13.42 8.71 16.16 9.01"/><path class="s" pathLength="1" d="M8.16 12.09C9.8 12.32 11.45 12.28 13.1 12.2"/></svg></button>
         <button type="button" class="cw-link cw-link-ic" onclick="exportCurrentCustomerEmails()" title="导出邮箱：复制该客户全部去重联系人邮箱" aria-label="导出邮箱"><svg class="hi cw-ic" data-hand="mail" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M3.45 6.11C9.18 6.58 14.91 6.28 20.64 5.96C19.99 10.2 20.11 14.45 20.42 18.71C14.84 17.95 9.26 17.88 3.67 18.49C3.15 14.42 2.91 10.34 3.35 6.25"/></g><path class="s" pathLength="1" d="M3.45 6.11C9.18 6.58 14.91 6.28 20.64 5.96C19.99 10.2 20.11 14.45 20.42 18.71C14.84 17.95 9.26 17.88 3.67 18.49C3.15 14.42 2.91 10.34 3.35 6.25"/><path class="s" pathLength="1" d="M4.12 6.91C6.92 8.73 9.5 10.82 11.81 13.23C14.68 11.33 17.4 9.24 19.79 6.75"/></svg></button>
         <button type="button" class="cw-link cw-link-ic" onclick="copyCustomerContext('timeline')" title="导出全部沟通：客户资料、需求备注与完整沟通记录" aria-label="导出全部沟通"><svg class="hi cw-ic" data-hand="export" viewBox="0 0 24 24" aria-hidden="true"><path class="s" pathLength="1" d="M11.89 4.24C12.27 7.79 12.18 11.34 11.96 14.89"/><path class="s" pathLength="1" d="M7.42 10.63C9.1 11.97 10.54 13.54 11.97 15.14C13.25 13.4 14.75 11.87 16.36 10.45"/><path class="s" pathLength="1" d="M4.74 19.8C9.63 19.37 14.52 19.4 19.41 19.85"/></svg></button>
-        <button type="button" id="emailVerifyToolButton" class="cw-link cw-link-ic" onclick="openEmailVerifyPanel()" title="邮箱核验：批量核验邮箱是否可发送" aria-label="邮箱核验"><svg class="hi cw-ic" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M3.45 6.11C9.18 6.58 14.91 6.28 20.64 5.96C19.99 10.2 20.11 14.45 20.42 18.71C14.84 17.95 9.26 17.88 3.67 18.49C3.15 14.42 2.91 10.34 3.35 6.25"/></g><path class="s" pathLength="1" d="M3.45 6.11C9.18 6.58 14.91 6.28 20.64 5.96C19.99 10.2 20.11 14.45 20.42 18.71C14.84 17.95 9.26 17.88 3.67 18.49C3.15 14.42 2.91 10.34 3.35 6.25"/><path class="s" pathLength="1" d="M4.12 6.91C6.92 8.73 9.5 10.82 11.81 13.23C14.68 11.33 17.4 9.24 19.79 6.75"/><path class="s" pathLength="1" d="M11.95 15.33C12.69 16.04 13.35 16.82 13.95 17.63C15.3 15.91 16.74 14.31 18.24 12.81"/></svg></button>
-        <button type="button" class="cw-link" onclick="archiveCurrentCustomer()" title="归档这个客户（自动开发之后也不再联系它；仍可恢复）">归档</button>
+        <button type="button" id="emailVerifyToolButton" class="cw-link cw-link-ic" onclick="openEmailVerifyPanel()" title="邮箱核验：批量核验邮箱是否可发送" aria-label="邮箱核验"><svg class="hi cw-ic" data-hand="mail-check" viewBox="0 0 24 24" aria-hidden="true"><path class="s" pathLength="1" d="M9.2 17.18C7.1 16.81 4.98 16.83 2.87 16.84C2.47 12.84 2.47 8.85 2.97 4.86C8.58 5.35 14.2 5.56 19.82 5.01C19.73 6.6 19.82 8.18 20.07 9.75"/><path class="s" pathLength="1" d="M3.52 5.39C6.28 7.26 8.65 9.57 10.98 11.93C13.98 9.97 16.74 7.72 19.44 5.39"/><path class="s" pathLength="1" d="M11.81 16.47C13.17 17.48 14.32 18.72 15.5 19.92C17.94 17.84 20.06 15.48 21.96 12.91"/></svg></button>
+        <button type="button" class="cw-link cw-link-ic" aria-label="归档客户" onclick="archiveCurrentCustomer()" title="归档这个客户（自动开发之后也不再联系它；仍可恢复）"><svg class="hi" data-hand="archive" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M3.31 4C9.03 3.27 14.75 3.55 20.48 3.82C20.34 5.52 20.44 7.22 20.56 8.92C14.93 9.3 9.31 9.4 3.7 8.77C3.41 7.18 3.36 5.57 3.44 3.97"/></g><path class="s" pathLength="1" d="M3.31 4C9.03 3.27 14.75 3.55 20.48 3.82C20.34 5.52 20.44 7.22 20.56 8.92C14.93 9.3 9.31 9.4 3.7 8.77C3.41 7.18 3.36 5.57 3.44 3.97"/><path class="s" pathLength="1" d="M4.82 9.2C4.55 12.87 4.71 16.55 4.95 20.22C9.64 19.71 14.33 19.59 19.04 19.93C19.43 16.22 19.23 12.5 19.09 8.78"/><path class="s" pathLength="1" d="M9.93 13.11C11.3 12.86 12.68 12.71 14.07 12.76"/></svg></button>
       </span>
-      <button type="button" class="cw-close" onclick="closeModal('customerEditModal')" aria-label="关闭" title="关闭（Esc）">×</button>
+      <button type="button" class="cw-close" onclick="closeModal('customerEditModal')" aria-label="关闭" title="关闭（Esc）"><svg class="hi" data-hand="close" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path class="s" pathLength="1" d="M6.19 6.22C10.71 9.68 14.6 13.78 18.17 18.19"/><path class="s" pathLength="1" d="M18.15 5.89C14.48 10.23 10.39 14.14 6.17 17.93"/></svg></button>
     </header>
 
     <main class="cw-room">
@@ -807,7 +807,7 @@
             <div class="cw-list" id="outreachList"></div>
             <div class="cw-more" id="customerTimelineMore" hidden></div>
             <div class="cw-form" id="followCompose" hidden>
-              <button type="button" class="cw-link cw-back" onclick="setCwForm('followCompose', false)">← 返回</button>
+              <button type="button" class="cw-link cw-back" onclick="setCwForm('followCompose', false)" aria-label="返回" data-tip="返回"><span class="ui-icon ui-icon-back" aria-hidden="true"></span></button>
               <div class="cw-compose-switch" role="tablist" aria-label="沟通记录类型">
                 <button type="button" class="cw-link active" data-compose-mode="history" role="tab" aria-selected="true" onclick="switchCustomerCompose('history')">沟通记录</button>
                 <button type="button" class="cw-link" data-compose-mode="outreach" data-module="outreach" role="tab" aria-selected="false" onclick="switchCustomerCompose('outreach')">开发邮件</button>
@@ -837,7 +837,7 @@
           <div class="tab-content cw-section" id="editTabBasic" role="tabpanel" aria-label="资料">
             <div class="cw-list" id="cwProfileView"></div>
             <div class="cw-form" id="cwProfileForm" hidden>
-              <button type="button" class="cw-link cw-back" onclick="cancelCustomerProfileEdit()">← 返回</button>
+              <button type="button" class="cw-link cw-back" onclick="cancelCustomerProfileEdit()" aria-label="返回" data-tip="返回"><span class="ui-icon ui-icon-back" aria-hidden="true"></span></button>
               <div class="form-row"><div class="form-group"><label class="form-label" for="editName">名称 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label><input type="text" class="form-control" id="editName" required></div><div class="form-group"><label class="form-label" for="editCompany">公司</label><input type="text" class="form-control" id="editCompany"></div></div>
             <div class="form-group"><label class="form-label" for="editCountry">国家 / 地区</label><input type="text" class="form-control" id="editCountry" placeholder="自由填写，例如：美国、阿联酋、加拿大"></div>
             <div class="form-row"><div class="form-group legacy-classification"><label class="form-label" for="editLevel">等级（旧数据，可选）</label><select class="form-control" id="editLevel"><option value="A">A</option><option value="B">B</option><option value="C" selected>C</option><option value="D">D</option><option value="A+">A+</option><option value="A-">A-</option><option value="B+">B+</option><option value="B-">B-</option><option value="C+">C+</option><option value="C-">C-</option><option value="D+">D+</option><option value="D-">D-</option></select></div><div class="form-group"><label class="form-label" for="editBusinessRole">业务角色</label><select class="form-control" id="editBusinessRole"><option value="">--</option><option value="中间商">中间商</option><option value="终端">终端</option></select></div></div>
@@ -861,14 +861,14 @@
               <button type="button" class="cw-link" data-module="email_validation" onclick="setCwForm('cwBulkContactForm', true)">批量导入邮箱</button>
             </div>
             <div class="cw-form" id="cwContactForm" hidden>
-              <button type="button" class="cw-link cw-back" onclick="setCwForm('cwContactForm', false)">← 返回</button>
+              <button type="button" class="cw-link cw-back" onclick="setCwForm('cwContactForm', false)" aria-label="返回" data-tip="返回"><span class="ui-icon ui-icon-back" aria-hidden="true"></span></button>
               <div class="form-row"><div class="form-group"><label class="form-label" for="contactName">姓名</label><input type="text" class="form-control" id="contactName" placeholder="可选"></div><div class="form-group"><label class="form-label" for="contactTitle">职位</label><input type="text" class="form-control" id="contactTitle"></div></div>
                 <div class="form-row"><div class="form-group"><label class="form-label" for="contactEmail">邮箱</label><input type="email" class="form-control" id="contactEmail"></div><div class="form-group"><label class="form-label" for="contactPhone">电话</label><input type="text" class="form-control" id="contactPhone"></div></div>
                 <div class="form-row"><div class="form-group"><label class="form-label" for="contactWhatsapp">WhatsApp</label><input type="text" class="form-control" id="contactWhatsapp"></div><div class="form-group"><label class="form-label" for="contactLinkedin">领英</label><input type="text" class="form-control" id="contactLinkedin"></div></div>
                 <button class="btn btn-primary cw-act cw-primary btn-sm" id="addContactSubmit" type="button" onclick="addContact()">添加联系人</button>
             </div>
             <div class="cw-form" id="cwBulkContactForm" data-module="email_validation" hidden>
-              <button type="button" class="cw-link cw-back" onclick="setCwForm('cwBulkContactForm', false)">← 返回</button>
+              <button type="button" class="cw-link cw-back" onclick="setCwForm('cwBulkContactForm', false)" aria-label="返回" data-tip="返回"><span class="ui-icon ui-icon-back" aria-hidden="true"></span></button>
               <div class="form-group"><label class="form-label" for="bulkContactEmails">粘贴邮箱后自动检查</label><textarea class="form-control" id="bulkContactEmails" rows="3" onpaste="scheduleEmailImport('bulk')" placeholder="pete@gloryetp.com.au&#10;info@example.com"></textarea></div><div class="email-validation-result" id="bulkContactEmailValidation" hidden></div><button class="btn btn-primary cw-act cw-primary btn-sm" onclick="addBulkContacts()">导入联系人</button>
             </div>
           </div>
@@ -876,7 +876,7 @@
           <div class="tab-content cw-section" id="editTabFiles" role="tabpanel" aria-label="文件">
             <div class="cw-list" id="customerFilesList"></div>
             <div class="cw-form" id="customerFileCompose" hidden>
-              <button type="button" class="cw-link cw-back" onclick="setCwForm('customerFileCompose', false)">← 返回</button>
+              <button type="button" class="cw-link cw-back" onclick="setCwForm('customerFileCompose', false)" aria-label="返回" data-tip="返回"><span class="ui-icon ui-icon-back" aria-hidden="true"></span></button>
               <div class="form-group">
                   <label class="form-label">选择文件（可多选）</label>
                   <div class="customer-file-dropzone" id="customerFileDropzone" role="button" tabindex="0" onclick="openCustomerFilePicker()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openCustomerFilePicker();}" ondrop="handleCustomerFileDrop(event)" ondragover="event.preventDefault();this.classList.add('is-dragover')" ondragleave="this.classList.remove('is-dragover')">
