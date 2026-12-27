@@ -1983,3 +1983,7 @@ html[data-desktop] #trosa .room-bot { background:#fff; }
   html[data-desktop] #trosa .desktop-nav button { padding-inline:.55rem; }
   html[data-desktop] #trosa .room-key { padding-inline:.45rem; }
 }
+/* The desktop sign-in keeps attention on account choice. */
+html[data-desktop] #trosa #loginOverlay .entry-sheet { width:min(100%, 420px); grid-template-columns:minmax(0, 1fr); }
+html[data-desktop] #trosa #loginOverlay .entry-signature { display:none; }
+html[data-desktop] #trosa .room-brand { display:none; }
