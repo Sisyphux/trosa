@@ -1,0 +1,7 @@
+{
+  "name": "trosa-frontend-typecheck",
+  "private": true,
+  "scripts": {
+    "typecheck": "node browser-extension/node_modules/typescript/bin/tsc -p tsconfig.json"
+  }
+}

@@ -1,5 +1,7 @@
+// @ts-check
 // ========== 客户跟进提醒系统 - 应用逻辑 ==========
 // ========== Utility ==========
+/** @param {any} str @returns {string} */
 function escapeHtml(str) {
   if (!str) return '';
   // 历史备注可能带有旗帜、星级等 Emoji。仅在显示层移除，数据库原文保持不变。
@@ -12,6 +14,7 @@ function escapeHtml(str) {
 // 用于沟通记录 content / result / next_plan 与周报正文的展示。
 // 输入是数据库里原始的 HTML 字符串（可能含 <mark>），输出是可直接 innerHTML 的安全字符串。
 var _RICH_TEXT_ALLOWED_COLORS = { yellow: 1, green: 1, pink: 1 };
+/** @param {any} str @returns {string} */
 function renderRichText(str) {
   if (!str) return '';
   var s = String(str);
@@ -45,6 +48,7 @@ function renderRichText(str) {
 }
 
 // 把 textarea 文本转成可存 HTML（保留换行，不做任何高亮）
+/** @param {any} str @returns {string} */
 function plainTextToHtml(str) {
   if (!str) return '';
   return escapeHtml(str).replace(/\n/g, '<br>');
@@ -66,6 +70,7 @@ function setRichText(el, value, isHtml) {
 }
 
 // tier: 默认 16px 档（只有线）；'md' = 20px 档；'id' = 24px 档，带浅灰片，只给身份位置用。
+/** @param {string} name @param {string} [tier] @returns {string} */
 function uiIcon(name, tier) {
   return '<span class="ui-icon ui-icon-' + name + (tier ? ' ui-icon-' + tier : '') + '" aria-hidden="true"></span>';
 }
@@ -218,7 +223,7 @@ function initHandTips() {
     var owner = event.target.closest && event.target.closest('[data-tip],[title]');
     if (!owner || owner.matches(SKIP)) return;
     var keyboard = true;
-    try { keyboard = event.target.matches(':focus-visible'); } catch (ignore) {}
+    try { keyboard = /** @type {Element} */ (event.target).matches(':focus-visible'); } catch (ignore) {}
     if (keyboard && handTipText(owner)) showHandTip(owner);
   });
   document.addEventListener('focusout', hideHandTip);
@@ -289,7 +294,7 @@ function uiMenuRegister(id, options, inputId) {
     document.addEventListener('click', function(e) {
       Object.keys(_uiMenuRegistry).forEach(function(key) {
         var root = document.getElementById(key + 'Menu');
-        if (root && e.target && root.contains(e.target)) return;
+        if (root && e.target instanceof Node && root.contains(e.target)) return;
         if (uiMenuIsOpen(key)) uiMenuClose(key, false);
       });
     });
@@ -1288,7 +1293,7 @@ function keyedRowPlacer(container, selector) {
 }
 
 function reconcileKeyedElements(container, records, options) {
-  if (!container) return;
+  if (!container) return Promise.resolve([]);
   var selector = options.selector;
   var shouldAnimate = shouldAnimateLists();
   var previousRects = new Map();
@@ -1990,7 +1995,7 @@ async function loadGlobalSearchPreview(query) {
   resetSearchRecentsState();
   _globalSearchPreviewController = typeof AbortController === 'function' ? new AbortController() : null;
   try {
-    var params = new URLSearchParams({ search: query, view: 'all', page: 1, per_page: 5, sort: 'updated_at', order: 'desc' });
+    var params = new URLSearchParams({ search: query, view: 'all', page: '1', per_page: '5', sort: 'updated_at', order: 'desc' });
     var data = await api('/api/customers?' + params.toString(), {
       signal: _globalSearchPreviewController ? _globalSearchPreviewController.signal : undefined,
       silentError: true
@@ -2143,7 +2148,7 @@ function initGlobalPageTools() {
   }
   document.addEventListener('click', function(event) {
     var form = document.querySelector('.global-page-search');
-    if (!form || form.contains(event.target)) return;
+    if (!form || (event.target instanceof Node && form.contains(event.target))) return;
     // The two buttons that summon the index open the overlay in the same click;
     // when that click bubbles here it must not clear what opening just showed.
     if (event.target && event.target.closest && event.target.closest('#roomBrand, .room-key')) return;
@@ -2526,7 +2531,7 @@ function syncInboxTabs(page) {
 function setInboxOtherCount(count) {
   _inboxOtherCount = Number(count || 0);
   var tabCount = document.getElementById('inboxOtherCount');
-  if (tabCount) tabCount.textContent = _inboxOtherCount || '';
+  if (tabCount) tabCount.textContent = _inboxOtherCount ? String(_inboxOtherCount) : '';
   syncInboxTabs(currentPage);
   updateInboxNavCount();
 }
@@ -3045,6 +3050,20 @@ function waitForApiRetry(delay) {
 // 的写入口上都只会产生一次写入；handler 层的 beginWrite/setActionFeedback 仍
 // 负责按钮态与提示，不再单独承担正确性。
 var _pendingMutations = {};
+/**
+ * @typedef {{
+ *   method?: string,
+ *   body?: any,
+ *   headers?: Record<string, string>,
+ *   signal?: AbortSignal,
+ *   silentError?: boolean,
+ *   skipGlobalSync?: boolean,
+ *   retryAttempts?: number,
+ *   retryDelayMs?: number,
+ *   [key: string]: any
+ * }} ApiOptions
+ */
+/** @param {string} url @param {ApiOptions} [options] @returns {Promise<any>} */
 function api(url, options) {
   options = options || {};
   var method = String(options.method || 'GET').toUpperCase();
@@ -3109,6 +3128,7 @@ function restoreLoginReturnUrl() {
   try { window.history.replaceState({ trosaRoute: true }, '', url); } catch (error) {}
 }
 
+/** @param {string} url @param {ApiOptions} [options] @returns {Promise<any>} */
 async function apiOnce(url, options) {
   options = options || {};
   var method = String(options.method || 'GET').toUpperCase();
@@ -3130,7 +3150,7 @@ async function apiOnce(url, options) {
     var hadTransientFailure = false;
     for (var attempt = 0; attempt < attempts; attempt++) {
       try {
-        resp = await fetch(url, fetchOptions);
+        resp = await fetch(url, /** @type {RequestInit} */ (fetchOptions));
         if (resp.status === 401) {
           var authPayload = {};
           try { authPayload = await resp.json(); } catch (authBodyError) { authPayload = {}; }
@@ -3304,6 +3324,7 @@ function formatDate(d) { return normalizeDateString(d) || '-'; }
 function isOverdue(d) { return d ? d < localDateString() : false; }
 
 // ========== DASHBOARD ==========
+/** @param {Date} [date] @returns {string} */
 function localDateString(date) {
   var d = date || new Date();
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -4061,8 +4082,8 @@ function renderInboxQuestionWorkspace(counts) {
       list.insertAdjacentHTML('beforeend', '<section class="inbox-retired-requests"><div class="inbox-retired-heading"><strong>已停用的旧发送请求</strong><span></span></div><div class="inbox-workspace"></div></section>');
       retiredSection = list.lastElementChild;
     }
-    var retiredCount = retiredSection.querySelector('.inbox-retired-heading span');
-    if (retiredCount) retiredCount.textContent = retired.length + ' 条 · 关闭后不会发送邮件，也不会自动处理';
+    var retiredCountEl = retiredSection.querySelector('.inbox-retired-heading span');
+    if (retiredCountEl) retiredCountEl.textContent = retired.length + ' 条 · 关闭后不会发送邮件，也不会自动处理';
     var retiredList = retiredSection.querySelector('.inbox-workspace');
     reconcileKeyedElements(retiredList, retired, {
       selector: '.inbox-question-row',
@@ -5639,6 +5660,7 @@ function selectCustomerPicker(pickerId, index) {
   if (pickerId === 'inboxReplyCustomerPicker') setFieldInlineError('inboxReplyCustomerSearch', 'inboxReplyCustomerError', '');
 }
 
+/** @param {any} dateStr @returns {string} */
 function formatChineseDate(dateStr) {
   if (!dateStr) return '';
   var value = String(dateStr).trim();
@@ -5928,6 +5950,7 @@ function zhDateSegmentAt(input, clientX) {
   var firstBlank = -1;
   var best = input._zhDateActive;
   var bestDist = Infinity;
+  /** @type {number | null} */
   var lastRight = null;
   Array.prototype.forEach.call(segs, function(seg, index) {
     if (firstBlank < 0 && seg.classList.contains('is-blank')) firstBlank = index;
@@ -6796,7 +6819,7 @@ function tideEmptyNextText() {
 function buildTodayTaskRow(r, index, selected) {
   var today = localDateString();
   var date = String(r.remind_date || '').substring(0, 10);
-  var overdueDays = date ? Math.round((new Date(today + 'T00:00:00') - new Date(date + 'T00:00:00')) / 86400000) : 0;
+  var overdueDays = date ? Math.round((new Date(today + 'T00:00:00').getTime() - new Date(date + 'T00:00:00').getTime()) / 86400000) : 0;
   var overdueLabel = overdueDays > 0 ? ('逾期 ' + overdueDays + ' 天') : '';
   var name = r.customer_company || r.customer_name || '未命名客户';
   var action = r.task_title || r.title || r.content || '联系客户';
@@ -6829,7 +6852,7 @@ function todayTaskIdsFromDom() {
 function refreshTodayTaskIndexes() {
   document.querySelectorAll('#todayReminders .today-task-row').forEach(function(row, index) {
     var indexEl = row.querySelector('.today-task-index');
-    if (indexEl) indexEl.textContent = index + 1;
+    if (indexEl) indexEl.textContent = String(index + 1);
   });
 }
 
@@ -7246,7 +7269,7 @@ function renderTodayFocus(r) {
 function todayWhenText(dateValue) {
   var date = String(dateValue || '').substring(0, 10);
   if (!date) return '';
-  var diff = Math.round((new Date(date + 'T00:00:00') - new Date(localDateString() + 'T00:00:00')) / 86400000);
+  var diff = Math.round((new Date(date + 'T00:00:00').getTime() - new Date(localDateString() + 'T00:00:00').getTime()) / 86400000);
   var base = formatChineseDate(date);
   if (isNaN(diff)) return base;
   if (diff < 0) return base + ' · 已逾期 ' + (-diff) + ' 天';
@@ -8424,7 +8447,7 @@ async function loadCustomers(options) {
   setListPending(customerTable, true);
   try {
     renderSavedCustomerViews();
-    var params = new URLSearchParams({ search: search, view: customerView, page: customerPage, per_page: customerView === 'priority' ? 100 : 30, sort: 'updated_at', order: 'desc' });
+    var params = new URLSearchParams({ search: search, view: customerView, page: String(customerPage), per_page: customerView === 'priority' ? '100' : '30', sort: 'updated_at', order: 'desc' });
     var debugParams = new URLSearchParams(window.location.search);
     var debugRowCount = debugParams.has('motion_debug') ? Math.min(300, Math.max(0, Number(debugParams.get('motion_rows')) || 0)) : 0;
     if (debugRowCount) {
@@ -9284,7 +9307,7 @@ function renderCustomerTable(tbodyId, customers, type) {
   var tbody = document.getElementById(tbodyId);
   if (!customers || customers.length === 0) {
     tbody.innerHTML = '<div class="empty-state"><p>暂未找到客户</p></div>';
-    return;
+    return Promise.resolve([]);
   }
   if (type === 'existing') {
     customers.forEach(function(customer) {
@@ -9478,7 +9501,7 @@ function initCustomerPrioritySorting() {
       ghost.style.top = Math.round(rowRect.top) + 'px';
       ghost.style.width = Math.round(rowRect.width) + 'px';
       ghost.style.height = Math.round(rowRect.height) + 'px';
-      var dragHeading = row.querySelector('.customer-company-heading').cloneNode(true);
+      var dragHeading = /** @type {Element} */ (row.querySelector('.customer-company-heading').cloneNode(true));
       dragHeading.querySelectorAll('button').forEach(function(button) { button.removeAttribute('onclick'); button.tabIndex = -1; });
       ghost.appendChild(dragHeading);
       var dragHint = document.createElement('span');
@@ -10493,13 +10516,13 @@ function applyCustomerDraft(customerId) {
 
 document.addEventListener('input', function(event) {
   var target = event.target;
-  if (!target || !target.closest || !target.closest('#customerEditModal')) return;
+  if (!(target instanceof Element) || !target.closest('#customerEditModal')) return;
   if (CUSTOMER_DRAFT_FIELDS.indexOf(target.id) < 0) return;
   scheduleCustomerDraftSave();
 }, true);
 document.addEventListener('change', function(event) {
   var target = event.target;
-  if (!target || !target.closest || !target.closest('#customerEditModal')) return;
+  if (!(target instanceof Element) || !target.closest('#customerEditModal')) return;
   if (CUSTOMER_DRAFT_FIELDS.indexOf(target.id) < 0) return;
   scheduleCustomerDraftSave();
 }, true);
@@ -10906,6 +10929,7 @@ function setCustomerTaskDate(days, button) {
 
 // ---- 客户工作区：日期与计数 ----
 var CW_WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+/** @param {any} iso @returns {Date | null} */
 function cwDate(iso) {
   var value = normalizeDateString(iso);
   var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -10918,7 +10942,7 @@ function cwMonthDay(iso) {
 function cwDaysFromToday(iso) {
   var date = cwDate(iso);
   var today = cwDate(localDateString());
-  return date && today ? Math.round((date - today) / 86400000) : null;
+  return date && today ? Math.round((date.getTime() - today.getTime()) / 86400000) : null;
 }
 // "9 月 29 日 · 周二 · 2 天后"; an overdue step only says so in words.
 function cwWhen(iso) {
@@ -11231,14 +11255,17 @@ var CUSTOMER_TIMEZONE_OPTIONS = [
   ['Pacific/Auckland', '新西兰', '奥克兰', 'new zealand auckland']
 ].map(function(r) { return { value: r[0], name: r[1], city: r[2], en: r[3] }; });
 
+/** @param {string} tz @returns {{ value: string, name: string, city: string, en: string } | null} */
 function customerTimezoneOption(tz) {
   return CUSTOMER_TIMEZONE_OPTIONS.filter(function(item) { return item.value === tz; })[0] || null;
 }
 // 时钟和按钮上只说“哪里”：已知的说国家，不认识的退回城市名（Asia/Almaty → Almaty）。
+/** @param {string} tz @returns {string} */
 function customerTimezonePlace(tz) {
   var o = customerTimezoneOption(tz);
   return o ? o.name : String(tz || '').split('/').pop().replace(/_/g, ' ');
 }
+/** @param {string} tz @param {number} ms @returns {{ time: string, utc: string, off: number } | null} */
 function customerTimezoneNow(tz, ms) {
   try {
     var p = tideDateParts(tz, ms);
@@ -11293,9 +11320,9 @@ function openCustomerTimezonePicker(trigger) {
   var root = trigger.closest('.cw-tz');
   var current = trigger.getAttribute('data-tz') || '';
   var ms = Date.now();
-  var rows = CUSTOMER_TIMEZONE_OPTIONS.slice();
-  if (current && !customerTimezoneOption(current)) rows.push({ value: current, name: customerTimezonePlace(current), city: current, en: current });
-  rows = rows.map(function(o) { return { o: o, now: customerTimezoneNow(o.value, ms) }; })
+  var options = CUSTOMER_TIMEZONE_OPTIONS.slice();
+  if (current && !customerTimezoneOption(current)) options.push({ value: current, name: customerTimezonePlace(current), city: current, en: current });
+  var rows = options.map(function(o) { return { o: o, now: customerTimezoneNow(o.value, ms) }; })
     .filter(function(r) { return r.now; })
     .sort(function(a, b) { return a.now.off - b.now.off; });
   var pop = document.createElement('div');
@@ -11358,7 +11385,7 @@ function openCustomerTimezonePicker(trigger) {
     else if (e.key === 'Tab') { closeCustomerTimezonePicker(); }
   });
   pop._trigger = trigger;
-  pop._outside = function(e) { if (!pop.contains(e.target) && e.target !== trigger && !trigger.contains(e.target)) closeCustomerTimezonePicker(); };
+  pop._outside = function(e) { var target = /** @type {Node} */ (e.target); if (!pop.contains(target) && target !== trigger && !trigger.contains(target)) closeCustomerTimezonePicker(); };
   document.addEventListener('mousedown', pop._outside, true);
   // 资料栏会裁掉溢出的内容，所以弹层按屏幕定位：下面放不下就往上开。
   (trigger.closest('#customerEditModal') || document.body).appendChild(pop);
@@ -13729,7 +13756,7 @@ function completeDueText(remindDate) {
   var today = localDateString(new Date());
   if (due === today) return ' · 今天到期';
   if (due > today) return ' · ' + formatChineseDate(due) + '到期';
-  var days = Math.round((new Date(today + 'T12:00:00') - new Date(due + 'T12:00:00')) / 86400000);
+  var days = Math.round((new Date(today + 'T12:00:00').getTime() - new Date(due + 'T12:00:00').getTime()) / 86400000);
   return ' · 原定 ' + formatChineseDate(due) + ' · 逾期 ' + days + ' 天';
 }
 
@@ -13745,7 +13772,7 @@ function renderCompleteWhen() {
   tzEl.classList.remove('is-warn');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) { dateEl.textContent = '选择日期'; weekEl.textContent = ''; return; }
   var day = new Date(value + 'T12:00:00');
-  var ahead = Math.round((day - new Date(localDateString(new Date()) + 'T12:00:00')) / 86400000);
+  var ahead = Math.round((day.getTime() - new Date(localDateString(new Date()) + 'T12:00:00').getTime()) / 86400000);
   dateEl.textContent = formatChineseDate(value);
   weekEl.textContent = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][day.getDay()] + (ahead > 0 ? ' · ' + ahead + ' 天后' : '');
   if (!_completeTimezone) return;
@@ -15380,7 +15407,7 @@ function initHighlightInteractions() {
     _hl_apply(button.dataset.color);
     menu.hidden = true;
   });
-  document.addEventListener('pointerdown', function(event) { if (!menu.contains(event.target)) menu.hidden = true; });
+  document.addEventListener('pointerdown', function(event) { if (!menu.contains(/** @type {Node} */ (event.target))) menu.hidden = true; });
   document.querySelectorAll('.rich-text-area[contenteditable="true"]').forEach(function(editor) {
     editor.addEventListener('paste', function(event) {
       event.preventDefault();
@@ -15749,6 +15776,7 @@ async function loadSystemInfo() {
 var companyMemories = [];
 var companyMemoriesCanEdit = false;
 var companyMemoriesToday = '';
+/** @type {Record<string, any>} */
 var companyMemoryEditingApplies = {};
 
 function memoryKindLabel(kind) {
@@ -15759,10 +15787,12 @@ function memoryStatusLabel(status) {
   return {draft: '草案', active: '生效中', superseded: '已被取代', retired: '已停用', rejected: '已拒绝'}[status] || status || '';
 }
 
+/** @param {any} value @returns {string[]} */
 function memorySplitList(value) {
   return String(value || '').split(/[,，]/).map(function(item) { return item.trim(); }).filter(Boolean);
 }
 
+/** @param {any} value @returns {string[]} */
 function memoryListValues(value) {
   if (value === null || value === undefined || value === '') return [];
   if (Array.isArray(value)) return value.map(function(item) { return String(item).trim(); }).filter(Boolean);
@@ -15964,6 +15994,7 @@ function collectMemoryForm() {
   if ((kind === 'rule' || kind === 'price') && !topicKey) throw new Error('硬规则和价格必须填写主题键');
   var tasks = [];
   document.querySelectorAll('#memoryTaskChecks input[type="checkbox"]:checked').forEach(function(box) { tasks.push(box.value); });
+  /** @type {Record<string, any>} */
   var appliesWhen = Object.assign({}, companyMemoryEditingApplies);
   if (tasks.length) appliesWhen.task = tasks; else delete appliesWhen.task;
   var market = memorySplitList(document.getElementById('memoryMarket').value);
@@ -16956,7 +16987,7 @@ function savePendingCustomerForm() {
 }
 
 document.querySelectorAll('.modal-overlay').forEach(function(overlay) {
-  overlay.addEventListener('click', function(e) {
+  overlay.addEventListener('click', /** @this {HTMLElement} */ function(e) {
     if (e.target !== this || this.id === 'unsavedChangesModal') return;
     if (this.id === 'whatsNewModal') closeWhatsNewModal();
     else closeModal(this.id);
@@ -17114,7 +17145,7 @@ document.addEventListener('keydown', function(event) {
   if (!modal || !modal.classList.contains('show')) return;
   var open = document.querySelectorAll('.modal-overlay.show');
   if (open[open.length - 1] !== modal) return;
-  var target = event.target;
+  var target = event.target instanceof Element ? event.target : null;
   if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     if (!target || !target.classList || !target.classList.contains('cw-tab')) return;
@@ -17591,6 +17622,7 @@ function entryReset() {
 function entryOpen(field, commit) {
   if (!field || _entryLaunch.entered || _entryLaunch.busy) return;
   var userId = field.getAttribute('data-user-id');
+  /** @type {{ id: any, name?: string, label?: string, color?: string, password_login?: any } | null} */
   var user = null;
   _entryLaunch.users.forEach(function(candidate) {
     if (String(candidate.id) === String(userId)) user = candidate;
@@ -17609,7 +17641,7 @@ function entryOpen(field, commit) {
   if (overlay) overlay.classList.add('is-launching');
   launch.style.setProperty('--tone', getComputedStyle(field).backgroundColor);
   if (nameEl) launch.style.setProperty('--entry-name', getComputedStyle(nameEl).fontSize);
-  launchName.textContent = nameEl ? nameEl.textContent : (user.name || user.label || user.id);
+  launchName.textContent = nameEl ? nameEl.textContent : (user ? (user.name || user.label || user.id) : '');
   launch.setAttribute('aria-hidden', 'false');
   launch.style.transition = 'none';
   launch.style.left = rect.left + 'px';
@@ -17998,6 +18030,7 @@ function showLogin() {
     }).join('');
     entryFieldEls().forEach(function(field, index) {
       field.style.setProperty('--entry-d', (index * 0.07).toFixed(2) + 's');
+      /** @type {{ id: any, name: string, color?: string } | null} */
       var match = null;
       users.forEach(function(candidate) {
         if (String(candidate.id) === String(field.getAttribute('data-user-id'))) match = candidate;
@@ -18151,7 +18184,7 @@ async function showApp() {
   var fromOverviewBoard = _loginFromOverviewBoard && initialRoute.page === 'overview';
   _loginFromOverviewBoard = false;
   if (fromOverviewBoard) {
-    initialRoute = { page: 'dashboard', customerId: 0, search: window.location.search || '' };
+    initialRoute = { page: 'dashboard', customerId: 0, customerRef: '', search: window.location.search || '' };
   }
   var explicitRoute = window.location.pathname !== '/' && !fromOverviewBoard;
   applyRouteQuery(initialRoute);
@@ -18175,6 +18208,22 @@ async function showApp() {
 }
 
 // ========== OVERVIEW（全新设计：周报为主体 + 可展开客户表）==========
+/**
+ * @typedef {{
+ *   colors: Record<string, string>,
+ *   labels: Record<string, string>,
+ *   _custOpen: boolean,
+ *   _allCusts: any[],
+ *   _weeklyLoadToken: number,
+ *   _detailToken: number,
+ *   _detailController: AbortController | null,
+ *   _weekData: Record<string, any>,
+ *   _status: Record<string, string>,
+ *   _usersLoaded: boolean,
+ *   _lit: string
+ * }} OverviewState
+ */
+/** @type {OverviewState} */
 var OV = {
   colors: { hamid: '#8B9DAF', amy: '#C4877A', kelley: '#8BA88A' },
   labels: { hamid: 'Hamid', amy: 'Amy', kelley: 'Kelley' },
@@ -19142,11 +19191,13 @@ function dialogueAwaitingCount() { return Number(dialogueCounts.awaiting_human |
 
 function dialogueNavBadge() {
   var tabCount = document.getElementById('dialogueNavCount');
-  if (tabCount) tabCount.textContent = dialogueAwaitingCount() || '';
+  var count = dialogueAwaitingCount();
+  if (tabCount) tabCount.textContent = count ? String(count) : '';
   updateInboxNavCount();
 }
 
 // 顶上一排读数：等你回复 / 助手处理中 / 本周已归档 / 等你最久的那条等了多久。
+/** @param {any} value @returns {{ n: number, u: string } | ''} */
 function dialogueWaitShort(value) {
   if (!value) return '';
   var then = new Date(value);
@@ -19192,7 +19243,9 @@ function dialogueRulerHtml() {
   if (!items.length) return '';
   var max = Math.max(1440, Math.max.apply(null, items.map(function(item) { return item.minutes; })) * 1.06);
   var pos = function(minutes) { return Math.min(100, Math.sqrt(minutes / max) * 100); };
-  var marks = [[60, '1 小时'], [360, '6 小时'], [1440, '1 天'], [2880, '2 天'], [10080, '7 天']].filter(function(mark) { return mark[0] <= max; })
+  /** @type {[number, string][]} */
+  var markDefs = [[60, '1 小时'], [360, '6 小时'], [1440, '1 天'], [2880, '2 天'], [10080, '7 天']];
+  var marks = markDefs.filter(function(mark) { return mark[0] <= max; })
     .map(function(mark) { return '<span class="dialogue-ruler-mark" style="left:' + pos(mark[0]).toFixed(1) + '%">' + mark[1] + '</span>'; }).join('');
   var ticks = items.map(function(item) {
     var thread = item.thread;
@@ -19916,7 +19969,7 @@ function paintDialogueMarks(marks) {
   var walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
   var node;
   while ((node = walker.nextNode())) {
-    var at = node.data.toLowerCase().indexOf(needle);
+    var at = /** @type {Text} */ (node).data.toLowerCase().indexOf(needle);
     if (at < 0) continue;
     var range = document.createRange();
     range.setStart(node, at);
@@ -20375,7 +20428,7 @@ function dialogueWorkbuddyGateHtml() {
       '<button type="button" class="btn btn-sm" onclick="loadDialogueWorkbuddyStatus()">重试</button></div>';
   }
   if (view !== 'gate') return '';
-  var login = dialogueWorkbuddyLogin || {};
+  var login = dialogueWorkbuddyLogin;
   var html = '<div class="dialogue-wb-top dialogue-wb-gate">' +
     '<button type="button" class="btn btn-sm btn-primary dialogue-wb-login" onclick="startDialogueWorkbuddyLogin()"' + (login.busy ? ' disabled' : '') + '>登录 WorkBuddy</button>';
   if (login.busy && login.url) {
@@ -20402,7 +20455,7 @@ function dialogueWorkbuddyBarHtml() {
     credits = '<span class="dialogue-wb-credits tnum">积分 ' + escapeHtml(String(status.credits)) +
       (status.credits_total !== null && status.credits_total !== undefined && status.credits_total !== '' ? ' / ' + escapeHtml(String(status.credits_total)) : '') + '</span>';
   }
-  var login = dialogueWorkbuddyLogin || {};
+  var login = dialogueWorkbuddyLogin;
   var html = '<div class="dialogue-wb-top dialogue-wb-bar">' +
     '<span class="dialogue-wb-who">WorkBuddy · ' + escapeHtml(who) + '</span>' +
     credits +

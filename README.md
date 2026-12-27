@@ -105,6 +105,7 @@ CRM_ENV=development TRADE_OS_DEV_SQLITE=1 .venv/bin/python desktop.py
 .venv/bin/python -m unittest discover -s tests -p "test_*.py" -v
 .venv/bin/python -m py_compile app.py db.py scheduler.py serve.py serve_rehearsal.py
 node --check app/static/app.js
+npm run typecheck
 (cd browser-extension && npm test)
 ```
 
@@ -137,7 +138,7 @@ SQL 文件的 SHA-256 到 `audit.schema_migrations`，并要求完整
 -s tests -p 'test_postgres_rehearsal.py'` 时，如果没有明确的 loopback DSN，
 测试会安全跳过；不把生产 DSN 当作测试环境。
 
-首次在本机开发时，创建 Python 虚拟环境并安装固定依赖；浏览器扩展测试也需安装其锁定的开发依赖：
+首次在本机开发时，创建 Python 虚拟环境并安装固定依赖；浏览器扩展测试与前端类型检查（`typescript`）也需安装其锁定的开发依赖：
 
 ```bash
 python3 -m venv .venv

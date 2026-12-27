@@ -2,10 +2,12 @@
   "name": "trosa-browser-extension-tests",
   "private": true,
   "scripts": {
-    "test": "node tests/runtime.test.cjs && node tests/assignment-flow.test.cjs && node tests/smoke.test.js && node tests/empty-read-retry.test.cjs"
+    "test": "npm run typecheck && node tests/runtime.test.cjs && node tests/assignment-flow.test.cjs && node tests/smoke.test.js && node tests/empty-read-retry.test.cjs",
+    "typecheck": "tsc -p ../tsconfig.json"
   },
   "devDependencies": {
     "jsdom": "27.4.0",
-    "playwright": "1.63.0"
+    "playwright": "1.63.0",
+    "typescript": "5.9.3"
   }
 }
