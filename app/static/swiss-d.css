@@ -1850,8 +1850,6 @@ html.motion-reduced #trosa :is(.ui-menu-trigger,.ld-ghost,.room-act,.customer-pi
   cursor: pointer;
 }
 #todayRoom .day-action svg { width: 22px; height: 22px; }
-#todayRoom #desktopCapture { margin-left: auto; padding-inline: 18px; background: #111; color: white; }
-#todayRoom #desktopCapture:hover { background: var(--pen); }
 #todayRoom [hidden].day-action { display: none; }
 #trosa #todayRoom .tide-chart-title h2 { font-size: 1.25rem; line-height: 1.35; margin: 0 0 6px; }
 @media(max-width: 700px) {
@@ -1859,7 +1857,6 @@ html.motion-reduced #trosa :is(.ui-menu-trigger,.ld-ghost,.room-act,.customer-pi
   #loginOverlay .entry-signature svg { width: 52%; margin: 0; }
   #todayRoom .day-tools { gap: 0; justify-content: space-between; }
   #todayRoom .day-action { font-size: 13px; flex-direction: column; gap: 4px; padding: 8px 2px; }
-  #todayRoom #desktopCapture { padding: 8px 4px; margin-left: 0; }
   #todayRoom .day-title { gap: 6px; }
 }
 @media (min-width:821px) and (max-width:1024px){
@@ -1930,8 +1927,6 @@ html[data-desktop="darwin"] #loginOverlay::before {
   html[data-desktop] #trosa #customerEditModal .cw-focus { grid-area:2/2; overflow-y:auto; padding:0 6px 8px; }
   html[data-desktop] #trosa #customerEditModal .cw-readouts { grid-area:3/2; }
 }
-html[data-desktop] #trosa #customerEditModal .cw-nav-indicator { background:#2455d9; }
-html[data-desktop] #trosa #customerEditModal .cw-desktop-action { color:#2455d9; }
 html[data-desktop] #trosa #customerEditModal .cw-ptitle { font-size:17px; font-weight:600; }
 html[data-desktop] #trosa #customerEditModal .cw-focus > .cw-k { font-size:17px; font-weight:600; color:#111; }
 @media(max-width:1024px) {
@@ -1987,3 +1982,28 @@ html[data-desktop] #trosa .room-bot { background:#fff; }
 html[data-desktop] #trosa #loginOverlay .entry-sheet { width:min(100%, 420px); grid-template-columns:minmax(0, 1fr); }
 html[data-desktop] #trosa #loginOverlay .entry-signature { display:none; }
 html[data-desktop] #trosa .room-brand { display:none; }
+
+html[data-desktop] #trosa #roomTop #desktopCapture {
+  flex:none; min-height:36px; border:0; background:none; color:var(--dl-ink);
+  font:600 14px/1.4 var(--sw-font); padding:0 10px; cursor:pointer;
+}
+html[data-desktop] #trosa #roomTop #desktopCapture:hover { background:var(--dl-hair-2); }
+html[data-desktop] #trosa #todayRoom .day-title h1 { font-size:30px !important; }
+html[data-desktop] #trosa #todayRoom .day-title svg { width:40px; color:var(--dl-ink); }
+html[data-desktop] #trosa #todayRoom #dashDate { font-size:16px; margin:0; }
+html[data-desktop] #trosa #todayRoom .day-heading { margin-bottom:14px; }
+html[data-desktop] #trosa #todayRoom .day-tools { padding:2px 0; margin-bottom:16px; }
+html[data-desktop] #trosa #todayRoom .day-action { font-size:14px; padding:8px; }
+html[data-desktop] #trosa #todayRoom .day-action:is(:hover,:focus-visible),
+html[data-desktop] #trosa #loginOverlay .entry-field:is(:hover,:focus-visible) {
+  color:var(--dl-ink); background:var(--dl-hair-2);
+}
+html[data-desktop] #trosa #customerEditModal .cw-desktop-action { color:var(--dl-ink); }
+html[data-desktop] #trosa #customerEditModal .cw-nav-indicator { background:var(--dl-ink); }
+html[data-desktop] #trosa .modal-overlay > .modal { border-radius:2px !important; }
+html[data-desktop] #trosa .modal-overlay > .modal .modal-header h3::after { content:none; }
+html[data-desktop] #trosa .modal-overlay > .modal :is(.modal-header,.modal-footer) { flex-shrink:0; }
+@media(max-width:600px) {
+  html[data-desktop] #trosa #roomTop .room-key kbd { display:none; }
+  html[data-desktop] #trosa #roomTop .desktop-nav { overflow-x:auto; }
+}

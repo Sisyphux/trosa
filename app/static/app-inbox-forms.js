@@ -426,6 +426,8 @@ function inboxDateLabel(value) {
 
 const captureButton = document.getElementById('desktopCapture');
 if (captureButton && window.trosaDesktop?.isDesktop && window.trosaDesktop.openQuickCapture) {
+  document.querySelector('#roomTop .room-key')?.before(captureButton);
+  captureButton.title = window.trosaDesktop.platform === 'darwin' ? '快速记录 (⇧⌘空格)' : '快速记录 (Ctrl+Shift+空格)';
   captureButton.hidden = false;
   captureButton.addEventListener('click', async function() {
     try { if (await window.trosaDesktop.openQuickCapture({}) === false) throw new Error(); }

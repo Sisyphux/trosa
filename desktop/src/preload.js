@@ -51,6 +51,7 @@ const captureApi = {
   isDesktop: true,
   platform: process.platform,
   close: () => invoke('quick:close'),
+  setBusy: (busy) => ipcRenderer.send('quick:busy', Boolean(busy)),
   baseUrl: () => invoke('app:base-url'),
   customers: (term) => invoke('capture:customers', term),
   customersByIds: (ids) => invoke('capture:customers-by-ids', ids),

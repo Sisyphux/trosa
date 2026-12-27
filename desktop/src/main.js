@@ -220,6 +220,15 @@ function wireWebContents(webContents, { customerWindow = false } = {}) {
   for (const event of ['did-navigate', 'did-navigate-in-page', 'dom-ready']) {
     webContents.on(event, () => schedulePollSoon());
   }
+  wireContextMenu(webContents);
+  webContents.on('render-process-gone', (event, details) => {
+    if (IS_E2E || details.reason === 'clean-exit') return;
+    log(`renderer gone ${details.reason}`);
+    webContents.reload();
+  });
+}
+
+function wireContextMenu(webContents) {
   webContents.on('context-menu', (event, params) => {
     const template = [];
     if (params.linkURL) {
@@ -246,11 +255,6 @@ function wireWebContents(webContents, { customerWindow = false } = {}) {
     }
     if (!template.length) return;
     Menu.buildFromTemplate(template).popup({ window: BrowserWindow.fromWebContents(webContents) || undefined });
-  });
-  webContents.on('render-process-gone', (event, details) => {
-    if (IS_E2E || details.reason === 'clean-exit') return;
-    log(`renderer gone ${details.reason}`);
-    webContents.reload();
   });
 }
 
@@ -302,7 +306,7 @@ function createMainWindow({ restorePage } = {}) {
   win.webContents.on('did-fail-load', (event, code, description, url, isMainFrame) => {
     if (!isMainFrame || code === -3) return;
     log(`did-fail-load ${code} ${description}`);
-    showRetryPage(win, description, url);
+    showRetryPage(win, url);
   });
   const target = isOurUrl(restorePage || '') ? restorePage : core.pageUrl(BASE_URL, 'dashboard');
   win.loadURL(target).catch((error) => log(`load failed ${error && error.message}`));
@@ -317,12 +321,12 @@ function injectPageHelpers() {
 }
 
 /** 断网/服务不可达时的重试页：说明状态 + 自动重试 + 手动重试。 */
-function showRetryPage(win, description, failedUrl) {
+function showRetryPage(win, failedUrl) {
   if (!win || win.isDestroyed()) return;
   const retryTarget = isOurUrl(failedUrl || '') ? failedUrl : core.pageUrl(BASE_URL, 'dashboard');
   const html = `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src ${new URL(retryTarget).origin}">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>连接中断</title>
 <style>
   body { min-height:100vh; margin:0; display:grid; place-items:center; background:#fff;
@@ -334,11 +338,11 @@ function showRetryPage(win, description, failedUrl) {
   .row { display:flex; gap:8px; margin-top:24px; }
   button { border:0; background:#111; color:#fff; font:inherit; font-weight:550;
            padding:9px 18px; border-radius:5px; cursor:pointer; }
-  button:hover { background:#2455d9; }
-  button:focus-visible { outline:2px solid #2455d9; outline-offset:2px; }
+  button:hover { background:#333; }
+  button:focus-visible { outline:2px solid #111; outline-offset:2px; }
   .quiet { background:white; color:#111; }
-  .quiet:hover { background:#eff4ff; color:#2455d9; }
-  .status.online { color:#2455d9; }
+  .quiet:hover { background:#eee; }
+
 </style></head>
 <body><main>
   <h1>无法连接服务器</h1>
@@ -347,37 +351,35 @@ function showRetryPage(win, description, failedUrl) {
     <button id="retry" type="button">重试</button>
     <button id="help" class="quiet" type="button">连接帮助</button>
   </div>
-  <div class="status" id="status" role="status" aria-live="polite">正在等待网络恢复…</div>
+  <div class="status" id="status" role="status" aria-live="polite">网络恢复后会自动重试。</div>
 </main>
 <script>
   const target = ${JSON.stringify(retryTarget)};
-  const status = document.getElementById('status');
   const retry = () => { location.href = target; };
   document.getElementById('retry').addEventListener('click', retry);
   document.getElementById('help').addEventListener('click', () => { window.trosaDesktop && window.trosaDesktop.openOfflineHelp(); });
-  let tries = 0;
-  const tick = async () => {
-    tries += 1;
-    try {
-      const response = await fetch(target, { method: 'GET', mode: 'no-cors', credentials: 'include', cache: 'no-store' });
-      if (response.ok || response.type === 'opaque') {
-        status.textContent = '已连上，正在回到工作台…';
-        status.classList.add('online');
-        location.href = target;
-        return;
-      }
-    } catch (error) {}
-    const delay = Math.min(15000, 3000 + tries * 1500);
-    status.textContent = '正在等待网络恢复…';
-    setTimeout(tick, delay);
-  };
-  setTimeout(tick, 2000);
+  document.getElementById('retry').focus();
   window.addEventListener('online', retry);
 </script>
 </body></html>`;
-  win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {
-    win.loadURL(retryTarget).catch(() => {});
-  });
+  const offline = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+  const stillOffline = () => !win.isDestroyed() && win.webContents.getURL() === offline;
+  // Keep the offline page disconnected. Only probe the configured site, and
+  // never take over a window that has navigated away while the probe ran.
+  async function probe() {
+    if (!stillOffline()) return;
+    try {
+      const response = await win.webContents.session.fetch(retryTarget, {
+        method: 'HEAD', redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(6000),
+      });
+      if (stillOffline() && response.status > 0 && response.status < 500) {
+        await win.loadURL(retryTarget);
+        return;
+      }
+    } catch {}
+    if (stillOffline()) setTimeout(probe, 10000);
+  }
+  win.loadURL(offline).then(() => setTimeout(probe, 6000)).catch(() => {});
 }
 
 function openCustomerWindow(customerId) {
@@ -557,6 +559,7 @@ function quickCaptureItem(seed) {
         setTimeout(pollOnce, 1200);
       },
       navigate,
+      wireContextMenu,
     });
   }
   state.quick.open(seed || {});

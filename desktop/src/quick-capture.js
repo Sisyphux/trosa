@@ -9,16 +9,17 @@ const path = require('node:path');
 const { BrowserWindow, screen } = require('electron');
 
 const WIDTH = 480;
-const HEIGHT = 660;
+const HEIGHT = 342;
 const EDGE = 16;
 const HIDE_DELAY_MS = 120;
 
 class QuickCapture {
-  constructor({ app, baseUrl, dataDir, icon, onSaved, navigate, log } = {}) {
+  constructor({ app, baseUrl, dataDir, icon, onSaved, navigate, wireContextMenu, log } = {}) {
     this.app = app || null;
     this.baseUrl = String(baseUrl || '');
     this.dataDir = dataDir || '';
     this.icon = icon;
+    this.wireContextMenu = wireContextMenu;
     this.onSaved = typeof onSaved === 'function' ? onSaved : null;
     this.navigate = typeof navigate === 'function' ? navigate : null;
     this.log = typeof log === 'function' ? log : () => {};
@@ -34,8 +35,8 @@ class QuickCapture {
     const win = new BrowserWindow({
       width: WIDTH,
       height: HEIGHT,
-      minWidth: 460,
-      minHeight: 560,
+      minWidth: 360,
+      minHeight: 286,
       show: false,
       frame: false,
       resizable: true,
@@ -51,6 +52,7 @@ class QuickCapture {
       },
     });
     this.win = win;
+    this.wireContextMenu?.(win.webContents);
 
     // 关窗只隐藏，除非实例正在销毁。
     win.on('close', (event) => {
@@ -59,6 +61,7 @@ class QuickCapture {
       this.hide();
     });
     win.on('closed', () => { if (this.win === win) this.win = null; });
+    win.on('focus', () => this.clearHideTimer());
     win.on('blur', () => { if (!this.busy) this.hideSoon(); });
     win.webContents.on('did-start-loading', () => { this.pageReady = false; });
     win.webContents.on('did-finish-load', () => {
@@ -78,7 +81,10 @@ class QuickCapture {
   placeAtCursor(win) {
     const point = screen.getCursorScreenPoint();
     const area = screen.getDisplayNearestPoint(point).workArea;
-    win.setPosition(area.x + area.width - win.getSize()[0] - EDGE, area.y + EDGE);
+    const [width, height] = win.getSize();
+    const w = Math.min(width, area.width - 2 * EDGE);
+    const h = Math.min(height, area.height - 2 * EDGE);
+    win.setBounds({ x: area.x + area.width - w - EDGE, y: area.y + EDGE, width: w, height: h });
   }
 
   /** 页面还没加载完就先记下来，did-finish-load 后补发。 */
