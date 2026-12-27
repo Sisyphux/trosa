@@ -1,0 +1,137 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18193",
+  "generatedAt": "2026-12-27T08:50:36.500Z",
+  "checks": [
+    {
+      "id": "auto-open",
+      "title": "登录进入应用后自动弹出「新功能」弹窗",
+      "pass": true,
+      "detail": "{\"title\":\"客户对话能帮你问客户了\",\"date\":\"2026年12月26日\"}"
+    },
+    {
+      "id": "content",
+      "title": "展示标题、日期、更新内容与 3 步教程",
+      "pass": true,
+      "detail": "{\"summary\":\"点一下登录，就能在对话里问：这家该找谁、聊到哪了、最近该跟进谁。\",\"changes\":3,\"steps\":3}"
+    },
+    {
+      "id": "demo-present",
+      "title": "弹窗内展示客户 AI 对话教学演示（登录、找客户、聊进度、值得跟进、邮件草稿）",
+      "pass": true,
+      "detail": "{\"phase\":\"0\",\"scenes\":5,\"shown\":[\"0\"],\"captions\":5}"
+    },
+    {
+      "id": "single-primary",
+      "title": "小弹窗只有一个 btn-primary，主按钮是「知道了」",
+      "pass": true,
+      "detail": "[{\"id\":\"modal-close\",\"text\":\"\",\"classes\":\"modal-close\",\"hidden\":false,\"solid\":false},{\"id\":\"wn-btn wn-wb-login\",\"text\":\"登录 WorkBuddy\",\"classes\":\"wn-btn wn-wb-login\",\"hidden\":false,\"solid\":false},{\"id\":\"whatsNewActionButton\",\"text\":\"去对话页登录\",\"classes\":\"btn\",\"hidden\":false,\"solid\":false},{\"id\":\"whatsNewDismissButton\",\"text\":\"知道了\",\"classes\":\"btn btn-primary\",\"hidden\":false,\"solid\":true}]"
+    },
+    {
+      "id": "no-overflow",
+      "title": "桌面宽度下弹窗不溢出屏幕",
+      "pass": true,
+      "detail": "{\"left\":410,\"right\":1030,\"width\":620,\"viewport\":1440}"
+    },
+    {
+      "id": "demo-advances",
+      "title": "教学演示会自动推进阶段并切换场景",
+      "pass": true,
+      "detail": "{\"before\":\"0\",\"after\":{\"phase\":\"1\",\"shown\":[\"1\"]}}"
+    },
+    {
+      "id": "demo-draft-copy",
+      "title": "演示到邮件草稿阶段时显示已复制，场景与光标跟随阶段",
+      "pass": true,
+      "detail": "{\"phase\":\"4\",\"shown\":[\"4\"],\"copyIdle\":\"none\",\"copyDone\":\"block\",\"cursorOpacity\":\"1\"}"
+    },
+    {
+      "id": "dismiss-marks-seen",
+      "title": "点「知道了」记录当前更新为已读",
+      "pass": true,
+      "detail": "[\"customer-ai-workbuddy-2026-12-26\",\"email-verify-2026-12-17\"]"
+    },
+    {
+      "id": "dismiss-stops-demo",
+      "title": "关闭弹窗后教学演示定时器停止",
+      "pass": true,
+      "detail": "null"
+    },
+    {
+      "id": "reload-no-auto-popup",
+      "title": "关闭后刷新页面不再自动弹出",
+      "pass": true,
+      "detail": "open=false"
+    },
+    {
+      "id": "settings-entry",
+      "title": "设置页「个人」分区有「新功能与教程」入口",
+      "pass": true,
+      "detail": "[\"个人偏好\",\"新功能与教程\",\"业务记忆\",\"AI 接口\",\"团队成员\",\"邮件同步\",\"导入与恢复\",\"服务器\",\"系统健康\",\"系统信息\"]"
+    },
+    {
+      "id": "history-list",
+      "title": "设置页列出历史更新",
+      "pass": true,
+      "detail": "[\"客户对话能帮你问客户了 点一下登录，就能在对话里问：这家该找谁、聊到哪了、最近该跟进谁。 2026年12月26日 查看教程\",\"邮箱核验上线 粘贴多个邮箱，一次挑出能发的地址。 2026年12月17日 查看教程\"]"
+    },
+    {
+      "id": "reopen-tutorial",
+      "title": "点历史更新可重新打开对应教程弹窗（邮箱核验演示仍保留）",
+      "pass": true,
+      "detail": "{\"title\":\"邮箱核验上线\",\"rows\":4}"
+    },
+    {
+      "id": "member-isolated",
+      "title": "另一成员未读状态独立，登录后仍会看到公告",
+      "pass": true,
+      "detail": "客户对话能帮你问客户了"
+    },
+    {
+      "id": "esc-marks-seen-and-isolates",
+      "title": "Esc 也标记为已读，且不串到其他成员",
+      "pass": true,
+      "detail": "{\"amySeen\":[\"customer-ai-workbuddy-2026-12-26\",\"email-verify-2026-12-17\"],\"hamidSeen\":[\"customer-ai-workbuddy-2026-12-26\",\"email-verify-2026-12-17\"]}"
+    },
+    {
+      "id": "overlay-marks-seen",
+      "title": "点遮罩也标记为已读",
+      "pass": true,
+      "detail": "[\"customer-ai-workbuddy-2026-12-26\",\"email-verify-2026-12-17\"]"
+    },
+    {
+      "id": "kelley-reload-no-popup",
+      "title": "Kelley 重新加载后不再弹出",
+      "pass": true,
+      "detail": "closed"
+    },
+    {
+      "id": "action-jumps-dialogue",
+      "title": "次按钮「去对话页登录」跳到对话页",
+      "pass": true,
+      "detail": "{\"page\":\"dialogue\",\"dialogueActive\":true,\"path\":\"/inbox\"}"
+    },
+    {
+      "id": "mobile-no-overflow",
+      "title": "375px 宽时公告弹窗不溢出屏幕",
+      "pass": true,
+      "detail": "{\"overflow\":false,\"left\":32,\"right\":343,\"viewport\":375}"
+    }
+  ],
+  "measurements": {},
+  "screenshots": [
+    "01-auto-modal.png",
+    "01b-demo-phase.png",
+    "01c-demo-phase-2.png",
+    "01c-demo-phase-3.png",
+    "01c-demo-phase-4.png",
+    "02-after-reload.png",
+    "03-settings-history.png",
+    "04-reopened-tutorial.png",
+    "05-action-dialogue.png",
+    "06-mobile-375.png"
+  ],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "browser": "chromium 153.0.8010.12"
+}

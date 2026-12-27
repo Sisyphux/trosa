@@ -8,6 +8,24 @@ demo 对应 app/static/index.html 里的教学动画模板；没有就不显示�
 
 UPDATES = [
     {
+        'id': 'customer-ai-workbuddy-2026-12-26',
+        'date': '2026-12-26',
+        'title': '客户对话能帮你问客户了',
+        'summary': '点一下登录，就能在对话里问：这家该找谁、聊到哪了、最近该跟进谁。',
+        'demo': 'workbuddy',
+        'changes': [
+            '在对话页顶部点「登录 WorkBuddy」，登录一次就能用。',
+            '问它这家公司该找谁、最近聊到哪了、最近该跟进谁；也能让它写邮件草稿。',
+            '图片、PDF、Word 和聊天记录压缩包都能发给它读。',
+        ],
+        'steps': [
+            '打开 Inbox →「对话」，或客户详情点「打开客户对话」。',
+            '点顶部「登录 WorkBuddy」，在打开的页面登录。',
+            '在底部输入框直接问。',
+        ],
+        'action': {'label': '去对话页登录', 'page': 'dialogue'},
+    },
+    {
         'id': 'email-verify-2026-12-17',
         'date': '2026-12-17',
         'title': '邮箱核验上线',

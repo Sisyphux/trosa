@@ -16,7 +16,7 @@ const ROOT = path.resolve(__dirname, '..');
 const EXIT_PASS = 0;
 const EXIT_DEFECT = 20;
 const EXIT_INFRA = 21;
-const UPDATE_ID = 'email-verify-2026-12-17';
+const UPDATE_ID = 'customer-ai-workbuddy-2026-12-26';
 
 function parseArgs(argv) {
   const options = { url: process.env.TROSA_REPRO_URL || 'http://127.0.0.1:18191', label: 'run', out: '' };
@@ -148,8 +148,10 @@ async function runScenario(browser, options, outDir, report) {
         demoVisible: !!document.querySelector('#whatsNewDemo .wn-demo') && !document.getElementById('whatsNewDemo').hidden,
         demoPhase: document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '',
         demoRows: overlay.querySelectorAll('#whatsNewDemo .wn-row').length,
+        demoScenes: overlay.querySelectorAll('#whatsNewDemo [data-wn-scene]').length,
+        demoShownScenes: Array.from(overlay.querySelectorAll('#whatsNewDemo [data-wn-scene].is-shown')).map((el) => el.dataset.wnScene),
         demoCaptions: overlay.querySelectorAll('#whatsNewDemo .wn-demo-caption').length,
-        demoEmails: Array.from(overlay.querySelectorAll('#whatsNewDemo .wn-email')).map((el) => el.textContent.trim()),
+        demoText: (document.getElementById('whatsNewDemo')?.textContent || '').replace(/\s+/g, ' ').trim(),
         buttons,
         solidCount: overlay.querySelectorAll('.btn-primary, .cw-primary, .command-primary').length,
         overflow: document.documentElement.scrollWidth > window.innerWidth,
@@ -158,20 +160,23 @@ async function runScenario(browser, options, outDir, report) {
       };
     });
     check('auto-open', '登录进入应用后自动弹出「新功能」弹窗', modalState.visible, JSON.stringify({ title: modalState.title, date: modalState.date }));
-    check('content', '展示标题、日期、更新内容与 4 步教程',
-      modalState.title === '邮箱核验上线' && modalState.date === '2026年12月17日' &&
-      modalState.summary === '粘贴多个邮箱，一次挑出能发的地址。' &&
-      modalState.changes === 5 && modalState.steps === 4 && /信封图标/.test(modalState.body) &&
-      /复制可发送地址/.test(modalState.body) && /深度核验（SMTP）/.test(modalState.body),
+    check('content', '展示标题、日期、更新内容与 3 步教程',
+      modalState.title === '客户对话能帮你问客户了' && modalState.date === '2026年12月26日' &&
+      modalState.summary === '点一下登录，就能在对话里问：这家该找谁、聊到哪了、最近该跟进谁。' &&
+      modalState.changes === 3 && modalState.steps === 3 && /登录 WorkBuddy/.test(modalState.body) &&
+      /邮件草稿/.test(modalState.body) && /聊天记录压缩包/.test(modalState.body),
       JSON.stringify({ summary: modalState.summary, changes: modalState.changes, steps: modalState.steps }));
-    check('demo-present', '弹窗内展示邮箱核验教学演示（四档结果与操作步骤）',
-      modalState.demoVisible && modalState.demoRows === 4 && modalState.demoCaptions === 4 &&
-      modalState.demoEmails.every((email) => /@(acme\.com|partner\.test|invalid\.test)$/.test(email)),
-      JSON.stringify({ phase: modalState.demoPhase, rows: modalState.demoRows, captions: modalState.demoCaptions, emails: modalState.demoEmails }));
+    check('demo-present', '弹窗内展示客户 AI 对话教学演示（登录、找客户、聊进度、值得跟进、邮件草稿）',
+      modalState.demoVisible && modalState.demoScenes === 5 && modalState.demoCaptions === 5 &&
+      modalState.demoShownScenes.join(',') === '0' &&
+      /登录 WorkBuddy/.test(modalState.demoText) && /这家公司该找谁/.test(modalState.demoText) &&
+      /这家最近聊到哪了/.test(modalState.demoText) && /最近有什么值得跟进的/.test(modalState.demoText) &&
+      /邮件草稿/.test(modalState.demoText) && /复制后贴进邮箱发送/.test(modalState.demoText),
+      JSON.stringify({ phase: modalState.demoPhase, scenes: modalState.demoScenes, shown: modalState.demoShownScenes, captions: modalState.demoCaptions }));
     check('single-primary', '小弹窗只有一个 btn-primary，主按钮是「知道了」',
       modalState.solidCount === 1 &&
       modalState.buttons.some((button) => button.id === 'whatsNewDismissButton' && button.text === '知道了' && button.solid) &&
-      modalState.buttons.some((button) => button.id === 'whatsNewActionButton' && button.text === '去客户页试试' && !button.solid && !button.hidden),
+      modalState.buttons.some((button) => button.id === 'whatsNewActionButton' && button.text === '去对话页登录' && !button.solid && !button.hidden),
       JSON.stringify(modalState.buttons));
     check('no-overflow', '桌面宽度下弹窗不溢出屏幕', !modalState.overflow && modalState.rect.left >= 0 && modalState.rect.right <= modalState.rect.viewport,
       JSON.stringify(modalState.rect));
@@ -179,12 +184,37 @@ async function runScenario(browser, options, outDir, report) {
 
     const phaseBefore = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
     await page.waitForTimeout(2500);
-    const phaseAfter = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
-    check('demo-advances', '教学演示会自动推进阶段',
-      phaseBefore === '0' && phaseAfter !== phaseBefore,
+    const phaseAfter = await page.evaluate(() => ({
+      phase: document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '',
+      shown: Array.from(document.querySelectorAll('#whatsNewDemo [data-wn-scene].is-shown')).map((el) => el.dataset.wnScene),
+    }));
+    check('demo-advances', '教学演示会自动推进阶段并切换场景',
+      phaseBefore === '0' && phaseAfter.phase === '1' && phaseAfter.shown.join(',') === '1',
       JSON.stringify({ before: phaseBefore, after: phaseAfter }));
     await page.screenshot({ path: path.join(outDir, '01b-demo-phase.png') });
     report.screenshots.push('01b-demo-phase.png');
+    for (const phase of ['2', '3', '4']) {
+      await page.waitForFunction((target) => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase === target, phase, { timeout: 6000 });
+      await page.waitForTimeout(260);
+      await page.screenshot({ path: path.join(outDir, `01c-demo-phase-${phase}.png`) });
+      report.screenshots.push(`01c-demo-phase-${phase}.png`);
+    }
+    const phase4State = await page.evaluate(() => {
+      const demo = document.querySelector('#whatsNewDemo .wn-demo');
+      const copy = demo?.querySelector('.wn-wb-copy');
+      const cursor = demo?.querySelector('.wn-demo-cursor');
+      return {
+        phase: demo?.dataset.phase || '',
+        shown: Array.from(demo?.querySelectorAll('[data-wn-scene].is-shown') || []).map((el) => el.dataset.wnScene),
+        copyIdle: copy ? getComputedStyle(copy.querySelector('.wn-wb-copy-idle')).display : '',
+        copyDone: copy ? getComputedStyle(copy.querySelector('.wn-wb-copy-done')).display : '',
+        cursorOpacity: cursor ? cursor.style.opacity : '',
+      };
+    });
+    check('demo-draft-copy', '演示到邮件草稿阶段时显示已复制，场景与光标跟随阶段',
+      phase4State.phase === '4' && phase4State.shown.join(',') === '4' &&
+      phase4State.copyIdle === 'none' && phase4State.copyDone !== 'none' && phase4State.cursorOpacity === '1',
+      JSON.stringify(phase4State));
 
     await page.click('#whatsNewDismissButton');
     await page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });
@@ -217,14 +247,18 @@ async function runScenario(browser, options, outDir, report) {
     check('settings-entry', '设置页「个人」分区有「新功能与教程」入口',
       history.entry.includes('新功能与教程') && history.cardVisible,
       JSON.stringify(history.entry));
-    check('history-list', '设置页列出历史更新', history.entries.length === 1 && /邮箱核验上线/.test(history.entries[0]) && /2026年12月17日/.test(history.entries[0]),
+    check('history-list', '设置页列出历史更新',
+      history.entries.length === 2 && /客户对话能帮你问客户了/.test(history.entries[0]) && /2026年12月26日/.test(history.entries[0]) &&
+      /邮箱核验上线/.test(history.entries[1]) && /2026年12月17日/.test(history.entries[1]),
       JSON.stringify(history.entries));
     await shot('03-settings-history.png');
-    await page.click('#whatsNewHistory .whats-new-history-item');
+    await page.click('#whatsNewHistory .whats-new-history-item:nth-child(2)');
     await page.waitForSelector('#whatsNewModal.show', { timeout: 5000 });
     await settle(page);
     const reopenedTitle = await page.locator('#whatsNewTitle').innerText();
-    check('reopen-tutorial', '点历史更新可重新打开对应教程弹窗', reopenedTitle === '邮箱核验上线', reopenedTitle);
+    const reopenedRows = await page.evaluate(() => document.querySelectorAll('#whatsNewDemo .wn-row').length);
+    check('reopen-tutorial', '点历史更新可重新打开对应教程弹窗（邮箱核验演示仍保留）',
+      reopenedTitle === '邮箱核验上线' && reopenedRows === 4, JSON.stringify({ title: reopenedTitle, rows: reopenedRows }));
     await shot('04-reopened-tutorial.png');
 
     await page.click('#whatsNewModal .modal-close');
@@ -241,7 +275,7 @@ async function runScenario(browser, options, outDir, report) {
       await amy.page.waitForSelector('#whatsNewModal.show', { timeout: 15000 });
       await settle(amy.page);
       const amyTitle = await amy.page.locator('#whatsNewTitle').innerText();
-      check('member-isolated', '另一成员未读状态独立，登录后仍会看到公告', amyTitle === '邮箱核验上线', amyTitle);
+      check('member-isolated', '另一成员未读状态独立，登录后仍会看到公告', amyTitle === '客户对话能帮你问客户了', amyTitle);
       await amy.page.keyboard.press('Escape');
       await amy.page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });
       await amy.page.waitForTimeout(350);
@@ -299,17 +333,17 @@ async function runScenario(browser, options, outDir, report) {
       await settle(action.page);
       await action.page.click('#whatsNewActionButton');
       await action.page.waitForSelector('#whatsNewModal:not(.show)', { timeout: 5000 });
-      await action.page.waitForSelector('#page-customers.active', { timeout: 10000 });
+      await action.page.waitForSelector('#page-dialogue.active', { timeout: 10000 });
       await action.page.waitForTimeout(1200);
       const actionState = await action.page.evaluate(() => ({
         page: typeof currentPage === 'undefined' ? '' : currentPage,
-        customersActive: document.getElementById('page-customers')?.classList.contains('active'),
+        dialogueActive: document.getElementById('page-dialogue')?.classList.contains('active'),
         path: location.pathname,
       }));
-      check('action-jumps-customers', '次按钮「去客户页试试」跳到客户页',
-        actionState.customersActive && actionState.page === 'customers',
+      check('action-jumps-dialogue', '次按钮「去对话页登录」跳到对话页',
+        actionState.dialogueActive && actionState.page === 'dialogue',
         JSON.stringify(actionState));
-      await shot('05-action-customers.png', action.page);
+      await shot('05-action-dialogue.png', action.page);
     } finally {
       await action.context.close();
     }

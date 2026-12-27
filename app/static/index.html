@@ -1271,6 +1271,78 @@
   </div>
 </template>
 
+<template id="whatsNewDemoWorkbuddy" data-whats-new-demo="workbuddy">
+  <div class="wn-demo wn-wb-demo" data-demo="workbuddy">
+    <div class="wn-wb-top">
+      <div class="wn-wb-gate">
+        <span class="wn-wb-title">客户对话</span>
+        <button type="button" class="wn-btn wn-wb-login" tabindex="-1" data-wn-cursor="0">登录 WorkBuddy</button>
+      </div>
+      <div class="wn-wb-bar">
+        <span class="wn-wb-who">WorkBuddy · 已登录</span>
+        <span class="wn-wb-credits tnum">积分 128 / 500</span>
+        <span class="wn-wb-model">混元 Hy4.1 Flash · 免费</span>
+      </div>
+    </div>
+    <div class="wn-wb-chat">
+      <div class="wn-wb-scene" data-wn-scene="0">
+        <p class="wn-wb-hint">点「登录 WorkBuddy」，在打开的页面登录；授权完回到这里就能用。不用装软件、不用填 Key。</p>
+      </div>
+      <div class="wn-wb-scene" data-wn-scene="1">
+        <div class="wn-msg is-user"><span class="wn-bubble">这家公司该找谁？</span></div>
+        <div class="wn-msg is-ai">
+          <div class="wn-answer">
+            <p>最该找采购负责人 <b>Jane Doe</b>，邮箱 jane@acme.com（推断）。</p>
+            <div class="wn-card" data-wn-cursor="1">
+              <span class="wn-card-title">联系人 · Jane Doe</span>
+              <span class="wn-card-meta">采购负责人 · jane@acme.com</span>
+              <span class="wn-card-act">确认后存入客户档案</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="wn-wb-scene" data-wn-scene="2">
+        <div class="wn-msg is-user"><span class="wn-bubble">这家最近聊到哪了？</span></div>
+        <div class="wn-msg is-ai">
+          <div class="wn-answer"><p>11 月 28 日报价已发出，客户在等样品测试结果；建议本周三前跟进。</p></div>
+        </div>
+      </div>
+      <div class="wn-wb-scene" data-wn-scene="3">
+        <div class="wn-msg is-user"><span class="wn-bubble">最近有什么值得跟进的？</span></div>
+        <div class="wn-msg is-ai">
+          <div class="wn-answer">
+            <ul class="wn-list">
+              <li><b>Acme Acrylics</b> · 等样品测试结果，3 天前该跟进</li>
+              <li><b>Northwind Plastics</b> · 报价后未回复，7 天前</li>
+              <li><b>Harbor Displays</b> · 新联系人待确认</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="wn-wb-scene" data-wn-scene="4">
+        <div class="wn-msg is-user"><span class="wn-bubble">帮我写一封跟进邮件草稿</span></div>
+        <div class="wn-msg is-ai">
+          <div class="wn-draft">
+            <div class="wn-draft-head"><span>邮件草稿</span><span class="wn-wb-copy" data-wn-cursor="4"><span class="wn-wb-copy-idle">复制草稿</span><span class="wn-wb-copy-done">已复制</span></span></div>
+            <p class="wn-draft-body">Hi Jane, just checking in on the sample test results…</p>
+            <span class="wn-draft-note">复制后贴进邮箱发送</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="wn-demo-foot">
+      <span class="wn-demo-cursor" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.8 1.6L9.8 19 5 3z" fill="currentColor" stroke="var(--dl-paper)" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      </span>
+      <span class="wn-demo-caption is-current" data-phase="0">点「登录 WorkBuddy」，登录一次就能用</span>
+      <span class="wn-demo-caption" data-phase="1">问「这家公司该找谁」</span>
+      <span class="wn-demo-caption" data-phase="2">问「这家最近聊到哪了」</span>
+      <span class="wn-demo-caption" data-phase="3">问「最近有什么值得跟进的」</span>
+      <span class="wn-demo-caption" data-phase="4">让它写一封跟进邮件草稿</span>
+    </div>
+  </div>
+</template>
+
 <!-- Next Task Modal -->
 <div class="modal-overlay" id="customerTaskModal">
   <div class="modal task-action-modal" role="dialog" aria-modal="true" aria-labelledby="customerTaskModalTitle">

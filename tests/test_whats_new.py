@@ -54,7 +54,7 @@ class WhatsNewApiTest(unittest.TestCase):
             conn.close()
         return json.loads(row['value']) if row else None
 
-    def test_updates_list_is_valid_and_email_verify_entry_is_complete(self):
+    def test_updates_list_is_valid_and_entries_are_complete(self):
         updates = self.module.app_updates.UPDATES
         self.assertIsInstance(updates, list)
         self.assertTrue(updates)
@@ -69,8 +69,17 @@ class WhatsNewApiTest(unittest.TestCase):
             self.assertTrue(item['changes'])
             self.assertTrue(1 <= len(item['steps']) <= 4)
             self.assertNotIn('@', json.dumps(item, ensure_ascii=False))
-        email = updates[0]
-        self.assertEqual(email['id'], 'email-verify-2026-12-17')
+        by_id = {item['id']: item for item in updates}
+        self.assertEqual(updates[0]['id'], 'customer-ai-workbuddy-2026-12-26')
+        workbuddy = by_id['customer-ai-workbuddy-2026-12-26']
+        self.assertEqual(workbuddy['date'], '2026-12-26')
+        self.assertEqual(workbuddy['title'], '客户对话能帮你问客户了')
+        self.assertEqual(workbuddy['summary'], '点一下登录，就能在对话里问：这家该找谁、聊到哪了、最近该跟进谁。')
+        self.assertEqual(workbuddy['demo'], 'workbuddy')
+        self.assertEqual(len(workbuddy['changes']), 3)
+        self.assertEqual(len(workbuddy['steps']), 3)
+        self.assertEqual(workbuddy['action'], {'label': '去对话页登录', 'page': 'dialogue'})
+        email = by_id['email-verify-2026-12-17']
         self.assertEqual(email['date'], '2026-12-17')
         self.assertEqual(email['title'], '邮箱核验上线')
         self.assertEqual(email['summary'], '粘贴多个邮箱，一次挑出能发的地址。')

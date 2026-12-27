@@ -1449,6 +1449,12 @@ function startWhatsNewDemo(container) {
   var reduced = document.documentElement.classList.contains('motion-reduced') || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   if (reduced) demo.classList.add('is-reduced');
   var cursor = demo.querySelector('.wn-demo-cursor');
+  var scenes = Array.prototype.slice.call(demo.querySelectorAll('[data-wn-scene]'));
+  var phaseCursors = {};
+  Array.prototype.forEach.call(demo.querySelectorAll('[data-wn-cursor]'), function(el) {
+    phaseCursors[String(el.dataset.wnCursor)] = el;
+  });
+  var hasPhaseCursors = Object.keys(phaseCursors).length > 0;
   var cursorTargets = [
     demo.querySelector('.wn-btn:not(.is-ghost)'),
     demo.querySelector('.wn-result'),
@@ -1462,8 +1468,11 @@ function startWhatsNewDemo(container) {
     captions.forEach(function(caption) {
       caption.classList.toggle('is-current', Number(caption.dataset.phase) === phase);
     });
+    scenes.forEach(function(scene) {
+      scene.classList.toggle('is-shown', Number(scene.dataset.wnScene) === phase);
+    });
     if (!cursor || reduced) return;
-    var target = cursorTargets[phase];
+    var target = hasPhaseCursors ? phaseCursors[String(phase)] : cursorTargets[phase];
     if (!target) { cursor.style.opacity = '0'; return; }
     var cursorBox = cursor.offsetParent || demo;
     var boxRect = cursorBox.getBoundingClientRect();
@@ -1471,7 +1480,7 @@ function startWhatsNewDemo(container) {
     if (!boxRect.width || !targetRect.width) return;
     var x = targetRect.left - boxRect.left + Math.min(targetRect.width / 2, 26);
     var y = targetRect.top - boxRect.top + targetRect.height / 2 - 2;
-    if (phase === 1) { x = targetRect.left - boxRect.left + 42; y = targetRect.top - boxRect.top + 52; }
+    if (!hasPhaseCursors && phase === 1) { x = targetRect.left - boxRect.left + 42; y = targetRect.top - boxRect.top + 52; }
     cursor.style.left = x + 'px';
     cursor.style.top = y + 'px';
     cursor.style.opacity = '1';
