@@ -1966,3 +1966,20 @@ html[data-desktop] #trosa #customerEditModal .cw-focus > .cw-k { font-size:17px;
   content:""; display:block; width:46px; height:3px; margin-top:8px;
   background:#2455d9; border-radius:65% 32% 48% 60%; transform:rotate(-2deg);
 }
+
+/* Desktop shell: common destinations stay available without opening search. */
+.desktop-nav { display: none; }
+html[data-desktop] #trosa .desktop-nav { display:flex; align-items:center; gap:2px; min-width:0; }
+html[data-desktop] #trosa .desktop-nav button { border:0; border-bottom:2px solid transparent; background:none; color:#666; padding:10px 12px 8px; font:inherit; white-space:nowrap; cursor:pointer; }
+html[data-desktop] #trosa .desktop-nav button:hover { color:#151515; background:#f5f5f3; }
+html[data-desktop] #trosa .desktop-nav button[aria-current="page"] { color:#151515; border-bottom-color:#151515; font-weight:600; }
+html[data-desktop] #trosa :is(button,a,input,select,textarea,[tabindex]):focus-visible { outline:2px solid #303030; outline-offset:2px; }
+html[data-desktop] #trosa .room-top { background:#fff; gap:1rem; }
+html[data-desktop] #trosa .room-page { display:none; }
+html[data-desktop] #trosa .room-bot { background:#fff; }
+@media (max-width:700px) {
+  html[data-desktop] #trosa .room-top { gap:.35rem; padding-inline:.5rem; }
+  html[data-desktop] #trosa .room-brand, html[data-desktop] #trosa .room-who { display:none !important; }
+  html[data-desktop] #trosa .desktop-nav button { padding-inline:.55rem; }
+  html[data-desktop] #trosa .room-key { padding-inline:.45rem; }
+}

@@ -3526,3 +3526,25 @@ document.addEventListener('visibilitychange', function() {
   }
 });
 
+
+// Keep the desktop toolbar aligned with the page chosen through any route.
+if (window.trosaDesktop?.isDesktop) {
+  var desktopNav = document.querySelector('.desktop-nav');
+  var desktopPages = document.getElementById('roomMain');
+  function syncDesktopNav() {
+    if (!desktopNav || !desktopPages) return;
+    var active = desktopPages.querySelector('.page-section.active');
+    var page = active ? active.id.replace(/^page-/, '') : '';
+    desktopNav.querySelectorAll('[data-desktop-page]').forEach(function(button) {
+      if (button.dataset.desktopPage === page) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
+  }
+  if (desktopPages) {
+    var desktopPageObserver = new MutationObserver(syncDesktopNav);
+    desktopPages.querySelectorAll(':scope > .page-section').forEach(function(page) {
+      desktopPageObserver.observe(page, { attributes: true, attributeFilter: ['class'] });
+    });
+  }
+  syncDesktopNav();
+}

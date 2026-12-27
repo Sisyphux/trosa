@@ -100,6 +100,12 @@
   <header class="room-top" id="roomTop">
     <button type="button" class="room-brand" id="roomBrand" onclick="openRoomIndex()" aria-haspopup="dialog" aria-expanded="false" aria-controls="roomIndex" aria-label="打开导航与搜索" title="导航与搜索">操作台</button>
     <span class="room-page" id="roomPageName" aria-live="polite">今天</span>
+    <nav class="desktop-nav" aria-label="常用页面">
+      <button type="button" data-desktop-page="dashboard" onclick="switchPage('dashboard')">今天</button>
+      <button type="button" data-desktop-page="dialogue" onclick="openInboxRoom()">Inbox</button>
+      <button type="button" data-desktop-page="customers" onclick="switchPage('customers')">客户</button>
+      <button type="button" data-desktop-page="settings" onclick="switchPage('settings')">设置</button>
+    </nav>
     <span class="room-top-spacer"></span>
     <button type="button" class="room-key" onclick="openRoomIndex()" aria-label="搜索与导航" title="搜索与导航"><svg class="hi" data-hand="search" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M12.9 3.6C7.2 1.8 2.4 6.4 3.6 11.8C5.6 20.7 19.3 17.3 16.8 8.5Q15.8 4.3 11 3.8"/></g><path class="s" pathLength="1" d="M12.9 3.6C7.2 1.8 2.4 6.4 3.6 11.8C5.6 20.7 19.3 17.3 16.8 8.5Q15.8 4.3 11 3.8"/><path class="s" pathLength="1" d="M15 15Q16.8 17.9 21.1 20.5"/></svg><kbd id="roomKeyHint">Ctrl K</kbd></button>
     <span class="room-who" id="sidebarIdentity"><i aria-hidden="true"></i><span id="sidebarUserName">当前用户</span></span>
