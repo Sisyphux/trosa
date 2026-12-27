@@ -176,7 +176,8 @@ async function runScenario(browser, options, outDir, report) {
       /新联系人/.test(modalState.demoText) && /保存联系人/.test(modalState.demoText) &&
       /这家最近聊到哪了/.test(modalState.demoText) && /最近有什么值得跟进的/.test(modalState.demoText) &&
       /创建待办/.test(modalState.demoText) && /邮件草稿/.test(modalState.demoText) &&
-      /复制后贴进邮箱发送/.test(modalState.demoText),
+      /复制后贴进邮箱发送/.test(modalState.demoText) && /正在搜索客户和官网/.test(modalState.demoText) &&
+      /正在思考该跟进谁/.test(modalState.demoText) && /正在写邮件草稿/.test(modalState.demoText),
       JSON.stringify({ phase: modalState.demoPhase, scenes: modalState.demoScenes, shown: modalState.demoShownScenes, captions: modalState.demoCaptions }));
     check('single-primary', '小弹窗只有一个 btn-primary，主按钮是「知道了」',
       modalState.solidCount === 1 &&
@@ -188,31 +189,52 @@ async function runScenario(browser, options, outDir, report) {
     await shot('01-auto-modal.png');
 
     const phaseBefore = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
-    await page.waitForTimeout(4200);
+    await page.waitForFunction(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase === '1', null, { timeout: 8000 });
     const phaseAfter = await page.evaluate(() => ({
       phase: document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '',
       shown: Array.from(document.querySelectorAll('#whatsNewDemo [data-wn-scene].is-shown')).map((el) => el.dataset.wnScene),
       step: (document.querySelector('#whatsNewDemo .wn-demo-step')?.textContent || '').trim(),
       currentDot: Array.from(document.querySelectorAll('#whatsNewDemo .wn-demo-dot')).findIndex((el) => el.classList.contains('is-current')),
     }));
-    check('demo-advances', '教学演示按 3.6 秒一步自动推进，场景、圆点和步数同步',
+    check('demo-advances', '教学演示按 4.2 秒一步自动推进，场景、圆点和步数同步',
       phaseBefore === '0' && phaseAfter.phase === '1' && phaseAfter.shown.join(',') === '1' &&
       phaseAfter.step === '2 / 6' && phaseAfter.currentDot === 1,
       JSON.stringify({ before: phaseBefore, after: phaseAfter }));
+    const workingState = await page.evaluate(() => {
+      const scene = document.querySelector('#whatsNewDemo [data-wn-scene="1"]');
+      const working = scene?.querySelector('.wn-wb-working');
+      const result = scene?.querySelector('.wn-wb-result');
+      return {
+        workingText: (working?.textContent || '').replace(/\s+/g, ' ').trim(),
+        workingDisplay: working ? getComputedStyle(working).display : '',
+        resultDisplay: result ? getComputedStyle(result).display : '',
+        ready: !!scene?.classList.contains('is-ready'),
+      };
+    });
+    check('demo-working', '每步先显示 AI 正在工作（搜索、思考、写），再给出结果',
+      /正在搜索客户和官网/.test(workingState.workingText) && workingState.workingDisplay !== 'none' &&
+      workingState.resultDisplay === 'none' && !workingState.ready,
+      JSON.stringify(workingState));
+    await page.waitForFunction(() => document.querySelector('#whatsNewDemo [data-wn-scene="1"]')?.classList.contains('is-ready'), null, { timeout: 4000 });
+    await page.waitForTimeout(260);
+    await page.screenshot({ path: path.join(outDir, '01b-demo-phase.png') });
+    report.screenshots.push('01b-demo-phase.png');
     await page.hover('#whatsNewDemo .wn-demo');
     const hoverPhase = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
-    await page.waitForTimeout(4200);
+    await page.waitForTimeout(4800);
     const hoverPhaseAfter = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
     await page.mouse.move(10, 10);
-    await page.waitForTimeout(4200);
+    await page.waitForTimeout(4800);
     const resumedPhase = await page.evaluate(() => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase || '');
     check('demo-hover-pause', '鼠标停在演示上暂停，移开后继续下一步',
       hoverPhase === '1' && hoverPhaseAfter === '1' && resumedPhase === '2',
       JSON.stringify({ hoverPhase, hoverPhaseAfter, resumedPhase }));
-    await page.screenshot({ path: path.join(outDir, '01b-demo-phase.png') });
-    report.screenshots.push('01b-demo-phase.png');
     for (const phase of ['2', '3', '4', '5']) {
-      await page.waitForFunction((target) => document.querySelector('#whatsNewDemo .wn-demo')?.dataset.phase === target, phase, { timeout: 6000 });
+      await page.waitForFunction((target) => {
+        const demo = document.querySelector('#whatsNewDemo .wn-demo');
+        const scene = demo?.querySelector(`[data-wn-scene="${target}"]`);
+        return demo?.dataset.phase === target && scene?.classList.contains('is-shown') && scene?.classList.contains('is-ready');
+      }, phase, { timeout: 8000 });
       await page.waitForTimeout(260);
       await page.screenshot({ path: path.join(outDir, `01c-demo-phase-${phase}.png`) });
       report.screenshots.push(`01c-demo-phase-${phase}.png`);

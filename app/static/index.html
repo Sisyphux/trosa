@@ -1272,7 +1272,7 @@
 </template>
 
 <template id="whatsNewDemoWorkbuddy" data-whats-new-demo="workbuddy">
-  <div class="wn-demo wn-wb-demo" data-demo="workbuddy" data-wn-interval="3600">
+  <div class="wn-demo wn-wb-demo" data-demo="workbuddy" data-wn-interval="4200">
     <div class="wn-wb-top">
       <div class="wn-wb-gate">
         <span class="wn-wb-title">客户对话</span>
@@ -1289,65 +1289,80 @@
         <p class="wn-wb-hint">点「登录 WorkBuddy」，在打开的页面登录；授权完回到这里就能用。不用装软件、不用填 Key。</p>
       </div>
       <div class="wn-wb-scene" data-wn-scene="1">
-        <div class="wn-msg is-user"><span class="wn-bubble">这家公司该找谁？</span></div>
-        <div class="wn-msg is-ai">
-          <div class="wn-answer">
-            <p>最该找采购负责人 <b>Jane Doe</b>，邮箱 jane@acme.com（推断）。</p>
-            <div class="wn-card wn-record" data-wn-cursor="1">
-              <span class="wn-card-title">新联系人</span>
-              <div class="wn-record-grid">
-                <span><i>姓名</i>Jane Doe</span>
-                <span><i>职位</i>采购负责人</span>
-                <span><i>邮箱</i>jane@acme.com</span>
-                <span><i>电话</i>+1 555 0100</span>
-                <span class="is-full"><i>LinkedIn</i>linkedin.com/in/janedoe</span>
+        <div class="wn-wb-working"><span class="wn-wb-dots" aria-hidden="true"><i></i><i></i><i></i></span>正在搜索客户和官网…</div>
+        <div class="wn-wb-result">
+          <div class="wn-msg is-user"><span class="wn-bubble">这家公司该找谁？</span></div>
+          <div class="wn-msg is-ai">
+            <div class="wn-answer">
+              <p>最该找采购负责人 <b>Jane Doe</b>，邮箱 jane@acme.com（推断）。</p>
+              <div class="wn-card wn-record" data-wn-cursor="1">
+                <span class="wn-card-title">新联系人</span>
+                <div class="wn-record-grid">
+                  <span><i>姓名</i>Jane Doe</span>
+                  <span><i>职位</i>采购负责人</span>
+                  <span><i>邮箱</i>jane@acme.com</span>
+                  <span><i>电话</i>+1 555 0100</span>
+                  <span class="is-full"><i>LinkedIn</i>linkedin.com/in/janedoe</span>
+                </div>
+                <span class="wn-card-act">保存联系人</span>
               </div>
-              <span class="wn-card-act">保存联系人</span>
             </div>
           </div>
         </div>
       </div>
       <div class="wn-wb-scene" data-wn-scene="2">
-        <div class="wn-msg is-user"><span class="wn-bubble">这家最近聊到哪了？</span></div>
-        <div class="wn-msg is-ai">
-          <div class="wn-answer"><p>11 月 28 日报价已发出，客户在等样品测试结果；建议本周三前跟进。</p></div>
+        <div class="wn-wb-working"><span class="wn-wb-dots" aria-hidden="true"><i></i><i></i><i></i></span>正在翻沟通记录…</div>
+        <div class="wn-wb-result">
+          <div class="wn-msg is-user"><span class="wn-bubble">这家最近聊到哪了？</span></div>
+          <div class="wn-msg is-ai">
+            <div class="wn-answer"><p>11 月 28 日报价已发出，客户在等样品测试结果；建议本周三前跟进。</p></div>
+          </div>
         </div>
       </div>
       <div class="wn-wb-scene" data-wn-scene="3">
-        <div class="wn-msg is-user"><span class="wn-bubble">最近有什么值得跟进的？</span></div>
-        <div class="wn-msg is-ai">
-          <div class="wn-answer">
-            <ul class="wn-list">
-              <li><b>Acme Acrylics</b> · 等样品测试结果，3 天前该跟进</li>
-              <li><b>Northwind Plastics</b> · 报价后未回复，7 天前</li>
-              <li><b>Harbor Displays</b> · 新联系人待确认</li>
-            </ul>
+        <div class="wn-wb-working"><span class="wn-wb-dots" aria-hidden="true"><i></i><i></i><i></i></span>正在思考该跟进谁…</div>
+        <div class="wn-wb-result">
+          <div class="wn-msg is-user"><span class="wn-bubble">最近有什么值得跟进的？</span></div>
+          <div class="wn-msg is-ai">
+            <div class="wn-answer">
+              <ul class="wn-list">
+                <li><b>Acme Acrylics</b> · 等样品测试结果，3 天前该跟进</li>
+                <li><b>Northwind Plastics</b> · 报价后未回复，7 天前</li>
+                <li><b>Harbor Displays</b> · 新联系人待确认</li>
+              </ul>
+            </div>
           </div>
         </div>
       </div>
       <div class="wn-wb-scene" data-wn-scene="4">
-        <div class="wn-msg is-user"><span class="wn-bubble">下周三提醒我跟进样品测试结果</span></div>
-        <div class="wn-msg is-ai">
-          <div class="wn-answer">
-            <p>好，下周三提醒你跟进样品测试结果。</p>
-            <div class="wn-card wn-task" data-wn-cursor="4">
-              <span class="wn-card-title">创建待办</span>
-              <div class="wn-record-grid">
-                <span class="is-full"><i>动作</i>跟进样品测试结果</span>
-                <span class="is-full"><i>日期</i>2026-12-31（周三）</span>
+        <div class="wn-wb-working"><span class="wn-wb-dots" aria-hidden="true"><i></i><i></i><i></i></span>正在写待办…</div>
+        <div class="wn-wb-result">
+          <div class="wn-msg is-user"><span class="wn-bubble">下周三提醒我跟进样品测试结果</span></div>
+          <div class="wn-msg is-ai">
+            <div class="wn-answer">
+              <p>好，下周三提醒你跟进样品测试结果。</p>
+              <div class="wn-card wn-task" data-wn-cursor="4">
+                <span class="wn-card-title">创建待办</span>
+                <div class="wn-record-grid">
+                  <span class="is-full"><i>动作</i>跟进样品测试结果</span>
+                  <span class="is-full"><i>日期</i>2026-12-31（周三）</span>
+                </div>
+                <span class="wn-card-act">创建待办</span>
               </div>
-              <span class="wn-card-act">创建待办</span>
             </div>
           </div>
         </div>
       </div>
       <div class="wn-wb-scene" data-wn-scene="5">
-        <div class="wn-msg is-user"><span class="wn-bubble">帮我写一封跟进邮件草稿</span></div>
-        <div class="wn-msg is-ai">
-          <div class="wn-draft">
-            <div class="wn-draft-head"><span>邮件草稿</span><span class="wn-wb-copy" data-wn-cursor="5"><span class="wn-wb-copy-idle">复制草稿</span><span class="wn-wb-copy-done">已复制</span></span></div>
-            <p class="wn-draft-body">Hi Jane, just checking in on the sample test results…</p>
-            <span class="wn-draft-note">复制后贴进邮箱发送</span>
+        <div class="wn-wb-working"><span class="wn-wb-dots" aria-hidden="true"><i></i><i></i><i></i></span>正在写邮件草稿…</div>
+        <div class="wn-wb-result">
+          <div class="wn-msg is-user"><span class="wn-bubble">帮我写一封跟进邮件草稿</span></div>
+          <div class="wn-msg is-ai">
+            <div class="wn-draft">
+              <div class="wn-draft-head"><span>邮件草稿</span><span class="wn-wb-copy" data-wn-cursor="5"><span class="wn-wb-copy-idle">复制草稿</span><span class="wn-wb-copy-done">已复制</span></span></div>
+              <p class="wn-draft-body">Hi Jane, just checking in on the sample test results…</p>
+              <span class="wn-draft-note">复制后贴进邮箱发送</span>
+            </div>
           </div>
         </div>
       </div>

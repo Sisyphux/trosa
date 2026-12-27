@@ -1,7 +1,7 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18193",
-  "generatedAt": "2026-12-27T12:56:25.966Z",
+  "generatedAt": "2026-12-27T13:20:11.434Z",
   "checks": [
     {
       "id": "auto-open",
@@ -35,9 +35,15 @@
     },
     {
       "id": "demo-advances",
-      "title": "教学演示按 3.6 秒一步自动推进，场景、圆点和步数同步",
+      "title": "教学演示按 4.2 秒一步自动推进，场景、圆点和步数同步",
       "pass": true,
       "detail": "{\"before\":\"0\",\"after\":{\"phase\":\"1\",\"shown\":[\"1\"],\"step\":\"2 / 6\",\"currentDot\":1}}"
+    },
+    {
+      "id": "demo-working",
+      "title": "每步先显示 AI 正在工作（搜索、思考、写），再给出结果",
+      "pass": true,
+      "detail": "{\"workingText\":\"正在搜索客户和官网…\",\"workingDisplay\":\"flex\",\"resultDisplay\":\"none\",\"ready\":false}"
     },
     {
       "id": "demo-hover-pause",

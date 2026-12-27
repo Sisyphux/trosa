@@ -1433,10 +1433,15 @@ function renderWhatsNewDemo(item) {
 }
 
 var _whatsNewDemoTimer = null;
+var _whatsNewWorkTimer = null;
 function stopWhatsNewDemo() {
   if (_whatsNewDemoTimer) {
     clearInterval(_whatsNewDemoTimer);
     _whatsNewDemoTimer = null;
+  }
+  if (_whatsNewWorkTimer) {
+    clearTimeout(_whatsNewWorkTimer);
+    _whatsNewWorkTimer = null;
   }
 }
 
@@ -1458,6 +1463,7 @@ function startWhatsNewDemo(container) {
   var dots = Array.prototype.slice.call(demo.querySelectorAll('.wn-demo-dot'));
   var stepEl = demo.querySelector('.wn-demo-step');
   var interval = Number(demo.dataset.wnInterval) || 2200;
+  var workDelay = Number(demo.dataset.wnWorkDelay) || 1200;
   var cursorTargets = [
     demo.querySelector('.wn-btn:not(.is-ghost)'),
     demo.querySelector('.wn-result'),
@@ -1465,26 +1471,15 @@ function startWhatsNewDemo(container) {
     demo.querySelector('.wn-btn.is-ghost')
   ];
   var phase = 0;
-  var apply = function(next) {
-    phase = next % phaseCount;
-    demo.dataset.phase = String(phase);
-    captions.forEach(function(caption) {
-      caption.classList.toggle('is-current', Number(caption.dataset.phase) === phase);
-    });
-    scenes.forEach(function(scene) {
-      scene.classList.toggle('is-shown', Number(scene.dataset.wnScene) === phase);
-    });
-    dots.forEach(function(dot, index) {
-      dot.classList.toggle('is-current', index === phase);
-    });
-    if (stepEl) stepEl.textContent = (phase + 1) + ' / ' + phaseCount;
+  var renderedPhase = -1;
+  var placeCursor = function() {
     if (!cursor || reduced) return;
     var target = hasPhaseCursors ? phaseCursors[String(phase)] : cursorTargets[phase];
     if (!target) { cursor.style.opacity = '0'; return; }
     var cursorBox = cursor.offsetParent || demo;
     var boxRect = cursorBox.getBoundingClientRect();
     var targetRect = target.getBoundingClientRect();
-    if (!boxRect.width || !targetRect.width) return;
+    if (!boxRect.width || !targetRect.width) { cursor.style.opacity = '0'; return; }
     var x = targetRect.left - boxRect.left + Math.min(targetRect.width / 2, 26);
     var y = targetRect.top - boxRect.top + targetRect.height / 2 - 2;
     if (!hasPhaseCursors && phase === 1) { x = targetRect.left - boxRect.left + 42; y = targetRect.top - boxRect.top + 52; }
@@ -1492,21 +1487,62 @@ function startWhatsNewDemo(container) {
     cursor.style.top = y + 'px';
     cursor.style.opacity = '1';
   };
+  var apply = function(next) {
+    phase = next % phaseCount;
+    var phaseChanged = phase !== renderedPhase;
+    renderedPhase = phase;
+    demo.dataset.phase = String(phase);
+    captions.forEach(function(caption) {
+      caption.classList.toggle('is-current', Number(caption.dataset.phase) === phase);
+    });
+    dots.forEach(function(dot, index) {
+      dot.classList.toggle('is-current', index === phase);
+    });
+    if (stepEl) stepEl.textContent = (phase + 1) + ' / ' + phaseCount;
+    if (phaseChanged) {
+      if (_whatsNewWorkTimer) {
+        clearTimeout(_whatsNewWorkTimer);
+        _whatsNewWorkTimer = null;
+      }
+      scenes.forEach(function(scene) {
+        var active = Number(scene.dataset.wnScene) === phase;
+        scene.classList.toggle('is-shown', active);
+        scene.classList.remove('is-ready');
+        if (!active) return;
+        if (!scene.querySelector('.wn-wb-working') || reduced) {
+          scene.classList.add('is-ready');
+          return;
+        }
+        _whatsNewWorkTimer = setTimeout(function() {
+          _whatsNewWorkTimer = null;
+          scene.classList.add('is-ready');
+          placeCursor();
+        }, workDelay);
+      });
+    }
+    placeCursor();
+  };
   apply(reduced ? 1 : 0);
   if (reduced || demo.hidden) return;
   // 弹窗刚插入时可能还没完成布局，等一帧后再按实际位置放一次光标。
   setTimeout(function() {
     if (demo.isConnected) apply(phase);
   }, 360);
+  var pauseTimer = function() {
+    if (_whatsNewDemoTimer) {
+      clearInterval(_whatsNewDemoTimer);
+      _whatsNewDemoTimer = null;
+    }
+  };
   var startTimer = function() {
-    stopWhatsNewDemo();
+    pauseTimer();
     _whatsNewDemoTimer = setInterval(function() {
       apply(phase + 1);
     }, interval);
   };
   startTimer();
   // 鼠标停在演示上时暂停，移开再继续，方便慢慢看每一步。
-  demo.addEventListener('mouseenter', function() { stopWhatsNewDemo(); });
+  demo.addEventListener('mouseenter', pauseTimer);
   demo.addEventListener('mouseleave', function() {
     var overlay = document.getElementById('whatsNewModal');
     if (!reduced && !demo.hidden && demo.isConnected && overlay && overlay.classList.contains('show')) startTimer();
