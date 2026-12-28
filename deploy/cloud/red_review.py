@@ -80,7 +80,7 @@ def invoke(payload, seconds, partial):
     args = ["claude", "-p", "--safe-mode", "--tools", "", "--strict-mcp-config",
             "--no-session-persistence", "--max-turns", "1", "--system-prompt", SYSTEM,
             "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
-    env = dict(os.environ, CLAUDE_CODE_MAX_OUTPUT_TOKENS="64000")
+    env = dict(os.environ, CLAUDE_CODE_MAX_OUTPUT_TOKENS="128000")
     with tempfile.TemporaryDirectory() as wd, tempfile.TemporaryFile() as out:
         proc = subprocess.Popen(args, cwd=wd, stdin=subprocess.PIPE, stdout=out,
                                 start_new_session=True, env=env)
