@@ -36,8 +36,8 @@
   `{"text":"…","author":"助手","message_id":"…"}`，存下来的这条人消息带 `hints.quote`，
   界面显示被引用的原话，发出后引用收起，点「×」能取消。
   `after/01-selection-menu.png` 是选中文字后回复框上方已经挂上的引用，
-  `after/02-quoted-composer.png` 是引用块，`after/03-sent-with-quote.png` 是发出去的消息里
-  保留的原话。
+  `after/02-quoted-composer.png` 是填好回复时引用仍挂在输入框上方，
+  `after/03-sent-with-quote.png` 是发出去的消息里保留的原话。
 - 脚本：`tools/repro_inbox_quote_reply.cjs`（隔离开发服务 + 临时库 + 虚构对话
   `Sawers：等你回复`，不碰正式数据）。
 

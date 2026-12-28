@@ -2,6 +2,33 @@
 
 在 Inbox 对话的消息正文里选中一段话，这段原话就直接挂在回复框上方，可以「×」取消。发送后助手知道你在回答哪一句，发出去的消息里也保留被引用的原话。引用随草稿保存，切回这条对话还在；「和 sela 说」不提供引用。
 
+## 2026-12-27 — 客户对话公告与教学演示
+
+- 现象：客户对话能查客户、聊进度、写草稿，但新功能公告里还没有这一条；邮箱核验的教学演示只覆盖邮箱核验，第一次用的人不知道客户对话能问什么。演示第一版只显示「正在搜索客户和官网…」再直接给结果，看起来像读了上下文就输出；第二版加了「后台电脑 · 正在工作」的浏览器/搜索画面，但产品里没有这个界面，属于编造；而且自动播放太快，看不清楚。
+- 修改：`app_updates.py` 新增「客户对话能帮你查客户了」公告（摘要「发它一个官网，它会自己去查。」，3 条变化、3 步教程、按钮直达对话页）；新增 `workbuddy` 教学演示模板，6 个阶段：点「登录 WorkBuddy」→ 发 `acme-plastics.com` 让它做背调找采购负责人（回答 +「AI 建议」新联系人卡片，确认后保存联系人）→ 问「这家最近聊到哪了」→ 在「和助手说」里问「最近有什么值得跟进的」→ 说「下周三提醒我跟进样品测试结果」（「AI 建议」创建待办卡片）→ 让它写一封跟进邮件草稿（邮件草稿卡片，复制正文 / 复制整封，已复制正文提示）。演示只用产品里真实存在的界面：对话页「你 / 助手」消息行、真实的助手进度行（墨迹图标 + `inbox_progress` 的真实文案：正在看你的消息、已处理完一步，正在想下一步、正在写回复、正在查客户记录、已写好回复，正在想下一步）、「AI 建议」卡片和邮件草稿卡片；不再自动播放，每步看完点「下一步」才进入下一步，结果出来前按钮禁用，最后一步变成「再看一遍」。底部保留 6 个圆点和「1 / 6」步数；减少动态时直接显示结果。邮箱核验演示保持原样。顺带修掉多条未读公告只弹最新一条、关闭时全部标已读的问题：关闭（点「知道了」、Esc、点遮罩）只把当前这条标已读，260ms 后自动弹出下一条未读，直到全部看完；点行动按钮跳转时不继续弹。三个真实浏览器验收脚本（core / inbox / dialogue）的公告关闭助手同步改为逐条关完，避免第二条公告挡住后续点击。
+- 影响范围：`app_updates.py`、`app/static/index.html`、`app/static/swiss-d.css`、`app/static/app-settings.js`、`tests/test_whats_new.py`、`tools/repro_whats_new.cjs`、`tools/browser_acceptance.js`、`tools/inbox_browser_acceptance.js`、`tools/dialogue_browser_acceptance.js`；不改接口、数据与权限。
+- 验证：`tests.test_whats_new` 5 项通过；真实浏览器 `tools/repro_whats_new.cjs` 27 项全部通过（退出码 0，含真实进度行截图、6 个演示阶段截图、手动「下一步」不自动跳走、逐条弹出未读公告、375px 窄屏不溢出、邮箱核验旧演示仍可重新打开），证据见 `docs/repro/whats-new/workbuddy/`。
+
+## 2026-12-27 — 桌面端补上固定客户，Gmail 授权完成自动读回
+
+- 现象：桌面端「固定客户」只有一行派发事件的代码，网页端没监听，托盘和菜单都没有入口，点了没反应；Gmail 授权在系统浏览器结束后，服务器跳回站点首页，桌面端收不到完成信号，要手动刷新设置页。
+- 修改：新增 `desktop/src/pins.js`，固定列表存到本地 `pins.json`；应用菜单「转到 → 固定客户」和托盘菜单都列出已固定的客户，点一下直接开客户独立窗；客户窗聚焦时菜单显示「固定当前客户 / 取消固定」，重启后仍在。新增 `service.gmailStatus()`，授权发起后每 5 秒查一次状态，连上就刷新设置页（最多等 5 分钟）。顺带修掉 preload 的 `togglePin` 丢参数，列表里只剩「客户 1」。
+- 影响范围：只改 `desktop/`，不改 `app/` 与后端接口。
+- 验证：桌面端单测 35 项通过；隔离开发服务上端到端 34 项（主链路 19 + 桌面交互 15）通过。
+
+## 2026-12-27 — 修桌面端两个上线阻塞项（签名、Windows 授权回跳）
+
+- 现象：CI 出的 dmg 里 `Trosa.app` 只有链接期 adhoc 签名，包内没有 `_CodeSignature`，`codesign --verify --strict` 报 `code has no resources but signature indicates they must be present`；Windows 上 `trosa://auth-complete`、`trosa://gmail-complete`、`trosa://login-complete` 由「再次唤起」进入时被当成普通跳页丢掉，授权完成后页面不会重新读状态。
+- 修改：`mac.identity` 由 `null` 改为 `"-"`；新增 `core.isAuthCompletionLink()`，启动参数与 `second-instance` 先认出授权回跳，交给 `external.handleCompletion()` 刷新页面。顺手把桌面端遗留的暖奶油底色统一成网页现在的白底（重试页、拖拽提示、窗口 `backgroundColor` 改为 `#ffffff`）。
+- 验证：单测 25 项通过；隔离开发服务上 Playwright Electron 端到端 27 项通过；新增探针实测普通深链跳 `/inbox` 且不刷新、授权回跳才重载；本地重出 dmg，`codesign --verify --strict` 返回 `valid on disk` 并可启动登录。
+
+## 2026-12-27 — 新增 Mac / Windows 桌面客户端（desktop/）
+
+- 现象：团队在浏览器里用 Trosa，关掉标签页就收不到到期待办和 Inbox 新问题；Gmail 授权在嵌入窗口里会被 Google 拒绝；附件下载散落在默认下载目录。
+- 修改：仓库新增 `desktop/` Electron 子项目，把网页版装进原生窗口，网页与后端不改。登录沿用服务端 30 天会话，重启仍登录；站外链接交给系统浏览器；Gmail 授权和 WorkBuddy 登录都在系统浏览器完成并回到 App；附件下载统一落到 `~/Downloads/Trosa`，重名自动编号；断网显示重试页；单实例；记住窗口位置。桌面功能：到期待办、逾期待办和 Inbox 新问题弹系统通知并更新 Dock / 任务栏角标，点通知跳到对应页面；托盘常驻、关窗不退出、可开机自启；`CommandOrControl+Shift+Space` 呼出快速记录小窗（粘贴内容或截图 → 搜索客户 → AI 整理 → 确认保存到客户时间线）；拖文件进窗口自动切到客户「文件」分区并填进上传框；客户详情可单独开窗。Mac 不签名不公证（右键→打开安装，更新时提示到 GitHub Releases 下载）；Windows 走 NSIS 安装包并由 `electron-updater` 自动更新。
+- 影响范围：只新增 `desktop/` 与 `.github/workflows/desktop.yml`，不改 `app/`、后端接口和数据库。发布靠打 `v*` tag 触发 GitHub Actions 双平台构建并上传 GitHub Releases（`Sisyphux/trosa`）。
+- 验证：桌面端单测 24 项通过；`electron-builder --dir` 打包成功；用隔离开发服务跑两轮 Playwright Electron 端到端：主链路 19 项（登录持久化、站外链接、Gmail 授权接管与会话复用、轮询与角标、客户独立窗、下载落本地、重试页、快速记录写入时间线、单实例）与桌面交互 8 项（拖拽上传、托盘、关窗隐藏、窗口位置记忆、开机自启）全部通过。Windows 实机安装与自动更新尚未验收。
+
 ## 2026-12-27 — 重画 28 枚「一笔」图标
 
 对话改为圆弧气泡，日历有错开的装订环，设置简化为两枚滑钮，完成时的勾从圆圈右上方穿出。统一更新小尺寸工具栏和大尺寸导航，保留原有功能与名称。

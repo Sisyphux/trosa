@@ -1804,7 +1804,7 @@ async function dropDialogueAttachment(event) {
   return false;
 }
 
-// 引用：选中消息里一段话，点「引用」把它提到回复框上方，答的就是这一句。
+// 引用：在消息里选中一段话，它就直接挂到回复框上方，答的就是这一句。
 // 引用只是随回复带上的一个摘录（hints.quote），不改消息本身，发完就收起。
 function dialogueComposerQuoteHtml() {
   if (!dialogueQuote) return '';

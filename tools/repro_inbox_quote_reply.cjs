@@ -183,10 +183,12 @@ async function main() {
     check('quote-appears-on-selection', '选中消息里的文字后，这段话直接挂到回复框上方', !!quoteBlock && quoteBlock.text.length > 4,
       quoteBlock ? `${quoteBlock.who}｜${quoteBlock.text.slice(0, 30)}` : 'no block');
     await shot('01-selection-menu.png');
+
+    // 2) 引用一直挂在回复框上方，写回复时也看得到答的是哪句。
+    await page.fill('#dialogueReplyInput', REPLY_TEXT);
     await shot('02-quoted-composer.png');
 
     // 3) 写一句回复发出去：请求带 quote，回复里保留被引用的原话。
-    await page.fill('#dialogueReplyInput', REPLY_TEXT);
     const [request, response] = await Promise.all([
       page.waitForRequest((req) => req.url().includes(`/api/inbox/threads/${threadId}/reply`), { timeout: 15000 }),
       page.waitForResponse((res) => res.url().includes(`/api/inbox/threads/${threadId}/reply`), { timeout: 15000 }),
