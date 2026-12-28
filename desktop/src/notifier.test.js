@@ -151,3 +151,21 @@ test('对话页没有展示其他事项，新回信汇总只提醒一次并打�
   shown[0].notification.handlers.click();
   assert.deepEqual(clicks, [{ kind: 'page', page: 'inbox', url: '/inbox' }]);
 });
+
+test('同时到期的待办合并提醒，下一轮只提醒新增项', () => {
+  shown.length = 0;
+  const { notifier, getVisibleUrl, badges, clicks } = makeNotifier('');
+  const today = '2026-12-27';
+  const poll = { loggedIn: true, today, counts: {}, reminders: [reminder(1, today), reminder(2, '2026-12-25'), reminder(3, today)] };
+  notifier.apply(poll, getVisibleUrl);
+  notifier.apply(poll, getVisibleUrl);
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].options.body, '1 项逾期 · 2 项今天到期');
+  assert.equal(badges.at(-1), 3);
+  shown[0].notification.handlers.click();
+  assert.equal(clicks[0].page, 'dashboard');
+  poll.reminders.push(reminder(4, today));
+  notifier.apply(poll, getVisibleUrl);
+  assert.equal(shown.length, 2);
+  assert.equal(shown[1].options.body, '待办 4');
+});

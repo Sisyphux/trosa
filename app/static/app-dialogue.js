@@ -224,9 +224,11 @@ function dialogueAnnounceActivity(events) {
   if (!events || !events.length) return;
   var lead = events[0];
   var message = lead.kind === 'done'
-    ? '「' + lead.title + '」处理完了，已归档'
-    : '「' + lead.title + '」回话了';
+    ? '「' + lead.title + '」已归档'
+    : '「' + lead.title + '」有新回复';
   if (events.length > 1) message += '（另有 ' + (events.length - 1) + ' 条新动态）';
+  if (window.trosaDesktop?.isDesktop && events.length === 1 && document.hasFocus() && !document.hidden &&
+      currentPage === 'dialogue' && lead.id === dialogueSelectedId && dialogueMobileView === 'thread') return;
   showToastAction(message, 'info', '查看', function() { openDialogueActivity(lead.id); });
   dialogueNotifyBrowser(message, lead.id);
 }
@@ -467,7 +469,7 @@ function fitDialogueWorkspace() {
   var top = rect.top + (window.scrollY || 0);
   var bottomBar = document.getElementById('roomBot');
   var reserve = bottomBar && bottomBar.offsetParent !== null ? bottomBar.getBoundingClientRect().height : 0;
-  var height = Math.max(460, Math.round(window.innerHeight - top - reserve - 16)) + 'px';
+  var height = Math.max(window.trosaDesktop?.isDesktop ? 300 : 460, Math.round(window.innerHeight - top - reserve - 16)) + 'px';
   if (workspace.style.height !== height) workspace.style.height = height;
 }
 window.addEventListener('resize', function() { fitDialogueWorkspace(); });
@@ -1219,7 +1221,7 @@ function renderDialogueThreadHtml() {
         uiIcon('open') + '<span>记忆</span></button>'
     : '';
   var ctx = thread.context || {};
-  var place = [ctx.company, ctx.country || thread.country].filter(Boolean).join(' · ');
+  var place = [ctx.company || (window.trosaDesktop?.isDesktop && thread.company), ctx.country || thread.country].filter(Boolean).join(' · ');
   var titleInner = titleHtml;
   var header = '<header class="dialogue-thread-head"' + (thread.subject ? ' title="' + escapeHtml(thread.subject) + '"' : '') + '>' +
       '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回对话列表" data-tip="返回对话列表">' + uiIcon('back') + '</button>' +
@@ -1748,6 +1750,7 @@ function growDialogueReply() {
   var input = document.getElementById('dialogueReplyInput');
   if (!input || !input.style) return;
   var max = dialogueNoteMode ? 320 : 220;
+  if (window.trosaDesktop?.isDesktop) max = Math.min(max, Math.round(window.innerHeight * 0.32));
   input.style.height = 'auto';
   var contentHeight = input.scrollHeight;
   var nextHeight = Math.min(max, contentHeight) + 'px';

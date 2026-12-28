@@ -68,7 +68,7 @@ html[data-desktop] #trosa #roomMain #page-dialogue .dialogue-page-body { padding
 #trosa #roomMain #page-settings .page-body { padding-bottom:16px !important }
 #trosa #settings-section-personal > .card-header p { display:none }
 #trosa #todayRoom.is-clear .tide-body:has(.no-upcoming) { display:block }
-#trosa #todayRoom.is-clear .no-upcoming .today-more { margin-top:0 }
+#trosa #todayRoom .no-upcoming .today-more { margin-top:0 !important; padding-top:0 !important }
 #trosa #todayRoom .today-more > summary { cursor:pointer; font-size:14px }
 #trosa #roomIndex .global-search-result.is-active { background:#f1f2f2 !important; box-shadow:inset 3px 0 #222 }
 #trosa #roomIndex .global-search-result span:empty { display:none }
@@ -79,3 +79,80 @@ html[data-desktop] #trosa #roomMain #page-dialogue .dialogue-page-body { padding
   .tide-nowline,.tide-previewline,.tide-ghostline,.tide-track,.tide-c3,#todayDockClock) { display:none !important }
 #trosa #todayRoom.no-timezones .tide-row { grid-template-columns:minmax(0,1fr); min-height:0 }
 #trosa #todayRoom.no-timezones .tide-c1 { grid-column:1/-1 }
+
+/* A single toolbar for the whole window, including secondary destinations. */
+#trosa #roomTop { gap:3px; font-size:14px }
+#trosa #roomTop :where(.desktop-nav button,[data-desktop-page="calendar"],#desktopMore) {
+  min-height:34px; padding:6px 10px; font:inherit; color:var(--dl-ink-2);
+  border:0; border-radius:5px; background:none; white-space:nowrap; cursor:pointer;
+}
+#trosa #roomTop :is(.desktop-nav button,[data-desktop-page="calendar"]):hover { background:var(--dl-hair-2) }
+html[data-desktop] #trosa #roomTop :is(.desktop-nav button,[data-desktop-page="calendar"])[aria-current],
+#trosa #roomTop #desktopMore.is-current, #trosa #desktopTools button[aria-current] {
+  background:var(--dl-hair-2); color:var(--dl-ink); font-weight:600;
+}
+#trosa #desktopMore::after { content:""; display:inline-block; width:5px; height:5px; margin:0 2px 3px 7px; border:solid currentColor; border-width:0 1px 1px 0; transform:rotate(45deg) }
+#trosa #desktopInboxCount:not(:empty):not([hidden]) { display:inline-block; margin-left:5px; padding:1px 5px; border-radius:10px; font-size:12px; line-height:16px; color:var(--dl-paper); background:var(--dl-ink) }
+html[data-desktop] #trosa #roomTop #desktopCapture { min-height:30px; background:var(--dl-ink); color:var(--dl-paper); border-radius:5px; margin-right:5px }
+html[data-desktop] #trosa #roomTop #desktopCapture:hover { background:var(--dl-ink-2) }
+#trosa #desktopTools #accountButton { border-top:1px solid var(--dl-hair); margin-top:3px }
+#trosa #roomTop.account-free > [data-desktop-page] { display:none }
+#trosa #roomIndex .global-search-result small:empty { display:none }
+#trosa #roomIndex .global-search-result { min-height:42px; padding:8px 10px !important; align-content:center }
+#trosa #roomIndex #globalSearchPreview button.global-search-preview-summary { display:block; min-height:38px; padding:8px 10px !important; font-size:14px; color:var(--dl-ink) }
+#trosa #roomIndex #globalSearchPreview button.global-search-preview-summary:hover { background:var(--dl-hair-2) }
+#trosa #todayRoom .today-more > summary { display:flex; align-items:center; gap:8px; font-weight:600; padding:12px 0 }
+#trosa #todayRoom .today-more > summary::before { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 1px 1px 0; transform:rotate(-45deg) }
+#trosa #todayRoom .today-more[open] > summary::before { transform:rotate(45deg) }
+#trosa #todayRoom .today-more-grid { gap:20px; margin:0 }
+#trosa #todayRoom .today-more-grid > div { min-width:0 }
+#trosa #todayRoom .today-more-grid .log-item { padding:8px 0; overflow-wrap:anywhere }
+#trosa #todayRoom .tide-later.no-upcoming { margin-top:10px }
+#trosa #todayRoom .tide-dock { margin-bottom:12px; padding-bottom:12px }
+@media(max-width:760px) {
+  #trosa #roomTop :where(.desktop-nav button,[data-desktop-page="calendar"],#desktopMore) { padding-inline:7px }
+  #trosa #roomTop .room-key kbd { display:none }
+}
+@media(prefers-reduced-motion:no-preference) {
+  #trosa #roomIndex.is-open .room-index-inner, #trosa #desktopTools:popover-open,
+  #trosa .desktop-actions:popover-open { animation:desktopReveal 130ms ease-out }
+  #trosa #roomTop button { transition:background-color 110ms ease-out }
+  #trosa #todayRoom .today-more > summary::before { transition:transform 130ms ease-out }
+}
+@keyframes desktopReveal { from { opacity:0; transform:translateY(-4px) } to { opacity:1; transform:translateY(0) } }
+
+#trosa #todayRoom :is(#weeklyFollowList,#recentActivity) { max-height:none; overflow:visible }
+#trosa #todayRoom .dash-wl-item { background:none; border:0; border-bottom:1px solid var(--dl-hair); border-radius:0; margin:0; padding:10px 0; box-shadow:none }
+#trosa #todayRoom .dash-wl-info { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:3px 12px }
+#trosa #todayRoom .dash-wl-text { grid-column:1/-1; color:var(--dl-ink-2); margin:0; font-size:14px }
+#trosa #todayRoom .dash-wl-date { grid-area:1/2; margin:0 }
+#trosa #todayRoom .dash-wl-cust { overflow-wrap:anywhere }
+#trosa #todayRoom .tide-later { container-type:inline-size }
+#trosa #todayRoom .today-more-grid { grid-template-columns:minmax(0,1fr) }
+@container (min-width:900px) {
+  #trosa #todayRoom .today-more-grid { grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) }
+  #trosa #todayRoom .today-more-grid > div:first-child { grid-column:auto }
+}
+@container (max-width:420px) {
+  #trosa #todayRoom #recentActivity .log-item { grid-template-columns:auto 1fr !important; gap:4px 10px }
+  #trosa #todayRoom #recentActivity .log-detail { grid-column:1/-1 }
+}
+#trosa #todayRoom.is-clear .tide-main { min-height:0; margin-bottom:0; padding-bottom:0 }
+#trosa #todayRoom.is-clear .tide-grid { min-height:0; padding-bottom:0 }
+#trosa #roomTop #desktopInboxCount[hidden] { display:none }
+@media(prefers-reduced-motion:no-preference) {
+  html[data-desktop][data-effective-performance="full"] #trosa #roomMain > .page-section.active { animation:desktopPageIn 110ms ease-out }
+}
+@keyframes desktopPageIn { from { opacity:.72 } to { opacity:1 } }
+
+/* Shared confirmations and edit sheets use the same footer and scroll boundary. */
+html[data-desktop] #trosa .modal-overlay:not(#customerEditModal) > .modal {
+  max-width:calc(100vw - 36px); max-height:calc(100dvh - 42px);
+  display:flex; flex-direction:column;
+}
+#trosa .modal-overlay:not(#customerEditModal) > .modal > .modal-body { min-height:0; overflow:auto; overscroll-behavior:contain }
+#trosa .modal-overlay:not(#customerEditModal) .modal-header h3 { font-size:19px !important; line-height:1.3 }
+#trosa .modal-overlay:not(#customerEditModal) > .modal > .modal-footer { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; padding-block:12px }
+#trosa :is(#appDialogModal,#unsavedChangesModal) .modal-footer button { width:auto !important; flex:0 1 auto !important; min-width:76px }
+#trosa #todayRoom .today-clear > span:empty { display:none }
+#trosa #todayRoom.is-clear .today-clear { padding:8px 0 }

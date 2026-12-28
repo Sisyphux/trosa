@@ -1,6 +1,6 @@
 # Trosa 桌面客户端
 
-把 Trosa（网页版 <https://app.trosa.space>）套进一个原生窗口，给团队内部在 Mac / Windows 上用：持久登录、系统通知与角标、托盘常驻、全局快捷键快速记录、客户独立窗口、固定客户、附件落本地。
+把 Trosa（网页版 <https://app.trosa.space>）套进一个原生窗口，给团队内部在 Mac / Windows 上用：持久登录、系统通知与角标、托盘常驻、全局快捷键记录、客户独立窗口、固定客户、附件落本地。
 
 **为什么不改网页**：网页和后端是唯一事实源，业务规则、页面、接口都在那里。桌面端只负责“把网页放进一个可靠的窗口”，不改写网页，也不做本地数据库 / 离线同步；网页更新了，桌面端自然就是新的。桌面端只在网页里注入一小段脚本（`src/inject.js`），用于拦截需要走系统浏览器的授权流程和拖拽上传。
 
@@ -26,7 +26,7 @@ CRM_INTERNAL_VIEWER_CIDRS=10.255.255.255/32 \
 TROSA_E2E_BASE=http://127.0.0.1:18191 npm run test:e2e
 ```
 
-两个脚本共 27 项：`test/e2e.js` 覆盖登录持久化、站外链接、Gmail 授权接管与会话复用、轮询与角标、客户独立窗、下载落本地、断网重试页、快速记录写入时间线、单实例；`test/e2e-desktop.js` 覆盖拖拽上传、托盘、关窗隐藏、窗口位置记忆、开机自启。截图和 JSON 结果落在临时目录（可用 `TROSA_E2E_DIR` 指定）。没有 Playwright 或没装 Electron 时脚本会跳过，不报错。
+两个脚本共 27 项：`test/e2e.js` 覆盖登录持久化、站外链接、Gmail 授权接管与会话复用、轮询与角标、客户独立窗、下载落本地、断网重试页、记录写入时间线、单实例；`test/e2e-desktop.js` 覆盖拖拽上传、托盘、关窗隐藏、窗口位置记忆、开机自启。截图和 JSON 结果落在临时目录（可用 `TROSA_E2E_DIR` 指定）。没有 Playwright 或没装 Electron 时脚本会跳过，不报错。
 
 > macOS 上 `npm install` 若卡在下载 Electron 二进制（`node_modules/electron` 一直不完整），需要让安装脚本走本机代理：
 > `ELECTRON_GET_USE_PROXY=1 npm install`（同时确保 `HTTPS_PROXY` / `HTTP_PROXY` 指向本机代理端口）。
@@ -43,7 +43,7 @@ TROSA_E2E_BASE=http://127.0.0.1:18191 npm run test:e2e
 | `TROSA_POLL_INTERVAL_MS` | 轮询间隔，默认 45000ms（最小 15000ms）。 |
 | `TROSA_EXTERNAL_AUTH_BROWSER` | 授权用哪个浏览器，默认 `system`，也可指定 `chrome` / `edge` / `firefox` / `safari` 等。 |
 
-快速记录小窗可通过全局快捷键 `CommandOrControl+Shift+Space` 呼出（页面在 `quick-capture/index.html`）。
+记录小窗可通过全局快捷键 `CommandOrControl+Shift+Space` 呼出（页面在 `quick-capture/index.html`）。
 
 ## 打包
 
@@ -110,7 +110,7 @@ CI 工作流：`.github/workflows/desktop.yml`，两个 job 并行（`mac` / `wi
 - Mac 未签名，向其他人分发时对方可能需要手动放行（右键→打开，或 `xattr -dr com.apple.quarantine /Applications/Trosa.app`）。
 - Gmail 授权和 WorkBuddy 登录走系统浏览器，需要本机已登录网页版；桌面端把会话 cookie 抄进自己的 cookie 罐，让浏览器完成授权后通过 `trosa://auth-complete` 回到 App。
 - 不提供离线模式：桌面端必须能连上服务器才能读写客户资料，断网会显示重试页。
-- 快速记录里粘贴的截图只在本机预览，不会上传：保存时在内容前加一行 `[附截图]`，沟通记录本身是文字。要看图请把图片放到客户「文件」分区（拖进窗口或点击上传）。
+- 记录窗支持单独保存截图。保存时先上传到该客户的文件，再写入沟通记录。若第二步失败，文件仍在，原窗口重试会复用已上传的文件。可在沟通记录中点「查看截图」。
 - 打包进 asar 的图标用于运行时（窗口、通知、托盘）；Mac 状态栏模板图目前只提供 1x 的 `trayTemplate.png`，Retina 屏上会由系统放大显示。
 
 ## 目录结构
@@ -120,7 +120,7 @@ desktop/
 ├── package.json            # 依赖、脚本、electron-builder 打包配置
 ├── package-lock.json       # npm ci 用
 ├── build/icons/            # 打包与运行时图标（icon.png / icon.icns / icon.ico / trayTemplate.png）
-├── quick-capture/index.html # 快速记录小窗页面
+├── quick-capture/index.html # 记录小窗页面
 ├── src/
 │   ├── main.js             # 主进程入口：窗口、托盘、菜单、全局快捷键、IPC、单实例、深链
 │   ├── preload.js          # 预加载脚本：把桌面能力收窄成 window.trosaDesktop 交给页面
@@ -133,7 +133,7 @@ desktop/
 │   ├── pins.js             # 固定客户列表：存本地，托盘与「转到」菜单共用
 │   ├── inject.js           # 注入网页的脚本：拦授权跳转、拖拽上传、客户独立窗
 │   ├── updater.js          # 自动更新：Windows 走 electron-updater，Mac 提示并打开 Releases
-│   ├── quick-capture.js    # 快速记录小窗的窗口管理（定位、显示隐藏、失焦收起、忙闲）
+│   ├── quick-capture.js    # 记录小窗的窗口管理（定位、显示隐藏、失焦收起、忙闲）
 │   └── notifier.test.js    # notifier.js 的单测（不会打进安装包）
 └── test/
     ├── core.test.js        # core.js 的纯逻辑单测

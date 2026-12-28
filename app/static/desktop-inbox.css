@@ -53,3 +53,68 @@ html[data-desktop] #trosa #page-dialogue .dialogue-state-back { display: none; }
 #trosa #dialogueWorkspace .dialogue-thread--note:not(:has(#dialogueAttachInput)) .dialogue-note-drop,
 #trosa #dialogueWorkspace .dialogue-composer-who { display:none }
 #trosa #dialogueWorkspace .dialogue-composer { grid-template-columns:minmax(0,1fr) }
+
+/* Keep the reading pane and reply field inside the window. */
+#trosa #roomMain:has(> #inboxTabs:not([hidden])) > .page-section.active {
+  min-height:calc(100dvh - var(--room-bar) - 40px) !important;
+}
+#trosa #inboxTabs:not([hidden]) { height:40px; box-sizing:border-box; padding:0 var(--room-gut); gap:20px; border-bottom:1px solid var(--dl-hair) }
+#trosa #inboxTabs .inbox-tab { margin:0; padding:0 2px; font-size:14px }
+#trosa #roomMain #page-dialogue .dialogue-page-body { padding-top:0 !important }
+#trosa #dialogueWorkspace { min-height:300px }
+#trosa #dialogueWorkspace .dialogue-stats { padding:5px 0; gap:12px }
+#trosa #dialogueWorkspace .dialogue-lead { align-items:center; gap:8px }
+#trosa #dialogueWorkspace .dialogue-list-tools { padding:10px 10px 6px 0 }
+#trosa #dialogueWorkspace .dialogue-row { padding:9px 10px; min-height:0 }
+#trosa #dialogueWorkspace .dialogue-thread-head { padding:10px 8px 10px 18px; gap:3px 10px; border-bottom:1px solid var(--dl-hair) }
+#trosa #dialogueWorkspace .dialogue-thread-title { font-size:18px; letter-spacing:0 }
+#trosa #dialogueWorkspace .dialogue-thread-tools { flex-wrap:wrap; justify-content:end }
+#trosa #dialogueWorkspace .dialogue-stream { padding:2px 18px 18px }
+#trosa #dialogueWorkspace :is(.dialogue-msg:not(.is-focus),.dialogue-closed-note) {
+  display:block; padding:12px 0; border-bottom:1px solid var(--dl-hair);
+}
+#trosa #dialogueWorkspace .dialogue-msg:not(.is-focus)::before,
+#trosa #dialogueWorkspace .dialogue-msg:not(.is-focus)::after { content:none }
+#trosa #dialogueWorkspace .dialogue-msg:not(.is-focus) .dialogue-msg-head,
+#trosa #dialogueWorkspace .dialogue-msg-time { display:flex; align-items:baseline; gap:6px; padding:0; text-align:left }
+#trosa #dialogueWorkspace .dialogue-msg-time { white-space:nowrap; color:var(--dl-mut) }
+#trosa #dialogueWorkspace .dialogue-msg.is-cont .dialogue-msg-who { display:none }
+#trosa #dialogueWorkspace .dialogue-msg:not(.is-focus) .dialogue-msg-body { padding:4px 0 0 }
+#trosa #dialogueWorkspace .dialogue-composer { padding:10px 0 0 16px }
+#trosa #dialogueWorkspace .dialogue-field { max-width:none; padding:6px 8px; border:1px solid var(--dl-hair-strong); border-radius:6px; margin:0 }
+#trosa #dialogueWorkspace .dialogue-field:focus-within { border-color:var(--dl-ink) }
+html[data-desktop] #trosa #dialogueWorkspace #dialogueReplyInput { min-height:48px; font-size:15px; line-height:24px; background:none; outline:none !important }
+#trosa #page-inbox .inbox-page-header { padding-block:12px; align-items:center }
+#trosa #page-inbox .inbox-page-header h2 { font-size:18px !important }
+#trosa #page-inbox .inbox-page-body { padding-top:0 }
+@media(max-width:760px) {
+  #trosa #dialogueWorkspace .dialogue-thread-head { grid-template-columns:auto minmax(0,1fr) auto; grid-template-areas:"back title tools" "back kicker tools"; padding:8px 0 }
+  #trosa #dialogueWorkspace .dialogue-thread-tools { max-width:230px }
+  #trosa #dialogueWorkspace .dialogue-thread-kicker:empty { display:none }
+  #trosa #dialogueWorkspace .dialogue-thread { height:100%; overflow:auto }
+  #trosa #dialogueWorkspace .dialogue-messages { overflow:auto }
+  #trosa #dialogueWorkspace .dialogue-list-tools, #trosa #dialogueWorkspace .dialogue-composer { padding-inline:0 }
+  #trosa #dialogueWorkspace .dialogue-stream { padding-inline:2px }
+  #trosa #dialogueWorkspace .dialogue-msg.is-focus { margin-inline:0 }
+}
+
+#trosa #page-inbox .inbox-page-header { display:flex !important; justify-content:space-between; gap:16px; margin:0; padding-block:10px !important }
+#trosa #page-inbox .page-heading, #trosa #page-inbox #inboxOverview { display:flex; align-items:baseline; gap:6px; margin:0 }
+#trosa #page-inbox .page-heading h2 { display:none }
+#trosa #page-inbox #inboxOverview strong { font-size:18px !important; margin:0 }
+#trosa #page-inbox .inbox-command-shelf { width:auto; margin:0 }
+#trosa #page-inbox :is(.inbox-triage,.inbox-list,.inbox-filters) { margin-top:0; padding-top:0; min-height:0; gap:8px }
+#trosa #page-inbox .inbox-triage:has(#inboxFilters > button:only-of-type) { grid-template-columns:minmax(0,1fr) }
+#trosa #page-inbox #inboxFilters:has(> button:only-of-type.active) { display:none }
+#trosa #page-inbox .inbox-empty { border:0; padding:16px 0; margin:0; min-height:0 }
+#trosa #dialogueWorkspace .dialogue-stats:has(.dialogue-lead) .dialogue-lead { font-size:14px }
+#trosa #page-dialogue .dialogue-stats .dialogue-lead-n { font-size:18px }
+#trosa #inboxTabs:has(#inboxTabDialogue.active) #dialogueNavCount { display:none }
+html[data-desktop] #trosa #page-inbox #inboxFilters:has(> .inbox-filter.active:only-of-type) { display:none !important }
+html[data-desktop] #trosa #page-inbox #inboxList:has(.inbox-empty) { margin:0 !important; padding:0 !important }
+html[data-desktop] #trosa #page-inbox #inboxList .inbox-empty { margin:0 !important; padding:16px 0 !important; border:0 !important }
+#trosa #inboxReplyModal .quick-reply-row { display:grid !important; grid-template-columns:1fr 1fr !important; gap:16px; align-items:end }
+#trosa #inboxReplyModal #communicationConfirmNext:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px 16px; align-items:center }
+#trosa #inboxReplyModal :is(.form-label-row,#inboxReplyNextTask,#inboxReplyNextError) { grid-column:1/-1 }
+#trosa #inboxReplyModal #inboxReplyContent { min-height:96px !important; height:110px }
+#trosa #inboxReplyModal .modal-footer button { flex:0 0 auto !important; width:auto !important; min-width:78px }

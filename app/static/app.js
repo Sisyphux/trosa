@@ -2,7 +2,7 @@
 // ========== 客户跟进提醒系统 - 应用逻辑 ==========
 if (window.trosaDesktop?.isDesktop) {
   document.documentElement.dataset.desktop = window.trosaDesktop.platform || 'desktop';
-  ['desktop', 'desktop-customers', 'desktop-inbox'].forEach(function(name) {
+  ['desktop', 'desktop-customers', 'desktop-inbox', 'desktop-secondary'].forEach(function(name) {
     var style = document.createElement('link');
     style.rel = 'stylesheet';
     style.href = '/' + name + '.css' + new URL(document.currentScript.getAttribute('src'), document.baseURI).search;
@@ -69,6 +69,13 @@ function richTextPlain(el) {
 
 function richTextHtml(el) {
   if (!el) return '';
+  // Preview controls are presentation only. Keep the original token when saving highlights.
+  if (el.querySelector('.capture-reference')) {
+    el = el.cloneNode(true);
+    el.querySelectorAll('.capture-reference').forEach(function(button) {
+      button.replaceWith('[截图：客户文件 #' + button.dataset.file + ']');
+    });
+  }
   // contenteditable 在不同浏览器中会用 div/p 包裹换行；存储层只需要 br 与 mark。
   return el.innerHTML.replace(/<(?:div|p)\b[^>]*>/gi, '<br>').replace(/<\/(?:div|p)>/gi, '').trim();
 }
@@ -938,7 +945,7 @@ document.addEventListener('visibilitychange', function() {
 });
 
 function runViewUpdate(update, type) {
-  if (_bgRefreshing || _motionReduced || isMotionLite() || !document.startViewTransition) {
+  if (window.trosaDesktop?.isDesktop || _bgRefreshing || _motionReduced || isMotionLite() || !document.startViewTransition) {
     update();
     return null;
   }
@@ -1724,9 +1731,16 @@ function renderGlobalSearchPreview(customers, total) {
       if (customer.country && secondary !== String(customer.country).trim()) meta.title = customer.country;
       var small = document.createElement('small');
       var smallParts = [];
+      if (window.trosaDesktop?.isDesktop) {
+        if (secondary === company) meta.textContent = '';
+        if (matchText === company || matchText === secondary) {
+          matchText = [customer.primary_contact_name, customer.primary_contact_email]
+            .filter(function(value) { return value && value !== company && value !== secondary; }).join(' · ');
+        }
+      }
       if (matchText) smallParts.push(highlightSearchText(matchText, input.value));
       if (match.date) smallParts.push(searchDateHtml(match.date));
-      small.innerHTML = smallParts.join(' · ') || '打开客户详情';
+      small.innerHTML = smallParts.join(' · ') || (window.trosaDesktop?.isDesktop ? '' : '打开客户详情');
       button.appendChild(name);
       button.appendChild(meta);
       button.appendChild(small);
@@ -2568,8 +2582,8 @@ function syncInboxTabs(page) {
   var strip = document.getElementById('inboxTabs');
   if (!strip) return;
   var inInbox = page === 'inbox' || page === 'dialogue';
-  // The dialogue is the Inbox.  The tab strip only shows while "other items" has something in it.
-  strip.hidden = !inInbox || !_inboxOtherCount;
+  // Keep the reply entry point available even when the native queue is empty.
+  strip.hidden = !inInbox || (!window.trosaDesktop?.isDesktop && !_inboxOtherCount);
   if (!inInbox) return;
   strip.querySelectorAll('[data-inbox-tab]').forEach(function(tab) {
     var on = tab.dataset.inboxTab === page;
@@ -2590,6 +2604,8 @@ function updateInboxNavCount() {
   var nav = document.getElementById('inboxNavCount');
   var total = _inboxOtherCount + (typeof dialogueAwaitingCount === 'function' ? dialogueAwaitingCount() : 0);
   if (nav) setWritten(nav, total || '');
+  var badge = document.getElementById('desktopInboxCount');
+  if (badge) badge.textContent = total > 99 ? '99+' : String(total || '');
 }
 
 // The index's "Inbox" always opens the dialogue with sela.
@@ -3638,6 +3654,7 @@ if (window.trosaDesktop?.isDesktop) {
   noteButton.removeAttribute('title');
   noteButton.removeAttribute('data-tip');
   document.querySelector('#todayRoom .today-more summary').textContent = '本周记录与动态';
+  document.querySelector('#todayRoom .tide-later-head [data-module="calendar_sync"]').remove();
   var shelf = document.querySelector('.customer-command-shelf');
   desktopActionMenu(shelf, document.querySelectorAll('.ld-tools button, .customer-command-shelf .command-icon:not([onclick="openGlobalSearch()"])'), 'desktopListActions', '列表操作');
   document.getElementById('ledgerSearch').placeholder = '搜索客户';
@@ -3654,7 +3671,18 @@ if (window.trosaDesktop?.isDesktop) {
   more.textContent = '更多';
   toolsMenu.id = 'desktopTools';
   toolsMenu.setAttribute('popover', 'auto');
-  toolsMenu.querySelector('[onclick*="settings"]').dataset.desktopPage = 'settings';
+  ['settings', 'overview', 'logs', 'history', 'calendar'].forEach(function(key) {
+    toolsMenu.querySelector('[onclick*="' + key + '"]').dataset.desktopPage = key;
+  });
+  var calendarKey = toolsMenu.querySelector('[data-desktop-page="calendar"]');
+  calendarKey.textContent = '日历';
+  calendarKey.setAttribute('aria-label', '日历');
+  calendarKey.removeAttribute('title');
+  document.querySelector('.desktop-nav').after(calendarKey);
+  var inboxBadge = document.createElement('span');
+  inboxBadge.id = 'desktopInboxCount';
+  document.querySelector('.desktop-nav [data-desktop-page="dialogue"]').append(inboxBadge);
+  more.setAttribute('aria-label', '更多页面与账户');
   more.setAttribute('popovertarget', toolsMenu.id);
   searchKey.after(more, toolsMenu);
   toolsMenu.prepend(document.getElementById('sidebarIdentity'));
@@ -3662,7 +3690,7 @@ if (window.trosaDesktop?.isDesktop) {
     if (event.target.closest('button')) toolsMenu.hidePopover();
   });
   document.getElementById('globalPageSearch').setAttribute('placeholder', '搜索客户、沟通或待办');
-  searchKey.title = '搜索';
+  searchKey.title = window.trosaDesktop.platform === 'darwin' ? '搜索 (⌘K)' : '搜索 (Ctrl+K)';
   searchKey.setAttribute('aria-label', '搜索');
   document.getElementById('roomIndexTitle').textContent = '搜索';
   document.querySelector('.room-index-close').setAttribute('aria-label', '关闭搜索');
@@ -3682,7 +3710,11 @@ if (window.trosaDesktop?.isDesktop) {
     var active = desktopPages.querySelector('.page-section.active');
     var page = active ? active.id.replace(/^page-/, '') : '';
     if (page === 'inbox') page = 'dialogue';
-    desktopNav.querySelectorAll('[data-desktop-page]').forEach(function(button) {
+    var currentTool = toolsMenu.querySelector('[data-desktop-page="' + page + '"] .sidebar-tool-label');
+    more.title = currentTool ? currentTool.textContent + ' · 更多页面' : '更多页面';
+    more.classList.toggle('is-current', !!currentTool);
+    inboxBadge.hidden = page === 'dialogue';
+    document.querySelectorAll('#roomTop [data-desktop-page]').forEach(function(button) {
       if (button.dataset.desktopPage === page) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });

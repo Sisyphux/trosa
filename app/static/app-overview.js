@@ -224,12 +224,12 @@ function markClampedWeeklyRecords() {
 
 function weeklyBodyHtml(uid, data, status) {
   if (!data) {
-    if (status === 'error') return '<div class="wk-error" role="alert"><strong>这位成员的周报加载失败</strong><p>不是这周没有沟通，只是这次没读到。</p><button type="button" onclick="retryWeeklyMember(\'' + escapeHtml(uid) + '\')">重试</button></div>';
+    if (status === 'error') return '<div class="wk-error" role="alert"><strong>周报加载失败</strong><button type="button" onclick="retryWeeklyMember(\'' + escapeHtml(uid) + '\')">重试</button></div>';
     return '<div class="wk-state">' + waitHtml('正在读取', 'inline') + '</div>';
   }
   var reps = data.reported_customers || [], html = '';
   if (status === 'error') html += '<div class="wk-error wk-error-inline" role="alert"><span>更新失败，已保留最近一次内容。</span><button type="button" onclick="retryWeeklyMember(\'' + escapeHtml(uid) + '\')">重试</button></div>';
-  if (!reps.length) html += '<p class="wk-person-empty">这周没有同步到周报的沟通</p>';
+  if (!reps.length) html += '<p class="wk-person-empty">本周暂无汇报</p>';
   html += reps.map(function(r) { return weeklyRecordHtml(r, uid); }).join('');
   var pg = data.reported_customer_pagination || {};
   if (pg.has_next) html += '<button class="wk-more" type="button" onclick="loadMoreWeeklyMembers(\'' + escapeHtml(uid) + '\')">显示更多客户</button>';

@@ -505,7 +505,7 @@ function renderInboxQuestionWorkspace(counts) {
   var actionable = actionableQuestions.filter(function(q) { return inboxState.activeFilter === 'all' || q.kind === inboxState.activeFilter; });
   var retired = inboxState.activeFilter === 'all' ? inboxState.questions.filter(isRetiredInboxSendApproval) : [];
   if (!actionable.length && !retired.length) {
-    replaceAfterRowsFade(list, '.inbox-question-row', '<div class="inbox-empty"><strong>当前没有需要你判断的问题</strong></div>');
+    replaceAfterRowsFade(list, '.inbox-question-row', '<div class="inbox-empty"><strong>' + (window.trosaDesktop?.isDesktop ? '暂无待处理事项' : '当前没有需要你判断的问题') + '</strong></div>');
     renderInboxLower();
     return;
   }
@@ -526,7 +526,7 @@ function renderInboxQuestionWorkspace(counts) {
   if (!actionable.length) {
     // 条子都处理完了：最后几条在原处淡出，再换成空状态。
     replaceAfterRowsFade(workspace, '.inbox-question-row',
-      '<div class="inbox-empty"><strong>当前没有需要你判断的问题</strong><span>以下旧请求只需关闭，不会发送邮件，也不会自动处理。</span></div>');
+      '<div class="inbox-empty"><strong>暂无待处理事项</strong><span>关闭旧请求不会发信或执行操作。</span></div>');
   } else {
     var track = workspace.querySelector('#inboxTrack');
     if (!track) {
@@ -1376,7 +1376,7 @@ async function openCommunicationConfirm(options) {
     subtitle.textContent = context.subtitle || '';
     subtitle.hidden = !context.subtitle;
   }
-  if (contentLabel) contentLabel.innerHTML = '这次发生了什么 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span>';
+  if (contentLabel) contentLabel.innerHTML = '沟通内容 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span>';
   document.getElementById('inboxReplyContent').value = context.content || '';
   _inboxReplyRawContent = context.content || '';
   _inboxReplyAnalysis = null;
@@ -1933,7 +1933,7 @@ function updateInboxReplySaveLabel() {
   var button = document.getElementById('saveInboxReplyButton');
   if (!button || button.getAttribute('aria-busy') === 'true') return;
   var next = inboxReplyNextStep();
-  button.textContent = next.task && next.date ? '保存并安排下一步' : '保存沟通记录';
+  button.textContent = next.task && next.date ? '保存并安排下一步' : (window.trosaDesktop?.isDesktop ? '保存' : '保存沟通记录');
 }
 
 function applyInboxReplyNextSuggestion() {

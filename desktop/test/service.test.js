@@ -57,3 +57,16 @@ test('Gmail 状态：非 JSON 响应不当成已连接', async () => {
   assert.equal(status.ok, false);
   assert.equal(status.connected, undefined);
 });
+
+test('记录截图上传至所选客户，收到文件编号才算成功', async () => {
+  const image = 'data:image/png;base64,iVBORw0KGgo=';
+  const session = fakeSession({ created: [{ id: 26 }] });
+  const base = 'http://127.0.0.1';
+  assert.deepEqual(await service.uploadCaptureImage(session, base, 7, image), { ok: true, id: 26 });
+  assert.deepEqual(session.calls, [base + '/api/customers/7/files']);
+  assert.equal((await service.uploadCaptureImage(session, base, 0, image)).ok, false);
+  assert.equal((await service.uploadCaptureImage(session, base, 7, 'invalid')).ok, false);
+  assert.equal(session.calls.length, 1);
+  assert.equal((await service.uploadCaptureImage(fakeSession({}), base, 7, image)).ok, false);
+  assert.equal((await service.uploadCaptureImage(fakeSession({}, { throws: true }), base, 7, image)).ok, false);
+});

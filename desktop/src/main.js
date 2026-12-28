@@ -478,11 +478,11 @@ function showMainWindow() {
 /* ---------------- 轮询：待办 / Inbox / 角标 ---------------- */
 
 async function pollOnce() {
-  if (state.pollBusy) return;
+  if (state.pollBusy) return { busy: true };
   state.pollBusy = true;
   try {
     const poll = await service.pollView(appSession(), BASE_URL, core.localDateString());
-    if (!poll.ok) return;
+    if (!poll.ok) return { ok: false };
     // A partial failure is not a cleared queue. Keep the last successful snapshot.
     if (poll.loggedIn && state.lastPoll?.loggedIn) {
       if (poll.countsStatus !== 200) poll.counts = state.lastPoll.counts;
@@ -500,6 +500,7 @@ async function pollOnce() {
       state.notifier.apply(poll, () => foregroundUrl(state.win));
     }
     rebuildTrayMenu();
+    return { ok: poll.loggedIn && poll.countsStatus === 200 && poll.reminderStatus === 200 };
   } catch (error) {
     log(`poll failed ${error && error.message}`);
   } finally {
@@ -570,6 +571,7 @@ function quickCaptureItem(seed) {
       dataDir: userDataDir,
       icon: appIcon(),
       onSaved: () => {
+        if (state.win && !state.win.isDestroyed()) state.win.webContents.send('capture:saved');
         setTimeout(pollOnce, 1200);
       },
       navigate,
@@ -866,6 +868,7 @@ function registerIpc() {
       return result;
     });
   });
+  ipcMain.handle('capture:upload-image', (event, customerId, image) => service.uploadCaptureImage(ses, BASE_URL, customerId, image));
   ipcMain.handle('capture:read-clipboard-text', () => clipboard.readText());
   ipcMain.handle('capture:read-clipboard-image', () => {
     const image = clipboard.readImage();
@@ -895,8 +898,10 @@ function registerIpc() {
   });
   ipcMain.handle('app:open-at-login-status', () => app.getLoginItemSettings().openAtLogin);
   ipcMain.handle('app:refresh-now', async () => {
-    await pollOnce();
+    const result = await pollOnce();
     return {
+      ...result,
+      pending: core.inboxBadgeCount(state.lastPoll?.counts),
       counts: (state.lastPoll || {}).counts || {},
       reminders: ((state.lastPoll || {}).reminders || []).length,
     };

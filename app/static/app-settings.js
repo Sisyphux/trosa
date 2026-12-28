@@ -90,7 +90,10 @@ function renderCalendar() {
     var isToday = dateStr === todayStr;
     var tasks = calendarData[dateStr] || [];
     var hasOverdue = tasks.some(function(t) { return t.remind_date < todayStr; });
-    html += '<div class="calendar-day' + (isToday ? ' today' : '') + '" onclick="showCalendarDetail(\'' + dateStr + '\')">' +
+    var dateAttrs = window.trosaDesktop?.isDesktop
+      ? ' role="button" tabindex="0" data-date="' + dateStr + '" aria-pressed="false" aria-label="' + dateStr + '，' + tasks.length + ' 项" onkeydown="if(event.key===&quot;Enter&quot;||event.key===&quot; &quot;){event.preventDefault();this.click()}"'
+      : '';
+    html += '<div class="calendar-day' + (isToday ? ' today' : '') + '"' + dateAttrs + ' onclick="showCalendarDetail(\'' + dateStr + '\')">' +
       '<div class="day-num">' + d + '</div>' +
       (tasks.length > 0 ? '<div class="day-tasks' + (hasOverdue ? ' overdue' : '') + '">' + tasks.length + ' 项</div>' : '') + '</div>';
   }
@@ -114,11 +117,16 @@ function renderCalendar() {
 
 function showCalendarDetail(dateStr, options) {
   _calendarDetailDate = dateStr;
+  if (window.trosaDesktop?.isDesktop) {
+    document.querySelectorAll('#calendarGrid [data-date]').forEach(function(day) {
+      day.setAttribute('aria-pressed', String(day.dataset.date === dateStr));
+    });
+  }
   var tasks = calendarData[dateStr] || [];
   var el = document.getElementById('calendarDetail');
   if (!el) return;
   if (tasks.length === 0) {
-    setHtmlIfChanged(el, '<div class="card" style="margin-top:16px;"><div class="card-body">' + emptyStateHtml('day', formatChineseDate(dateStr) + '没有安排', '在客户页确认下一步和日期后，会出现在这里。', '', { compact: true }) + '</div></div>', { silent: !!(options && options.silent) });
+    setHtmlIfChanged(el, '<div class="card" style="margin-top:16px;"><div class="card-body">' + emptyStateHtml('day', formatChineseDate(dateStr) + '没有安排', window.trosaDesktop?.isDesktop ? '' : '在客户页确认下一步和日期后，会出现在这里。', '', { compact: true }) + '</div></div>', { silent: !!(options && options.silent) });
     return;
   }
   var html = '<div class="card" style="margin-top:16px;"><div class="card-header"><h3>' + formatChineseDate(dateStr) + ' · ' + tasks.length + ' 项</h3></div><div class="card-body">';
@@ -208,7 +216,7 @@ async function loadHistory() {
     var html = '<div class="timeline">';
     history.forEach(function(h) {
       _followTimelineCache[h.id] = h;
-      html += '<div class="timeline-item"><div class="timeline-date" title="' + escapeHtml((h.follow_date || '') + (h.created_at ? ' ' + h.created_at.substring(11, 16) : '')) + '">' + historyDateLabel(h.follow_date) + (h.created_at ? ' ' + h.created_at.substring(11, 16) : '') + '</div><div class="timeline-title">' + escapeHtml(h.customer_name || '未命名客户') + '</div><div class="timeline-desc" data-rich-log-id="' + h.id + '" data-rich-field="content">' + renderRichText(communicationDisplayText(h.content || '', h.activity_type, h.direction)) + '</div>' +
+      html += '<div class="timeline-item"><div class="timeline-date" title="' + escapeHtml((h.follow_date || '') + (h.created_at ? ' ' + h.created_at.substring(11, 16) : '')) + '">' + historyDateLabel(h.follow_date) + (h.created_at ? ' ' + h.created_at.substring(11, 16) : '') + '</div><div class="timeline-title">' + escapeHtml(h.customer_name || '未命名客户') + '</div><div class="timeline-desc" data-rich-log-id="' + h.id + '" data-rich-field="content">' + renderRecordedText(communicationDisplayText(h.content || '', h.activity_type, h.direction), h.customer_id) + '</div>' +
         (h.result ? '<div class="timeline-desc" style="margin-top:2px;"><strong>结果：</strong> <span data-rich-log-id="' + h.id + '" data-rich-field="result">' + renderRichText(h.result) + '</span></div>' : '') +
         (h.next_plan ? '<div class="timeline-desc" style="margin-top:2px;"><strong>下一步：</strong> <span data-rich-log-id="' + h.id + '" data-rich-field="next_plan">' + renderRichText(h.next_plan) + '</span></div>' : '') +
         '<div class="timeline-actions">' +
@@ -719,7 +727,7 @@ async function loadServerStatus() {
   try {
     var data = await api('/api/server-status');
     if (!data.available) {
-      panel.innerHTML = '<p class="srv-none">暂无自检结果。稍后可刷新查看。</p>';
+      panel.innerHTML = '<p class="srv-none">暂无自检结果</p>';
       return;
     }
     var bad = data.checks.filter(function(c) { return !c.ok; });
@@ -786,8 +794,11 @@ async function runDesktopAction(button, action) {
       if (!result?.ok) showToast(result?.message || '暂时无法检查更新', 'error');
       else if (result.message) showToast(result.message, 'info');
     } else if (action === 'refresh') {
-      await desktop.refreshNow();
-      showToast('已请求刷新通知', 'info');
+      var snapshot = await desktop.refreshNow();
+      var status = document.getElementById('desktopNotificationStatus');
+      status.textContent = snapshot?.busy ? '自动刷新中，请稍后重试' : snapshot?.ok
+        ? '待办 ' + snapshot.reminders + ' · Inbox 事项 ' + snapshot.pending
+        : '刷新失败，请重试';
     }
   } catch (error) {
     showToast(button.textContent + '失败，请稍后重试', 'error');
@@ -950,7 +961,7 @@ function renderCompanyMemories() {
     return true;
   });
   if (!companyMemories.length) {
-    setHtmlIfChanged(list, emptyStateHtml('memory', '还没有业务记忆', companyMemoriesCanEdit ? '点击「新建记忆」添加第一条规则。' : '管理员添加后，团队成员就能在这里查看。'));
+    setHtmlIfChanged(list, emptyStateHtml('memory', '暂无业务记忆', ''));
     return;
   }
   if (!filtered.length) {

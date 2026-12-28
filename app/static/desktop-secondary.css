@@ -1,0 +1,73 @@
+/* Compact secondary pages in the native desktop shell. */
+html[data-desktop] #trosa :is(#page-calendar,#page-history,#page-logs,#page-overview) .page-header {
+  padding-bottom: 12px !important;
+}
+html[data-desktop] #trosa :is(#page-calendar,#page-history,#page-logs,#page-overview) .page-header h2 {
+  font-size: 24px !important;
+  line-height: 1.2;
+}
+html[data-desktop] #trosa :is(#page-calendar,#page-history,#page-logs,#page-overview) .page-body {
+  padding-top: 0 !important;
+}
+html[data-desktop] #trosa .calendar-header { padding: 8px 0 10px; }
+html[data-desktop] #trosa .calendar-header h3 { font-size: 17px !important; }
+html[data-desktop] #trosa .calendar-detail { margin-top: 14px; padding-top: 12px; }
+html[data-desktop] #trosa .calendar-day { min-height: 68px; }
+html[data-desktop] #trosa .settings-layout { gap: 24px; }
+html[data-desktop] #trosa .settings-sections.settings-sections > .card.card {
+  padding-top: 12px !important;
+}
+html[data-desktop] #trosa .settings-sections .card-header { padding-bottom: 12px !important; }
+html[data-desktop] #trosa .settings-group { padding: 12px 0; margin-bottom: 0; }
+html[data-desktop] #trosa .settings-group h4 { letter-spacing: normal; }
+html[data-desktop] #trosa .wk-person { grid-template-columns: 150px minmax(0,1fr); gap: 0 24px; padding-top: 22px; }
+html[data-desktop] #trosa .wk-person-name { font-size: 25px; }
+html[data-desktop] #trosa .wk-person-body { gap: 22px; padding-bottom: 22px; }
+@media (max-width: 900px) {
+  html[data-desktop] #trosa .settings-layout.settings-layout { display: block !important; }
+  html[data-desktop] #trosa .settings-nav.settings-nav { display: none !important; }
+  html[data-desktop] #trosa .settings-picker-row { display: flex !important; align-items: center; justify-content: flex-start; gap: 10px; margin: 0 0 16px; }
+  html[data-desktop] #trosa .settings-picker-row select { min-width: 180px; max-width: 100%; }
+  html[data-desktop] #trosa #page-overview .wk-head { align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+  html[data-desktop] #trosa .wk-week { align-items: flex-start; max-width: 100%; }
+  html[data-desktop] #trosa .wk-week-switch { max-width: 100%; overflow-x: auto; }
+  html[data-desktop] #trosa .wk-person { grid-template-columns: minmax(0,1fr); }
+  html[data-desktop] #trosa .wk-person-name { position: static; margin-bottom: 16px; }
+  html[data-desktop] #trosa .calendar-day { min-height: 54px; }
+}
+
+/* One line per action, with room for translated labels and wrapping details. */
+#trosa :is(#logsList,#recentActivity) .log-item {
+  display:grid !important; grid-template-columns:112px minmax(58px,max-content) minmax(0,1fr) !important;
+  align-items:baseline; gap:12px; padding:10px 0; border-bottom:1px solid var(--dl-hair);
+}
+#trosa :is(#logsList,#recentActivity) .log-item :is(.badge,.log-action) {
+  justify-self:start; padding:0; border:0; background:none; font-size:13px !important; color:var(--dl-ink-2);
+}
+#trosa :is(#logsList,#recentActivity) .log-detail { overflow-wrap:anywhere; font-size:14px }
+#trosa #logsList .logs-filter-bar button { font-size:13px !important }
+#trosa #historyTimeline .timeline-item { position:relative; padding:0 80px 14px 0; margin-bottom:14px }
+#trosa #historyTimeline .timeline-actions { position:absolute; top:0; right:0; margin:0; opacity:1 }
+#trosa #historyTimeline .timeline-desc { overflow-wrap:anywhere }
+#trosa #page-settings .settings-picker-row { justify-content:flex-start !important; gap:10px }
+#trosa #page-settings #settingsPicker { margin-left:0; min-height:34px; height:34px }
+#trosa #page-settings .settings-sections .card-header h3 { font-size:20px !important }
+#trosa #settings-section-desktop .settings-row { display:flex; justify-content:space-between; gap:16px; align-items:center; padding:12px 0 }
+#trosa #settings-section-desktop .settings-row button { flex:none }
+#trosa #page-overview .wk-person-empty { margin:0 }
+@media(max-width:900px) {
+  #trosa #page-overview .wk-person { display:grid; grid-template-columns:minmax(104px,28%) minmax(0,1fr); padding-block:16px }
+  #trosa #page-overview .wk-person-name { font-size:20px; margin-bottom:0; overflow-wrap:anywhere }
+  #trosa #page-overview .wk-person-body { padding-bottom:0; min-width:0 }
+  #trosa #page-overview .wk-person:has(.wk-record) { grid-template-columns:minmax(0,1fr) }
+}
+#trosa #logsList .log-item .badge { grid-column:2 }
+#trosa #logsList .log-item .log-detail { grid-column:3 }
+#trosa #calendarGrid .calendar-day[aria-pressed=true] { box-shadow:inset 0 0 0 2px var(--dl-ink) !important }
+#trosa .capture-reference { font:inherit; padding:2px 0; border:0; background:none; cursor:pointer; text-decoration:underline; text-underline-offset:3px }
+#trosa dialog.capture-viewer { margin:auto; padding:12px; max-width:94vw; max-height:92vh; border:1px solid var(--dl-hair); background:var(--dl-paper) }
+#trosa dialog.capture-viewer::backdrop { background:rgb(0 0 0 / 28%) }
+#trosa .capture-viewer form { text-align:right; margin-bottom:8px }
+#trosa .capture-viewer button { background:none; border:0; font:inherit; cursor:pointer; padding:6px 10px }
+#trosa .capture-viewer img { max-width:85vw; max-height:74vh; object-fit:contain }
+#trosa .capture-viewer p { padding:16px }

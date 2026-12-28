@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>记录沟通</title>
+<title>记录</title>
 <style>
   :root { --dl-ink:#111; --dl-ink-3:#595959; --dl-hair:#dedede; --dl-paper:#fff; --dl-danger:#a42616; }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
+  .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
   body { margin:0; background:var(--dl-paper); color:var(--dl-ink); font:14px/1.5 "Hanken Grotesk","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif; }
   button,input,textarea,select { color:inherit; font:inherit; background:transparent; border:0; border-radius:2px; min-width:0; }
   button { cursor:pointer; min-height:36px; min-width:36px; padding:0 8px; }
@@ -42,7 +43,11 @@
   .editor:focus-within label { color:var(--dl-ink); font-weight:600; }
   textarea { flex:1; resize:none; padding:6px 0; font-size:16px; line-height:1.6; }
   #thumb { gap:8px; }
-  #thumb img { max-height:54px; max-width:30%; }
+  #thumb img { max-height:54px; max-width:100%; }
+  #inspectImage { display:grid; place-items:center; max-width:30%; padding:0; cursor:zoom-in; }
+  #imageViewer { border:0; background:var(--dl-paper); padding:6px; max-width:94vw; max-height:94vh; }
+  #imageViewer img { display:block; max-width:90vw; max-height:86vh; cursor:zoom-out; }
+  #imageViewer::backdrop { background:rgb(0 0 0 / 30%); }
   .tools { flex-wrap:wrap; margin-left:-8px; }
   .caption { display:flex; justify-content:space-between; }
   .scroll:has(#morePanel:not([hidden])) > :is(.editor,.row,#thumb,#autoHint) { display:none; }
@@ -68,7 +73,7 @@
 </head>
 <body>
 <header>
-  <h1>记录沟通</h1>
+  <h1>记录</h1>
   <button type="button" id="closeBtn" aria-label="关闭" title="关闭 (Esc)">×</button>
 </header>
 <form id="form" novalidate>
@@ -83,7 +88,7 @@
     <p id="autoHint" hidden></p>
     <ul id="results" role="listbox" aria-label="客户" hidden></ul>
     <div class="editor">
-      <div class="caption"><label for="content" hidden>沟通内容</label>
+      <div class="caption"><label for="content" class="sr-only">沟通内容</label>
     <div id="done" role="status" hidden>
       <svg width="20" height="18" viewBox="0 0 22 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 9Q5 11 8 15Q14 6 20 2"/></svg>
       已保存
@@ -92,7 +97,7 @@
       <textarea id="content" placeholder="写下或粘贴内容" rows="2" spellcheck="false"></textarea>
     </div>
     <div id="thumb" hidden>
-      <img id="thumbImg" alt="截图预览">仅保存截图标记
+      <button type="button" id="inspectImage" aria-label="放大截图"><img id="thumbImg" alt="截图预览"></button>截图将保存到客户文件
       <button type="button" id="thumbClear" aria-label="移除截图">×</button>
     </div>
     <p id="clipNote" role="status" hidden></p>
@@ -114,14 +119,15 @@
   <footer>
     <div class="tools">
       <button type="button" id="pasteText">粘贴文字</button>
-      <button type="button" id="pasteImage" title="仅保存截图标记">粘贴截图</button>
+      <button type="button" id="pasteImage" title="截图将保存到客户文件">粘贴截图</button>
       <button type="button" id="analyzeBtn">AI 整理</button>
       <button type="button" id="moreToggle" aria-expanded="false" aria-controls="morePanel">更多</button>
     </div>
     <button type="submit" id="saveBtn"><span id="saveLabel">保存</span><span id="kbdHint" aria-hidden="true"></span></button>
   </footer>
 </form>
-<p id="unsupported" hidden>请在桌面端记录沟通</p>
+<dialog id="imageViewer" aria-label="截图预览"><img alt="截图"></dialog>
+<p id="unsupported" hidden>请在桌面端记录</p>
 <script>
 (function () {
   'use strict';
@@ -168,6 +174,7 @@
   var state = {
     customer: null,
     image: '',
+    uploadedImage: null,
     searchSeq: 0,
     searchTimer: null,
     active: -1,
@@ -222,14 +229,8 @@
     aiError.hidden = false;
   }
 
-  /**
-   * 截图只用于在界面上提示"这次沟通带了图"，不会上传：
-   * 保存 / 整理时只在内容前加一行 [附截图]，图片本身不进入请求。
-   */
   function contentForRequest() {
-    var text = content.value.trim();
-    if (!state.image) return text;
-    return text ? '[附截图]\n' + text : '[附截图]';
+    return content.value.trim();
   }
 
   function selectedDirection() {
@@ -396,6 +397,7 @@
           return;
         }
         state.image = dataUrl;
+        state.uploadedImage = null;
         thumbImg.src = dataUrl;
         thumb.hidden = false;
         doneView.hidden = true;
@@ -407,8 +409,17 @@
       });
   }
 
+  var viewer = $('imageViewer');
+  $('inspectImage').onclick = function () {
+    viewer.querySelector('img').src = state.image;
+    viewer.showModal();
+  };
+  viewer.onclick = function () { viewer.close(); };
+  viewer.onclose = function () { viewer.querySelector('img').removeAttribute('src'); };
   function removeImage() {
+    if (viewer.open) viewer.close();
     state.image = '';
+    state.uploadedImage = null;
     thumbImg.removeAttribute('src');
     thumb.hidden = true;
   }
@@ -480,7 +491,7 @@
   }
 
   function showMore(expanded) {
-    document.querySelector('h1').textContent = expanded && state.customer ? customerLabel(state.customer) : '记录沟通';
+    document.querySelector('h1').textContent = expanded && state.customer ? customerLabel(state.customer) : '记录';
     moreToggle.setAttribute('aria-expanded', String(expanded));
     moreToggle.textContent = expanded ? '收起' : '更多';
     morePanel.hidden = !expanded;
@@ -498,9 +509,9 @@
       customerSearch.focus();
       return;
     }
-    if (!content.value.trim()) {
+    if (!content.value.trim() && !state.image) {
       showMore(false);
-      setError('请填写沟通内容');
+      setError('请填写内容或粘贴截图');
       content.focus();
       return;
     }
@@ -512,9 +523,18 @@
 
     Promise.resolve()
       .then(function () {
+        if (!state.image) return null;
+        if (state.uploadedImage && state.uploadedImage.customerId === customer.id) return state.uploadedImage;
+        return cap.uploadImage(customer.id, state.image).then(function (result) {
+          if (!result || !result.ok) throw new Error((result && result.error) || '截图上传失败，请重试');
+          state.uploadedImage = { customerId: customer.id, id: result.id };
+          return state.uploadedImage;
+        });
+      })
+      .then(function (uploaded) {
         return cap.save({
           customerId: customer.id,
-          content: contentForRequest(),
+          content: [contentForRequest(), uploaded && '[截图：客户文件 #' + uploaded.id + ']'].filter(Boolean).join('\n'),
           result: summary.value.trim(),
           direction: selectedDirection(),
           date: dateInput.value || localToday(),
@@ -524,15 +544,15 @@
       })
       .then(function (payload) {
         if (!payload || !payload.ok) {
-          setError((payload && payload.error) || '保存失败，请稍后重试');
+          setError(state.uploadedImage ? '截图已存到客户文件，记录未保存。请重试' : (payload && payload.error) || '保存失败，请重试');
           return;
         }
         resetForm();
         showCustomer(customer, {});
         doneView.hidden = false;
       })
-      .catch(function () {
-        setError('保存失败，请检查网络后重试');
+      .catch(function (error) {
+        setError(state.uploadedImage ? '截图已存到客户文件，请核对记录后重试' : (error && error.message) || '保存失败，请重试');
       })
       .then(function () {
         setBusy(false);
@@ -653,7 +673,7 @@
     save();
   });
   document.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229) return;
+    if (viewer.open || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       if (state.busy) return;

@@ -67,7 +67,12 @@ function removeSavedCustomerView(index) {
 
 function toggleCustomerFilters() {
   var panel = document.getElementById('customerAdvancedFilters');
-  if (panel) panel.hidden = !panel.hidden;
+  if (panel) {
+    panel.hidden = !panel.hidden;
+    document.querySelectorAll('[onclick="toggleCustomerFilters()"]').forEach(function(button) {
+      button.setAttribute('aria-expanded', String(!panel.hidden));
+    });
+  }
 }
 
 function getCustomerFilterValues() {
@@ -102,6 +107,7 @@ function setCustomerFilterInputs(filters) {
 function applyCustomerFilters() {
   customerFilters = getCustomerFilterValues();
   customerPage = 1;
+  if (window.trosaDesktop?.isDesktop && !document.getElementById('customerAdvancedFilters').hidden) toggleCustomerFilters();
   loadCustomers();
 }
 
@@ -120,7 +126,10 @@ function renderCustomerActiveFilters(filters) {
     ? '<span class="customer-search-chip">搜索：' + escapeHtml(query) +
       '<button type="button" class="customer-search-chip-clear" aria-label="清除搜索" onclick="clearCustomerSearch()">×</button></span>'
     : '';
-  element.innerHTML = searchChip + (filters || []).map(function(item) { return '<span>' + escapeHtml(item) + '</span>'; }).join('');
+  var filterChips = (filters || []).map(function(item) { return '<span>' + escapeHtml(item) + '</span>'; }).join('');
+  var clearButton = window.trosaDesktop?.isDesktop && filterChips
+    ? '<button type="button" class="customer-clear-filters" onclick="clearCustomerFilters()">清除筛选</button>' : '';
+  element.innerHTML = searchChip + filterChips + clearButton;
 }
 
 function clearCustomerSearch() {

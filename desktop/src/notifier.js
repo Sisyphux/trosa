@@ -54,7 +54,7 @@ class Notifier {
 
   show(note) {
     if (!note) return false;
-    if (!note.key.startsWith('inbox:')) {
+    if (note.key.startsWith('reminder:')) {
       if (this.seen.has(note.key)) return false;
       this.seen.add(note.key);
     }
@@ -97,12 +97,26 @@ class Notifier {
       if (item && item.id != null) reminders.set(Number(item.id), item);
     }
 
+    const pending = [];
     for (const [kind, ids] of [['today', newIds], ['overdue', overdueIds]]) {
       for (const id of ids) {
         const note = core.reminderNotification(reminders.get(id), kind);
         if (this.isVisibleRoute(getVisibleUrl, note.route)) this.seen.add(note.key);
-        else this.show(note);
+        else if (!this.seen.has(note.key)) pending.push({ note, kind });
       }
+    }
+
+    // A backlog on startup should produce one notification, not a stack.
+    if (pending.length === 1) this.show(pending[0].note);
+    if (pending.length > 1) {
+      const overdue = pending.filter(item => item.kind === 'overdue').length;
+      for (const { note } of pending) this.seen.add(note.key);
+      this.show({
+        key: 'summary',
+        title: pending.length + ' 项待办',
+        body: [overdue && overdue + ' 项逾期', pending.length > overdue && (pending.length - overdue) + ' 项今天到期'].filter(Boolean).join(' · '),
+        route: pending[0].note.route,
+      });
     }
 
     // Counts have no message IDs. Only increases warrant a new alert.

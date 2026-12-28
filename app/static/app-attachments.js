@@ -560,7 +560,7 @@ function timelineItemHtml(item) {
     '<button type="button" class="cw-link" onclick="' + (isEmail ? 'deleteOutreach(' : 'deleteFollowLog(') + item.id + ')" data-tip="删除记录" aria-label="删除记录">' + rowGlyph('trash', '删除') + '</button></span>';
   return '<div class="cw-row lit-row" tabindex="0">' +
     '<span class="cw-dt tnum">' + escapeHtml(cwMonthDay(item.date)) + '</span>' +
-    '<div class="cw-rmain"><div class="cw-tx"' + richAttrs + '>' + renderRichText(item.title) + '</div>' +
+    '<div class="cw-rmain"><div class="cw-tx"' + richAttrs + '>' + (isEmail ? renderRichText(item.title) : renderRecordedText(item.title, document.getElementById('editCustomerId').value)) + '</div>' +
     (!isEmail && item.next_plan ? '<p class="cw-plan">由此安排：<span data-rich-log-id="' + item.id + '" data-rich-field="next_plan">' + renderRichText(item.next_plan) + '</span></p>' : '') +
     '<span class="cw-rs">' + escapeHtml(typeLabel) + (tail ? ' · ' + tail : '') + (item.is_reported ? ' · 已纳入' + (reportWeek || '本周') + '周报' : '') + '</span>' +
     acts + '</div></div>';
@@ -926,3 +926,30 @@ async function deleteOutreach(outreachId) {
 }
 
 
+
+// Only a trailing, numeric capture reference can open a file for this customer.
+function renderRecordedText(value, customerId) {
+  var html = renderRichText(value);
+  if (!window.trosaDesktop?.isDesktop || !/^[1-9]\d*$/.test(String(customerId))) return html;
+  return html.replace(/\[截图：客户文件 #([1-9]\d*)\]$/, function(_, fileId) {
+    return '<button type="button" class="capture-reference" data-file="' + fileId +
+      '" onclick="event.stopPropagation();previewRecordedImage(' + customerId + ',' + fileId + ')">查看截图</button>';
+  });
+}
+
+function previewRecordedImage(customerId, fileId) {
+  var viewer = document.createElement('dialog');
+  viewer.className = 'capture-viewer';
+  viewer.setAttribute('aria-label', '沟通截图');
+  viewer.innerHTML = '<form method="dialog"><button autofocus>关闭</button></form><p role="status">加载中…</p><img alt="沟通截图" hidden>';
+  var image = viewer.querySelector('img');
+  var status = viewer.querySelector('p');
+  image.onload = function() { status.hidden = true; image.hidden = false; };
+  image.onerror = function() { status.textContent = '无法读取截图，文件可能已移除'; };
+  viewer.onclose = function() { viewer.remove(); };
+  viewer.onkeydown = function(event) { event.stopPropagation(); };
+  viewer.onclick = function(event) { if (event.target === viewer) viewer.close(); };
+  document.body.appendChild(viewer);
+  viewer.showModal();
+  image.src = '/api/customers/' + Number(customerId) + '/files/' + Number(fileId) + '/download?inline=1';
+}

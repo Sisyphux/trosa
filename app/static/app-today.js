@@ -448,7 +448,7 @@ function updateAiConfigProviderFields() {
   model.value = isAuto ? '' : (info.model || AI_CONFIG_PROVIDER_DEFAULTS[provider].model);
   if (help) {
     help.textContent = isAuto
-      ? '自动选择已配置的连接。要修改密钥、地址或模型，请先选择服务商。'
+      ? '选择服务商后可修改密钥、地址和模型。'
       : (info.local
         ? '本地服务不会离开当前设备；请先启动 ' + info.label.replace('（本地）', '') + '，再测试连接。'
         : 'API Key 只存在系统后台，不会显示在页面上。');

@@ -166,6 +166,22 @@ async function saveFollow(session, baseUrl, customerId, payload) {
   }
 }
 
+async function uploadCaptureImage(session, baseUrl, customerId, dataUrl) {
+  const match = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+  if (!match || !(Number(customerId) > 0)) return { ok: false, error: '截图无效，请重新粘贴' };
+  try {
+    const form = new FormData();
+    form.append('file', new Blob([Buffer.from(match[1], 'base64')], { type: 'image/png' }), '记录截图.png');
+    form.append('category', '沟通截图');
+    const response = await requestJson(session, `${baseUrl}/api/customers/${Number(customerId)}/files`, { method: 'POST', body: form, timeout: 30000 });
+    const file = response.payload?.created?.[0];
+    if (!response.ok || !file?.id) return { ok: false, error: response.payload?.error || '截图上传失败，请重试' };
+    return { ok: true, id: Number(file.id) };
+  } catch (error) {
+    return { ok: false, error: '截图上传失败，请检查网络后重试' };
+  }
+}
+
 /**
  * Gmail 授权在系统浏览器里完成，服务器最后 302 回站点首页而不是自定义协议，
  * 桌面端拿不到"回跳"信号。这里直接读状态：连上（refresh_token 已存）就算完成。
@@ -187,4 +203,4 @@ async function gmailStatus(session, baseUrl) {
   }
 }
 
-module.exports = { pollView, fetchCustomers, customersByIds, analyzeReply, saveFollow, gmailStatus };
+module.exports = { pollView, fetchCustomers, customersByIds, analyzeReply, saveFollow, uploadCaptureImage, gmailStatus };

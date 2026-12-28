@@ -566,8 +566,8 @@
           <div class="card-header"><h3>桌面端</h3></div>
           <div class="card-body">
             <div class="settings-row"><span>开机自动启动</span><button type="button" class="btn btn-sm" id="desktopStartup" aria-label="开机自动启动" onclick="updateDesktopStartup(true)" disabled>正在读取…</button></div>
-            <div class="settings-row"><span>待办与 Inbox 角标</span><button type="button" class="btn btn-sm" onclick="runDesktopAction(this, 'refresh')">刷新通知</button></div>
-            <div class="settings-row"><span>下载文件</span><button type="button" class="btn btn-sm" onclick="runDesktopAction(this, 'downloads')">打开下载文件夹</button></div>
+            <div class="settings-row"><span id="desktopNotificationStatus" role="status">待办与 Inbox 事项</span><button type="button" class="btn btn-sm" onclick="runDesktopAction(this, 'refresh')">刷新</button></div>
+            <div class="settings-row"><span>下载文件</span><button type="button" class="btn btn-sm" onclick="runDesktopAction(this, 'downloads')">打开文件夹</button></div>
             <div class="settings-row"><span>应用版本</span><button type="button" class="btn btn-sm" onclick="runDesktopAction(this, 'updates')">检查更新</button></div>
           </div>
         </div>
@@ -634,14 +634,14 @@
             </form>
             <div id="excelUploadResult" style="margin-top:10px;font-size:0.82rem;color:var(--text-500);"></div>
             <div class="excel-recovery-action">
-              <div><strong>恢复旧沟通记录</strong><span>从已保存的历史 Excel 中恢复，自动跳过重复记录。</span></div>
+              <div><strong>恢复旧沟通记录</strong><span>从历史 Excel 恢复，自动跳过重复项。</span></div>
               <button type="button" class="btn btn-sm" onclick="recoverExcelHistory()">开始恢复</button>
             </div>
           </div>
         </div>
         <div class="card" data-settings-section="memories" id="settings-section-memories">
           <div class="card-header">
-            <div><h3>业务记忆</h3><p>自动写信、回信和 Inbox 会使用已生效的规则、价格和策略。</p></div>
+            <div><h3>业务记忆</h3><p>写信、回信和 Inbox 共用已生效的规则。</p></div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button class="btn btn-sm" type="button" id="memoryImportDraftsButton" onclick="importMemoryDrafts()" hidden>生成迁移草案</button>
               <button class="btn btn-sm btn-primary" type="button" id="memoryNewButton" hidden onclick="openMemoryForm()">新建记忆</button>
@@ -745,7 +745,7 @@
         </div>
         <div class="card" data-settings-section="health" id="settings-section-health">
           <div class="card-header"><h3>系统健康</h3><button type="button" class="btn btn-sm btn-primary" onclick="runHealthCheck()">开始检测</button></div>
-          <div class="card-body" id="healthCheckPanel" aria-live="polite"><p class="settings-note">尚未检测。点击「开始检测」查看各项运行状态。</p></div>
+          <div class="card-body" id="healthCheckPanel" aria-live="polite"><p class="settings-note">尚未检测</p></div>
         </div>
         <div class="card" data-settings-section="system" id="settings-section-system">
           <div class="card-header"><h3>系统信息</h3></div>
@@ -846,7 +846,7 @@
                 <div class="form-group"><div class="form-label-row"><label class="form-label">这次发生了什么？ <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label><button type="button" class="text-action" onclick="analyzeCommunication('history')">AI 帮我整理</button></div><div class="rich-text-area" id="followHistoryContent" contenteditable="true" data-placeholder="可直接粘贴完整邮件、WhatsApp 对话或会议内容" role="textbox" aria-multiline="true" aria-label="这次发生了什么" oninput="updateAutoDirectionPreview('history')"></div><div class="auto-direction-row"><span id="historyDirectionHint">系统会根据发言人自动区分双方</span><details><summary>识别有误？</summary><select class="form-control" id="followHistoryDirectionOverride" onchange="updateAutoDirectionPreview('history')"><option value="auto">自动识别</option><option value="outbound">我发给客户</option><option value="inbound">客户发给我</option><option value="two_way">双方沟通</option></select></details></div></div>
                 <div class="quick-reply-analysis" id="followHistoryAnalysis" hidden></div>
                 <div class="form-group"><label class="form-label">结果或判断</label><div class="rich-text-area rich-text-area-compact" id="followHistoryResult" contenteditable="true" data-placeholder="例如：客户接受交期，准备内部确认数量" role="textbox" aria-multiline="true" aria-label="结果或判断"></div></div>
-                <div class="form-group"><div class="form-label-row"><label class="form-label" for="followHistoryNextTask">下一步做什么？</label><span class="ai-tag ai-field-tag" id="followHistoryNextTaskAi" hidden>AI 建议</span></div><input type="text" class="form-control" id="followHistoryNextTask" placeholder="可留空，例如：发送再生料方案报价" oninput="onFollowHistoryNextTaskInput()"></div>
+                <div class="form-group"><div class="form-label-row"><label class="form-label" for="followHistoryNextTask">下一步</label><span class="ai-tag ai-field-tag" id="followHistoryNextTaskAi" hidden>AI 建议</span></div><input type="text" class="form-control" id="followHistoryNextTask" placeholder="可留空，例如：发送再生料方案报价" oninput="onFollowHistoryNextTaskInput()"></div>
                 <div class="form-row">
                   <div class="form-group"><label class="form-label" for="followHistoryNext">任务日期</label><input type="date" class="form-control" id="followHistoryNext" onchange="updateFollowHistorySaveLabel()"></div>
                   <div class="form-group cw-check"><label><input type="checkbox" id="followHistoryReport" onchange="updateFollowHistoryReportHint()"> 加入周报 <span class="cw-check-hint" id="followHistoryReportHint"></span></label></div>
@@ -1001,7 +1001,7 @@
         </div>
         <div class="complete-next-section" id="completeNextSection" hidden>
           <div class="complete-when"><span class="complete-when-date tnum" id="completeWhenDate"></span><span class="complete-when-week" id="completeWhenWeek"></span></div>
-          <label class="sr-only" for="completeNextTask">下一步做什么？</label>
+          <label class="sr-only" for="completeNextTask">下一步</label>
           <div class="complete-task-row">
             <input type="text" class="form-control complete-task" id="completeNextTask" placeholder="到时候要做什么？例如：发送再生料方案报价" oninput="onCompleteNextTaskInput()">
             <span class="ai-tag complete-ai-tag" id="completeNextTaskAi" hidden>AI 建议</span>
@@ -1114,12 +1114,12 @@
     <div class="modal-body">
       <div class="add-customer-basics">
         <div class="form-group">
-          <label class="form-label" for="addExistWebsite">客户官网 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label>
+          <label class="form-label" for="addExistWebsite">客户官网</label>
           <div class="website-entry"><input type="text" class="form-control" id="addExistWebsite" onpaste="scheduleSmartFillCustomer('add')" placeholder="粘贴官网网址"><button type="button" class="btn" id="existSmartFillButton" onclick="smartFillCustomer('add')"><span class="ui-icon ui-icon-sparkle" aria-hidden="true"></span>从网站识别</button></div>
         </div>
         <div class="form-group">
           <label class="form-label" for="addExistName">公司 / 客户名称 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label>
-          <input type="text" class="form-control" id="addExistName" placeholder="识别后自动填入，也可手动修改" oninput="setFieldInlineError('addExistName','addExistNameError','')">
+          <input type="text" class="form-control" id="addExistName" placeholder="输入公司或客户名称" oninput="setFieldInlineError('addExistName','addExistNameError','')">
           <div class="field-inline-error" id="addExistNameError" role="alert" hidden></div>
         </div>
       </div>
@@ -1522,7 +1522,7 @@
     <div class="modal-header"><div><h3 id="communicationConfirmTitle">记录沟通</h3><p class="modal-subtitle" id="communicationConfirmSubtitle" hidden></p></div><button class="modal-close" onclick="closeModal('inboxReplyModal')" aria-label="关闭"><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button></div>
     <div class="modal-body">
       <div class="communication-context-summary" id="communicationConfirmContext" hidden><div><span>客户</span><strong id="communicationConfirmContextCustomer">未选择</strong></div><div><span>联系人</span><strong id="communicationConfirmContextContact">未关联</strong></div><div><span>来源</span><strong id="communicationConfirmContextSource">手动记录</strong></div><div><span>日期</span><strong id="communicationConfirmContextDate">未记录</strong></div></div>
-      <div class="form-group"><div class="form-label-row"><label class="form-label" for="inboxReplyContent" id="communicationConfirmContentLabel">这次发生了什么 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label><div class="quick-reply-tools"><label class="text-action image-upload-action">识别截图（可选）<input type="file" id="inboxReplyImage" accept="image/png,image/jpeg,image/webp" aria-label="上传识别截图" onchange="extractInboxReplyImage(this)"></label><button type="button" class="text-action" onclick="analyzeInboxReply(true, { autoFillSummary: true })">AI 重新整理</button></div></div><textarea class="form-control inbox-reply-textarea" id="inboxReplyContent" rows="6" oninput="clearInboxReplyAnalysis(); updateInboxReplyDirectionPreview()" placeholder="邮件、聊天或会议记录"></textarea><div class="field-inline-error" id="inboxReplyContentError" role="alert" hidden></div><div class="auto-direction-row"><span id="inboxReplyDirectionHint">系统会结合发言人和内容自动区分沟通方向</span><details><summary>识别有误？</summary><select class="form-control" id="inboxReplyDirectionOverride" aria-label="沟通方向" onchange="updateInboxReplyDirectionPreview()"><option value="auto">自动识别</option><option value="outbound">我发给客户</option><option value="inbound">客户发给我</option><option value="two_way">双方沟通</option></select></details></div></div>
+      <div class="form-group"><div class="form-label-row"><label class="form-label" for="inboxReplyContent" id="communicationConfirmContentLabel">这次发生了什么 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label><div class="quick-reply-tools"><label class="text-action image-upload-action">识别截图<input type="file" id="inboxReplyImage" accept="image/png,image/jpeg,image/webp" aria-label="上传识别截图" onchange="extractInboxReplyImage(this)"></label><button type="button" class="text-action" onclick="analyzeInboxReply(true, { autoFillSummary: true })">AI 整理</button></div></div><textarea class="form-control inbox-reply-textarea" id="inboxReplyContent" rows="6" oninput="clearInboxReplyAnalysis(); updateInboxReplyDirectionPreview()" placeholder="邮件、聊天或会议记录"></textarea><div class="field-inline-error" id="inboxReplyContentError" role="alert" hidden></div><div class="auto-direction-row"><span id="inboxReplyDirectionHint">系统会结合发言人和内容自动区分沟通方向</span><details><summary>识别有误？</summary><select class="form-control" id="inboxReplyDirectionOverride" aria-label="沟通方向" onchange="updateInboxReplyDirectionPreview()"><option value="auto">自动识别</option><option value="outbound">我发给客户</option><option value="inbound">客户发给我</option><option value="two_way">双方沟通</option></select></details></div></div>
       <div class="quick-reply-analysis" id="inboxReplyAnalysis" hidden></div>
       <details class="communication-raw-source" id="inboxReplyRawSource" hidden><summary>原始记录</summary><pre id="inboxReplyRawSourceText"></pre></details>
       <div class="form-group" id="communicationConfirmKnownCustomer" hidden><span class="form-label">客户</span><p class="form-hint" id="communicationConfirmKnownCustomerName"></p></div>
@@ -1539,8 +1539,8 @@
         <div class="form-group cw-check"><label><input type="checkbox" id="inboxReplyReport" aria-label="加入周报" onchange="updateInboxReplyReportHint()"> 加入周报 <span class="cw-check-hint" id="inboxReplyReportHint"></span></label></div>
       </div>
       <div class="form-group" id="communicationConfirmNext">
-        <div class="form-label-row"><label class="form-label" for="inboxReplyNextTask">下一步做什么？</label><span class="ai-tag ai-field-tag" id="inboxReplyNextTaskAi" hidden>AI 建议</span></div>
-        <input type="text" class="form-control" id="inboxReplyNextTask" placeholder="可留空，例如：发送报价单并确认交期" oninput="onInboxReplyNextInput()">
+        <div class="form-label-row"><label class="form-label" for="inboxReplyNextTask">下一步</label><span class="ai-tag ai-field-tag" id="inboxReplyNextTaskAi" hidden>AI 建议</span></div>
+        <input type="text" class="form-control" id="inboxReplyNextTask" placeholder="选填，如确认交期" oninput="onInboxReplyNextInput()">
         <div class="next-date-choices task-date-choices">
           <button type="button" aria-pressed="false" onclick="setInboxReplyNextDate(7, this)">7 天</button>
           <button type="button" aria-pressed="false" onclick="setInboxReplyNextDate(15, this)">15 天</button>

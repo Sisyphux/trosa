@@ -429,6 +429,12 @@ if (captureButton && window.trosaDesktop?.isDesktop && window.trosaDesktop.openQ
   document.querySelector('#roomTop .room-key')?.before(captureButton);
   captureButton.title = window.trosaDesktop.platform === 'darwin' ? '记录 (⇧⌘空格)' : '记录 (Ctrl+Shift+空格)';
   captureButton.hidden = false;
+  window.trosaDesktop.onCaptureSaved?.(function() {
+    if (!currentUser || document.querySelector('.modal-overlay.show')) return;
+    if (currentPage === 'dashboard') loadDashboard();
+    if (currentPage === 'history') loadHistory();
+    if (currentPage === 'calendar') loadCalendar({ background: true });
+  });
   captureButton.addEventListener('click', async function() {
     try { if (await window.trosaDesktop.openQuickCapture({}) === false) throw new Error(); }
     catch { showToast('无法打开记录，请稍后重试', 'error'); }
@@ -1000,7 +1006,7 @@ async function loadDashboard() {
     logs = logs || [];
     var actEl = document.getElementById('recentActivity');
     if (actEl) actEl.innerHTML = logs.length ? logs.map(function(l) {
-      return '<div class="log-item"><span class="log-time">' + escapeHtml(l.created_at || '') + '</span><span class="log-action">' + escapeHtml(l.action || '') + '</span><span class="log-detail">' + renderRichText(l.details || '') + '</span></div>';
+      return '<div class="log-item"><span class="log-time">' + (window.trosaDesktop?.isDesktop ? logTimeLabel(l.created_at) : escapeHtml(l.created_at || '')) + '</span><span class="log-action">' + escapeHtml(window.trosaDesktop?.isDesktop ? logActionLabel(l.action) : l.action || '') + '</span><span class="log-detail">' + renderRichText(l.details || '') + '</span></div>';
     }).join('') : '<div class="empty-state"><p>暂无最近动态</p></div>';
   }, function() {});
 
@@ -1095,6 +1101,11 @@ function renderTodayTasks(reminders) {
   var tideRoom = document.getElementById('todayRoom');
   if (tideRoom) tideRoom.classList.toggle('is-clear', isEmpty);
   if (window.trosaDesktop?.isDesktop && tideRoom) {
+    var recent = tideRoom.querySelector('.today-more');
+    if (recent && !recent.dataset.initialized) {
+      recent.open = isEmpty;
+      recent.dataset.initialized = 'true';
+    }
     tideRoom.classList.toggle('no-timezones', !isEmpty && !reminders.some(function(item) { return item.timezone; }));
     tideRoom.classList.toggle('has-overdue', overdueForRescheduling().length > 0);
     tideRoom.classList.toggle('has-batch', _tideActiveReminders.length > 1);
@@ -1111,7 +1122,7 @@ function renderTodayTasks(reminders) {
       clearHint = remEl.querySelector('.today-clear > span');
     }
     if (window.trosaDesktop?.isDesktop) {
-      clearHint.previousElementSibling.textContent = '今天没有待跟进的客户';
+      clearHint.previousElementSibling.textContent = '今天暂无跟进';
     }
     clearHint.textContent = tideEmptyNextText();
     var focusEmpty = document.getElementById('todayFocus');
@@ -2005,7 +2016,7 @@ async function loadWeeklyFollowList(prefetchedData) {
     items.sort(function(a, b) { return b.date.localeCompare(a.date); });
     
     if (items.length === 0) {
-      el.innerHTML = emptyStateHtml('week', '本周暂无沟通记录', '在“完成跟进”里勾选“同步到周报”后，会出现在这里。', '', { compact: true });
+      el.innerHTML = window.trosaDesktop?.isDesktop ? '<p>本周暂无记录</p>' : emptyStateHtml('week', '本周暂无沟通记录', '在“完成跟进”里勾选“同步到周报”后，会出现在这里。', '', { compact: true });
       return;
     }
     
@@ -2021,7 +2032,7 @@ async function loadWeeklyFollowList(prefetchedData) {
       html += '<div class="dash-wl-icon ' + iconClass + '">' + icon + '</div>';
       html += '<div class="dash-wl-info">';
       html += '<div class="dash-wl-cust"><a href="javascript:void(0)" onclick="openEditModal(' + item.customer_id + ',{returnTo:\'dashboard\',locateKey:\'' + escapeHtml(customerTimelineKey({ type: item.type, id: item.id })) + '\'})">' + escapeHtml(item.customer) + '</a></div>';
-      html += '<div class="dash-wl-text" title="' + escapeHtml(item.content) + '">' + (item.type === 'follow' ? renderRichText(item.meta || item.content) : escapeHtml(item.meta || item.content)) + '</div>';
+      html += '<div class="dash-wl-text" title="' + escapeHtml(item.content) + '">' + (item.type === 'follow' ? renderRecordedText(item.meta || item.content, item.customer_id) : escapeHtml(item.meta || item.content)) + '</div>';
       html += '<div class="dash-wl-date">' + formatDate(item.date) + '</div>';
       html += '</div>';
       html += '<div class="dash-wl-report"><button class="' + starClass + '" onclick="toggleReportFromDashboard(\'' + item.type + '\',' + item.id + ')" title="' + starTitle + '">' + star + '</button></div>';

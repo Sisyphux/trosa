@@ -36,6 +36,7 @@ const api = {
 
   // 快速记录
   openQuickCapture: (seed) => invoke('quick:open', seed || {}),
+  onCaptureSaved: (handler) => { ipcRenderer.on('capture:saved', () => handler()); },
   closeQuickCapture: () => invoke('quick:close'),
 
   // 轮询 / 设置
@@ -59,6 +60,7 @@ const captureApi = {
   save: (payload) => invoke('capture:save', payload),
   readClipboardText: () => invoke('capture:read-clipboard-text'),
   readClipboardImage: () => invoke('capture:read-clipboard-image'),
+  uploadImage: (customerId, image) => invoke('capture:upload-image', customerId, image),
   openExternal: (url) => invoke('external:open', url),
   onSeed: (handler) => {
     const listener = (event, seed) => handler(seed || {});
