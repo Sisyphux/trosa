@@ -51,7 +51,7 @@ html[data-desktop] #trosa #roomIndex #globalSearchPreview.show {
 #trosa #todayRoom .today-clear { padding:18px 0; min-height:0; gap:6px }
 #trosa #todayRoom .today-clear strong { font-size:15px; font-weight:500 }
 #trosa #todayRoom .day-tools { justify-content:start }
-#trosa #loginOverlay .entry-picker h1 { font-size:20px }
+#trosa #loginOverlay .v3-title { font-size:clamp(34px, 3.4vw, 46px); margin-bottom:24px }
 
 #trosa #settings-section-personal details { border-top:1px solid var(--dl-hair); padding:12px 0 }
 #trosa #settings-section-personal summary { cursor:pointer; font-weight:500 }
@@ -156,14 +156,20 @@ html[data-desktop] #trosa .modal-overlay:not(#customerEditModal) > .modal {
 #trosa :is(#appDialogModal,#unsavedChangesModal) .modal-footer button { width:auto !important; flex:0 1 auto !important; min-width:76px }
 #trosa #todayRoom .today-clear > span:empty { display:none }
 #trosa #todayRoom.is-clear .today-clear { padding:8px 0 }
-#trosa #loginOverlay .entry-sheet { max-width:380px }
-#trosa #loginOverlay #loginUsers .entry-field { font-size:20px; padding:12px 8px; letter-spacing:0; gap:12px }
-#trosa #loginOverlay #loginUsers { border-top:1px solid var(--dl-hair-strong) }
-#trosa #loginOverlay #entryLaunchName { font-size:25px; margin-block:16px }
-#trosa #loginOverlay #loginPinForm:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center }
-#trosa #loginOverlay #loginPinLabel { grid-column:1/-1 }
-#trosa #loginOverlay #loginPin { width:100%; min-width:0 }
-#trosa #loginOverlay #loginPinSubmit { min-width:68px; margin:0 }
+/* Sign-in: the 01B V3 sheet, tightened for a 1100x780 or 640x900 window. */
+#trosa #loginOverlay .v3-shell { width:min(calc(100vw - 96px), 980px); gap:clamp(32px, 5vw, 72px); padding-block:24px 40px }
+#trosa #loginOverlay .v3-panel { max-width:400px }
+#trosa #loginOverlay #loginUsers .entry-field { font-size:21px; gap:16px }
+#trosa #loginOverlay .v3-box { --v3-row:clamp(58px, 8.2vh, 76px) }
+#trosa #loginOverlay #entryLaunchName { font-size:21px }
+#trosa #loginOverlay .v3-code { height:48px; gap:8px }
+#trosa #loginOverlay .v3-code i::after { width:12px; height:12px }
+@media (max-width:820px) {
+  #trosa #loginOverlay .v3-shell { flex-direction:column; width:min(78vw, 380px); gap:18px; padding-block:20px 34px }
+  #trosa #loginOverlay .v3-art { width:min(58vw, 32vh, 260px); align-self:center }
+  #trosa #loginOverlay .v3-panel { max-width:none }
+  #trosa #loginOverlay .v3-title { font-size:32px; margin-bottom:20px; text-align:center }
+}
 #trosa #whatsNewModal .modal-footer button { flex:0 1 auto !important; width:auto !important; min-width:86px }
 #trosa #whatsNewModal .whats-new-body { padding-block:12px }
 #trosa #whatsNewModal .whats-new-section { margin-top:12px }

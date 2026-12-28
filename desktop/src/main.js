@@ -20,6 +20,7 @@ const {
 const path = require('node:path');
 const fs = require('node:fs');
 const core = require('./core');
+const { installLocalUi } = require('./local-ui');
 const service = require('./service');
 const { WindowState } = require('./window-state');
 const { Downloads } = require('./downloads');
@@ -967,6 +968,21 @@ async function bootstrap() {
     },
   });
   configureSession();
+  // 本机试用：把这一版前端（app/static）盖在正式站点的页面和静态资源上，
+  // 其他请求照常走正式服务。未指定目录、或打包时没带前端时什么都不做。
+  const localUiDir = resolveLocalUiDir();
+  if (localUiDir) {
+    try {
+      state.localUi = installLocalUi({
+        session: appSession(),
+        staticDir: localUiDir,
+        baseUrl: BASE_URL,
+        log,
+      });
+    } catch (error) {
+      log(`local ui install failed: ${error && error.message}`);
+    }
+  }
 
   state.notifier = new Notifier({
     app,
@@ -1036,6 +1052,23 @@ async function bootstrap() {
     const route = core.routeFromUrl((argv || []).find((arg) => String(arg).startsWith('trosa://')) || '', BASE_URL);
     if (route) navigate(route);
   });
+}
+
+/**
+ * 本机新版前端目录。TROSA_LOCAL_UI 显式指定（0 关闭）；打包后如果资源里带了
+ * frontend/，默认启用（仅供个人试用构建，正式发布不带这个目录）。
+ */
+function resolveLocalUiDir() {
+  const explicit = String(process.env.TROSA_LOCAL_UI || '').trim();
+  if (explicit === '0' || explicit === 'off' || explicit === 'false') return '';
+  if (explicit) return path.resolve(explicit);
+  if (typeof process.resourcesPath === 'string' && app.isPackaged) {
+    if (process.env.TROSA_LOCAL_UI === undefined) {
+      const bundled = path.join(process.resourcesPath, 'frontend');
+      if (fs.existsSync(path.join(bundled, 'index.html'))) return bundled;
+    }
+  }
+  return '';
 }
 
 /** 打包后二进制被 trosa:// 链接唤起时，argv 里带着要去的页面。 */

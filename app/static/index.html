@@ -33,36 +33,31 @@
 </div>
 
 <div class="login-overlay" id="loginOverlay">
-  <div class="entry-sheet">
-    <div class="entry-signature">
-      <svg viewBox="0 0 340 202" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="3">
-        <g transform="rotate(-19 131 113)">
-          <path d="M135 39C36 30 27 185 130 188C227 192 236 45 128 38"/>
-          <path d="M132 39C73 43 75 184 130 188C177 183 191 50 135 39M132 40Q126 110 131 187M57 113Q128 117 205 112M73 66Q122 90 190 67M72 159Q133 138 189 159" stroke-width="2.2"/>
-        </g>
-        <g stroke="#2455d9">
-          <path d="M68 111C-117 249 215 103 260 50" stroke-dasharray="6 8"/>
-          <path d="M235 37Q277 22 326 11Q305 40 280 79L269 52L235 37Z" fill="white"/>
-          <path d="M325 12L269 52L254 65L257 47L323 12" fill="#2455d9"/>
-          <path d="M30 64L14 56M41 49L34 34M24 80L6 81"/>
-        </g>
-      </svg>
-    </div>
-    <div class="entry-access">
-      <div class="entry-picker">
-        <h1>选择账号</h1>
-        <div id="loginUsers" aria-live="polite"></div>
+  <div class="v3-shell">
+    <div class="v3-art" aria-hidden="true"><canvas id="loginDots"></canvas></div>
+    <div class="v3-panel">
+      <h1 class="v3-title">Trosa</h1>
+      <div class="v3-box">
+        <div class="v3-list" id="loginUsers" role="group" aria-label="选择账号" aria-live="polite"></div>
+        <div class="v3-entry" id="entryLaunch" aria-hidden="true">
+          <div class="v3-head">
+            <button type="button" id="entryLaunchBack" aria-label="返回账号选择" title="返回账号选择 (Esc)">
+              <svg viewBox="0 0 26 26" aria-hidden="true"><path d="M2 13H23M14 4L23 13L14 22"/></svg>
+            </button>
+            <h2 id="entryLaunchName"></h2>
+          </div>
+          <form id="loginPinForm" hidden>
+            <label id="loginPinLabel" for="loginPin">个人访问码</label>
+            <div class="v3-code" id="loginCodePanel">
+              <input id="loginPin" type="password" autocomplete="off" inputmode="numeric" maxlength="6"
+                     data-1p-ignore data-lpignore="true" placeholder="" aria-describedby="loginError">
+              <i></i><i></i><i></i><i></i><i></i><i></i>
+            </div>
+            <div class="v3-foot"><button id="loginPinSubmit" type="submit" hidden>进入</button></div>
+          </form>
+          <div id="loginError" role="alert"></div>
+        </div>
       </div>
-      <div id="entryLaunch" aria-hidden="true">
-        <button type="button" id="entryLaunchBack" aria-label="返回账号选择">← 切换账号</button>
-        <h1 id="entryLaunchName"></h1>
-        <form id="loginPinForm" hidden>
-          <label id="loginPinLabel" for="loginPin">个人访问码</label>
-          <input id="loginPin" type="password" autocomplete="current-password" placeholder="输入 6 位数字">
-          <button id="loginPinSubmit" type="submit">进入</button>
-        </form>
-      </div>
-      <div id="loginError" role="alert"></div>
     </div>
   </div>
   <button type="button" class="entry-lan" id="loginNetwork" hidden></button>

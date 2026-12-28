@@ -1755,87 +1755,337 @@ html.motion-reduced #trosa :is(.ui-menu-trigger,.ld-ghost,.room-act,.customer-pi
   font-family: var(--sw-font);
   color: #111;
 }
+/* Account selection — 01B V3: a 9x9 dot matrix draws the chosen account's
+   letter on the left; account rows sit on the right. Wide windows use two
+   columns, half-screen stacks the mark above the list. Every rule stays
+   inside #trosa #loginOverlay so other pages and the shell are untouched. */
 #trosa #loginOverlay {
+  --v3-ink: #111;
+  --v3-accent: #f45120;
+  --v3-hair: rgba(0, 0, 0, .15);
+  --v3-soft: #666;
+  --v3-row: clamp(64px, 8.6vh, 82px);
   background: #fff;
-  overflow: auto;
-  align-items: flex-start;
-  padding: 8vh 6vw;
+  overflow: hidden;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font-family: var(--sw-font);
+  color: var(--v3-ink);
 }
-#loginOverlay .entry-sheet {
-  margin: auto;
-  width: min(100%, 960px);
+#trosa #loginOverlay .v3-shell {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 9%;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(44px, 6vw, 90px);
+  width: min(88vw, 1040px);
+  margin: auto;
+  padding: 46px 0 70px;
 }
-#loginOverlay .entry-signature svg { width: 94%; margin: 1.25rem 0 0; }
-#loginOverlay h1 {
-  margin: 0 0 1.3rem;
-  font: 650 clamp(28px, 3.2vw, 44px)/1.25 var(--sw-font);
-  overflow-wrap: anywhere;
+#trosa #loginOverlay .v3-art {
+  position: relative;
+  width: 100%;
+  max-width: 520px;
+  aspect-ratio: 1;
+  justify-self: end;
+  isolation: isolate;
+  pointer-events: auto;
 }
-#loginUsers { border-top: 2px solid; }
-#loginOverlay button {
+#trosa #loginOverlay .v3-art canvas {
+  position: absolute;
+  left: -40%;
+  top: -40%;
+  width: 180%;
+  height: 180%;
+  display: block;
+  pointer-events: none;
+}
+#trosa #loginOverlay .v3-panel {
+  position: relative;
+  justify-self: start;
+  width: 100%;
+  max-width: 422px;
+  background: #fff;
+  box-shadow: 0 0 26px 15px #fff;
+}
+#trosa #loginOverlay .v3-title {
+  margin: 0 0 32px -.024em;
+  font-family: var(--sw-font);
+  font-size: clamp(43px, 4.8vw, 60px);
+  font-weight: 500;
+  line-height: 1.13;
+  letter-spacing: -.022em;
+}
+#trosa #loginOverlay .v3-box {
+  position: relative;
+  min-height: calc(3 * var(--v3-row));
+  border-top: 1px solid rgba(17, 17, 17, .5);
+}
+#trosa #loginOverlay button {
   font-family: inherit;
   cursor: pointer;
   color: inherit;
   background: transparent;
   border: 0;
+  padding: 0;
 }
-#loginOverlay .entry-field {
+#trosa #loginOverlay #loginUsers { border: 0; }
+#trosa #loginOverlay .entry-field {
+  position: relative;
   display: flex;
-  width: 100%;
-  gap: 16px;
-  padding: .52em .18em;
   align-items: center;
-  text-align: left;
-  font-size: clamp(24px, 2.6vw, 38px);
-  font-weight: 600;
-  letter-spacing: -.025em;
-  line-height: 1.15;
-  border-bottom: 1px solid var(--rule);
-}
-#loginUsers .entry-name { overflow-wrap: anywhere; flex: 1; }
-#loginUsers [data-user-id]::before {
-  content: "";
-  width: .43em;
-  height: .43em;
-  border-radius: 55% 44% 53% 49%;
-  background: var(--tone);
-  box-shadow: inset 0 0 0 1px #0002;
-}
-#loginUsers kbd { font-size: 14px; color: #555; }
-#loginOverlay [data-login-overview] {
-  font-size: 16px;
-  letter-spacing: 0;
-  padding: 20px 0;
-  border: 0;
-}
-#loginOverlay .entry-field:is(:hover,:focus-visible), #loginOverlay #entryLaunchBack:hover,
-#todayRoom .day-action:is(:hover,:focus-visible) { color: var(--pen); background: #f3f6ff; }
-#loginOverlay :focus-visible, #todayRoom .day-action:focus-visible { outline: 2px solid var(--pen); outline-offset: 2px; }
-#loginOverlay.is-launching .entry-picker, #entryLaunch[aria-hidden="true"] { display: none; }
-#loginOverlay #entryLaunchBack { font-size: 1rem; padding: 10px 0; margin-bottom: 2rem; }
-#loginOverlay #entryLaunchName { font-size: 2.4rem; }
-#loginOverlay #loginPin, #loginOverlay #loginPinSubmit {
-  display: block;
+  gap: 24px;
   width: 100%;
-  margin: 12px 0;
-  padding: 0 16px;
-  height: 52px;
-  border: 1px solid #888;
-  border-radius: 6px;
-  font-size: 17px;
-  color: #111;
-  background: white;
+  height: var(--v3-row);
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--v3-hair);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font-family: inherit;
+  font-size: clamp(21px, 2vw, 25px);
+  font-weight: 400;
+  letter-spacing: -.014em;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: color .2s;
 }
-#loginOverlay #loginPinSubmit { color: white; background: #111; border: none; }
-#loginOverlay #loginPinSubmit:hover { background: var(--pen); }
-#loginOverlay button:disabled { opacity: .55; cursor: progress; }
-#loginError { color: #b1261a; margin-top: 1rem; }
-#loginOverlay .entry-lan { position: absolute; top: 12px; right: 5vw; font-size: 13px; padding: 10px; color: #555; }
-#loginOverlay .entry-lan-arrow { margin-right: .5rem; }
+#trosa #loginOverlay .entry-field .entry-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#trosa #loginOverlay .entry-field .entry-arrow {
+  flex: none;
+  width: 25px;
+  height: 25px;
+  fill: none;
+  stroke: var(--v3-accent);
+  stroke-width: 1.8;
+  opacity: 0;
+  transform: translateX(-10px);
+  transition: transform .34s cubic-bezier(.18, .85, .21, 1), opacity .2s;
+}
+#trosa #loginOverlay .entry-field:is(:hover, :focus-visible) .entry-arrow {
+  opacity: 1;
+  transform: none;
+}
+#trosa #loginOverlay .entry-field:focus-visible {
+  outline: none;
+  box-shadow: inset 0 -2px var(--v3-ink);
+}
+#trosa #loginOverlay .entry-field.is-board {
+  height: auto;
+  padding: 14px 0 16px;
+  border-bottom: 0;
+  color: var(--v3-soft);
+  font-size: 14px;
+  letter-spacing: 0;
+}
+#trosa #loginOverlay .entry-field.is-board:is(:hover, :focus-visible) { color: var(--v3-ink); }
+#trosa #loginOverlay.is-launching #loginUsers { display: none; }
+#trosa #loginOverlay #entryLaunch[aria-hidden="true"] { display: none; }
+#trosa #loginOverlay .v3-entry {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+}
+#trosa #loginOverlay .v3-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--v3-row);
+}
+#trosa #loginOverlay #entryLaunchBack {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 40px;
+  flex: none;
+  color: inherit;
+}
+#trosa #loginOverlay #entryLaunchBack svg {
+  width: 25px;
+  height: 25px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  transform: rotate(180deg);
+}
+#trosa #loginOverlay #entryLaunchBack:hover { color: var(--v3-accent); }
+#trosa #loginOverlay #entryLaunchName {
+  margin: 0;
+  min-width: 0;
+  font-family: inherit;
+  font-size: clamp(21px, 2vw, 25px);
+  font-weight: 400;
+  letter-spacing: -.014em;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+#trosa #loginOverlay #loginPinForm { margin: 0; }
+#trosa #loginOverlay #loginPinLabel {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 12px;
+  color: var(--v3-soft);
+  font-size: 14px;
+  line-height: 1.4;
+}
+#trosa #loginOverlay .v3-code {
+  position: relative;
+  display: flex;
+  gap: 9px;
+  height: 54px;
+  margin: 4px 0 14px;
+}
+#trosa #loginOverlay .v3-code input {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  opacity: 0;
+  font-size: 16px;
+  cursor: text;
+}
+#trosa #loginOverlay .v3-code i {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  position: relative;
+  border-bottom: 1px solid #888;
+  font-style: normal;
+}
+#trosa #loginOverlay .v3-code i::after {
+  content: "";
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--v3-ink);
+  transform: scale(0);
+  transition: transform .2s cubic-bezier(.2, 1.5, .4, 1);
+}
+#trosa #loginOverlay .v3-code i.full::after { transform: scale(1); }
+#trosa #loginOverlay .v3-code:focus-within i.next { border-bottom: 2px solid var(--v3-accent); }
+#trosa #loginOverlay .v3-code:focus-within i.next::after { background: var(--v3-accent); transform: scale(.4); }
+#trosa #loginOverlay #loginPinForm[data-mode="password"] .v3-code {
+  display: block;
+  height: 54px;
+  border-bottom: 1px solid #888;
+}
+#trosa #loginOverlay #loginPinForm[data-mode="password"] .v3-code i { display: none; }
+#trosa #loginOverlay #loginPinForm[data-mode="password"] .v3-code input {
+  position: static;
+  opacity: 1;
+  color: var(--v3-ink);
+  caret-color: var(--v3-ink);
+  height: 100%;
+  padding: 0 0 6px;
+  font-size: 21px;
+  letter-spacing: .04em;
+}
+#trosa #loginOverlay #loginPinForm[data-mode="password"] .v3-code:focus-within { border-bottom-color: var(--v3-accent); }
+#trosa #loginOverlay #loginPin:focus-visible { outline: none !important; }
+#trosa #loginOverlay #loginPinForm[data-mode="password"] .v3-code input::placeholder { color: #9a9a9a; }
+#trosa #loginOverlay .v3-foot { display: flex; justify-content: flex-end; margin-top: -6px; }
+#trosa #loginOverlay #loginPinSubmit {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--v3-ink);
+}
+#trosa #loginOverlay #loginPinSubmit:hover { color: var(--v3-accent); }
+#trosa #loginOverlay #loginPinSubmit[hidden],
+#trosa #loginOverlay .v3-code i[hidden] { display: none; }
+#trosa #loginOverlay #loginPinSubmit:disabled,
+#trosa #loginOverlay #entryLaunchBack:disabled { opacity: .45; cursor: progress; }
+#trosa #loginOverlay #loginError {
+  min-height: 18px;
+  margin-top: 6px;
+  color: #983210;
+  font-size: 13px;
+  line-height: 1.4;
+}
+#trosa #loginOverlay .v3-success {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  height: var(--v3-row);
+  font-size: clamp(21px, 2vw, 25px);
+  font-weight: 550;
+}
+#trosa #loginOverlay .v3-success[hidden] { display: none; }
+#trosa #loginOverlay .v3-success b { font-weight: 500; letter-spacing: -.014em; }
+#trosa #loginOverlay .v3-success span { color: var(--v3-soft); font-size: 14px; }
+#trosa #loginOverlay .v3-entry.is-done .v3-head,
+#trosa #loginOverlay .v3-entry.is-done #loginPinForm { display: none; }
+#trosa #loginOverlay .entry-lan {
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--v3-soft);
+  white-space: nowrap;
+}
+#trosa #loginOverlay .entry-lan:hover { color: var(--v3-ink); }
+#trosa #loginOverlay .entry-lan[hidden] { display: none; }
+#trosa #loginOverlay .entry-lan-arrow { margin-right: .4rem; }
+@media (max-width: 780px) and (min-height: 561px) {
+  #trosa #loginOverlay .v3-shell {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(10px, 2vh, 28px);
+    width: min(78vw, 396px);
+    padding: 26px 0 52px;
+  }
+  #trosa #loginOverlay .v3-art {
+    width: min(72vw, 38vh, 340px);
+    max-width: none;
+    align-self: center;
+    justify-self: auto;
+  }
+  #trosa #loginOverlay .v3-panel { max-width: none; justify-self: auto; }
+  #trosa #loginOverlay .v3-title { margin-bottom: 26px; font-size: 39px; text-align: center; }
+  #trosa #loginOverlay .v3-box { --v3-row: clamp(54px, 8.3vh, 76px); }
+}
+@media (max-height: 560px) {
+  #trosa #loginOverlay { overflow: auto; }
+  #trosa #loginOverlay .v3-shell { gap: 30px; width: 90vw; padding: 18px 0 44px; }
+  #trosa #loginOverlay .v3-box { --v3-row: 56px; }
+  #trosa #loginOverlay .v3-title { margin-bottom: 22px; font-size: 38px; }
+  #trosa #loginOverlay .entry-field { gap: 15px; font-size: 22px; }
+  #trosa #loginOverlay .v3-code { height: 42px; }
+  #trosa #loginOverlay .entry-lan { bottom: 4px; }
+}
+@media (max-width: 560px) and (max-height: 560px) {
+  #trosa #loginOverlay .v3-shell { display: block; width: min(78vw, 320px); }
+  #trosa #loginOverlay .v3-art { width: 110px; margin: 0 auto; }
+  #trosa #loginOverlay .v3-title { margin-bottom: 15px; font-size: 30px; text-align: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #trosa #loginOverlay *,
+  #trosa #loginOverlay *::after { transition: none !important; animation: none !important; }
+}
+/* Daily workspace keeps its own pen colour and focus ring. */
+#todayRoom .day-action:is(:hover,:focus-visible) { color: var(--pen); background: #f3f6ff; }
+#todayRoom .day-action:focus-visible { outline: 2px solid var(--pen); outline-offset: 2px; }
 #todayRoom .day-heading, #todayRoom .day-title, #todayRoom .day-tools, #todayRoom .day-action {
   display: flex;
   align-items: center;
@@ -1865,8 +2115,6 @@ html.motion-reduced #trosa :is(.ui-menu-trigger,.ld-ghost,.room-act,.customer-pi
 #todayRoom [hidden].day-action { display: none; }
 #trosa #todayRoom .tide-chart-title h2 { font-size: 1.25rem; line-height: 1.35; margin: 0 0 6px; }
 @media(max-width: 700px) {
-  #loginOverlay .entry-sheet { grid-template-columns: 100%; gap: 36px; max-width: 440px; }
-  #loginOverlay .entry-signature svg { width: 52%; margin: 0; }
   #todayRoom .day-tools { gap: 0; justify-content: space-between; }
   #todayRoom .day-action { font-size: 13px; flex-direction: column; gap: 4px; padding: 8px 2px; }
   #todayRoom .day-title { gap: 6px; }
@@ -1990,9 +2238,9 @@ html[data-desktop] #trosa .room-bot { background:#fff; }
   html[data-desktop] #trosa .desktop-nav button { padding-inline:.55rem; }
   html[data-desktop] #trosa .room-key { padding-inline:.45rem; }
 }
-/* The desktop sign-in keeps attention on account choice. */
-html[data-desktop] #trosa #loginOverlay .entry-sheet { width:min(100%, 420px); grid-template-columns:minmax(0, 1fr); }
-html[data-desktop] #trosa #loginOverlay .entry-signature { display:none; }
+/* The desktop sign-in keeps the same 01B V3 sheet; only breathing room
+   changes, since the native window already removes browser chrome. */
+html[data-desktop] #trosa #loginOverlay .v3-shell { padding-block: 34px 44px; }
 html[data-desktop] #trosa .room-brand { display:none; }
 
 html[data-desktop] #trosa #roomTop #desktopCapture {
@@ -2006,8 +2254,7 @@ html[data-desktop] #trosa #todayRoom #dashDate { font-size:16px; margin:0; }
 html[data-desktop] #trosa #todayRoom .day-heading { margin-bottom:14px; }
 html[data-desktop] #trosa #todayRoom .day-tools { padding:2px 0; margin-bottom:16px; }
 html[data-desktop] #trosa #todayRoom .day-action { font-size:14px; padding:8px; }
-html[data-desktop] #trosa #todayRoom .day-action:is(:hover,:focus-visible),
-html[data-desktop] #trosa #loginOverlay .entry-field:is(:hover,:focus-visible) {
+html[data-desktop] #trosa #todayRoom .day-action:is(:hover,:focus-visible) {
   color:var(--dl-ink); background:var(--dl-hair-2);
 }
 html[data-desktop] #trosa #customerEditModal .cw-desktop-action { color:var(--dl-ink); }

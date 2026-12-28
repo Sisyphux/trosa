@@ -209,35 +209,373 @@ function switchCustomerCompose(mode) {
   });
 }
 
-// Account selection and access gate.
+// Account selection and access gate — 01B V3.
+// Left: a 9x9 dot canvas that redraws itself as the chosen letter. Right: the
+// account rows and, once one is picked, the access-code gate. Nothing here
+// decides identity or permissions; it only drives the real /api/auth flow.
 var _entryLaunch = { field: null, entered: false, busy: false, users: [], requiresPin: false };
+var _loginArt = null;   // dot-matrix state; built lazily by loginDots().
+
 function entryOverlayEl() { return document.getElementById('loginOverlay'); }
 function entryFieldEls() { return Array.prototype.slice.call(document.querySelectorAll('#loginOverlay .entry-field')); }
 
-// Only a real colour may reach the field's custom property; anything unexpected
-// falls back to the neutral tone instead of leaving the field unstyled.
-function entryTone(color) {
-  var text = String(color || '').trim();
-  if (/^#(?:[0-9a-fA-F]{3,8})$/.test(text)) return text;
-  if (/^rgba?\([0-9.,\s%]+\)$/.test(text)) return text;
-  return '#d9d0c3';
+/** @param {Element} field @returns {boolean} */
+function entryIsVisible(field) {
+  return field.style.display !== 'none' && !field.hidden;
 }
 
 function entryUserFields() {
   return entryFieldEls().filter(function(field) {
-    return field.hasAttribute('data-user-id') && field.style.display !== 'none';
+    return field.hasAttribute('data-user-id') && entryIsVisible(field);
   });
 }
 
+function entryVisibleFields() {
+  return entryFieldEls().filter(entryIsVisible);
+}
+
+/** @param {Element} field */
+function entrySelect(field) {
+  entryVisibleFields().forEach(function(item) {
+    item.setAttribute('aria-current', item === field ? 'true' : 'false');
+    item.tabIndex = item === field ? 0 : -1;
+  });
+  if (_entryLaunch.entered) return;
+  // The shared weekly board is not an account: it keeps whatever letter is up.
+  if (!field.hasAttribute('data-user-id')) return;
+  var index = entryUserFields().indexOf(field);
+  index = Math.min(Math.max(index, 0), LOGIN_GLYPHS.length - 1);
+  // Only a change of row redraws the letter; moving within one row must not
+  // restart the animation on every pointer event.
+  if (!_loginArt || _loginArt.target !== index) loginDotsMorph(index);
+}
+
+/* ---------- dot matrix ----------
+   A 9x9 field of beads plus one orange bead. Each account row morphs the field
+   into that account's glyph (T / R / O for three accounts, then two dots for
+   any further member). Pointers push the beads aside for a moment and every
+   keystroke rings out from the centre. When the OS asks for reduced motion
+   the field settles into its final state with no animation at all. */
+var LOGIN_GLYPHS = [
+  ['...###...', '...###...', '..##.##..', '..##.##..', '.##...##.', '.#######.', '.##...##.', '##.....##', '##.....##'],
+  ['##.....##', '##.....##', '##.....##', '##.....##', '#########', '##.....##', '##.....##', '##.....##', '##.....##'],
+  ['##.....##', '##....##.', '##...##..', '##..##...', '#####....', '##..##...', '##...##..', '##....##.', '##.....##'],
+  ['.........', '........#', '.......##', '......##.', '#....##..', '##..##...', '.####....', '..##.....', '.........']
+];
+var LOGIN_GLYPH_ACTIVE = [[5, 0], [8, 0], [8, 0], [8, 1]];
+var LOGIN_RADII = [2.85, 3.15, 3.5, 4, 4.5, 5.1, 5.7, 5.9, 7.6];
+
+function loginDots() {
+  if (_loginArt) return _loginArt;
+  var canvas = document.getElementById('loginDots');
+  var art = canvas && canvas.parentElement;
+  if (!canvas || !art || !canvas.getContext) return null;
+  var state = {
+    canvas: canvas,
+    art: art,
+    ctx: canvas.getContext('2d'),
+    motion: window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null,
+    beads: [],
+    orange: { X: 0, Y: 0, r: 0, sx: 0, sy: 0, sr: 0, tx: 0, ty: 0, tr: 0, t: 0 },
+    target: -1,
+    start: 0,
+    frame: 0,
+    pulse: -1e5,
+    pulses: [],
+    px: -1000,
+    py: 0,
+    moved: 0,
+    invalid: -10000,
+    bound: false
+  };
+  for (var y = 0; y < 9; y++) {
+    for (var x = 0; x < 9; x++) {
+      var u = 64 + (x - 4) * 10;
+      var v = 64 + (y - 4) * 10;
+      state.beads.push({
+        x: x, y: y, a: x % 2 === 0 && y % 2 === 0,
+        X: u, Y: v, r: 0, tx: u, ty: v, tr: 0,
+        sx: u, sy: v, sr: 0, t: 0, on: false
+      });
+    }
+  }
+  _loginArt = state;
+  loginDotsBind(state);
+  return state;
+}
+
+function loginDotsBind(state) {
+  if (state.bound) return;
+  state.bound = true;
+  if (window.ResizeObserver) {
+    var observer = new ResizeObserver(function() { loginDotsSize(state); });
+    observer.observe(state.art);
+  } else {
+    window.addEventListener('resize', function() { loginDotsSize(state); });
+  }
+  state.art.addEventListener('pointermove', function(event) {
+    var box = state.art.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    state.px = (event.clientX - box.left) * 128 / box.width;
+    state.py = (event.clientY - box.top) * 128 / box.height;
+    state.moved = performance.now();
+    loginDotsWake(state);
+  });
+}
+
+function loginDotsSize(state) {
+  var dpr = Math.max(2, window.devicePixelRatio || 1);
+  var side = Math.ceil(state.art.clientWidth * dpr);
+  if (!side) return;
+  if (state.canvas.width !== side || state.canvas.height !== side) {
+    state.canvas.width = state.canvas.height = side;
+  }
+  loginDotsWake(state);
+}
+
+function loginDotsWake(state) {
+  if (!state.frame) state.frame = window.requestAnimationFrame(function(t) { loginDotsDraw(state, t); });
+}
+
+function loginDotsReset(dot, x, y, r, t) {
+  dot.sx = dot.X;
+  dot.sy = dot.Y;
+  dot.sr = dot.r;
+  dot.tx = x;
+  dot.ty = y;
+  dot.tr = r;
+  dot.t = t;
+}
+
+// Glyph n, or -1 for the resting arrangement of concentric dots.
+function loginDotsMorph(n) {
+  var state = loginDots();
+  if (!state) return;
+  loginDotsSize(state);
+  state.target = n;
+  var t = performance.now();
+  var active = LOGIN_GLYPH_ACTIVE[n] || [8, 0];
+  if (n === 1) active = [8, 4];
+  if (n === 2) active = [4, 4];
+  for (var i = 0; i < state.beads.length; i++) {
+    var dot = state.beads[i];
+    var x = dot.x;
+    var y = dot.y;
+    var u = 64 + (x - 4) * 10;
+    var v = 64 + (y - 4) * 10;
+    var high = x === active[0] && y === active[1];
+    var on = n >= 0 && LOGIN_GLYPHS[n] && LOGIN_GLYPHS[n][y] && LOGIN_GLYPHS[n][y][x] === '#';
+    var X = n < 0 ? 64 + (x - 4) * 9 : u;
+    var Y = n < 0 ? 64 + (y - 4) * 9 : v;
+    var R = n < 0 ? (dot.a ? LOGIN_RADII[(x + 8 - y) / 2] * 1.2 : 0) : (on ? 4.35 : 0.74);
+    loginDotsReset(dot, X, Y, high ? 0 : R, t + 9 * (8 - y + x * .55));
+    dot.on = n < 0 || on;
+  }
+  loginDotsReset(state.orange, n < 0 ? 100 : 64 + (active[0] - 4) * 10, n < 0 ? 28 : 64 + (active[1] - 4) * 10, n < 0 ? 9.12 : 4.85, t);
+  state.start = t;
+  loginDotsWake(state);
+}
+
+function loginDotsPulse() {
+  var state = loginDots();
+  if (!state) return;
+  state.pulse = performance.now();
+  state.pulses = state.pulses.filter(function(q) { return state.pulse - q < 430; });
+  state.pulses.push(state.pulse);
+  loginDotsWake(state);
+}
+
+function loginDotsInvalid() {
+  var state = loginDots();
+  if (!state) return;
+  state.invalid = performance.now();
+  loginDotsWake(state);
+}
+
+function loginDotsTween(dot, t, duration, reduced) {
+  var k = reduced ? 1 : Math.min(1, Math.max(0, (t - dot.t) / duration));
+  var s = 1 - Math.pow(1 - k, 4) * (1 + 4 * k);
+  dot.X = dot.sx + (dot.tx - dot.sx) * s;
+  dot.Y = dot.sy + (dot.ty - dot.sy) * s;
+  dot.r = dot.sr + (dot.tr - dot.sr) * (s - .075 * Math.sin(2 * Math.PI * s));
+  return s;
+}
+
+function loginDotsDraw(state, t) {
+  state.frame = 0;
+  var canvas = state.canvas;
+  var ctx = state.ctx;
+  if (!canvas.width) { loginDotsSize(state); return; }
+  var reduced = !!(state.motion && state.motion.matches);
+  var pi = Math.PI;
+  var scale = canvas.width / 230.4;
+  ctx.setTransform(scale, 0, 0, scale, canvas.width * 2 / 9, canvas.width * 2 / 9);
+  ctx.clearRect(-52, -52, 232, 232);
+  var tm = reduced ? 10000 : t - state.start;
+  var sw = tm / 5 - 20;
+  var wave = reduced ? 2 : (t - state.pulse) / 470;
+  var bad = reduced ? 2 : (t - state.invalid) / 380;
+  var spread = Math.min(1, Math.max(0, tm / 480));
+  function dot(x, y, r, color) {
+    if (r < .025) return;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, 2 * pi);
+    ctx.fill();
+  }
+  // Surrounding dust: a soft halo that fades out with distance.
+  for (var j = -11; j <= 11; j++) {
+    for (var i = -11; i <= 11; i++) {
+      var edge = Math.max(Math.abs(i), Math.abs(j));
+      if (edge < 5) continue;
+      var d = Math.hypot(i, j);
+      var fade = Math.min(1, Math.max(0, 1 - (d - 5) / 6));
+      if (!fade) continue;
+      var spark = Math.exp(-Math.pow(tm / 65 - d, 2) / 2.8);
+      var wakeup = reduced ? 0 : Math.min(1, Math.max(0, 1 - (t - state.moved) / 530)) *
+        Math.exp(-Math.pow(Math.hypot(64 + i * 10 - state.px, 64 + j * 10 - state.py) / 16, 2));
+      var size = (.46 + .17 * fade + .36 * spark + .52 * wakeup) * Math.min(1, Math.max(0, spread * 2 - d / 11 + .05));
+      dot(64 + i * 10, 64 + j * 10, size, 'rgba(23,23,23,' + fade * (.22 + .21 * spark + .26 * wakeup) + ')');
+    }
+  }
+  for (var b = 0; b < state.beads.length; b++) {
+    var bead = state.beads[b];
+    var k = loginDotsTween(bead, t, 355, reduced);
+    var x = bead.X;
+    var y = bead.Y;
+    var r = bead.r;
+    if (r < .02) continue;
+    var dist = Math.hypot(x - state.px, y - state.py);
+    var hover = reduced ? 0 : Math.exp(-dist * dist / 240) * Math.min(1, Math.max(0, 1 - (t - state.moved) / 580));
+    var rip = 0;
+    if (!reduced) {
+      for (var q = 0; q < state.pulses.length; q++) {
+        var age = (t - state.pulses[q]) / 430;
+        if (age < 1) rip += Math.exp(-Math.pow(Math.hypot(x - 64, y - 64) - age * 70, 2) / 86) * (1 - age);
+      }
+    }
+    // Fast typing stacks several rings; cap the sum so the field ripples
+    // instead of ballooning into one blob.
+    rip = Math.min(rip, 2);
+    var crest = Math.exp(-Math.pow((x + 128 - y) * .5 - sw, 2) / 125);
+    var lift = Math.sin(k * pi) * 1.1;
+    x += (x - state.px) * hover * .16 + lift * (bead.y - 4) / 3;
+    y += (y - state.py) * hover * .16 - lift * (bead.x - 4) / 3;
+    r *= 1 + .10 * hover + .144 * rip + .055 * crest;
+    var color = (!bead.on && r < 1.3) ? '#c6c6c6' : '#161616';
+    if (bad < 1 && Math.abs(bead.x + bead.y - 8) < 1) color = '#f45120';
+    dot(x, y, r, color);
+  }
+  var s = loginDotsTween(state.orange, t, 430, reduced);
+  var arc = Math.sin(s * pi);
+  var ox = state.orange.X + arc * 5;
+  var oy = state.orange.Y - arc * 8;
+  var power = reduced ? 0 : Math.max(arc, wave < 1 ? Math.sin(wave * pi) : 0);
+  if (power > .02) {
+    var glow = ctx.createRadialGradient(ox, oy, 0, ox, oy, 17);
+    glow.addColorStop(0, 'rgba(255,103,35,' + (.24 * power) + ')');
+    glow.addColorStop(1, 'rgba(255,90,20,0)');
+    dot(ox, oy, 17, glow);
+  }
+  dot(ox, oy, state.orange.r * (1 + power * .14), '#f45120');
+  if (!reduced && (tm < 830 || wave < 1.1 || t - state.moved < 650 || bad < 1.1)) loginDotsWake(state);
+}
+
+/* ---------- gate ----------
+   The six-line strip is the visual layer; the real input sits on top of it and
+   stays focusable. A password account swaps the strip for a plain underlined
+   field of any length, so long passwords remain typeable. */
+function loginPinEl() { return /** @type {HTMLInputElement} */ (document.getElementById('loginPin')); }
+
+function loginGateMode() {
+  var form = document.getElementById('loginPinForm');
+  return form && form.dataset.mode ? form.dataset.mode : 'login';
+}
+
+function loginGateRender() {
+  var input = loginPinEl();
+  if (!input) return;
+  var panel = document.getElementById('loginCodePanel');
+  var mode = loginGateMode();
+  var digitMode = mode === 'login';
+  var value = input.value;
+  // Codes — signing in or creating one — are six digits; passwords keep any text.
+  if (mode !== 'password') input.value = value.replace(/\D/g, '').slice(0, 6);
+  var length = input.value.length;
+  if (panel) {
+    Array.prototype.forEach.call(panel.querySelectorAll('i'), function(cell, index) {
+      cell.className = index < length ? 'full' : (index === length ? 'next' : '');
+    });
+  }
+  if (length) {
+    loginDotsPulse();
+    var errorEl = document.getElementById('loginError');
+    if (errorEl && errorEl.textContent) errorEl.textContent = '';
+  }
+  var submit = document.getElementById('loginPinSubmit');
+  // PIN and setup codes submit as soon as six digits land; passwords wait for Enter.
+  if (submit) submit.hidden = digitMode;
+  if (digitMode && length === 6 && !_entryLaunch.busy && window._selectedLoginUser) loginGateSubmit();
+}
+
+function loginGateBind() {
+  var input = loginPinEl();
+  var form = document.getElementById('loginPinForm');
+  if (!input || !form || form.dataset.v3Bound === '1') return;
+  form.dataset.v3Bound = '1';
+  input.addEventListener('input', loginGateRender);
+  input.addEventListener('keydown', function(event) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      loginGateSubmit();
+    }
+  });
+  // Clicking anywhere on the strip focuses the real input.
+  var panel = document.getElementById('loginCodePanel');
+  if (panel) panel.addEventListener('click', function() { input.focus({ preventScroll: true }); });
+}
+
+function loginGateSubmit() {
+  var form = /** @type {HTMLFormElement | null} */ (document.getElementById('loginPinForm'));
+  if (!form) return;
+  if (form.requestSubmit) form.requestSubmit();
+  else form.dispatchEvent(new Event('submit', { cancelable: true }));
+}
+
+function loginGateClear() {
+  var input = loginPinEl();
+  if (input) input.value = '';
+  var errorEl = document.getElementById('loginError');
+  if (errorEl) errorEl.textContent = '';
+  var panel = document.getElementById('loginCodePanel');
+  if (panel) {
+    Array.prototype.forEach.call(panel.querySelectorAll('i'), function(cell) { cell.className = ''; });
+  }
+}
+
 function entryReset() {
-  entryOverlayEl().classList.remove('is-launching');
-  document.getElementById('entryLaunch').setAttribute('aria-hidden', 'true');
-  document.getElementById('entryLaunchName').textContent = '';
-  document.getElementById('loginPinForm').hidden = true;
-  document.getElementById('loginPin').value = '';
+  var overlay = entryOverlayEl();
+  if (overlay) overlay.classList.remove('is-launching');
+  var launch = document.getElementById('entryLaunch');
+  if (launch) {
+    launch.setAttribute('aria-hidden', 'true');
+    launch.classList.remove('is-done');
+  }
+  var launchName = document.getElementById('entryLaunchName');
+  if (launchName) launchName.textContent = '';
+  var form = document.getElementById('loginPinForm');
+  if (form) { form.hidden = true; delete form.dataset.mode; }
+  var label = document.getElementById('loginPinLabel');
+  if (label) label.textContent = '个人访问码';
+  var submit = document.getElementById('loginPinSubmit');
+  if (submit) submit.textContent = '进入';
+  loginGateClear();
+  var success = document.querySelector('#loginOverlay .v3-success');
+  if (success) success.remove();
   window._selectedLoginUser = null;
   _entryLaunch.field = null;
   _entryLaunch.entered = false;
+  _entryLaunch.busy = false;
 }
 
 function entryOpen(field) {
@@ -249,10 +587,16 @@ function entryOpen(field) {
   if (!user) return;
   _entryLaunch.field = field;
   _entryLaunch.entered = true;
-  entryOverlayEl().classList.add('is-launching');
-  document.getElementById('entryLaunch').setAttribute('aria-hidden', 'false');
-  document.getElementById('entryLaunchName').textContent = user.name;
-  document.getElementById('loginError').textContent = '';
+  var overlay = entryOverlayEl();
+  if (overlay) overlay.classList.add('is-launching');
+  var launch = document.getElementById('entryLaunch');
+  if (launch) launch.setAttribute('aria-hidden', 'false');
+  var launchName = document.getElementById('entryLaunchName');
+  if (launchName) launchName.textContent = user.name || user.label || user.id;
+  var errorEl = document.getElementById('loginError');
+  if (errorEl) errorEl.textContent = '';
+  var index = Math.min(Math.max(entryUserFields().indexOf(field), 0), LOGIN_GLYPHS.length - 1);
+  loginDotsMorph(index);
   if (_entryLaunch.requiresPin || user.password_login) {
     selectLoginUser(user, true);
   } else {
@@ -263,17 +607,43 @@ function entryOpen(field) {
 async function submitEntry(request) {
   var submit = document.getElementById('loginPinSubmit');
   var back = document.getElementById('entryLaunchBack');
-  _entryLaunch.busy = submit.disabled = back.disabled = true;
+  _entryLaunch.busy = true;
+  if (submit) submit.disabled = true;
+  if (back) back.disabled = true;
   try { await request; }
-  finally { _entryLaunch.busy = submit.disabled = back.disabled = false; }
+  finally {
+    _entryLaunch.busy = false;
+    if (submit) submit.disabled = false;
+    if (back) back.disabled = false;
+  }
+}
+
+function entryFinish(name) {
+  var launch = document.getElementById('entryLaunch');
+  if (!launch) return;
+  var errorEl = document.getElementById('loginError');
+  if (errorEl) errorEl.textContent = '';
+  launch.classList.add('is-done');
+  var success = document.createElement('div');
+  success.className = 'v3-success';
+  success.setAttribute('role', 'status');
+  var strong = document.createElement('b');
+  strong.textContent = name || '';
+  var note = document.createElement('span');
+  note.textContent = '验证通过';
+  success.appendChild(strong);
+  success.appendChild(note);
+  launch.appendChild(success);
+  loginDotsMorph(3);
 }
 
 function entryClose() {
   if (!_entryLaunch.entered || _entryLaunch.busy) return;
   var field = _entryLaunch.field;
+  var index = field ? entryUserFields().indexOf(field) : -1;
   entryReset();
-  document.getElementById('loginError').textContent = '';
-  if (field) field.focus({ preventScroll: true });
+  loginDotsMorph(index >= 0 ? Math.min(index, LOGIN_GLYPHS.length - 1) : -1);
+  if (field && field.focus) field.focus({ preventScroll: true });
 }
 
 document.getElementById('entryLaunchBack').addEventListener('click', entryClose);
@@ -362,12 +732,24 @@ document.addEventListener('keydown', function(event) {
   var overlay = entryOverlayEl();
   if (!overlay || overlay.style.display === 'none') return;
   if (event.key === 'Escape') {
-    if (_entryLaunch.entered) { event.preventDefault(); entryClose(); }
+    var launch = document.getElementById('entryLaunch');
+    // The success line means the session already exists; let showApp finish.
+    if (_entryLaunch.entered && !(launch && launch.classList.contains('is-done'))) {
+      event.preventDefault();
+      entryClose();
+    }
     return;
   }
   if (_entryLaunch.entered) return;
+  // Number keys pick an account from anywhere on the sheet, as the prototype
+  // did; arrows and Enter only steer the list itself.
   var candidates = entryUserFields();
   if (!candidates.length) return;
+  if (/^[1-9]$/.test(event.key) && !event.altKey && !event.metaKey && !event.ctrlKey) {
+    var numbered = candidates[Number(event.key) - 1];
+    if (numbered) { event.preventDefault(); entryOpen(numbered); }
+    return;
+  }
   var current = candidates.indexOf(document.activeElement);
   if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
     event.preventDefault();
@@ -375,11 +757,27 @@ document.addEventListener('keydown', function(event) {
   } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
     event.preventDefault();
     candidates[current < 0 ? candidates.length - 1 : (current - 1 + candidates.length) % candidates.length].focus();
-  } else if (/^[1-9]$/.test(event.key)) {
-    var target = candidates[Number(event.key) - 1];
-    if (target) { event.preventDefault(); entryOpen(target); }
+  } else if (event.key === 'Enter' && current >= 0) {
+    event.preventDefault();
+    entryOpen(candidates[current]);
   }
 });
+
+// Hovering or focusing a row previews its letter on the canvas; the list keeps
+// a single tab stop so Tab moves on to the next control, not through 3+ rows.
+document.addEventListener('focusin', function(event) {
+  var field = event.target && event.target.closest ? event.target.closest('#loginOverlay .entry-field') : null;
+  if (field) entrySelect(field);
+});
+document.addEventListener('mouseover', function(event) {
+  if (_entryLaunch.entered) return;
+  var field = event.target && event.target.closest ? event.target.closest('#loginOverlay .entry-field') : null;
+  if (field && entryCanHover()) entrySelect(field);
+});
+
+function entryCanHover() {
+  return !window.matchMedia || window.matchMedia('(hover: hover)').matches;
+}
 
 // 下面这些状态都属于“当前登录身份”。身份结束（退出、切换账号、401）的那一刻必须
 // 全部丢弃，否则下一位使用者会在缓存期内读到上一位的客户、时间线和私密备注，
@@ -523,6 +921,9 @@ function showLogin() {
   // 留在屏幕上（共享周报这类未登录页面也能看到）。未保存的输入会随之丢弃——保留
   // 弹窗会让它继续压住账号界面，代价更大。
   closeOverlaysForLogin();
+  // The navigation index can sit underneath the sheet when login was opened
+  // from it; close it there so Escape belongs to the sheet, not to the index.
+  if (typeof isRoomIndexOpen === 'function' && isRoomIndexOpen()) closeRoomIndex({ skipFocus: true });
   if (window.trosaDesktop?.isDesktop) document.title = '操作台';
   // 兜底：关掉最后一个弹窗后 inert 已经清空，这里再确保账号界面本身可点。
   var loginOverlayEl = document.getElementById('loginOverlay');
@@ -546,20 +947,14 @@ function showLogin() {
   document.getElementById('loginOverlay').style.display = 'flex';
   document.getElementById('appLayout').style.display = 'none';
   entryReset();
+  loginGateBind();
   var container = document.getElementById('loginUsers');
   container.textContent = '正在加载账号…';
-  var pinInput = document.getElementById('loginPin');
-  var pinForm = document.getElementById('loginPinForm');
   var errorEl = document.getElementById('loginError');
-  window._selectedLoginUser = null;
-  if (pinInput) pinInput.value = '';
-  if (pinForm) pinForm.hidden = true;
-  if (pinForm) delete pinForm.dataset.mode;
-  var pinLabel = document.getElementById('loginPinLabel');
-  var pinSubmit = document.getElementById('loginPinSubmit');
-  if (pinLabel) pinLabel.textContent = '个人访问码';
-  if (pinSubmit) pinSubmit.textContent = '进入';
   if (errorEl) errorEl.textContent = '';
+  // Draw the resting mark while the account list is still in flight, so the
+  // page never flashes an empty left column.
+  loginDotsMorph(-1);
   
   // Other-device address (local/LAN only; the API reports enabled:false in production).
   entryBindLan();
@@ -588,12 +983,14 @@ function showLogin() {
       field.type = 'button';
       field.className = 'entry-field';
       field.dataset.userId = user.id;
-      field.style.setProperty('--tone', entryTone(user.color));
+      field.tabIndex = -1;
       field.innerHTML = '<span class="entry-name">' + escapeHtml(user.name) + '</span>' +
-        (index < 9 ? '<kbd aria-hidden="true">' + (index + 1) + '</kbd>' : '');
+        '<svg class="entry-arrow" viewBox="0 0 26 26" aria-hidden="true"><path d="M2 13H23M14 4L23 13L14 22"/></svg>';
       field.addEventListener('click', function() { entryOpen(field); });
       container.appendChild(field);
     });
+    var firstField = container.querySelector('.entry-field');
+    if (firstField) firstField.tabIndex = 0;
     // Only offer the shared board once this client is confirmed as an internal viewer.
     fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' }).then(function(r) {
       return r.ok ? r.json() : null;
@@ -602,11 +999,13 @@ function showLogin() {
       if (!me || !me.internal_viewer) return;
       var board = document.createElement('button');
       board.type = 'button';
-      board.className = 'entry-field';
+      board.className = 'entry-field is-board';
       board.dataset.loginOverview = 'true';
+      board.tabIndex = -1;
       board.textContent = '本周工作 ↗';
       board.addEventListener('click', enterOverview);
       container.appendChild(board);
+      if (!container.querySelector('[data-user-id]')) board.tabIndex = 0;
     }).catch(function() {});
   }).catch(function(error) {
     if (error && error.name === 'AbortError') return;
@@ -622,67 +1021,107 @@ function selectLoginUser(user, requiresPin) {
     return;
   }
   window._selectedLoginUser = user;
+  loginGateBind();
   var form = document.getElementById('loginPinForm');
-  var pinInput = document.getElementById('loginPin');
+  var pinInput = loginPinEl();
   var errorEl = document.getElementById('loginError');
   var pinLabel = document.getElementById('loginPinLabel');
   var submit = document.getElementById('loginPinSubmit');
   var isSetup = Boolean(user.pin_setup_required);
   var isPassword = Boolean(user.password_login);
+  var mode = isSetup ? 'setup' : (isPassword ? 'password' : 'login');
   if (form) form.hidden = false;
-  if (form) form.dataset.mode = isSetup ? 'setup' : (isPassword ? 'password' : 'login');
+  if (form) form.dataset.mode = mode;
   if (pinLabel) pinLabel.textContent = isSetup ? '创建 6 位个人访问码' : (isPassword ? '密码' : '个人访问码');
   if (submit) submit.textContent = isSetup ? '创建并进入' : '进入';
-  if (pinInput) pinInput.placeholder = isSetup ? '设置你的 6 位数字' : (isPassword ? '输入密码' : '输入 6 位数字');
-  if (pinInput) { pinInput.value = ''; pinInput.focus(); }
+  if (pinInput) {
+    pinInput.value = '';
+    // A password is not a six-digit code: let it be typed, switched and pasted
+    // like any other field, and hide the hint that only applies to codes.
+    pinInput.inputMode = isPassword ? 'text' : 'numeric';
+    pinInput.maxLength = isPassword ? 256 : 6;
+    pinInput.placeholder = isSetup ? '设置你的 6 位数字' : (isPassword ? '' : '');
+    pinInput.type = 'password';
+  }
   if (errorEl) errorEl.textContent = '';
+  loginGateRender();
+  if (pinInput) pinInput.focus({ preventScroll: true });
+  // Reveal the gate before measuring anything that depends on layout.
+  var launch = document.getElementById('entryLaunch');
+  if (launch) launch.classList.remove('is-done');
 }
 
-async function loginUser(userId, pin) {
+/** @param {string} userId @param {string} pin @param {string} [name] */
+async function loginUser(userId, pin, name) {
   var errorEl = document.getElementById('loginError');
   try {
     var data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ user: userId, pin: pin || '', password: pin || '' }) });
     if (data && data.success) {
       _sessionExpiryHandled = false;
       currentUser = data.user;
-      // 被动失效前停在哪一页，登录后回到哪一页；没有记录时按原规则回今天。
-      restoreLoginReturnUrl();
-      showApp();
+      // 账号界面先留一小段“验证通过”，再进入工作区；令牌已经生效，切页只是呈现。
+      entryFinish(name || (data.user && data.user.name) || '');
+      window.setTimeout(function() {
+        // 被动失效前停在哪一页，登录后回到哪一页；没有记录时按原规则回今天。
+        restoreLoginReturnUrl();
+        showApp();
+      }, 640);
     }
   } catch (error) {
-    if (errorEl) errorEl.textContent = error.message || '无法登录，请稍后重试';
+    loginGateFailed(error && error.message ? error.message : '无法登录，请稍后重试');
   }
 }
 
-async function setupUserPin(userId, pin) {
+/** @param {string} userId @param {string} pin @param {string} [name] */
+async function setupUserPin(userId, pin, name) {
   var errorEl = document.getElementById('loginError');
   try {
     var data = await api('/api/auth/setup-pin', { method: 'POST', body: JSON.stringify({ user: userId, pin: pin }) });
     if (data && data.success) {
       _sessionExpiryHandled = false;
       currentUser = data.user;
-      restoreLoginReturnUrl();
-      showApp();
+      entryFinish(name || (data.user && data.user.name) || '');
+      window.setTimeout(function() {
+        restoreLoginReturnUrl();
+        showApp();
+      }, 640);
     }
   } catch (error) {
-    if (errorEl) errorEl.textContent = error.message || '暂时无法创建访问码，请稍后重试';
+    loginGateFailed(error && error.message ? error.message : '暂时无法创建访问码，请稍后重试');
     if (error && error.pin_setup_required === false) showLogin();
   }
+}
+
+// A wrong code clears the strip, shakes the dot field and says so in place.
+function loginGateFailed(message) {
+  var errorEl = document.getElementById('loginError');
+  var mode = loginGateMode();
+  // Six-digit codes restart from an empty strip; a typed password stays put so
+  // a one-character typo does not cost the whole field.
+  if (mode !== 'password') loginGateClear();
+  if (errorEl) errorEl.textContent = message;
+  loginDotsInvalid();
+  var input = loginPinEl();
+  if (input) input.focus({ preventScroll: true });
 }
 
 document.getElementById('loginPinForm').addEventListener('submit', function(event) {
   event.preventDefault();
   var selected = window._selectedLoginUser;
-  var pin = document.getElementById('loginPin').value.trim();
+  var input = loginPinEl();
+  var pin = input ? input.value.trim() : '';
   var errorEl = document.getElementById('loginError');
   if (!selected || _entryLaunch.busy) return;
   var form = document.getElementById('loginPinForm');
   var passwordMode = form && form.dataset.mode === 'password';
   if ((!passwordMode && !/^\d{6}$/.test(pin)) || (passwordMode && pin.length < 1)) {
     if (errorEl) errorEl.textContent = passwordMode ? '请输入密码' : '请输入 6 位数字访问码';
+    if (input) input.focus({ preventScroll: true });
     return;
   }
-  submitEntry(form.dataset.mode === 'setup' ? setupUserPin(selected.id, pin) : loginUser(selected.id, pin));
+  var userId = String(selected.id);
+  var name = String(selected.name || selected.label || selected.id);
+  submitEntry(form.dataset.mode === 'setup' ? setupUserPin(userId, pin, name) : loginUser(userId, pin, name));
 });
 
 function enterOverview() {
