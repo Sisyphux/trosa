@@ -2211,8 +2211,9 @@ function renderDialogueMessageHtml(message, index, messages, focus) {
   var refs = renderDialogueRefsHtml(message.refs);
   var attachments = renderDialogueAttachmentsHtml(message.attachments);
   var draftHtml = isCustomerDialogueThread(dialogueThread) ? dialogueDraftCardHtml(message) : '';
+  // 处理过的建议也留在原话下面：卡片灰掉、原文照旧，一眼能看出这一步做没做。
   var suggestions = isCustomerDialogueThread(dialogueThread)
-    ? dialogueCustomerSuggestions.filter(function(item) { return item.status === 'pending' && item.source_message_id === message.id; })
+    ? dialogueCustomerSuggestions.filter(function(item) { return item.source_message_id === message.id; })
     : [];
   var previous = Array.isArray(messages) && index > 0 ? messages[index - 1] : null;
   var continued = previous && String(previous.role || 'system') === role && role !== 'system';
@@ -2336,45 +2337,92 @@ function customerAiAttemptKey(suggestionId, action, payload) {
 }
 
 function renderDialogueSuggestionsHtml(suggestions) {
-  var memories = suggestions.filter(function(item) { return item.type === 'memory'; });
-  var others = suggestions.filter(function(item) { return item.type !== 'memory'; });
-  var html = '<div class="dialogue-ai-label">AI 建议</div>';
-  if (memories.length) {
-    html += '<div class="dialogue-suggest-group dialogue-suggest-group--memory">' + memories.map(function(item) {
+  var pending = suggestions.filter(function(item) { return item.status === 'pending'; });
+  var done = suggestions.filter(function(item) { return item.status !== 'pending'; });
+  var memories = pending.filter(function(item) { return item.type === 'memory'; });
+  var others = pending.filter(function(item) { return item.type !== 'memory'; });
+  var html = '';
+  if (pending.length) {
+    html += '<div class="dialogue-ai-label">AI 建议</div>';
+    if (memories.length) {
+      html += '<div class="dialogue-suggest-group dialogue-suggest-group--memory">' + memories.map(function(item) {
+        var payload = item.payload || {};
+        return '<label class="dialogue-memory-suggestion">' +
+          '<input type="checkbox" data-memory-suggestion="' + escapeHtml(item.id) + '">' +
+          '<span><b>长期记忆</b><textarea rows="2" data-memory-content="' + escapeHtml(item.id) + '" aria-label="编辑记忆">' + escapeHtml(payload.content || '') + '</textarea></span>' +
+        '</label>';
+      }).join('') + '<button type="button" class="btn btn-sm" onclick="confirmDialogueMemoryBatch()">保存所选记忆</button></div>';
+    }
+    html += others.map(function(item) {
       var payload = item.payload || {};
-      return '<label class="dialogue-memory-suggestion">' +
-        '<input type="checkbox" data-memory-suggestion="' + escapeHtml(item.id) + '">' +
-        '<span><b>长期记忆</b><textarea rows="2" data-memory-content="' + escapeHtml(item.id) + '" aria-label="编辑记忆">' + escapeHtml(payload.content || '') + '</textarea></span>' +
-      '</label>';
-    }).join('') + '<button type="button" class="btn btn-sm" onclick="confirmDialogueMemoryBatch()">保存所选记忆</button></div>';
-  }
-  html += others.map(function(item) {
-    var payload = item.payload || {};
-    if (item.type === 'communication') {
+      if (item.type === 'communication') {
+        return '<div class="dialogue-suggest-card" data-suggestion-id="' + escapeHtml(item.id) + '">' +
+          '<b>记录已发送沟通</b>' +
+          '<textarea rows="3" data-communication-content="' + escapeHtml(item.id) + '" aria-label="沟通内容">' + escapeHtml(payload.content || '') + '</textarea>' +
+          '<div class="dialogue-suggest-fields">' +
+            '<label>渠道<input data-communication-channel="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.channel || '邮件') + '"></label>' +
+            '<label>发出日期<input type="date" data-communication-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(String(payload.sent_at || '').slice(0, 10)) + '"></label>' +
+          '</div>' +
+          '<label class="dialogue-suggest-check"><input type="checkbox" data-communication-sent="' + escapeHtml(item.id) + '"> 已经实际发出</label>' +
+          '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'communication\')">保存记录</button>' +
+            '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(item.id) + '\')">忽略</button></div>' +
+        '</div>';
+      }
+      if (item.type === 'contact' || item.type === 'profile') {
+        return renderDialogueRecordCardHtml(item, payload);
+      }
       return '<div class="dialogue-suggest-card" data-suggestion-id="' + escapeHtml(item.id) + '">' +
-        '<b>记录已发送沟通</b>' +
-        '<textarea rows="3" data-communication-content="' + escapeHtml(item.id) + '" aria-label="沟通内容">' + escapeHtml(payload.content || '') + '</textarea>' +
-        '<div class="dialogue-suggest-fields">' +
-          '<label>渠道<input data-communication-channel="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.channel || '邮件') + '"></label>' +
-          '<label>发出日期<input type="date" data-communication-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(String(payload.sent_at || '').slice(0, 10)) + '"></label>' +
-        '</div>' +
-        '<label class="dialogue-suggest-check"><input type="checkbox" data-communication-sent="' + escapeHtml(item.id) + '"> 已经实际发出</label>' +
-        '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'communication\')">保存记录</button>' +
+        '<b>创建待办</b>' +
+        '<label>动作<input data-task-title="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.title || '') + '"></label>' +
+        '<label>日期<input type="date" data-task-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.due_date || '') + '"></label>' +
+        '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'task\')">创建待办</button>' +
           '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(item.id) + '\')">忽略</button></div>' +
       '</div>';
-    }
-    if (item.type === 'contact' || item.type === 'profile') {
-      return renderDialogueRecordCardHtml(item, payload);
-    }
-    return '<div class="dialogue-suggest-card" data-suggestion-id="' + escapeHtml(item.id) + '">' +
-      '<b>创建待办</b>' +
-      '<label>动作<input data-task-title="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.title || '') + '"></label>' +
-      '<label>日期<input type="date" data-task-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.due_date || '') + '"></label>' +
-      '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'task\')">创建待办</button>' +
-        '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(item.id) + '\')">忽略</button></div>' +
-    '</div>';
-  }).join('');
+    }).join('');
+  }
+  if (done.length) html += done.map(dialogueSuggestionDoneHtml).join('');
   return html;
+}
+
+// 处理过的建议留在原话下面，只读、灰掉：卡片还在，就能看出这一步做没做、做的是什么。
+var DIALOGUE_SUGGESTION_DONE_FIELDS = {
+  memory: [['content', '记忆']],
+  communication: [['content', '内容'], ['channel', '渠道'], ['sent_at', '发出日期']],
+  task: [['title', '动作'], ['due_date', '日期']],
+  contact: [['name', '姓名'], ['title', '职位'], ['email', '邮箱'], ['phone', '电话'], ['whatsapp', 'WhatsApp'], ['linkedin', 'LinkedIn']],
+  profile: [['company', '公司'], ['country', '国家'], ['website', '网站'], ['field', '领域'], ['industry', '行业'], ['company_size', '规模'], ['profile', '简介']]
+};
+
+function dialogueSuggestionCardTitle(item) {
+  var payload = item.payload || {};
+  if (item.type === 'contact') return payload.contact_id != null && payload.contact_id !== '' ? '更新联系人' : '新联系人';
+  if (item.type === 'profile') return '客户资料';
+  if (item.type === 'communication') return '记录已发送沟通';
+  if (item.type === 'task') return '创建待办';
+  return '长期记忆';
+}
+
+// 确认时改过内容的话，服务端另给一份 confirmed_payload；处理过的卡片显示那一份。
+function dialogueSuggestionStoredPayload(item) {
+  var saved = item.confirmed_payload;
+  return saved && typeof saved === 'object' ? saved : (item.payload || {});
+}
+
+function dialogueSuggestionDoneHtml(item) {
+  var payload = dialogueSuggestionStoredPayload(item);
+  var ignored = item.status === 'ignored';
+  var rows = (DIALOGUE_SUGGESTION_DONE_FIELDS[item.type] || []).map(function(pair) {
+    var value = payload[pair[0]] == null ? '' : String(payload[pair[0]]).trim();
+    if (!value) return '';
+    return '<div class="dialogue-suggest-done-row"><span>' + escapeHtml(pair[1]) + '</span><p>' + escapeHtml(value) + '</p></div>';
+  }).join('');
+  if (!rows) rows = '<p class="dialogue-suggest-done-empty">没有留下内容</p>';
+  return '<div class="dialogue-suggest-card dialogue-suggest-card--done' + (ignored ? ' is-ignored' : '') + '"' +
+      ' data-suggestion-id="' + escapeHtml(item.id) + '" data-suggestion-status="' + escapeHtml(item.status) + '">' +
+      '<div class="dialogue-suggest-done-head"><b>' + escapeHtml(dialogueSuggestionCardTitle(item)) + '</b>' +
+        '<span class="dialogue-suggest-done-state">' + (ignored ? '已忽略' : '已保存 ' + dialogueClockHtml(item.confirmed_at)) + '</span></div>' +
+      rows +
+    '</div>';
 }
 
 // 联系人 / 客户资料卡片：字段直接摆出来可改，确认后才写进客户档案，撤销入口在提示条上。

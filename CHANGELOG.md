@@ -1,3 +1,10 @@
+## 2026-12-28 — 客户对话里处理过的建议卡不再消失
+
+- 现象：在客户对话里点「保存记忆」「保存记录」「创建待办」，卡片立刻整张消失。只剩一条 6 秒的提示，提示一过，对话里就查不出这一步做过没有；手滑点错，也只能指望那 6 秒里点撤销。
+- 修改：处理过的卡片留在原话下面，只读、虚线灰框，标「已保存」和确认时间，忽略的标「已忽略」并划掉内容。确认时改过的内容会另存一份（`confirmed_payload`），卡片显示当初实际保存的那一份，助手原来提的那份留在 `payload` 里不动。只剩处理过的卡片时不再显示「AI 建议」标题和勾选组。
+- 影响范围：`app/static/app-dialogue.js` 的建议卡渲染、`app/static/swiss-d.css` 的灰态样式、`inbox_dialogue.py` 的 `mark_customer_suggestion`（新增 `payload` 参数，把改后内容另存）与 `_suggestion_dict`（多返回 `confirmed_payload`），`app.py` 四处确认调用传入改后的内容。未改表结构、接口路径和权限；撤销行为不变。
+- 验证：`tests.test_inbox_dialogue_routes`、`tests.test_inbox_dialogue` 94 项通过（含新增「确认后保留改过的内容、幂等重放不算冲突」）；`tsc --checkJs` 与 `tests/support/dialogue_render_check.cjs` 通过；`tools/repro_customer_ai.cjs` 在隔离 SQLite 服务上 18 项全通过，确认后的三张卡片留在原处、只读、显示改过的原文。
+
 ## 2026-12-28 — 对话里可以引用一句话再回复
 
 在 Inbox 对话的消息正文里选中一段话，这段原话就直接挂在回复框上方，可以「×」取消。发送后助手知道你在回答哪一句，发出去的消息里也保留被引用的原话。引用随草稿保存，切回这条对话还在；「和 sela 说」不提供引用。

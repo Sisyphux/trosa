@@ -633,6 +633,32 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.equal(profileCard.querySelector('[data-record-industry="sg-profile"]').value, '卫浴分销');
   assert.equal(profileCard.querySelector('[data-record-profile="sg-profile"]').value, '洛杉矶的浴室柜分销商');
 
+  // 处理过的卡片留在原处：灰掉只读，写的是当初确认时保存的那一份；已忽略的标记出来。
+  const doneCards = win.renderDialogueSuggestionsHtml([
+    { id: 'sg-done-task', type: 'task', status: 'confirmed', source_message_id: 'm7',
+      confirmed_at: now(), payload: { title: '确认样品规格并回复客户', due_date: '2027-01-05' } },
+    { id: 'sg-done-memory', type: 'memory', status: 'confirmed', source_message_id: 'm7',
+      confirmed_at: now(), payload: { content: '从中国进口 PMMA 板材' } },
+    { id: 'sg-ignored', type: 'task', status: 'ignored', source_message_id: 'm7',
+      payload: { title: '寄样品目录' } }]);
+  const doneHost = doc.createElement('div');
+  doneHost.innerHTML = doneCards;
+  const doneTask = doneHost.querySelector('[data-suggestion-id="sg-done-task"]');
+  const doneMemory = doneHost.querySelector('[data-suggestion-id="sg-done-memory"]');
+  const ignored = doneHost.querySelector('[data-suggestion-id="sg-ignored"]');
+  assert.ok(doneTask && doneMemory && ignored, doneCards);
+  assert.ok(doneTask.classList.contains('dialogue-suggest-card--done'));
+  assert.equal(doneTask.getAttribute('data-suggestion-status'), 'confirmed');
+  assert.equal(doneTask.querySelectorAll('button,input,textarea').length, 0, '已确认的卡片必须是只读的');
+  assert.ok(doneTask.textContent.includes('确认样品规格并回复客户'), doneTask.textContent);
+  assert.ok(doneTask.textContent.includes('2027-01-05'), doneTask.textContent);
+  assert.ok(doneTask.textContent.includes('已保存'), doneTask.textContent);
+  assert.ok(doneMemory.textContent.includes('从中国进口 PMMA 板材'), doneMemory.textContent);
+  assert.ok(ignored.classList.contains('is-ignored'));
+  assert.ok(ignored.textContent.includes('已忽略'), ignored.textContent);
+  assert.ok(doneHost.querySelectorAll('.dialogue-ai-label').length === 0, '只剩处理过的卡片时不再显示 AI 建议标题');
+  assert.ok(doneHost.querySelectorAll('.dialogue-suggest-group--memory').length === 0, '已处理的记忆不再进勾选组');
+
   // 错误体是 {"error": {"code","message"}} 时提示里要出现那句话，不能是 [object Object]。
   assert.equal(win.apiErrorText({ error: { code: 'suggestion_already_consumed', message: '建议已经被处理' } }),
     '建议已经被处理');

@@ -369,7 +369,7 @@ function type(input, text) {
   console.log('scenario: 动态渲染的对话建议日期输入');
 
   await check('对话建议卡片渲染后，其中的发出日期也被包成中文日期', () => {
-    const suggestions = [{ id: 's1', type: 'communication', payload: { content: '发了报价', channel: '邮件', sent_at: '2026-10-20' } }];
+    const suggestions = [{ id: 's1', type: 'communication', status: 'pending', payload: { content: '发了报价', channel: '邮件', sent_at: '2026-10-20' } }];
     const html2 = win.renderDialogueSuggestionsHtml(suggestions);
     const host = doc.createElement('div');
     host.innerHTML = html2;

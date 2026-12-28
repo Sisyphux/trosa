@@ -10132,7 +10132,8 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
                 after = _dialogue.mark_customer_suggestion(
                     db_conn, thread_id=thread_id, customer_id=customer_id,
                     suggestion_id=suggestion_id, status='confirmed', actor=actor,
-                    idempotency_key=key, request_hash=request_hash, before=before)
+                    idempotency_key=key, request_hash=request_hash, before=before,
+                    payload=final_payload)
                 _append_suggestion_to_undo(
                     db_conn, suggestion_id, before,
                     _snapshot_entity(db_conn, 'inbox_customer_suggestions', suggestion_id),
@@ -10167,7 +10168,8 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
                 after = _dialogue.mark_customer_suggestion(
                     db_conn, thread_id=thread_id, customer_id=customer_id,
                     suggestion_id=suggestion_id, status='confirmed', actor=actor,
-                    idempotency_key=key, request_hash=request_hash, before=before)
+                    idempotency_key=key, request_hash=request_hash, before=before,
+                    payload=final_payload)
                 _append_suggestion_to_undo(
                     db_conn, suggestion_id, before,
                     _snapshot_entity(db_conn, 'inbox_customer_suggestions', suggestion_id),
@@ -10217,7 +10219,8 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
                 after = _dialogue.mark_customer_suggestion(
                     db_conn, thread_id=thread_id, customer_id=customer_id,
                     suggestion_id=suggestion_id, status='confirmed', actor=actor,
-                    idempotency_key=key, request_hash=request_hash, before=before)
+                    idempotency_key=key, request_hash=request_hash, before=before,
+                    payload=final_payload)
                 _append_suggestion_to_undo(
                     db_conn, suggestion_id, before,
                     _snapshot_entity(db_conn, 'inbox_customer_suggestions', suggestion_id),
@@ -10260,7 +10263,8 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
             after = _dialogue.mark_customer_suggestion(
                 db_conn, thread_id=thread_id, customer_id=customer_id,
                 suggestion_id=suggestion_id, status='confirmed', actor=actor,
-                idempotency_key=key, request_hash=request_hash, before=before)
+                idempotency_key=key, request_hash=request_hash, before=before,
+                payload=final_payload)
             entities = [_undo_entity('inbox_customer_suggestions', suggestion_id, before,
                                      _snapshot_entity(db_conn, 'inbox_customer_suggestions', suggestion_id))]
             if old:

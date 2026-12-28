@@ -2281,10 +2281,18 @@ def _suggestion_dict(row):
     data = _row_dict(row)
     if not data:
         return None
+    payload = _load(data.get('payload'), {})
+    if not isinstance(payload, dict):
+        payload = {}
+    # 确认时人改过的内容另存在 ``_confirmed`` 里：payload 始终是助手原来提的那份，
+    # confirmed_payload 是当初实际存下来的那份，处理过的卡片读后者。
+    confirmed_payload = payload.get('_confirmed') if isinstance(payload.get('_confirmed'), dict) else None
+    proposal = {key: value for key, value in payload.items() if key != '_confirmed'}
     return {
         'id': str(data['id']), 'thread_id': str(data['thread_id']),
         'customer_id': int(data['customer_id']), 'source_message_id': str(data['source_message_id']),
-        'type': data['type'], 'payload': _load(data.get('payload'), {}),
+        'type': data['type'], 'payload': proposal,
+        'confirmed_payload': confirmed_payload,
         'status': data['status'], 'created_at': _ts_val(data.get('created_at')),
         'confirmed_at': _ts_val(data.get('confirmed_at')),
     }
@@ -2316,6 +2324,27 @@ def get_customer_suggestion(conn, *, thread_id, suggestion_id, customer_id=None,
     return _suggestion_dict(row)
 
 
+_CARD_PROPOSAL_FIELDS = {
+    'contact': ('name', 'title', 'email', 'phone', 'whatsapp', 'linkedin',
+                'preferred_channel', 'contact_type', 'note', 'contact_id'),
+    'profile': ('company', 'country', 'website', 'field', 'industry',
+                'company_size', 'annual_revenue', 'profile'),
+}
+
+
+def _proposal_payload(payload, kind):
+    """只比助手提的那几个字段，忽略确认时另存的改后值（``_confirmed``）。
+
+    确认时人改过的内容另存一份，幂等重放同一份建议不该因此判成冲突。
+    """
+    payload = payload if isinstance(payload, dict) else {}
+    proposal = {key: value for key, value in payload.items() if key != '_confirmed'}
+    fields = _CARD_PROPOSAL_FIELDS.get(kind)
+    if not fields:
+        return proposal
+    return {key: proposal.get(key) for key in fields}
+
+
 def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_id, suggestions):
     require_customer_thread(conn, thread_id, customer_id=customer_id, for_update=True)
     source = _message_row(conn, source_message_id)
@@ -2342,7 +2371,8 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
         ).fetchone()
         existing = _suggestion_dict(existing)
         if existing:
-            if (existing['type'] != kind or existing['payload'] != payload
+            if (existing['type'] != kind
+                    or _proposal_payload(existing['payload'], kind) != _proposal_payload(payload, kind)
                     or existing['source_message_id'] != str(source_message_id)):
                 raise DialogueError('idempotency_conflict', '幂等键已用于另一份建议', 409)
             audit_hash = _hash({'op': 'suggest', 'thread_id': thread_id,
@@ -2390,7 +2420,8 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
         suggestion = _suggestion_dict(row)
         if not suggestion:
             raise DialogueError('invalid_request', '建议保存失败')
-        if (suggestion['type'] != kind or suggestion['payload'] != payload
+        if (suggestion['type'] != kind
+                or _proposal_payload(suggestion['payload'], kind) != _proposal_payload(payload, kind)
                 or suggestion['source_message_id'] != str(source_message_id)):
             raise DialogueError('idempotency_conflict', '幂等键已用于另一份建议', 409)
         write_customer_audit(
@@ -2408,7 +2439,7 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
 
 def mark_customer_suggestion(conn, *, thread_id, customer_id, suggestion_id,
                              status, actor, idempotency_key, request_hash,
-                             before=None, after=None, undo_token=None):
+                             before=None, after=None, undo_token=None, payload=None):
     suggestion = get_customer_suggestion(
         conn, thread_id=thread_id, suggestion_id=suggestion_id,
         customer_id=customer_id, for_update=True,
@@ -2419,6 +2450,16 @@ def mark_customer_suggestion(conn, *, thread_id, customer_id, suggestion_id,
         raise DialogueError('suggestion_already_consumed', '建议已经被处理', 409)
     now = _now()
     where, params = _scope()
+    # 确认时人可能改过内容。把改后的那份另存一份，这样处理过的卡片显示的是当初实际
+    # 存下来的内容；助手原来提的那份留着不动，幂等重放仍按原样比对。
+    if payload is not None and payload != suggestion['payload']:
+        stored = dict(suggestion['payload'])
+        stored['_confirmed'] = payload
+        conn.execute(
+            f'UPDATE {_t("inbox_customer_suggestions")} SET payload=? '
+            f'WHERE id=? AND thread_id=? AND customer_id=? AND status=\'pending\' AND {where}',
+            (_dump(stored), suggestion_id, thread_id, customer_id, *params),
+        )
     changed = conn.execute(
         f'UPDATE {_t("inbox_customer_suggestions")} '
         'SET status=?, confirmed_at=?, confirmed_by=? '

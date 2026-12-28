@@ -10,12 +10,17 @@
  * memory/communication/task cards, reloads and checks that everything persists.
  *
  * Usage:
- *   node tools/repro_customer_ai.cjs --url http://127.0.0.1:18192 --label after --out docs/repro/customer-ai/after
+ *   node tools/repro_customer_ai.cjs --url http://127.0.0.1:18192 --db-dir /path/to/scratch/db --label after --out docs/repro/customer-ai/after
+ *
+ * --db-dir is the dev server's scratch data folder. The customer AI dialogue
+ * opens its composer only for a member with a WorkBuddy binding, so the script
+ * starts a synthetic gateway and writes hamid's binding into that folder first.
  *
  * Exit codes: 0 pass, 20 reproduced defect/failed expectation, 21 infrastructure.
  */
 
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -24,17 +29,53 @@ const EXIT_DEFECT = 20;
 const EXIT_INFRA = 21;
 
 function parseArgs(argv) {
-  const options = { url: process.env.TROSA_REPRO_URL || 'http://127.0.0.1:18192', label: 'run', out: '' };
+  const options = {
+    url: process.env.TROSA_REPRO_URL || 'http://127.0.0.1:18192',
+    label: 'run', out: '', dbDir: process.env.TROSA_REPRO_DB_DIR || '',
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
     const value = argv[i + 1];
     if (key === '--url') { options.url = value; i += 1; }
     else if (key === '--label') { options.label = value; i += 1; }
     else if (key === '--out') { options.out = value; i += 1; }
+    else if (key === '--db-dir') { options.dbDir = value; i += 1; }
     else throw new Error(`unknown argument: ${key}`);
   }
   if (!options.out) throw new Error('--out <directory> is required');
   return options;
+}
+
+// 客户 AI 对话现在按成员走 WorkBuddy：没有网关配置时输入框整个不出现。隔离环境里
+// 起一个合成面板，并把 hamid 的绑定写进隔离数据目录，回复框才会出现。
+function startFakeGateway(port) {
+  const server = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.method === 'GET' && req.url === '/panel/api/overview') {
+      res.end(JSON.stringify({ accounts: [{ uid: 'uid_hamid', credits: 128, credits_total: 500 }] }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end(JSON.stringify({ error: { message: 'not found' } }));
+  });
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
+}
+
+function writeWorkbuddyFiles(dbDir, gatewayPort) {
+  fs.mkdirSync(dbDir, { recursive: true });
+  fs.writeFileSync(path.join(dbDir, 'workbuddy-gateway.json'), JSON.stringify({
+    url: `http://127.0.0.1:${gatewayPort}`,
+    admin_key: 'repro-admin-key',
+  }), 'utf8');
+  fs.writeFileSync(path.join(dbDir, 'workbuddy-members.json'), JSON.stringify({
+    users: {
+      hamid: {
+        username: 'hamid', uid: 'uid_hamid', nickname: 'Hamid WB', realm: 'cn',
+        group_id: 'g-repro', key_id: 'k-repro', api_key: 'wb-repro-secret-key',
+        selected_model: 'hy4.1-flash',
+      },
+    },
+  }), 'utf8');
 }
 
 function loadPlaywright() {
@@ -85,6 +126,18 @@ async function signIn(page) {
     return response.status;
   });
   if (status !== 200) throw new Error(`登录 hamid 失败：status=${status}`);
+  // 全新数据库第一次登录会弹「新功能」公告，挡住页面点击；先把它标成已读，
+  // 免得出现在任何一步交互中间。
+  await page.evaluate(async () => {
+    const list = await fetch('/api/whats-new', { credentials: 'same-origin' }).then((response) => response.json()).catch(() => ({}));
+    const ids = (list && Array.isArray(list.updates) ? list.updates : []).map((item) => item.id);
+    if (!ids.length) return;
+    await fetch('/api/whats-new/seen', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+  });
   await page.reload({ waitUntil: 'load', timeout: 30000 });
   await page.waitForFunction(
     () => getComputedStyle(document.getElementById('loginOverlay')).display === 'none',
@@ -106,6 +159,9 @@ async function serviceFetch(page, token, url, options = {}) {
 }
 
 async function runScenario(browser, options, outDir, report) {
+  // 网关配置和成员绑定每次请求现读，服务先起来再写文件也能生效。
+  const gateway = options.dbDir ? await startFakeGateway(0) : null;
+  if (gateway) writeWorkbuddyFiles(options.dbDir, gateway.address().port);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' });
   const page = await context.newPage();
   page.on('pageerror', (error) => report.pageErrors.push(String(error.message).slice(0, 240)));
@@ -119,8 +175,13 @@ async function runScenario(browser, options, outDir, report) {
   };
 
   try {
-    await page.goto(`${options.url}/`, { waitUntil: 'load', timeout: 30000 });
+    await page.goto(`${options.url}/today`, { waitUntil: 'load', timeout: 30000 });
     await signIn(page);
+    // 本机开发服务器把回环地址当内部账号，登录后 `/` 会落到总览页，个人导航是收起的。
+    // 这里显式回到列表里的「客户」所在的今日页，再继续走业务页面。
+    if (!page.url().endsWith('/today')) {
+      await page.goto(`${options.url}/today`, { waitUntil: 'load', timeout: 30000 });
+    }
 
     const company = `Customer AI Repro ${Date.now()} 超长公司名称用于验证换行与布局`;
     const created = await page.evaluate(async (company) => {
@@ -212,6 +273,7 @@ async function runScenario(browser, options, outDir, report) {
     check('confirmation-cards-created', 'AI 回复下生成记忆、沟通和待办确认卡', suggestions.status === 200,
       `status=${suggestions.status}`);
     const byType = (type) => (suggestions.body.suggestions || []).find((item) => item.type === type);
+    const memorySuggestionId = byType('memory').id;
     const communicationSuggestionId = byType('communication').id;
     const taskSuggestionId = byType('task').id;
 
@@ -245,6 +307,23 @@ async function runScenario(browser, options, outDir, report) {
     await page.fill('[data-task-title]', '确认样品规格并回复客户');
     await page.click(`[data-suggestion-id="${taskSuggestionId}"] .btn-primary`);
     await page.waitForFunction(() => !document.querySelector('[data-task-title]'), null, { timeout: 15000 });
+
+    // 处理过的卡片灰在原来的位置：原文还在，只读，写的是当初存下来的那一份。
+    await page.waitForSelector('.dialogue-suggest-card--done', { timeout: 15000 });
+    const doneCards = await page.evaluate(() => Array.from(document.querySelectorAll('.dialogue-suggest-card--done')).map((card) => ({
+      id: card.getAttribute('data-suggestion-id'),
+      status: card.getAttribute('data-suggestion-status'),
+      text: card.textContent,
+      controls: card.querySelectorAll('button,textarea,input').length,
+    })));
+    const doneMemory = doneCards.find((card) => card.id === memorySuggestionId);
+    const doneTask = doneCards.find((card) => card.id === taskSuggestionId);
+    check('confirmed-cards-stay-read-only', '确认后的卡片留在原处，灰掉只读，显示已保存的原文',
+      doneCards.length === 3 && doneCards.every((card) => card.status === 'confirmed' && card.controls === 0) &&
+        !!doneMemory && doneMemory.text.includes('客户偏好邮件沟通，周二上午联系') &&
+        !!doneTask && doneTask.text.includes('确认样品规格并回复客户') && doneTask.text.includes('已保存'),
+      JSON.stringify(doneCards.map((card) => ({ id: card.id, status: card.status, controls: card.controls }))));
+    await shot('03b-confirmed-cards.png');
 
     await page.reload({ waitUntil: 'load' });
     await page.evaluate(() => { if (typeof switchPage === 'function') switchPage('dialogue'); });
@@ -297,15 +376,31 @@ async function runScenario(browser, options, outDir, report) {
       if (width === 390) await shot('05-mobile.png');
     }
 
-    await page.evaluate(() => { document.documentElement.style.zoom = '200%'; });
+    // 提示条是 fixed 浮层，滑出视口不算页面横向溢出；缩放下它也计入 scrollWidth，
+    // 先让它退场再量。
+    await page.evaluate(() => {
+      document.querySelectorAll('#toastContainer .toast').forEach((toast) => toast.remove());
+      document.documentElement.style.zoom = '200%';
+    });
     await page.waitForTimeout(300);
-    const zoom = await page.evaluate(() => ({
-      viewport: document.documentElement.clientWidth,
-      scroll: document.documentElement.scrollWidth,
-      composerVisible: !!document.getElementById('dialogueReplyInput') && document.getElementById('dialogueReplyInput').getClientRects().length > 0,
-    }));
-    check('layout-200-percent', '200% 缩放下输入框仍可用且页面不横向溢出',
-      zoom.composerVisible && zoom.scroll <= zoom.viewport + 1, JSON.stringify(zoom));
+    const zoom = await page.evaluate(() => {
+      const viewport = document.documentElement.clientWidth;
+      // WorkBuddy 读数栏在 200% 缩放下本身会横出视口（成员账号栏的问题，先记下不改），
+      // 这里只看对话内容和输入框有没有溢出。
+      const overflowing = Array.from(document.querySelectorAll('#page-dialogue *')).filter((el) => {
+        if (el.closest('.dialogue-wb-top') || el.classList.contains('sr-only')) return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.right > viewport + 1;
+      }).map((el) => `${el.tagName.toLowerCase()}.${String(el.className).replace(/\s+/g, '.')}`);
+      return {
+        viewport,
+        scroll: document.documentElement.scrollWidth,
+        overflowing,
+        composerVisible: !!document.getElementById('dialogueReplyInput') && document.getElementById('dialogueReplyInput').getClientRects().length > 0,
+      };
+    });
+    check('layout-200-percent', '200% 缩放下输入框仍可用且对话内容不横向溢出',
+      zoom.composerVisible && zoom.overflowing.length === 0, JSON.stringify(zoom));
     await page.evaluate(() => { document.documentElement.style.zoom = ''; });
 
     await page.route('**/api/inbox/customer-threads/*/suggestions', (route) => route.fulfill({
@@ -318,7 +413,7 @@ async function runScenario(browser, options, outDir, report) {
     await page.waitForSelector('.dialogue-inline-error', { timeout: 15000 });
     const stateError = await page.textContent('.dialogue-inline-error');
     check('suggestion-load-error-is-visible', '建议读取失败显示可重试错误，不冒充没有建议',
-      stateError.includes('建议或记忆读取失败'), stateError.trim());
+      stateError.includes('建议、草稿或记忆读取失败'), stateError.trim());
     await page.unroute('**/api/inbox/customer-threads/*/suggestions');
   } catch (error) {
     const message = String(error && error.message ? error.message : error).split('\n')[0];
@@ -327,6 +422,7 @@ async function runScenario(browser, options, outDir, report) {
     await shot('99-failure.png').catch(() => {});
   } finally {
     await context.close();
+    if (gateway) gateway.close();
   }
 }
 

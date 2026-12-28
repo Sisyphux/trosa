@@ -888,6 +888,32 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
         self.assertEqual(undo.status_code, 200, undo.get_data(as_text=True))
         self.assertFalse(any(item['email'] == 'ana@contoso.example' for item in self.contacts_of()))
 
+    def test_confirmed_suggestion_keeps_the_edited_content_for_the_done_card(self):
+        # 处理过的卡片还留在对话里，就要显示当初实际存下来的那一份，而不是助手原来说的那份。
+        thread_id = self.open_thread()['thread']['id']
+        message = self.ai_reply(thread_id, '建议记住客户偏好')
+        suggestion = self.suggest(
+            thread_id, message['id'], 'task',
+            {'title': '确认样品规格', 'due_date': '2026-12-02'}, 'task-edited')
+        edited = self.decide(thread_id, suggestion['id'],
+                             payload={'title': '确认样品规格并回复客户', 'due_date': '2027-01-05'},
+                             key='task-edited-ok')
+        self.assertEqual(edited.status_code, 200, edited.get_data(as_text=True))
+        saved = next(item for item in self.human.get(
+            f'/api/inbox/customer-threads/{thread_id}/suggestions').get_json()['suggestions']
+            if item['id'] == suggestion['id'])
+        self.assertEqual(saved['status'], 'confirmed')
+        self.assertEqual(saved['confirmed_payload']['title'], '确认样品规格并回复客户')
+        self.assertEqual(saved['confirmed_payload']['due_date'], '2027-01-05')
+        self.assertEqual(saved['payload']['title'], '确认样品规格', '助手原来提的那份要留着')
+        self.assertTrue(saved['confirmed_at'])
+
+        # 同一份建议再送一次（幂等重放）不算冲突：助手原来提的那份没被改过。
+        replay = self.suggest(
+            thread_id, message['id'], 'task',
+            {'title': '确认样品规格', 'due_date': '2026-12-02'}, 'task-edited')
+        self.assertEqual(replay['id'], suggestion['id'])
+
     def test_contact_card_saves_when_the_writer_returns_datetime_fields(self):
         # PostgreSQL contact rows carry datetime objects; the dialogue audit
         # column stores plain JSON, so the card must still save and replay.
