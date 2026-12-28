@@ -88,6 +88,37 @@ class ReviewTests(unittest.TestCase):
         self.args.action = "check"
         rr.run(self.args)
 
+    def test_invalid_report_with_important_cannot_restart(self):
+        self.report.update(important=["app.py:1 bad"], covered=[])
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.args.restart_reason = "想重跑"
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            with self.assertRaisesRegex(ValueError, "不能原样重跑"):
+                rr.run(self.args)
+            self.assertEqual(call.call_count, 0)
+
+    def test_round2_requires_valid_round1_record(self):
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fixed")
+        self.args.base, self.args.previous, self.args.round = "HEAD^^", "HEAD^", 2
+        self.report.update(important=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+        self.args.action = "check"
+        rr.run(self.args)
+        folder = next(rr.STORE.iterdir())
+        prev_path = folder / (rr.tree(self.root, "HEAD^") + ".json")
+        prev = json.loads(prev_path.read_text())
+        prev["tool_sha"] = "0" * 64
+        prev_path.write_text(json.dumps(prev))
+        with self.assertRaises(ValueError):
+            rr.run(self.args)
+
     def test_coverage(self):
         for invalid in (dict(covered=[]), dict(risks=[]), dict(evidence=""), dict(resolved=["x"])):
             with self.assertRaises(ValueError):
