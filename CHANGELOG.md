@@ -1,3 +1,16 @@
+## 2026-12-28 — 桌面端软件内自动更新（Mac + Windows）
+
+- 现象：Mac 版桌面端此前只能从 GitHub Releases 手动下载 dmg 覆盖安装；Windows 虽然接了 `electron-updater`，下载好后也只是等下次启动，没有“立即重启更新”入口，设置页检查更新也只弹一句提示。
+- 修改：
+  - `desktop/src/updater.js` 重写 Mac 更新链路：开机后和每 6 小时读 GitHub Releases 的 `latest-mac.json`（`https://github.com/Sisyphux/trosa/releases/latest/download/latest-mac.json`），按当前架构下载 `Trosa-<version>-mac-<arch>.zip`，流式写盘并同步算 sha256，校验大小与哈希后用 `ditto -x -k` 解包，再用 `plutil` 核对 `CFBundleShortVersionString` 与 `CFBundleIdentifier=space.trosa.desktop`，并 `codesign --verify --deep --strict` 校验签名；全部通过后才标记就绪。退出时由 detached `/bin/sh` 脚本等待旧进程退出，把旧 App 移到隐藏备份、新 App 放回原位置、清 quarantine、失败自动回滚；选择“立即重启更新”时替换后自动 `/usr/bin/open` 重启。运行在只读位置（`/Volumes/`、App Translocation、父目录不可写）时提示并打开 GitHub Releases 手动下载。
+  - Windows 保留 `electron-updater`，新增下载完成提示与“立即重启更新”（`quitAndInstall(false, true)`）。
+  - 主进程 `desktop/src/main.js` 新增 `installReadyUpdate()`（先检查未保存窗口/确认退出，再退出并替换）、`checkUpdatesFromMenu()` 统一弹 toast；`shutdownCleanup()` 时会安排 `finishQuit()` 在普通退出时自动替换 App；`preload.js` 暴露 `installUpdate`。
+  - 设置 → 桌面端 → 应用版本 → 检查更新在更新就绪时显示“重启并更新”按钮；主进程注入的“更新已就绪”提示也带“立即重启更新”按钮。
+  - CI `.github/workflows/desktop.yml` 的 mac job 新增生成并上传 `latest-mac.json`（含 version 与 arm64/x64 的 zip 文件名、大小、sha256）。
+  - `desktop/package.json` 版本升到 1.1.0，新增 `desktop/test/updater.test.js`。
+- 影响范围：`desktop/src/updater.js`、`desktop/src/main.js`、`desktop/src/preload.js`、`app/static/app-settings.js`、`app/static/app-globals.d.ts`、`.github/workflows/desktop.yml`、`desktop/package.json`、`desktop/package-lock.json`、`desktop/README.md`、`desktop/test/updater.test.js`；不改网页业务逻辑和接口。
+- 验证：`cd desktop && npm test` 79 项通过（含 `desktop/test/updater.test.js` 11 项：版本比较、manifest 校验、下载 sha256/size/404 与失败清理、真 adhoc 签名假 App 的 ditto 解包校验、完整 Mac 更新流与 `installNow`/`finishQuit`、下载失败与只读位置提示、替换脚本真实执行成功与目标目录不可写 exit 11）；根目录 `tsc -p tsconfig.json` 通过。
+
 ## 2026-12-28 — 桌面端「有新版本」的刷新按钮可以点动了
 
 - 现象：macOS 桌面端顶部出现「有新版本 · 刷新」胶囊时，点「刷新」没有反应。胶囊浮在顶栏的窗口拖拽区上，按钮没有声明 `-webkit-app-region: no-drag`，点击被系统当作拖动窗口吞掉，页面重载没有执行。

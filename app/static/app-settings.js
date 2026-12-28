@@ -792,7 +792,12 @@ async function runDesktopAction(button, action) {
     } else if (action === 'updates') {
       var result = await desktop.checkForUpdates();
       if (!result?.ok) showToast(result?.message || '暂时无法检查更新', 'error');
-      else if (result.message) showToast(result.message, 'info');
+      else if (result.ready) {
+        showToastAction(result.message || '新版本已就绪', 'info', '重启并更新', async function() {
+          var started = await desktop.installUpdate?.();
+          if (started && !started.ok) showToast(started.message || '启动更新失败，请稍后再试', 'error');
+        });
+      } else if (result.message) showToast(result.message, 'info');
     } else if (action === 'refresh') {
       var snapshot = await desktop.refreshNow();
       var status = document.getElementById('desktopNotificationStatus');

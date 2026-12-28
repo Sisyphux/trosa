@@ -35,7 +35,8 @@ interface TrosaDesktop {
   setOpenAtLogin?(enabled: boolean): Promise<boolean>;
   openAtLoginStatus?(): Promise<boolean>;
   openOfflineHelp?(): Promise<void>;
-  checkForUpdates?(): Promise<{ ok: boolean; message?: string; manual?: boolean } | null>;
+  checkForUpdates?(): Promise<{ ok: boolean; message?: string; manual?: boolean; ready?: boolean; version?: string } | null>;
+  installUpdate?(): Promise<{ ok: boolean; message?: string; version?: string } | null>;
 }
 
 // ---- Window expandos assigned by app.js ----

@@ -81,7 +81,7 @@ npx electron-builder --mac dmg zip --arm64 --x64
 
 - 图标在 `desktop/build/icons/`：`icon.png`（1024，运行时用）、`icon.icns`（Mac）、`icon.ico`（Win）、`trayTemplate.png`（Mac 状态栏模板图）。`build/**/*` 会被打进 asar，主进程运行时从 asar 内读取 `build/icons/icon.png` 和 `trayTemplate.png`。
 - Mac 不签名、不公证（没有 Apple 开发者账号）：`mac.identity: "-"`（显式要求 adhoc 签名，包内会有完整 `_CodeSignature`，否则 `codesign --verify --strict` 会报 `code has no resources but signature indicates they must be present`）、`hardenedRuntime: false`、`gatekeeperAssess: false`。CI 里必须带 `CSC_IDENTITY_AUTO_DISCOVERY=false`。
-- Windows 用 NSIS 安装包，发布到 GitHub Releases（`Sisyphux/trosa`），由 `electron-updater` 静默自动更新。
+- Windows 用 NSIS 安装包，发布到 GitHub Releases（`Sisyphux/trosa`），由 `electron-updater` 静默自动更新；Mac 由 `src/updater.js` 读 `latest-mac.json` 下载 zip、校验 sha256、解包替换 App。
 - 自定义协议 `trosa://`（例如 `trosa://customer/12`、`trosa://page/inbox`）在 `build.protocols` 注册；打包后主进程才调用 `app.setAsDefaultProtocolClient('trosa')`，开发模式不抢协议。
 - `npmRebuild: false`：没有原生模块，省 CI 时间。
 
@@ -99,8 +99,8 @@ CI 工作流：`.github/workflows/desktop.yml`，两个 job 并行（`mac` / `wi
 
 3. 到 GitHub 仓库 `Sisyphux/trosa` 的 **Actions** 页等 `Desktop Build` 跑完（`mac` 与 `win` 同时构建）。
 4. 到 **Releases** 页下载安装包：
-   - Mac：`Trosa-1.0.0-mac-arm64.dmg` / `Trosa-1.0.0-mac-x64.dmg`（另有同名 `.zip` 供手动下载）
-   - Windows：`Trosa-1.0.0-win-x64.exe`（以及 `latest.yml` / `.blockmap`，自动更新用）
+   - Mac：`Trosa-1.1.0-mac-arm64.dmg` / `Trosa-1.1.0-mac-x64.dmg`（另有同名 `.zip` 与 `latest-mac.json`，自动更新用）
+   - Windows：`Trosa-1.1.0-win-x64.exe`（以及 `latest.yml` / `.blockmap`，自动更新用）
 
 也可以手动触发：Actions 页选 `Desktop Build` → `Run workflow`；勾选 `dry_run` 时只构建并上传 workflow artifact，不创建/更新 Release。发布步骤只在 `v*` tag 上执行。
 
@@ -113,8 +113,10 @@ CI 工作流：`.github/workflows/desktop.yml`，两个 job 并行（`mac` / `wi
   ```
 
   系统若提示“已损坏，无法打开”，也是未签名导致，用上面这条命令解决即可。
-- **Mac 手动更新**：`electron-updater` 在 Mac 上不可用，菜单/托盘里的“检查更新…”会提示并打开 GitHub Releases 页，下载新的 dmg 覆盖安装。
-- **Windows 自动更新**：安装后后台按 6 小时间隔检查 GitHub Releases 的 `latest.yml`，有新版本静默下载，下次启动生效；也可以在菜单里点“检查更新…”。
+- **软件内自动更新**：安装后后台按 6 小时间隔检查 GitHub Releases 的最新版本（Mac 读 `latest-mac.json`，Windows 读 `latest.yml`），有新版本静默下载并校验，下载完成后弹出“更新已就绪”提示，点“立即重启更新”马上替换并重启；不点的话，下次正常退出时自动替换、下次打开就是新版。也可以随时在菜单/托盘或设置 → 桌面端点“检查更新…”。
+  - Mac 更新流程：按当前架构下载 `Trosa-<version>-mac-<arch>.zip` → 校验大小与 sha256 → `ditto` 解包 → `plutil` 核对版本与 bundle id（`space.trosa.desktop`）→ `codesign --verify --deep --strict` → 退出后用 detached 脚本把旧 App 移到隐藏备份、新 App 移到原位置、清 quarantine、失败回滚。
+  - 如果 App 运行在只读位置（`/Volumes/`、App Translocation、父目录不可写），不能原地替换，会提示并打开 GitHub Releases 页手动下载 dmg。
+  - Windows 走 `electron-updater`，下载完成同样支持“立即重启更新”和退出时安装。
 
 ## 已知限制
 
@@ -144,7 +146,7 @@ desktop/
 │   ├── external.js         # 系统浏览器授权流程（Gmail / WorkBuddy）的 cookie 罐与状态管理
 │   ├── pins.js             # 固定客户列表：存本地，托盘与「转到」菜单共用
 │   ├── inject.js           # 注入网页的脚本：拦授权跳转、拖拽上传、客户独立窗
-│   ├── updater.js          # 自动更新：Windows 走 electron-updater，Mac 提示并打开 Releases
+│   ├── updater.js          # 自动更新：Windows 走 electron-updater，Mac 下载校验解包并退出后原地替换
 │   ├── quick-capture.js    # 记录小窗的窗口管理（定位、显示隐藏、失焦收起、忙闲、草稿检测）
 │   ├── last-page.js        # 记录上次页面并区分干净/异常退出
 │   ├── badge.js            # Windows 任务栏数字角标 PNG 生成
@@ -155,6 +157,7 @@ desktop/
     ├── service.test.js     # 接口调用的单测（假 session，不联网）
     ├── pins.test.js        # 固定客户存储的单测
     ├── last-page.test.js   # 上次页面恢复的单测
+    ├── updater.test.js     # 自动更新的单测：版本比较、manifest 校验、下载校验、解包校验、替换脚本
     ├── badge.test.js       # 角标文字与 PNG 结构的单测
     ├── diagnostics.test.js # 诊断日志轮转的单测
     ├── external.test.js    # 授权 cookie 罐的单测

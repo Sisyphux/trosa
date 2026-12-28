@@ -45,6 +45,7 @@ const api = {
   openAtLoginStatus: () => invoke('app:open-at-login-status'),
   openOfflineHelp: () => invoke('app:open-offline-help'),
   checkForUpdates: () => invoke('updater:check'),
+  installUpdate: () => invoke('updater:install'),
 };
 
 /** 快速记录窗单独用一套接口，避免把工作台的能力带进去。 */

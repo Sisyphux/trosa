@@ -80,6 +80,7 @@ const state = {
   lastActiveAt: Date.now(),
   quitting: false,
   cleanedUp: false,
+  pendingUpdateRestart: false,
   systemShutdown: false,
   openedExternal: [],
   startHidden: false,
@@ -1009,7 +1010,7 @@ function buildTrayMenu() {
     checked: openAtLoginStatus(),
     click: (item) => setOpenAtLogin(item.checked),
   });
-  template.push({ label: '检查更新…', click: () => state.updater && state.updater.checkManually() });
+  template.push({ label: '检查更新…', click: () => checkUpdatesFromMenu() });
   template.push({ type: 'separator' });
   template.push({ label: '退出操作台', click: () => quitApp() });
   return Menu.buildFromTemplate(template);
@@ -1159,6 +1160,30 @@ function pinMenuItems() {
   return items;
 }
 
+/** 在主窗口里弹一条提示；installAction 为 true 时带「立即重启更新」按钮。 */
+function injectToast(body, type = 'info', installAction = false) {
+  if (!state.win || state.win.isDestroyed()) return;
+  const text = JSON.stringify(String(body || ''));
+  const script = installAction
+    ? `window.showToastAction && window.showToastAction(${text}, 'info', '立即重启更新', function () { window.trosaDesktop && window.trosaDesktop.installUpdate && window.trosaDesktop.installUpdate(); }); true;`
+    : `window.showToast && window.showToast(${text}, ${JSON.stringify(type)}); true;`;
+  state.win.webContents.executeJavaScript(script).catch(() => {});
+}
+
+async function checkUpdatesFromMenu() {
+  if (!state.updater) return;
+  try {
+    const result = await state.updater.checkManually();
+    if (!result) return;
+    if (!result.ok) injectToast(result.message || '暂时无法检查更新', 'error');
+    else if (result.ready) injectToast(result.message || '新版本已就绪', 'info', true);
+    else if (result.message) injectToast(result.message, 'info');
+  } catch (error) {
+    log(`check updates failed ${error && error.message}`);
+    injectToast('检查更新失败，稍后再试', 'error');
+  }
+}
+
 function buildApplicationMenu() {
   const isMac = process.platform === 'darwin';
   const template = [
@@ -1166,7 +1191,7 @@ function buildApplicationMenu() {
       label: DISPLAY_NAME,
       submenu: [
         { role: 'about', label: `关于 ${DISPLAY_NAME}` },
-        { label: '检查更新…', click: () => state.updater && state.updater.checkManually() },
+        { label: '检查更新…', click: () => checkUpdatesFromMenu() },
         { type: 'separator' },
         { label: '设置…', accelerator: 'Command+,', click: () => navigate({ kind: 'page', page: 'settings' }) },
         { type: 'separator' },
@@ -1180,7 +1205,7 @@ function buildApplicationMenu() {
       label: '文件',
       submenu: [
         { label: '记录…', accelerator: state.captureAccelerator, click: () => quickCaptureItem({}) },
-        { label: '检查更新…', click: () => state.updater && state.updater.checkManually() },
+        { label: '检查更新…', click: () => checkUpdatesFromMenu() },
         { type: 'separator' },
         { label: `退出 ${DISPLAY_NAME}`, click: () => quitApp() },
       ],
@@ -1361,6 +1386,7 @@ function registerIpc() {
     });
   });
   ipcMain.handle('updater:check', () => (state.updater ? state.updater.checkManually() : null));
+  ipcMain.handle('updater:install', () => installReadyUpdate());
 }
 
 function deepLinkFromArgv(argv) {
@@ -1472,10 +1498,45 @@ async function requestQuit() {
   }
 }
 
+/** 立即重启并安装已经下载好的更新；先和普通退出一样拦一下没保存的内容。 */
+async function installReadyUpdate() {
+  const updater = state.updater;
+  if (!updater) return { ok: false, message: '更新组件不可用' };
+  const check = typeof updater.installReadyCheck === 'function' ? updater.installReadyCheck() : { ok: false };
+  if (!check.ok) return check;
+  if (state.quitting || state.quitChecking) return { ok: false, message: '正在退出，稍后再试' };
+  state.quitChecking = true;
+  try {
+    const dirty = await unsavedWindows();
+    if (dirty.length && !(await confirmDirtyQuit(dirty))) {
+      revealDirtyWindow(dirty);
+      return { ok: false, message: '还有没保存的内容，保存后再更新' };
+    }
+    state.quitting = true;
+    state.pendingUpdateRestart = true;
+    const started = updater.installNow();
+    if (!started || !started.ok) {
+      state.quitting = false;
+      state.pendingUpdateRestart = false;
+      return started || { ok: false, message: '启动更新失败，请稍后再试' };
+    }
+    if (process.platform === 'darwin') app.quit();
+    return { ok: true, message: '正在重启更新…' };
+  } finally {
+    state.quitChecking = false;
+  }
+}
+
 /** 退出前落盘和清理，只跑一次。 */
 function shutdownCleanup() {
   if (state.cleanedUp) return;
   state.cleanedUp = true;
+  // Mac 下载好的更新在退出后由独立脚本替换 App；系统关机途中不做替换。
+  try {
+    if (state.updater && typeof state.updater.finishQuit === 'function' && !state.systemShutdown) {
+      state.updater.finishQuit({ relaunch: Boolean(state.pendingUpdateRestart) });
+    }
+  } catch (error) { /* 忽略 */ }
   try { stopPolling(); } catch (error) { /* 忽略 */ }
   try { globalShortcut.unregisterAll(); } catch (error) { /* 忽略 */ }
   try { if (state.updater && typeof state.updater.stop === 'function') state.updater.stop(); } catch (error) { /* 忽略 */ }
@@ -1655,12 +1716,8 @@ async function bootstrap() {
   state.updater = new Updater({
     app,
     log,
-    notify: (title, body) => {
-      if (state.win && !state.win.isDestroyed()) {
-        state.win.webContents.executeJavaScript(
-          `window.showToast && window.showToast(${JSON.stringify(body)}, 'info'); true;`
-        ).catch(() => {});
-      }
+    notify: (title, body, options) => {
+      injectToast(body, 'info', Boolean(options && options.action === 'install'));
     },
   });
   setTimeout(() => state.updater.start(), 8000);

@@ -40,6 +40,30 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder --mac dmg zip --arm64 --x64 --publish never
 
+      - name: Write macOS update manifest
+        working-directory: desktop
+        run: |
+          node -e '
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const crypto = require("node:crypto");
+          const version = require("./package.json").version;
+          const files = {};
+          for (const arch of ["arm64", "x64"]) {
+            const name = `Trosa-${version}-mac-${arch}.zip`;
+            const data = fs.readFileSync(path.join("release", name));
+            files[arch] = {
+              name,
+              size: data.length,
+              sha256: crypto.createHash("sha256").update(data).digest("hex"),
+            };
+          }
+          fs.writeFileSync(
+            path.join("release", "latest-mac.json"),
+            JSON.stringify({ version, files }, null, 2) + "\n"
+          );
+          '
+
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -47,6 +71,7 @@ jobs:
           path: |
             desktop/release/*.dmg
             desktop/release/*.zip
+            desktop/release/latest-mac.json
           if-no-files-found: error
 
       - name: Publish macOS release
@@ -57,6 +82,7 @@ jobs:
           files: |
             desktop/release/*.dmg
             desktop/release/*.zip
+            desktop/release/latest-mac.json
           fail_on_unmatched_files: true
 
   win:
