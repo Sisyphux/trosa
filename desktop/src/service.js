@@ -13,9 +13,22 @@ const core = require('./core');
 
 const POLL_TIMEOUT_MS = 15000;
 
+/**
+ * session.fetch 用的是标准 RequestInit，不认识 `timeout` 字段；
+ * 不挂 AbortSignal 的话连接半开时会一直挂着，把轮询的 pollBusy 永久卡死。
+ */
 async function requestJson(session, url, options) {
-  const opts = Object.assign({ timeout: POLL_TIMEOUT_MS, credentials: 'include' }, options || {});
-  const response = await session.fetch(url, opts);
+  const { timeout, signal, ...rest } = options || {};
+  const limit = Number(timeout) > 0 ? Number(timeout) : POLL_TIMEOUT_MS;
+  const timeoutSignal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(limit)
+    : null;
+  const combined = signal && timeoutSignal && typeof AbortSignal.any === 'function'
+    ? AbortSignal.any([signal, timeoutSignal])
+    : (signal || timeoutSignal);
+  const init = Object.assign({ credentials: 'include' }, rest);
+  if (combined) init.signal = combined;
+  const response = await session.fetch(url, init);
   let payload = null;
   const text = await response.text();
   if (text) {
@@ -203,4 +216,4 @@ async function gmailStatus(session, baseUrl) {
   }
 }
 
-module.exports = { pollView, fetchCustomers, customersByIds, analyzeReply, saveFollow, uploadCaptureImage, gmailStatus };
+module.exports = { requestJson, pollView, fetchCustomers, customersByIds, analyzeReply, saveFollow, uploadCaptureImage, gmailStatus };

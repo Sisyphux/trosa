@@ -171,6 +171,48 @@ async function login(page) {
   });
   check('应用菜单“转到”下有固定客户', appMenuHasPin);
 
+  const shortcutState = await app.evaluate(() => ({
+    ok: global.__trosa.state.shortcutRegistered,
+    accelerator: global.__trosa.state.captureAccelerator,
+  }));
+  check('全局快捷键已注册', shortcutState.ok === true, JSON.stringify(shortcutState));
+
+  // ---- 窗口半屏 ----
+  const half = await app.evaluate(({ Menu, screen }) => {
+    const menu = Menu.getApplicationMenu();
+    const winMenu = menu.items.find((item) => item.label === '窗口');
+    const labels = winMenu && winMenu.submenu
+      ? winMenu.submenu.items.map((item) => String(item.label || '')).filter(Boolean)
+      : [];
+    const win = global.__trosa.state.win;
+    const area = screen.getDisplayMatching(win.getBounds()).workArea;
+    const leftItem = winMenu && winMenu.submenu ? winMenu.submenu.items.find((item) => item.label === '左半屏') : null;
+    const rightItem = winMenu && winMenu.submenu ? winMenu.submenu.items.find((item) => item.label === '右半屏') : null;
+    if (leftItem) leftItem.click();
+    const left = win.getBounds();
+    if (rightItem) rightItem.click();
+    const right = win.getBounds();
+    return { labels, left, right, area };
+  });
+  check('窗口菜单可贴左/右半屏',
+    half.labels.includes('左半屏') && half.labels.includes('右半屏')
+      && half.left.x === half.area.x
+      && half.right.x > half.left.x
+      && half.right.x + half.right.width <= half.area.x + half.area.width + 2,
+    JSON.stringify(half));
+  await app.evaluate((_, bounds) => global.__trosa.state.win.setBounds(bounds), boundsBeforeSearch);
+  await win.waitForTimeout(600);
+
+  // ---- 深链跳转 ----
+  await app.evaluate(() => global.__trosa.handleDeepLink('trosa://page/settings'));
+  await win.waitForFunction(() => location.pathname === '/settings', null, { timeout: 6000 }).catch(() => {});
+  check('trosa:// 深链能跳到站内页面', (await win.evaluate(() => location.pathname)) === '/settings',
+    await win.evaluate(() => location.pathname));
+  await app.evaluate(() => global.__trosa.handleDeepLink('trosa://page/dashboard'));
+  await win.waitForFunction(() => location.pathname === '/today', null, { timeout: 6000 }).catch(() => {});
+  check('trosa:// 深链能回到今天页', (await win.evaluate(() => location.pathname)) === '/today',
+    await win.evaluate(() => location.pathname));
+
   await win.evaluate((id) => window.trosaDesktop.togglePin(id), CUSTOMER_ID);
   await win.waitForTimeout(1200);
   const afterUnpin = fs.existsSync(pinnedFile) ? JSON.parse(fs.readFileSync(pinnedFile, 'utf8')).customers : [];
@@ -201,9 +243,43 @@ async function login(page) {
   });
   check('开机自启开关可读写', loginItem.after === !loginItem.before, JSON.stringify(loginItem));
 
+  // ---- 有未保存修改时退出要确认，取消就留下 ----
+  await win.evaluate(() => {
+    window.__e2eOrigGuard = window.modalNeedsUnsavedGuard;
+    window.__e2eOrigDirty = window.customerModalIsDirty;
+    window.modalNeedsUnsavedGuard = () => true;
+    window.customerModalIsDirty = () => true;
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay show';
+    modal.id = 'e2eDirtyModal';
+    modal.innerHTML = '<input value="draft">';
+    document.body.appendChild(modal);
+  });
+  const dirtyLabels = await app.evaluate(() => global.__trosa.unsavedWindows().then((list) => list.map((item) => item.label)));
+  await app.evaluate(() => { global.__trosa.state.e2eQuitDecision = 'cancel'; });
+  const quitWithDirty = await app.evaluate(() => global.__trosa.requestQuit());
+  const stillRunning = await app.evaluate(() => {
+    const st = global.__trosa.state;
+    return !st.quitting && Boolean(st.win) && !st.win.isDestroyed();
+  });
+  check('有未保存修改时退出会先确认，取消就留下',
+    dirtyLabels.includes('工作台') && quitWithDirty === false && stillRunning,
+    JSON.stringify({ dirtyLabels, quitWithDirty, stillRunning }));
+  await win.evaluate(() => {
+    const modal = document.getElementById('e2eDirtyModal');
+    if (modal) modal.remove();
+    if (window.__e2eOrigGuard) window.modalNeedsUnsavedGuard = window.__e2eOrigGuard;
+    if (window.__e2eOrigDirty) window.customerModalIsDirty = window.__e2eOrigDirty;
+  });
+  const cleanAgain = await app.evaluate(() => global.__trosa.unsavedWindows().then((list) => list.length));
+  check('去掉草稿后不再拦截退出', cleanAgain === 0, String(cleanAgain));
+
   await app.close();
+  const lastPageFile = path.join(DATA, 'last-page.json');
+  const cleanExit = fs.existsSync(lastPageFile) ? JSON.parse(fs.readFileSync(lastPageFile, 'utf8')) : null;
+  check('正常退出会标记干净退出', Boolean(cleanExit && cleanExit.clean === true), JSON.stringify(cleanExit));
   const app2 = await launch();
-  await app2.firstWindow({ timeout: 45000 });
+  const page2 = await app2.firstWindow({ timeout: 45000 });
   await new Promise((resolve) => setTimeout(resolve, 4000));
   const bounds = await app2.evaluate(() => global.__trosa.state.win.getBounds());
   // macOS 开着台前调度时会自己挪窗口，位置允许 40px 内偏移，尺寸必须一致。
@@ -212,6 +288,8 @@ async function login(page) {
   check('重启后回到上次的窗口位置', same, `${JSON.stringify(bounds)} vs ${JSON.stringify(savedBounds)}`);
   const pinsAfterRestart = await app2.evaluate(() => global.__trosa.state.pins.list());
   check('重启后固定客户还在', pinsAfterRestart.some((row) => row.id === CUSTOMER_ID), JSON.stringify(pinsAfterRestart));
+  const restartPath = await page2.evaluate(() => location.pathname).catch(() => '');
+  check('正常退出后重新打开从首页开始', restartPath === '/today', restartPath);
   await app2.close();
 
   const failed = results.filter((item) => !item.ok);

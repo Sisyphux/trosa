@@ -208,3 +208,47 @@ test('授权回跳认成授权完成，不当成跳页', () => {
   // 前缀相同但不是回跳的地址不能被误认。
   assert.equal(core.isAuthCompletionLink('trosa://auth-completed'), false);
 });
+
+test('半屏：左右各占工作区一半，太窄时不做', () => {
+  const area = { x: 100, y: 40, width: 1441, height: 900 };
+  assert.deepEqual(core.halfWindowBounds(area, 'left'), { x: 100, y: 40, width: 720, height: 900 });
+  assert.deepEqual(core.halfWindowBounds(area, 'right'), { x: 821, y: 40, width: 720, height: 900 });
+  assert.equal(core.halfWindowBounds({ x: 0, y: 0, width: 800, height: 900 }, 'left'), null);
+  assert.equal(core.halfWindowBounds(area, 'top'), null);
+  assert.equal(core.halfWindowBounds(null, 'left'), null);
+});
+
+test('新客户窗在工作区正中，尺寸受工作区限制并留边距', () => {
+  const area = { x: 0, y: 0, width: 1440, height: 900 };
+  const bounds = core.centeredWindowBounds(area, { width: 1180, height: 860 });
+  assert.equal(bounds.width, 1180);
+  assert.equal(bounds.height, 852);
+  assert.equal(bounds.x, Math.round((1440 - 1180) / 2));
+  assert.equal(bounds.y, Math.round((900 - 852) / 2));
+  const small = core.centeredWindowBounds({ x: 100, y: 50, width: 700, height: 600 }, { width: 1180, height: 860 });
+  assert.ok(small.x >= 100 && small.x + small.width <= 800);
+  assert.ok(small.y >= 50 && small.y + small.height <= 650);
+  assert.equal(small.width, 652);
+  assert.equal(small.height, 552);
+});
+
+test('cookie sameSite 规范化成 Electron 认的三种值', () => {
+  assert.equal(core.normalizeSameSite('Strict'), 'strict');
+  assert.equal(core.normalizeSameSite('None'), 'no_restriction');
+  assert.equal(core.normalizeSameSite('no_restriction'), 'no_restriction');
+  assert.equal(core.normalizeSameSite('Lax'), 'lax');
+  assert.equal(core.normalizeSameSite(''), 'lax');
+  assert.equal(core.normalizeSameSite(undefined), 'lax');
+});
+
+test('开机自启：Windows 带 --hidden，mac 靠系统登录项判断', () => {
+  assert.deepEqual(core.loginItemSetOptions('win32', true), { openAtLogin: true, args: ['--hidden'] });
+  assert.deepEqual(core.loginItemSetOptions('darwin', true), { openAtLogin: true });
+  assert.deepEqual(core.loginItemQueryOptions('win32', 'C:\\Trosa.exe'), { path: 'C:\\Trosa.exe', args: ['--hidden'] });
+  assert.deepEqual(core.loginItemQueryOptions('darwin', '/Applications/Trosa.app'), {});
+  assert.equal(core.shouldStartHidden({ platform: 'win32', argv: ['Trosa.exe', '--hidden'] }), true);
+  assert.equal(core.shouldStartHidden({ platform: 'win32', argv: ['Trosa.exe'] }), false);
+  assert.equal(core.shouldStartHidden({ platform: 'darwin', argv: ['Trosa'], loginSettings: { wasOpenedAtLogin: true } }), true);
+  assert.equal(core.shouldStartHidden({ platform: 'darwin', argv: ['Trosa'], loginSettings: { wasOpenedAtLogin: false } }), false);
+  assert.equal(core.shouldStartHidden({ platform: 'darwin', argv: ['Trosa'], loginSettings: null }), false);
+});

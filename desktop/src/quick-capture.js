@@ -14,12 +14,13 @@ const EDGE = 16;
 const HIDE_DELAY_MS = 120;
 
 class QuickCapture {
-  constructor({ app, baseUrl, dataDir, icon, onSaved, navigate, wireContextMenu, log } = {}) {
+  constructor({ app, baseUrl, dataDir, icon, onSaved, navigate, wireContextMenu, log, openExternal } = {}) {
     this.app = app || null;
     this.baseUrl = String(baseUrl || '');
     this.dataDir = dataDir || '';
     this.icon = icon;
     this.wireContextMenu = wireContextMenu;
+    this.openExternal = openExternal;
     this.onSaved = typeof onSaved === 'function' ? onSaved : null;
     this.navigate = typeof navigate === 'function' ? navigate : null;
     this.log = typeof log === 'function' ? log : () => {};
@@ -63,13 +64,27 @@ class QuickCapture {
     win.on('closed', () => { if (this.win === win) this.win = null; });
     win.on('focus', () => this.clearHideTimer());
     win.on('blur', () => { if (!this.busy) this.hideSoon(); });
+    // 小窗只能停在本地快速记录页；拖入文件或误点链接都不能把页面导航走。
+    win.webContents.on('will-navigate', (event) => event.preventDefault());
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (this.openExternal && /^https?:\/\//i.test(String(url || ''))) this.openExternal(url);
+      return { action: 'deny' };
+    });
     win.webContents.on('did-start-loading', () => { this.pageReady = false; });
     win.webContents.on('did-finish-load', () => {
       this.pageReady = true;
+      this.busy = false;
       if (!this.pendingSeed) return;
       const seed = this.pendingSeed;
       this.pendingSeed = null;
       win.webContents.send('quick:seed', seed);
+    });
+    win.webContents.on('render-process-gone', (event, details) => {
+      if (details && details.reason === 'clean-exit') return;
+      this.busy = false;
+      this.pageReady = false;
+      this.clearHideTimer();
+      if (!this.destroyed && !win.isDestroyed()) win.webContents.reload();
     });
     win.loadFile(path.join(__dirname, '..', 'quick-capture', 'index.html'), {
       query: { view: 'quick-capture' },
@@ -149,6 +164,25 @@ class QuickCapture {
   /** 保存成功后由主进程调用，用来刷新托盘 / 角标。 */
   notifySaved() {
     if (this.onSaved) this.onSaved();
+  }
+
+  /** 小窗里有没有没保存的草稿（文字或截图）。退出前用来提醒。 */
+  async hasDraft() {
+    const win = this.win;
+    if (!win || win.isDestroyed() || !this.pageReady) return false;
+    try {
+      return Boolean(await win.webContents.executeJavaScript(
+        `(() => {
+          try {
+            const text = document.getElementById('content');
+            const thumb = document.getElementById('thumb');
+            return Boolean((text && text.value.trim()) || (thumb && !thumb.hidden));
+          } catch (error) { return false; }
+        })()`
+      ));
+    } catch (error) {
+      return false;
+    }
   }
 
   destroy() {

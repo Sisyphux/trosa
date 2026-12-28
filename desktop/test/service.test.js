@@ -70,3 +70,37 @@ test('记录截图上传至所选客户，收到文件编号才算成功', async
   assert.equal((await service.uploadCaptureImage(fakeSession({}), base, 7, image)).ok, false);
   assert.equal((await service.uploadCaptureImage(fakeSession({}, { throws: true }), base, 7, image)).ok, false);
 });
+
+test('requestJson 用 AbortSignal 做超时，不把 timeout 字段交给 fetch', async () => {
+  const seen = [];
+  const session = {
+    fetch: async (url, init) => {
+      seen.push({ url, init });
+      return { status: 200, ok: true, text: async () => '{"ok":true}' };
+    },
+  };
+  const result = await service.requestJson(session, 'http://127.0.0.1/x', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', timeout: 1200,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.payload.ok, true);
+  assert.equal(seen[0].init.timeout, undefined);
+  assert.equal(seen[0].init.credentials, 'include');
+  assert.ok(seen[0].init.signal instanceof AbortSignal);
+  assert.equal(seen[0].init.method, 'POST');
+});
+
+test('requestJson 合并调用方传入的 signal 与超时 signal', async () => {
+  const controller = new AbortController();
+  let seenSignal;
+  const session = {
+    fetch: async (url, init) => {
+      seenSignal = init.signal;
+      return { status: 200, ok: true, text: async () => '' };
+    },
+  };
+  await service.requestJson(session, 'http://127.0.0.1/x', { signal: controller.signal, timeout: 5000 });
+  assert.ok(seenSignal instanceof AbortSignal);
+  controller.abort();
+  assert.equal(seenSignal.aborted, true);
+});

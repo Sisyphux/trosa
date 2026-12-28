@@ -191,6 +191,12 @@ async function login(page) {
   await win.waitForTimeout(6000);
   const downloaded = fs.existsSync(DL) ? fs.readdirSync(DL) : [];
   check('附件下载落到本地下载目录', downloaded.some((name) => name.includes('测试附件')), downloaded.join(','));
+  const downloadHistoryFile = path.join(DATA, 'downloads.json');
+  const downloadHistory = fs.existsSync(downloadHistoryFile)
+    ? JSON.parse(fs.readFileSync(downloadHistoryFile, 'utf8'))
+    : [];
+  check('下载历史写入本地', Array.isArray(downloadHistory) && downloadHistory.some((row) => String(row.name).includes('测试附件')),
+    JSON.stringify(downloadHistory.map((row) => row.name)));
 
   // ---- 断网重试页 ----
   await app.evaluate(() => {
@@ -217,10 +223,14 @@ async function login(page) {
     const chip = await quick.locator('#chipName').textContent().catch(() => '');
     check('快速记录窗预置了客户', Boolean(chip && chip.trim()), chip);
     await quick.fill('#content', 'E2E：客户说下周一给报价反馈，需要再确认运费。');
+    const draftLabels = await app.evaluate(() => global.__trosa.unsavedWindows().then((list) => list.map((item) => item.label)));
+    check('快速记录里打了字也算未保存内容', draftLabels.includes('快速记录'), JSON.stringify(draftLabels));
     await quick.locator('#saveBtn').click();
     await quick.waitForTimeout(4000);
     await quick.screenshot({ path: path.join(SHOTS, '07-quick-saved.png') });
     check('快速记录保存成功', await quick.locator('#done').isVisible().catch(() => false));
+    const savedLabels = await app.evaluate(() => global.__trosa.unsavedWindows().then((list) => list.map((item) => item.label)));
+    check('保存后快速记录不再算草稿', !savedLabels.includes('快速记录'), JSON.stringify(savedLabels));
     await quick.evaluate(() => window.trosaCapture.close()).catch(() => {});
   } else {
     check('快速记录窗弹出', false, '没有第二个窗口');
@@ -233,13 +243,27 @@ async function login(page) {
 
   // ---- 重启记住登录 ----
   await app.close().catch(() => {});
+  const lastPageFile = path.join(DATA, 'last-page.json');
+  const cleanExit = fs.existsSync(lastPageFile) ? JSON.parse(fs.readFileSync(lastPageFile, 'utf8')) : null;
+  check('正常退出会标记干净退出', Boolean(cleanExit && cleanExit.clean === true), JSON.stringify(cleanExit));
+  // 模拟上次是异常退出（崩溃/断电）：下次启动回到当时停的页面。
+  fs.writeFileSync(lastPageFile, JSON.stringify({
+    url: `${BASE}/customers/${CUSTOMER_ID}`, clean: false, at: Date.now(),
+  }), 'utf8');
   app = await launch({ TROSA_POLL_INTERVAL_MS: '60000' });
   const win2 = await app.firstWindow({ timeout: 45000 });
   await win2.waitForTimeout(5000);
   await win2.screenshot({ path: path.join(SHOTS, '05-restart.png') });
   check('重启后仍是登录态', (await win2.evaluate(() => getComputedStyle(document.getElementById('loginOverlay')).display)) === 'none');
+  const restoredPath = await win2.evaluate(() => location.pathname);
+  check('异常退出后再打开回到上次页面', restoredPath.startsWith(`/customers/${CUSTOMER_ID}`), restoredPath);
+  check('重启后最近下载还在', await app.evaluate(() => {
+    const recent = global.__trosa.state.downloads ? global.__trosa.state.downloads.recent : [];
+    return recent.length >= 1 && recent.some((row) => String(row.name).includes('测试附件'));
+  }));
 
   // ---- 单实例 ----
+  await app.evaluate(() => global.__trosa.state.win.hide());
   const second = spawn(EXE, ['.'], {
     cwd: ROOT,
     env: { ...process.env, TROSA_URL: BASE, TROSA_DATA_DIR: DATA, TROSA_E2E: '1' },
@@ -249,6 +273,38 @@ async function login(page) {
     setTimeout(() => { second.kill(); resolve('timeout'); }, 15000);
   });
   check('第二个实例直接退出', code !== 'timeout', String(code));
+  await win2.waitForTimeout(1800);
+  const reshown = await app.evaluate(() => {
+    const st = global.__trosa.state;
+    return Boolean(st.win && !st.win.isDestroyed() && st.win.isVisible());
+  });
+  check('第二个实例会唤出隐藏的主窗口', reshown);
+
+  // ---- 页面崩溃后自动恢复 ----
+  await win2.evaluate(() => { window.__e2eBeforeCrash = true; }).catch(() => {});
+  await app.evaluate(() => {
+    global.__trosa.state.win.webContents.forcefullyCrashRenderer();
+  });
+  let recovered = { url: '', ready: '', fresh: false };
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    recovered = await app.evaluate(async () => {
+      const st = global.__trosa.state;
+      if (!st.win || st.win.isDestroyed() || st.win.webContents.isDestroyed()) return { url: '', ready: '', fresh: false };
+      const url = st.win.webContents.getURL();
+      let ready = '';
+      let fresh = false;
+      try {
+        ready = await st.win.webContents.executeJavaScript('document.readyState');
+        fresh = !(await st.win.webContents.executeJavaScript('Boolean(window.__e2eBeforeCrash)'));
+      } catch (error) {
+        ready = 'error';
+      }
+      return { url, ready, fresh };
+    });
+    if (recovered.url.startsWith(BASE) && recovered.ready === 'complete' && recovered.fresh) break;
+  }
+  check('页面崩溃后自动恢复加载', recovered.url.startsWith(BASE) && recovered.ready === 'complete' && recovered.fresh, JSON.stringify(recovered));
 
   await app.close().catch(() => {});
   const failed = results.filter((item) => !item.ok);

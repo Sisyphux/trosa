@@ -25,6 +25,7 @@ class Notifier {
     this.onClick = onClick;
     this.log = log || (() => {});
     this.seen = new Set();
+    this.live = new Set();
     this.lastBadge = null;
     this.inboxCount = 0;
     this.replyCount = 0;
@@ -54,17 +55,23 @@ class Notifier {
 
   show(note) {
     if (!note) return false;
+    if (!this.supported()) return false;
     if (note.key.startsWith('reminder:')) {
       if (this.seen.has(note.key)) return false;
       this.seen.add(note.key);
     }
-    if (!this.supported()) return false;
     const notification = new Notification({
       title: note.title,
       body: note.body,
       timeoutType: 'default',
     });
+    // 系统通知对象要一直有人拿着引用，否则被回收后点通知没有反应。
+    this.live.add(notification);
+    const release = () => this.live.delete(notification);
+    notification.on('close', release);
+    notification.on('failed', release);
     notification.on('click', () => {
+      release();
       if (this.onClick) this.onClick(note.route);
       if (this.app && this.app.dock) this.app.dock.bounce('informational');
     });
