@@ -12,6 +12,18 @@
 > `report-source.md`（归档）与切库清单中，本文件自审计基线日起收敛，
 > 此前事项只收录仍有效的架构结论，不复刻全部产品流水。
 
+## 日期：2026-12-28（本地待部署）
+
+修改内容：新增团队记忆第二步，迁移 `0154_team_memory.sql` 新增 `trosa.customer_traits`（按账户 `account_id` 共享的客户特点，含主题、状态、来源、证据、有效期与替代关系；同账户同主题仅一条 `active`）、`trosa.member_habits`（按成员私有、可限定任务/客户的写作习惯，支持明确与观察两种强度）、`trosa.memory_suppressions`（删除后按来源抑制重放）和 `trosa.memory_run_usage`（按 `run_id` 记录注入/声明/校验；保留原 `memory_usage` 外键与历史）。新增 `team_memory.py` 与 `team_memory_dialogue.py`：客户对话自然语言提取特点/习惯/本轮要求、纠正、删除、撤销、重复改稿观察弱偏好；新增 `/api/team-memory/*` 与 Sela 客户线程 `memory-block`/`memory-usage`/`memory-feedback` 路由，服务身份由服务端映射，无人值守运行不带个人习惯；界面新增对话「已记住」轻提示、客户资料「客户特点」（来源/原话/纠正/删除）、设置「写作习惯」、回复「依据」面板；开发者文档 `docs/team-memory.md` 记录验收证据、迁移与回滚说明，浏览器验收脚本与证据在 `tools/repro_*team_memory*` 与 `docs/repro/team-memory/after/`。
+
+为什么修改：落实 `~/Workspace/资料/Trosa与sela无感记忆架构.md`，让客户说过的事下次生成自动用、个人纠正一次后长期遵守、新同事接手客户继承业务知识但不继承个人偏好，并能查来源、改错、立即删除与撤销，守住个人隐私和业务确认边界。
+
+影响范围：新增表与索引、`app.py` 新路由、`db.py` SQLite 建表、`inbox_dialogue.py` 透传 hints、前端记忆界面；不改现有客户/沟通/待办/任务写入路径，不改 Sela 发信边界，不自动生效公司口径草案。Sela 侧由独立分支接入，含红区 `tools/trosa_client.py`。
+
+是否需要迁移：是，新增前向迁移 `0154_team_memory.sql`；生产尚未应用。上线先 Trosa 后 Sela。
+
+当前状态：本地 SQLite 20 项、PostgreSQL 隔离库新增 1 项 + 既有 109 项、真实 Chromium 15/15、Sela 真实调用 31/31 与单元测试 114+150 项通过；独立红区审查与用户发布同意待完成。
+
 ## 日期：2026-12-26（本地待部署）
 
 修改内容：设置页「业务记忆」新增管理员「生成迁移草案」入口，调用 `POST /api/memories/import-drafts`。服务端只读解析 Sela 的 `docs/business-knowledge.md` 与 `sela_market_lines.py`（按 `SELA_ROOT`、`/opt/sela`、相邻 `Sela` 目录探测），用 `tools/migrate_company_memories.build_drafts` 生成 24 条草案，逐条经现有 `company_memories.create_memory` 写入为 `draft`（`source=migration`、`migration_batch=migration-2026-12-26`），同 `topic_key+kind` 已存在则跳过；整批写入记一条 `IMPORT_DRAFTS` 操作日志和一条可一次撤销的撤销记录，重复调用幂等。

@@ -1504,8 +1504,307 @@ class Importer:
                  parse_time(row.get("used_at")) or datetime.now(timezone.utc)),
             )
 
+        self.import_trosa_team_memory_rows(db_name, rows)
         self.import_trosa_dialogue_rows(db_name, rows)
         self.import_trosa_runtime_rows(db_name, rows)
+
+    def import_trosa_team_memory_rows(
+        self, db_name: str, rows: dict[str, list[dict[str, Any]]]
+    ) -> None:
+        """Import customer traits, member habits, suppressions and memory usage.
+
+        SQLite keeps one member-local key (``legacy:<customer_id>``) in the
+        account column while PostgreSQL uses the canonical account UUID.  The
+        importer resolves the key through the account already created for the
+        same source DB, so a trait inherited by a colleague stays one record.
+        """
+        user = legacy_user_key(db_name)
+        source_name = f"trosa/{db_name}"
+        now = datetime.now(timezone.utc)
+
+        def as_uuid(value: Any) -> uuid.UUID | None:
+            raw = clean(value)
+            if not raw:
+                return None
+            try:
+                return uuid.UUID(raw)
+            except (AttributeError, TypeError, ValueError):
+                return None
+
+        def legacy_account(value: Any) -> uuid.UUID | None:
+            raw = clean(value)
+            if not raw:
+                return None
+            if raw.startswith("legacy:"):
+                raw = raw[len("legacy:"):]
+            parsed = as_uuid(raw)
+            if parsed:
+                return parsed
+            number = self.legacy_id(raw)
+            return self.account_for(db_name, number) if number is not None else None
+
+        def thread_uuid(value: Any) -> uuid.UUID | None:
+            raw = clean(value)
+            if not raw:
+                return None
+            return as_uuid(raw) or compat_uuid(f"thread:{user}:{raw}")
+
+        def message_uuid(value: Any) -> uuid.UUID | None:
+            raw = clean(value)
+            if not raw:
+                return None
+            return as_uuid(raw) or compat_uuid(f"message:{user}:{raw}")
+
+        def json_object(value: Any) -> Jsonb:
+            parsed = json_value(value)
+            return Jsonb(parsed if isinstance(parsed, dict) else {})
+
+        def json_evidence(value: Any) -> Jsonb:
+            parsed = json_value(value)
+            return Jsonb(parsed if isinstance(parsed, list) else [])
+
+        trait_statuses = {"active", "candidate", "superseded", "retired", "rejected"}
+        trait_sources = {
+            "human_statement", "customer_committed", "human_correction",
+            "system_observed", "suggestion_confirmed",
+        }
+        for row in rows.get("customer_traits", []):
+            trait_id = clean(row.get("id"))
+            topic_key = clean(row.get("topic_key"))
+            content = clean(row.get("content"))
+            status = clean(row.get("status")) or "active"
+            source_kind = clean(row.get("source_kind")) or "human_statement"
+            account = legacy_account(row.get("account_id"))
+            if not trait_id or not account or not topic_key or not content:
+                self.issue(f"{source_name}/customer_traits", trait_id or "unknown",
+                           "MISSING_TRAIT_FIELDS",
+                           "Trait skipped because its id, account, topic or content is missing", row)
+                continue
+            if len(topic_key) > 80 or len(content) > 2000:
+                self.issue(f"{source_name}/customer_traits", trait_id,
+                           "INVALID_TRAIT_CONTENT",
+                           "Trait skipped because its topic or content exceeds the allowed length", row)
+                continue
+            if status not in trait_statuses or source_kind not in trait_sources:
+                self.issue(f"{source_name}/customer_traits", trait_id,
+                           "INVALID_TRAIT_STATUS",
+                           "Trait skipped because its status or source kind is invalid", row)
+                continue
+            if status == "candidate" and source_kind != "system_observed":
+                self.issue(f"{source_name}/customer_traits", trait_id,
+                           "INVALID_TRAIT_CANDIDATE",
+                           "Candidate trait skipped because it is not system-observed", row)
+                continue
+            if status == "active" and self.cur.execute(
+                """select 1 from trosa.customer_traits
+                   where organization_id=%s and account_id=%s and topic_key=%s
+                     and status='active' and id<>%s limit 1""",
+                (ORG_ID, account, topic_key, trait_id),
+            ).fetchone():
+                self.issue(f"{source_name}/customer_traits", trait_id,
+                           "ACTIVE_TRAIT_CONFLICT",
+                           "Trait skipped because another active trait owns the topic", row)
+                continue
+            created_at = parse_time(row.get("created_at")) or now
+            updated_at = parse_time(row.get("updated_at")) or created_at
+            created_by = clean(row.get("created_by")) or "legacy-import"
+            confirmed_by = clean(row.get("confirmed_by"))
+            confirmed_at = parse_time(row.get("confirmed_at"))
+            if status == "active":
+                confirmed_by = confirmed_by or created_by
+                confirmed_at = confirmed_at or created_at
+            self.execute(
+                """insert into trosa.customer_traits
+                   (id,organization_id,account_id,topic_key,content,structured,status,
+                    source_kind,source_thread_id,source_message_id,evidence,effective_from,
+                    effective_to,supersedes_id,created_by,confirmed_by,confirmed_at,
+                    updated_by,created_at,updated_at)
+                   values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,null,%s,%s,%s,%s,%s,%s)
+                   on conflict (id) do update set
+                     account_id=excluded.account_id,topic_key=excluded.topic_key,
+                     content=excluded.content,structured=excluded.structured,
+                     status=excluded.status,source_kind=excluded.source_kind,
+                     source_thread_id=excluded.source_thread_id,
+                     source_message_id=excluded.source_message_id,
+                     evidence=excluded.evidence,effective_from=excluded.effective_from,
+                     effective_to=excluded.effective_to,created_by=excluded.created_by,
+                     confirmed_by=excluded.confirmed_by,confirmed_at=excluded.confirmed_at,
+                     updated_by=excluded.updated_by,updated_at=excluded.updated_at""",
+                (trait_id, ORG_ID, account, topic_key, content, json_object(row.get("structured")),
+                 status, source_kind, thread_uuid(row.get("source_thread_id")),
+                 message_uuid(row.get("source_message_id")), json_evidence(row.get("evidence")),
+                 parse_date(row.get("effective_from")) or date.today(),
+                 None if status in {"active", "candidate"} else parse_date(row.get("effective_to")),
+                 created_by, confirmed_by or None, confirmed_at,
+                 clean(row.get("updated_by")) or created_by, created_at, updated_at),
+            )
+
+        for row in rows.get("customer_traits", []):
+            trait_id = clean(row.get("id"))
+            supersedes_id = clean(row.get("supersedes_id"))
+            if not trait_id or not supersedes_id:
+                continue
+            if not self.cur.execute(
+                "select 1 from trosa.customer_traits where id=%s", (supersedes_id,)
+            ).fetchone():
+                self.issue(f"{source_name}/customer_traits", trait_id,
+                           "MISSING_SUPERSEDES",
+                           "Trait supersedes_id target is unavailable", row)
+                continue
+            self.execute(
+                "update trosa.customer_traits set supersedes_id=%s where id=%s and organization_id=%s",
+                (supersedes_id, trait_id, ORG_ID),
+            )
+
+        habit_scopes = {"any", "writer", "reply", "inbox", "followup", "quote"}
+        habit_strengths = {"explicit", "observed"}
+        habit_statuses = {"active", "candidate", "retired", "rejected"}
+        for row in rows.get("member_habits", []):
+            habit_id = clean(row.get("id"))
+            member = clean(row.get("legacy_user_id")) or user
+            task_scope = clean(row.get("task_scope")) or "any"
+            strength = clean(row.get("strength")) or "explicit"
+            status = clean(row.get("status")) or "active"
+            topic_key = clean(row.get("topic_key"))
+            content = clean(row.get("content"))
+            account_raw = clean(row.get("account_id"))
+            account = legacy_account(account_raw) if account_raw else None
+            if not habit_id or not topic_key or not content:
+                self.issue(f"{source_name}/member_habits", habit_id or "unknown",
+                           "MISSING_HABIT_FIELDS",
+                           "Habit skipped because its id, topic or content is missing", row)
+                continue
+            if account_raw and not account:
+                self.issue(f"{source_name}/member_habits", habit_id,
+                           "MISSING_CUSTOMER",
+                           "Habit skipped because its customer is unavailable", row)
+                continue
+            if len(topic_key) > 80 or len(content) > 1000:
+                self.issue(f"{source_name}/member_habits", habit_id,
+                           "INVALID_HABIT_CONTENT",
+                           "Habit skipped because its topic or content exceeds the allowed length", row)
+                continue
+            if (task_scope not in habit_scopes or strength not in habit_strengths
+                    or status not in habit_statuses):
+                self.issue(f"{source_name}/member_habits", habit_id,
+                           "INVALID_HABIT_STATUS",
+                           "Habit skipped because its scope, strength or status is invalid", row)
+                continue
+            if status == "active" and self.cur.execute(
+                """select 1 from trosa.member_habits
+                   where organization_id=%s and legacy_user_id=%s and task_scope=%s
+                     and topic_key=%s and account_id is not distinct from %s
+                     and status='active' and id<>%s limit 1""",
+                (ORG_ID, member, task_scope, topic_key, account, habit_id),
+            ).fetchone():
+                self.issue(f"{source_name}/member_habits", habit_id,
+                           "ACTIVE_HABIT_CONFLICT",
+                           "Habit skipped because another active habit owns the topic", row)
+                continue
+            created_at = parse_time(row.get("created_at")) or now
+            updated_at = parse_time(row.get("updated_at")) or created_at
+            confirmed_by = clean(row.get("confirmed_by"))
+            confirmed_at = parse_time(row.get("confirmed_at"))
+            if status == "active":
+                confirmed_by = confirmed_by or member
+                confirmed_at = confirmed_at or created_at
+            count = legacy_int(row.get("observation_count"), 1)
+            self.execute(
+                """insert into trosa.member_habits
+                   (id,organization_id,legacy_user_id,task_scope,account_id,topic_key,content,
+                    structured,strength,observation_count,status,evidence,effective_from,
+                    effective_to,confirmed_by,confirmed_at,created_at,updated_at)
+                   values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   on conflict (id) do update set
+                     legacy_user_id=excluded.legacy_user_id,task_scope=excluded.task_scope,
+                     account_id=excluded.account_id,topic_key=excluded.topic_key,
+                     content=excluded.content,structured=excluded.structured,
+                     strength=excluded.strength,observation_count=excluded.observation_count,
+                     status=excluded.status,evidence=excluded.evidence,
+                     effective_from=excluded.effective_from,effective_to=excluded.effective_to,
+                     confirmed_by=excluded.confirmed_by,confirmed_at=excluded.confirmed_at,
+                     updated_at=excluded.updated_at""",
+                (habit_id, ORG_ID, member, task_scope, account, topic_key, content,
+                 json_object(row.get("structured")), strength, max(0, count or 0), status,
+                 json_evidence(row.get("evidence")), parse_date(row.get("effective_from")) or date.today(),
+                 None if status == "active" else parse_date(row.get("effective_to")),
+                 confirmed_by or None, confirmed_at, created_at, updated_at),
+            )
+
+        for row in rows.get("memory_suppressions", []):
+            suppression_id = clean(row.get("id"))
+            scope = clean(row.get("scope"))
+            old_scope_key = clean(row.get("scope_key"))
+            topic_key = clean(row.get("topic_key"))
+            source_ref = clean(row.get("source_ref"))
+            if not suppression_id or scope not in {"customer_trait", "member_habit"} or not old_scope_key:
+                self.issue(f"{source_name}/memory_suppressions", suppression_id or "unknown",
+                           "INVALID_SUPPRESSION",
+                           "Suppression skipped because its id, scope or scope key is invalid", row)
+                continue
+            scope_key = old_scope_key
+            if scope == "customer_trait":
+                account = legacy_account(old_scope_key)
+                if not account:
+                    self.issue(f"{source_name}/memory_suppressions", suppression_id,
+                               "MISSING_CUSTOMER",
+                               "Suppression skipped because its customer is unavailable", row)
+                    continue
+                scope_key = str(account)
+                if scope_key != old_scope_key and topic_key:
+                    suffix = f":{old_scope_key}:{topic_key}"
+                    if source_ref.endswith(suffix):
+                        source_ref = source_ref[:-len(suffix)] + f":{scope_key}:{topic_key}"
+            self.execute(
+                """insert into trosa.memory_suppressions
+                   (id,organization_id,scope,scope_key,topic_key,source_ref,reason,
+                    created_by,created_at)
+                   values (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   on conflict (organization_id,scope,scope_key,topic_key,source_ref)
+                   do update set reason=excluded.reason,created_by=excluded.created_by,
+                     created_at=excluded.created_at""",
+                (suppression_id, ORG_ID, scope, scope_key, topic_key, source_ref,
+                 clean(row.get("reason")), clean(row.get("created_by")),
+                 parse_time(row.get("created_at")) or now),
+            )
+
+        memory_kinds = {"company", "customer_trait", "member_habit"}
+        validations = {"not_checked", "passed", "failed", "unverifiable"}
+        for row in rows.get("memory_run_usage", []):
+            run_id = clean(row.get("run_id"))
+            memory_id = clean(row.get("memory_id"))
+            memory_kind = clean(row.get("memory_kind"))
+            validation = clean(row.get("validation")) or "not_checked"
+            if not run_id or not memory_id or memory_kind not in memory_kinds:
+                self.issue(f"{source_name}/memory_run_usage", clean(row.get("id")) or run_id or "unknown",
+                           "INVALID_MEMORY_USAGE",
+                           "Memory usage skipped because its run, memory or kind is invalid", row)
+                continue
+            if validation not in validations:
+                validation = "not_checked"
+            self.execute(
+                """insert into trosa.memory_run_usage
+                   (organization_id,run_id,agent,member,memory_kind,memory_id,
+                    memory_version,thread_id,customer_id,injected,declared,validation,
+                    validation_detail,run_record_path,metadata,used_at)
+                   values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   on conflict (organization_id,run_id,memory_kind,memory_id)
+                   do update set agent=excluded.agent,member=excluded.member,
+                     memory_version=excluded.memory_version,thread_id=excluded.thread_id,
+                     customer_id=excluded.customer_id,injected=excluded.injected,
+                     declared=excluded.declared,validation=excluded.validation,
+                     validation_detail=excluded.validation_detail,
+                     run_record_path=excluded.run_record_path,metadata=excluded.metadata,
+                     used_at=excluded.used_at""",
+                (ORG_ID, run_id, clean(row.get("agent")) or "legacy-import",
+                 clean(row.get("member")), memory_kind, memory_id,
+                 clean(row.get("memory_version")), thread_uuid(row.get("thread_id")),
+                 legacy_int(row.get("customer_id")),
+                 legacy_bool(row.get("injected"), True), legacy_bool(row.get("declared"), False),
+                 validation, clean(row.get("validation_detail")),
+                 clean(row.get("run_record_path")), json_object(row.get("metadata")),
+                 parse_time(row.get("used_at")) or now),
+            )
 
     def import_trosa_dialogue_rows(self, db_name: str, rows: dict[str, list[dict[str, Any]]]) -> None:
         """Import the Inbox dialogue tables introduced for the thread contract."""

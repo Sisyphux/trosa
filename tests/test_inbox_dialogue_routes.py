@@ -530,6 +530,359 @@ class HumanNoteRoutesTest(unittest.TestCase):
                              headers=self.service_headers).status_code, 401)
 
 
+class MessageRewriteRoutesTest(unittest.TestCase):
+    """Edit / rollback / retry routes for messages inside a conversation."""
+
+    setUp = InboxDialogueRoutesTest.setUp
+    tearDown = InboxDialogueRoutesTest.tearDown
+    _create_thread = InboxDialogueRoutesTest._create_thread
+
+    def setUp(self):
+        InboxDialogueRoutesTest.setUp(self)
+        self.human = self.module.app.test_client()
+        self.assertEqual(self.human.post('/api/auth/login', json={'user': 'hamid'}).status_code, 200)
+
+    def _note(self, text='今天和晨光板材的赵总通了电话'):
+        response = self.human.post('/api/inbox/threads', json={
+            'text': text, 'idempotency_key': 'note-' + uuid.uuid4().hex,
+        })
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        return response.get_json()['thread']
+
+    def _append_sela(self, thread_id, text, seen_revision, awaiting='human'):
+        response = self.service.post(
+            f'/api/integrations/sela/threads/{thread_id}/messages',
+            json={'text': text, 'seen_revision': seen_revision, 'awaiting': awaiting,
+                  'idempotency_key': 'sela-' + uuid.uuid4().hex},
+            headers=self.service_headers,
+        )
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        return response.get_json()['thread']
+
+    def _reply(self, thread, text):
+        response = self.human.post(
+            f'/api/inbox/threads/{thread["id"]}/reply',
+            json={'text': text, 'seen_revision': thread['revision'],
+                  'idempotency_key': 'reply-' + uuid.uuid4().hex},
+        )
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        return response.get_json()['thread']
+
+    def _rewrite(self, thread_id, message_id, action, body):
+        return self.human.post(
+            f'/api/inbox/threads/{thread_id}/messages/{message_id}/{action}', json=body)
+
+    def _ready_thread(self, text='今天和晨光板材的赵总通了电话'):
+        """Note thread with human m1 + sela m2, waiting on the human (revision 2)."""
+        thread = self._note(text)
+        self.assertEqual(thread['awaiting'], 'sela')
+        thread = self._append_sela(thread['id'], '助手回复', thread['revision'])
+        self.assertEqual(thread['awaiting'], 'human')
+        self.assertEqual(thread['revision'], 2)
+        return thread
+
+    def _four_message_thread(self):
+        """human m1, sela m2, human m3, sela m4, awaiting human (revision 4)."""
+        thread = self._ready_thread()
+        thread = self._reply(thread, '再补充一句')
+        thread = self._append_sela(thread['id'], '第二条助手回复', thread['revision'])
+        self.assertEqual(thread['awaiting'], 'human')
+        self.assertEqual(thread['revision'], 4)
+        self.assertEqual(len(thread['messages']), 4)
+        return thread
+
+    def _insert_receipt(self, thread_id, operation, key, message_id=None, consumed_message_id=None):
+        previous_user = db.get_current_user()
+        db.set_db_user('hamid')
+        conn = db.get_db()
+        try:
+            conn.execute(
+                'INSERT INTO inbox_action_receipts '
+                '(id, organization_id, legacy_user_id, thread_id, operation, idempotency_key, '
+                ' request_hash, response, message_id, consumed_message_id, created_at) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (str(uuid.uuid4()), self.module._dialogue.ORG_ID, 'hamid', thread_id,
+                 operation, key, 'hash-' + key, '{}', message_id, consumed_message_id,
+                 '2026-12-28T00:00:00Z'),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+            db.set_db_user(previous_user)
+
+    def test_rewrite_routes_require_login_and_reject_tokens(self):
+        thread = self._note()
+        message_id = thread['messages'][0]['id']
+        body = {'text': '改一下', 'seen_revision': thread['revision']}
+        for action in ('edit', 'rollback', 'retry'):
+            path = f'/api/inbox/threads/{thread["id"]}/messages/{message_id}/{action}'
+            anon = self.module.app.test_client()
+            self.assertEqual(anon.post(path, json=body).status_code, 401, action)
+            gateway = self.module.app.test_client()
+            self.assertIn(
+                gateway.post(path, json=body,
+                             headers={'Authorization': 'Bearer trosa_pat_deadbeef'}).status_code,
+                (401, 403), action)
+            self.assertIn(
+                self.service.post(path, json=body, headers=self.service_headers).status_code,
+                (401, 403), action)
+
+    def test_edit_updates_text_removes_later_messages_and_queues_sela(self):
+        thread = self._ready_thread()
+        message_id = thread['messages'][0]['id']
+        response = self._rewrite(thread['id'], message_id, 'edit', {
+            'text': '已发报价给晨光板材', 'seen_revision': thread['revision'],
+            'idempotency_key': 'edit-1',
+        })
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        body = response.get_json()
+        self.assertTrue(body['success'])
+        self.assertEqual(body['removed'], 1)
+        self.assertEqual(body['awaiting'], 'sela')
+        self.assertNotIn('answered', body)
+        self.assertEqual(body['message']['text'], '已发报价给晨光板材')
+        self.assertTrue(body['message']['hints'].get('edited_at'))
+        self.assertEqual(len(body['thread']['messages']), 1)
+        self.assertEqual(body['thread']['messages'][0]['id'], message_id)
+        self.assertEqual(body['thread']['awaiting'], 'sela')
+        self.assertEqual(body['thread']['title'], '已发报价给晨光板材')
+        self.assertEqual(body['thread']['revision'], 3)
+
+    def test_edit_note_question_is_answered_again_by_the_inline_assistant(self):
+        previous_user = db.get_current_user()
+        db.set_db_user('hamid')
+        conn = db.get_db()
+        try:
+            conn.execute("INSERT INTO customers (name, company) VALUES ('赵', '晨光板材')")
+            conn.commit()
+        finally:
+            conn.close()
+            db.set_db_user(previous_user)
+        thread = self._ready_thread()
+        message_id = thread['messages'][0]['id']
+        response = self._rewrite(thread['id'], message_id, 'edit', {
+            'text': '晨光板材是不是该跟进了？', 'seen_revision': thread['revision'],
+            'idempotency_key': 'edit-question',
+        })
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        body = response.get_json()
+        self.assertTrue(body.get('answered'))
+        self.assertEqual(body['removed'], 1)
+        self.assertEqual(body['thread']['awaiting'], 'human')
+        self.assertEqual(len(body['thread']['messages']), 2)
+        self.assertEqual(body['thread']['messages'][0]['text'], '晨光板材是不是该跟进了？')
+        self.assertTrue(body['thread']['messages'][-1]['text'].startswith('结论：'))
+        self.assertEqual(body['thread']['revision'], 4)
+
+    def test_edit_rejects_busy_stale_wrong_role_closed_and_bad_payload(self):
+        fresh = self._note()
+        fresh_message = fresh['messages'][0]['id']
+        busy = self._rewrite(fresh['id'], fresh_message, 'edit', {
+            'text': '改', 'seen_revision': fresh['revision']})
+        self.assertEqual(busy.status_code, 409)
+        self.assertEqual(busy.get_json()['error']['code'], 'sela_working')
+
+        thread = self._append_sela(fresh['id'], '助手回复', fresh['revision'])
+        human_id = thread['messages'][0]['id']
+        sela_id = thread['messages'][1]['id']
+
+        stale = self._rewrite(thread['id'], human_id, 'edit', {
+            'text': '改', 'seen_revision': thread['revision'] - 1})
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.get_json()['error']['code'], 'thread_changed')
+        self.assertEqual(stale.get_json()['error']['details']['current_revision'], thread['revision'])
+
+        wrong_role = self._rewrite(thread['id'], sela_id, 'edit', {
+            'text': '改', 'seen_revision': thread['revision']})
+        self.assertEqual(wrong_role.status_code, 400)
+        self.assertEqual(wrong_role.get_json()['error']['code'], 'invalid_request')
+
+        empty = self._rewrite(thread['id'], human_id, 'edit', {
+            'text': '', 'seen_revision': thread['revision']})
+        self.assertEqual(empty.status_code, 400)
+
+        missing_seen = self._rewrite(thread['id'], human_id, 'edit', {'text': '改'})
+        self.assertEqual(missing_seen.status_code, 400)
+
+        unknown_message = self._rewrite(thread['id'], str(uuid.uuid4()), 'edit', {
+            'text': '改', 'seen_revision': thread['revision']})
+        self.assertEqual(unknown_message.status_code, 404)
+
+        unknown_thread = self._rewrite(str(uuid.uuid4()), human_id, 'edit', {
+            'text': '改', 'seen_revision': 1})
+        self.assertEqual(unknown_thread.status_code, 404)
+
+        bad_json = self.human.post(
+            f'/api/inbox/threads/{thread["id"]}/messages/{human_id}/edit',
+            data='not json', content_type='application/json')
+        self.assertEqual(bad_json.status_code, 400)
+
+        closed = self.human.post(
+            f'/api/inbox/threads/{thread["id"]}/close',
+            json={'seen_revision': thread['revision'], 'note': '先关了'})
+        self.assertEqual(closed.status_code, 200, closed.get_data(as_text=True))
+        closed_edit = self._rewrite(thread['id'], human_id, 'edit', {
+            'text': '改', 'seen_revision': closed.get_json()['thread']['revision']})
+        self.assertEqual(closed_edit.status_code, 409)
+        self.assertEqual(closed_edit.get_json()['error']['code'], 'thread_closed')
+
+    def test_customer_dialogue_cannot_be_rewritten(self):
+        created = self.human.post('/api/customers', json={
+            'name': 'Contoso', 'company': 'Contoso', 'country': '美国',
+            'website': 'https://contoso.example',
+        })
+        self.assertIn(created.status_code, (200, 201), created.get_data(as_text=True))
+        customer_id = created.get_json()['id']
+        opened = self.human.post(
+            f'/api/inbox/customers/{customer_id}/thread',
+            json={'idempotency_key': 'open-customer-dialogue'})
+        self.assertEqual(opened.status_code, 200, opened.get_data(as_text=True))
+        thread_id = opened.get_json()['thread']['id']
+        thread = self._append_sela(thread_id, 'AI 回复', 0)
+        self.assertEqual(thread['awaiting'], 'human')
+        thread = self._reply(thread, '我再想想')
+        self.assertEqual(thread['awaiting'], 'sela')
+        human_id = thread['messages'][-1]['id']
+        sela_id = thread['messages'][0]['id']
+        for message_id, action, payload in (
+            (human_id, 'edit', {'text': '改一下'}),
+            (human_id, 'rollback', {}),
+            (sela_id, 'retry', {}),
+        ):
+            response = self._rewrite(thread_id, message_id, action, {
+                **payload, 'seen_revision': thread['revision']})
+            self.assertEqual(response.status_code, 409, (action, response.get_data(as_text=True)))
+            self.assertEqual(response.get_json()['error']['code'], 'customer_restricted', action)
+
+    def test_rollback_removes_target_and_later_messages(self):
+        thread = self._four_message_thread()
+        m3 = thread['messages'][2]['id']
+        response = self._rewrite(thread['id'], m3, 'rollback', {
+            'seen_revision': thread['revision'], 'idempotency_key': 'rollback-1'})
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        body = response.get_json()
+        self.assertEqual(body['removed'], 2)
+        self.assertEqual(body['awaiting'], 'human')      # kept tail is sela
+        self.assertEqual(len(body['thread']['messages']), 2)
+        self.assertEqual(body['thread']['revision'], 5)
+
+        m1 = body['thread']['messages'][0]['id']
+        first = self._rewrite(thread['id'], m1, 'rollback', {
+            'seen_revision': body['thread']['revision']})
+        self.assertEqual(first.status_code, 400)
+        self.assertEqual(first.get_json()['error']['code'], 'invalid_request')
+
+        m2 = body['thread']['messages'][1]['id']
+        last = self._rewrite(thread['id'], m2, 'rollback', {
+            'seen_revision': body['thread']['revision']})
+        self.assertEqual(last.status_code, 200, last.get_data(as_text=True))
+        last_body = last.get_json()
+        self.assertEqual(last_body['removed'], 1)
+        self.assertEqual(last_body['awaiting'], 'sela')   # kept human message is answered again
+        self.assertEqual([m['id'] for m in last_body['thread']['messages']], [m1])
+        self.assertEqual(last_body['thread']['revision'], 6)
+
+    def test_retry_removes_last_assistant_reply_and_waits_for_sela(self):
+        thread = self._four_message_thread()
+        ids = [m['id'] for m in thread['messages']]
+        non_last = self._rewrite(thread['id'], ids[1], 'retry', {
+            'seen_revision': thread['revision']})
+        self.assertEqual(non_last.status_code, 400)
+        self.assertIn('最后一条', non_last.get_json()['error']['message'])
+        wrong_role = self._rewrite(thread['id'], ids[2], 'retry', {
+            'seen_revision': thread['revision']})
+        self.assertEqual(wrong_role.status_code, 400)
+        self.assertEqual(wrong_role.get_json()['error']['code'], 'invalid_request')
+
+        response = self._rewrite(thread['id'], ids[3], 'retry', {
+            'seen_revision': thread['revision'], 'idempotency_key': 'retry-1'})
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        body = response.get_json()
+        self.assertEqual(body['removed'], 1)
+        self.assertEqual(body['awaiting'], 'sela')
+        self.assertNotIn('message', body)
+        self.assertEqual([m['id'] for m in body['thread']['messages']], ids[:3])
+        self.assertEqual(body['thread']['revision'], 5)
+
+        prospect_id = self._create_thread()
+        created = self.service.get(
+            f'/api/integrations/sela/threads/{prospect_id}',
+            headers=self.service_headers).get_json()['thread']
+        orphan = self._rewrite(prospect_id, created['messages'][0]['id'], 'retry', {
+            'seen_revision': created['revision']})
+        self.assertEqual(orphan.status_code, 400)
+        self.assertIn('前面没有', orphan.get_json()['error']['message'])
+
+    def test_rewrite_replay_and_idempotency_conflict(self):
+        thread = self._ready_thread()
+        message_id = thread['messages'][0]['id']
+        body = {'text': '已发报价', 'seen_revision': thread['revision'],
+                'idempotency_key': 'edit-replay'}
+        first = self._rewrite(thread['id'], message_id, 'edit', body)
+        self.assertEqual(first.status_code, 200, first.get_data(as_text=True))
+        replay = self._rewrite(thread['id'], message_id, 'edit', body)
+        self.assertEqual(replay.status_code, 200, replay.get_data(as_text=True))
+        self.assertEqual(replay.get_json(), first.get_json())
+        conflict = self._rewrite(thread['id'], message_id, 'edit', {
+            **body, 'text': '换了内容'})
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.get_json()['error']['code'], 'idempotency_conflict')
+
+        rollback_thread = self._ready_thread()
+        rollback_message = rollback_thread['messages'][1]['id']
+        rollback_body = {'seen_revision': rollback_thread['revision'],
+                         'idempotency_key': 'rollback-replay'}
+        rolled = self._rewrite(rollback_thread['id'], rollback_message, 'rollback', rollback_body)
+        self.assertEqual(rolled.status_code, 200, rolled.get_data(as_text=True))
+        rolled_again = self._rewrite(rollback_thread['id'], rollback_message, 'rollback', rollback_body)
+        self.assertEqual(rolled_again.status_code, 200, rolled_again.get_data(as_text=True))
+        self.assertEqual(rolled_again.get_json(), rolled.get_json())
+
+        retry_thread = self._ready_thread()
+        retry_message = retry_thread['messages'][1]['id']
+        retry_body = {'seen_revision': retry_thread['revision'], 'idempotency_key': 'retry-replay'}
+        retried = self._rewrite(retry_thread['id'], retry_message, 'retry', retry_body)
+        self.assertEqual(retried.status_code, 200, retried.get_data(as_text=True))
+        retried_again = self._rewrite(retry_thread['id'], retry_message, 'retry', retry_body)
+        self.assertEqual(retried_again.status_code, 200, retried_again.get_data(as_text=True))
+        self.assertEqual(retried_again.get_json(), retried.get_json())
+
+    def test_rewrite_blocked_after_action_or_fact_receipt(self):
+        thread = self._four_message_thread()
+        ids = [m['id'] for m in thread['messages']]
+        self._insert_receipt(thread['id'], 'irreversible:stop_contact', 'stop-1')
+        for message_id, action, payload in (
+            (ids[0], 'edit', {'text': '改一下'}),
+            (ids[3], 'rollback', {}),
+            (ids[3], 'retry', {}),
+        ):
+            response = self._rewrite(thread['id'], message_id, action, {
+                **payload, 'seen_revision': thread['revision']})
+            self.assertEqual(response.status_code, 409, (action, response.get_data(as_text=True)))
+            self.assertEqual(response.get_json()['error']['code'], 'action_already_done', action)
+
+        other = self._four_message_thread()
+        other_ids = [m['id'] for m in other['messages']]
+        self._insert_receipt(other['id'], 'fact:note', 'fact-1', message_id=other_ids[1])
+        blocked_edit = self._rewrite(other['id'], other_ids[0], 'edit', {
+            'text': '改一下', 'seen_revision': other['revision']})
+        self.assertEqual(blocked_edit.status_code, 409)
+        self.assertEqual(blocked_edit.get_json()['error']['code'], 'action_already_done')
+        # A fact only pins its own source message: retrying a later sela reply still works.
+        allowed_retry = self._rewrite(other['id'], other_ids[3], 'retry', {
+            'seen_revision': other['revision']})
+        self.assertEqual(allowed_retry.status_code, 200, allowed_retry.get_data(as_text=True))
+
+        third = self._four_message_thread()
+        third_ids = [m['id'] for m in third['messages']]
+        self._insert_receipt(third['id'], 'confirm:task', 'confirm-1',
+                             consumed_message_id=third_ids[3])
+        blocked_retry = self._rewrite(third['id'], third_ids[3], 'retry', {
+            'seen_revision': third['revision']})
+        self.assertEqual(blocked_retry.status_code, 409)
+        self.assertEqual(blocked_retry.get_json()['error']['code'], 'action_already_done')
+
+
 class SpreadsheetAttachmentTextTest(unittest.TestCase):
     """sela is stdlib-only: a workbook is handed over as tab separated rows, not bytes."""
 

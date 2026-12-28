@@ -3122,6 +3122,69 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         records = payload['customers'] if isinstance(payload, dict) else payload
         self.assertIn(customer_id, [item['id'] for item in records])
 
+    def test_every_registered_name_and_domain_ranks_as_the_same_customer_in_search(self):
+        """All names and domains of one company search and rank as equals.
+
+        A registered name must beat companies that only match the same words
+        through other fields, and pasting either site host finds the customer.
+        """
+        import trosa_domain
+
+        module = self._app_module()
+        module._INBOX_CACHE.clear()
+        client = module.app.test_client()
+        self.assertEqual(client.post('/api/auth/login', json={'user': 'hamid'}).status_code, 200)
+        run = uuid.uuid4().hex[:8]
+        company_name = f'Plastics Source {run}'
+        brand = f'Acrylic Plexiglass Canada {run}'
+        second_host = f'plexiglass-{run}.ca'
+        created = []
+        try:
+            target_id = int(trosa_domain.create_customer(self.connection, values={
+                'name': company_name, 'company': company_name, 'country': '加拿大',
+                'field': 'PMMA / Acrylic', 'website': f'https://plasticssource-{run}.ca',
+            }))
+            created.append(target_id)
+            for label in ('Acrylic Depot', 'Acrylics By Design'):
+                distractor_id = int(trosa_domain.create_customer(self.connection, values={
+                    'name': f'{label} {run}', 'company': f'{label} {run}', 'country': '加拿大',
+                    'field': 'PMMA / Acrylic',
+                }))
+                created.append(distractor_id)
+            self.connection.commit()
+            with module.app.test_request_context():
+                module._sela_register_company_identity(
+                    self.connection, target_id, [('name', brand), ('domain', second_host)])
+                self.connection.commit()
+
+            payload = client.get('/api/customers', query_string={'search': brand}).get_json()
+            records = payload['customers'] if isinstance(payload, dict) else payload
+            self.assertEqual(records[0]['id'], target_id)
+            self.assertEqual(records[0]['match_context']['content'], brand)
+            self.assertEqual(records[0]['match_context']['label'], '公司名称')
+
+            for query in (brand, company_name, f'https://{second_host}/', second_host,
+                          f'plasticssource-{run}.ca'):
+                payload = client.get('/api/customers', query_string={'search': query}).get_json()
+                records = payload['customers'] if isinstance(payload, dict) else payload
+                self.assertEqual(records[0]['id'], target_id, (query, [item['id'] for item in records[:3]]))
+            domain_payload = client.get(
+                '/api/customers', query_string={'search': f'https://{second_host}/'}).get_json()
+            self.assertEqual(domain_payload['customers'][0]['match_context']['label'], '网站')
+
+            gateway, headers = self._agent_gateway(module, scopes=('crm:read',))
+            response = gateway.get('/api/gateway/customers', query_string={'query': brand, 'limit': 25},
+                                   headers=headers)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            customers = response.get_json()['data']['customers']
+            self.assertEqual(customers[0]['id'], target_id)
+            self.assertEqual(customers[0]['match']['content'], brand)
+            self.assertEqual(customers[0]['match']['label'], '公司名称')
+        finally:
+            with module.app.test_request_context():
+                for customer_id in created:
+                    client.delete(f'/api/customers/{customer_id}')
+
     def test_sela_lifecycle_and_structured_request_are_canonical_in_postgres(self):
         module = self._app_module()
         client = module.app.test_client()

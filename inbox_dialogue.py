@@ -768,7 +768,13 @@ def _next_seq(conn, thread_id):
         f'SELECT COALESCE(MAX(seq), 0) FROM {_t("inbox_messages")} WHERE thread_id=?',
         [thread_id],
     ).fetchone()
-    return int(_scalar(row)) + 1
+    thread_row = conn.execute(
+        f'SELECT revision FROM {_t("inbox_threads")} WHERE id=?',
+        [thread_id],
+    ).fetchone()
+    # Editing / rolling back bumps revision without reusing old sequence numbers,
+    # so the next message must clear both the old tail and the last revision.
+    return max(int(_scalar(row)), int(_scalar(thread_row) or 0)) + 1
 
 
 def _legacy_id_for_thread(conn, thread_id):
@@ -818,9 +824,19 @@ def _insert_thread(conn, *, thread_id, subject, title, now, awaiting='human',
 def _insert_message(conn, *, thread_id, seq, role, text, actor=None,
                     suggested_replies=None, refs=None, hints=None, attachments=None,
                     awaiting_after=None, idempotency_key=None, created_at=None,
-                    message_id=None):
+                    message_id=None, decorate=None):
     message_id = str(message_id or uuid.uuid4())
     created_at = created_at or _now()
+    if decorate is not None:
+        # A hook may add to the hints (for example the memory notice).  It runs
+        # inside the caller's transaction and must never break the message
+        # itself: a failed hook leaves the hints exactly as sent.
+        try:
+            extra = decorate(message_id) or {}
+        except Exception:  # noqa: BLE001 - decoration is best effort by design
+            extra = {}
+        if isinstance(extra, dict) and extra:
+            hints = {**(hints or {}), **extra}
     suggested = _dump(suggested_replies or [])
     refs_json = _dump(refs or [])
     attachments_json = _dump(attachments or [])
@@ -1144,7 +1160,7 @@ def user_close(conn, *, thread_id, payload, idempotency_key=None, actor=''):
 
 
 def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
-                attachment_lookup=None):
+                attachment_lookup=None, decorate=None):
     text = _text(payload.get('text'), field='text')
     seen = _seen_revision(payload.get('seen_revision'), required=True)
     attachment_ids = _attachment_ids(payload.get('attachment_ids'))
@@ -1229,6 +1245,7 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
         conn, thread_id=thread_id, seq=seq, role='human', text=text,
         actor=actor or None, hints=hints, attachments=attachments, awaiting_after='sela',
         idempotency_key=idempotency_key, created_at=now,
+        decorate=(lambda mid: decorate(mid, row, customer_dialogue)) if decorate else None,
     )
     _touch_thread(conn, thread_id, revision=seq, awaiting='sela', updated_at=now)
     message = _message_row(conn, message_id)
@@ -1245,7 +1262,7 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
 
 
 def resume_thread(conn, *, thread_id, payload, idempotency_key=None, actor='',
-                  attachment_lookup=None):
+                  attachment_lookup=None, decorate=None):
     """The human continues an archived conversation: reopen it and say the next thing.
 
     Archiving used to be one way: a closed thread had no composer, so a person
@@ -1302,11 +1319,13 @@ def resume_thread(conn, *, thread_id, payload, idempotency_key=None, actor='',
     attachments = []
     if attachment_ids and attachment_lookup is not None:
         attachments = attachment_lookup(conn, attachment_ids) or []
+    customer_dialogue = is_customer_dialogue(conn, row)
     message_id = _insert_message(
         conn, thread_id=thread_id, seq=seq, role='human', text=text,
         actor=actor or None, hints=({'quote': quote} if quote is not None else None),
         attachments=attachments, awaiting_after='sela',
         idempotency_key=idempotency_key, created_at=now,
+        decorate=(lambda mid: decorate(mid, row, customer_dialogue)) if decorate else None,
     )
     _touch_thread(conn, thread_id, revision=seq, awaiting='sela', updated_at=now)
     body = {'success': True, 'reopened': reopened,
@@ -1321,6 +1340,13 @@ def resume_thread(conn, *, thread_id, payload, idempotency_key=None, actor='',
 NOTE_SUBJECT_PREFIX = 'note:'
 NOTE_TITLE_CHARS = 40
 NOTE_ATTACHMENT_ONLY_TEXT = '（见截图）'
+
+
+def _note_title(text):
+    if text == NOTE_ATTACHMENT_ONLY_TEXT:
+        return '和助手说（截图）'
+    first_line = text.splitlines()[0].strip() if text.strip() else ''
+    return (first_line[:NOTE_TITLE_CHARS] + ('…' if len(first_line) > NOTE_TITLE_CHARS else '')) or '和助手说'
 
 
 def create_human_thread(conn, *, payload, idempotency_key=None, actor='',
@@ -1344,12 +1370,10 @@ def create_human_thread(conn, *, payload, idempotency_key=None, actor='',
     if attachment_ids and attachment_lookup is not None:
         attachments = attachment_lookup(conn, attachment_ids) or []
     thread_id = str(uuid.uuid4())
-    first_line = text.splitlines()[0].strip() if text.strip() else ''
-    title = first_line[:NOTE_TITLE_CHARS] + ('…' if len(first_line) > NOTE_TITLE_CHARS else '')
+    title = _note_title(text)
     now = _now()
     _insert_thread(conn, thread_id=thread_id, subject=NOTE_SUBJECT_PREFIX + thread_id,
-                   title=('和助手说（截图）' if text == NOTE_ATTACHMENT_ONLY_TEXT else title) or '和助手说',
-                   now=now, awaiting='sela', revision=1)
+                   title=title, now=now, awaiting='sela', revision=1)
     message_id = _insert_message(
         conn, thread_id=thread_id, seq=1, role='human', text=text, actor=actor or None,
         attachments=attachments, awaiting_after='sela', idempotency_key=idempotency_key,
@@ -1360,6 +1384,168 @@ def create_human_thread(conn, *, payload, idempotency_key=None, actor='',
     _receipt_write(conn, thread_id=thread_id, operation='human_create', key=idempotency_key,
                    request_hash=request_hash, response=body, message_id=message_id)
     return body
+
+
+def _rewind_receipt_guard(conn, row, message_ids):
+    """Refuse to rewrite or remove messages an irreversible action / recorded fact cites."""
+    if is_customer_dialogue(conn, row):
+        raise DialogueError('customer_restricted', '客户对话不支持编辑或回退', 409)
+    ids = [str(item) for item in message_ids if item]
+    if not ids:
+        return
+    placeholders = ','.join(['?'] * len(ids))
+    where, params = _scope()
+    # An irreversible action already executed in this conversation makes the
+    # whole transcript immutable; a recorded fact only pins its source message.
+    blocked = conn.execute(
+        f'SELECT 1 FROM {_t("inbox_action_receipts")} WHERE thread_id=? AND {where} AND ('
+        f"operation LIKE 'irreversible:%' OR consumed_message_id IN ({placeholders}) OR ("
+        f"message_id IN ({placeholders}) AND operation LIKE 'fact:%')) LIMIT 1",
+        [str(row['id'])] + params + ids + ids,
+    ).fetchone()
+    if blocked:
+        raise DialogueError('action_already_done', '这条对话里已经有确认执行的动作，不能编辑或回退', 409)
+
+
+def _rewind_thread(conn, *, thread_id, message_id, payload, idempotency_key=None,
+                   operation, actor=''):
+    """Shared implementation for editing, rolling back and retrying a message.
+
+    Only open, non-customer threads are rewritable, and only while waiting on a
+    human: rewriting while sela is mid-run would let a stale answer land on the
+    new context.  Removed messages are deleted; existing receipts stay as the
+    audit trail and protect consumed confirmations / recorded facts.
+    """
+    seen = _seen_revision(payload.get('seen_revision'), required=True)
+    text = _text(payload.get('text'), field='text') if operation == 'edit' else None
+    hash_payload = {'op': operation, 'thread_id': thread_id, 'message_id': message_id,
+                    'seen_revision': seen}
+    if text is not None:
+        hash_payload['text'] = text
+    request_hash = _hash(hash_payload)
+    row = _thread_row(conn, thread_id, for_update=is_postgres())
+    replay = _receipt_replay(conn, operation, idempotency_key, request_hash)
+    if replay is not None:
+        return replay
+    if not row:
+        raise DialogueError('not_found', '对话不存在', 404)
+    if row['status'] == 'closed':
+        raise DialogueError('thread_closed', '对话已关闭', 409)
+    if is_customer_dialogue(conn, row):
+        raise DialogueError('customer_restricted', '客户对话不支持编辑或回退', 409)
+    if seen != int(row['revision']):
+        raise DialogueError('thread_changed', '对话已被更新', 409, {
+            'current_revision': int(row['revision']),
+            'current_awaiting': row['awaiting'],
+        })
+    if row['awaiting'] == 'sela':
+        raise DialogueError('sela_working', '助手还在处理，等它回完再改', 409, {
+            'current_revision': int(row['revision']),
+            'current_awaiting': row['awaiting'],
+        })
+    target = _message_row(conn, message_id)
+    if not target or str(target['thread_id']) != str(thread_id):
+        raise DialogueError('not_found', '消息不存在', 404)
+    ordered = _messages(conn, thread_id, row=row)
+    target_seq = int(target['seq'])
+    delete_from = None
+    if operation == 'edit':
+        if target['role'] != 'human':
+            raise DialogueError('invalid_request', '只能编辑你发出的消息')
+        removed = [item for item in ordered if int(item['seq']) > target_seq]
+        affected = [target['id']] + [item['id'] for item in removed]
+        if removed:
+            delete_from = target_seq + 1
+    elif operation == 'retry':
+        if target['role'] != 'sela':
+            raise DialogueError('invalid_request', '只能重试助手的回复')
+        if not ordered or int(ordered[-1]['seq']) != target_seq:
+            raise DialogueError('invalid_request', '只能重试最后一条回复')
+        removed = [item for item in ordered if int(item['seq']) >= target_seq]
+        if not any(item['role'] == 'human' for item in ordered if int(item['seq']) < target_seq):
+            raise DialogueError('invalid_request', '前面没有可以重试的消息')
+        affected = [item['id'] for item in removed]
+        if removed:
+            delete_from = target_seq
+    else:
+        if target['role'] not in ('human', 'sela'):
+            raise DialogueError('invalid_request', '这条消息不能回退')
+        removed = [item for item in ordered if int(item['seq']) >= target_seq]
+        kept = [item for item in ordered if int(item['seq']) < target_seq]
+        if not kept:
+            raise DialogueError('invalid_request', '第一条消息不能回退，可以直接编辑')
+        affected = [item['id'] for item in removed]
+        if removed:
+            delete_from = target_seq
+    _rewind_receipt_guard(conn, row, affected)
+    now = _now()
+    if delete_from is not None:
+        conn.execute(
+            f'DELETE FROM {_t("inbox_messages")} WHERE thread_id=? AND seq>=?',
+            [thread_id, delete_from],
+        )
+    message = None
+    if operation == 'edit':
+        hints = _load(target.get('hints'), None)
+        hints = dict(hints) if isinstance(hints, dict) else {}
+        hints['edited_at'] = now
+        if is_postgres():
+            conn.execute(
+                f'UPDATE {_t("inbox_messages")} SET text=?, hints=?::jsonb WHERE id=?',
+                [text, _dump(hints), target['id']],
+            )
+        else:
+            conn.execute(
+                f'UPDATE {_t("inbox_messages")} SET text=?, hints=? WHERE id=?',
+                [text, _dump(hints), target['id']],
+            )
+        if is_note_subject(row.get('subject')) and target_seq == 1:
+            last = conn.execute(
+                f'SELECT COALESCE(MAX(seq), 0) FROM {_t("inbox_messages")} WHERE thread_id=?',
+                [thread_id],
+            ).fetchone()
+            # Only the edited opening message is left, so the thread title follows it.
+            if int(_scalar(last) or 0) <= target_seq:
+                title = _note_title(text)
+                conn.execute(
+                    f'UPDATE {_t("inbox_threads")} SET title=? WHERE id=?',
+                    [title, thread_id],
+                )
+        message = _msg_dict(_message_row(conn, target['id']))
+        awaiting = 'sela'
+    elif operation == 'retry':
+        awaiting = 'sela'
+    else:
+        kept = [item for item in ordered if int(item['seq']) < target_seq]
+        awaiting = 'sela' if kept and kept[-1]['role'] == 'human' else 'human'
+    revision = _next_seq(conn, thread_id)
+    _touch_thread(conn, thread_id, revision=revision, awaiting=awaiting, updated_at=now)
+    body = {'success': True, 'removed': len(removed), 'awaiting': awaiting,
+            'thread': _thread_dict(conn, _thread_row(conn, thread_id)),
+            'undo_token': None}
+    if message is not None:
+        body['message'] = message
+    _receipt_write(conn, thread_id=thread_id, operation=operation, key=idempotency_key,
+                   request_hash=request_hash, response=body, message_id=target['id'])
+    return body
+
+
+def edit_human_message(conn, *, thread_id, message_id, payload, idempotency_key=None, actor=''):
+    """Edit one of the human's messages; anything after it is rolled back and sela is re-asked."""
+    return _rewind_thread(conn, thread_id=thread_id, message_id=message_id, payload=payload,
+                          idempotency_key=idempotency_key, operation='edit', actor=actor)
+
+
+def rollback_thread(conn, *, thread_id, message_id, payload, idempotency_key=None, actor=''):
+    """Remove this message and everything after it; the remaining tail decides who answers."""
+    return _rewind_thread(conn, thread_id=thread_id, message_id=message_id, payload=payload,
+                          idempotency_key=idempotency_key, operation='rollback', actor=actor)
+
+
+def retry_message(conn, *, thread_id, message_id, payload, idempotency_key=None, actor=''):
+    """Drop the assistant's last reply and queue the thread for another answer."""
+    return _rewind_thread(conn, thread_id=thread_id, message_id=message_id, payload=payload,
+                          idempotency_key=idempotency_key, operation='retry', actor=actor)
 
 
 def thread_attachment_ids(conn, *, thread_id):

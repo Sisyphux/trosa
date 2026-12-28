@@ -2272,3 +2272,58 @@ html[data-desktop] #trosa .modal-overlay > .modal :is(.modal-header,.modal-foote
   html[data-desktop] #trosa #roomTop .room-key kbd { display:none; }
   html[data-desktop] #trosa #roomTop .desktop-nav { overflow-x:auto; }
 }
+/* 无感记忆（2026-12-28）：客户特点、个人写作习惯、人消息里的「已记住」提示。
+   与客户工作区同一套纸面：细线分栏、灰字来源、行内操作只扩命中区不改版式。 */
+#trosa .customer-traits-panel{margin-top:var(--cw-gap,18px);padding-top:14px;border-top:1px solid var(--dl-hair-2)}
+#trosa .customer-traits-panel .cw-subk{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 6px}
+#trosa .customer-traits-panel .customer-trait-row{padding:10px 0;border-top:1px solid var(--dl-hair-2)}
+#trosa .customer-traits-panel .customer-trait-row:first-of-type{border-top:0}
+#trosa .customer-trait-text{font-size:var(--dl-fs-body-s);line-height:1.6;color:var(--dl-ink)}
+#trosa .customer-trait-actions{display:flex;gap:2px;margin-top:2px}
+#trosa .customer-trait-actions .cw-link{display:inline-flex;align-items:center;min-height:36px;padding:0 .4rem}
+#trosa .customer-trait-history{margin-top:8px;font-size:.84em;color:var(--dl-ink-2)}
+#trosa .customer-trait-history summary{display:inline-flex;align-items:center;min-height:36px;cursor:pointer}
+#trosa .customer-trait-row.is-history{padding:8px 0;border-top:1px solid var(--dl-hair-2)}
+#trosa .customer-trait-new{display:flex;gap:8px;align-items:center;margin-top:10px}
+#trosa .customer-trait-new .form-control{flex:1 1 auto;min-width:0}
+
+#trosa .habit-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--dl-hair-2)}
+#trosa .habit-row:first-child{border-top:0}
+#trosa .habit-text{font-size:var(--dl-fs-body-s);line-height:1.6}
+#trosa .habit-actions{display:flex;gap:2px;flex:0 0 auto}
+#trosa .habit-actions .cw-link{display:inline-flex;align-items:center;min-height:36px;padding:0 .4rem}
+@media (pointer:coarse){
+  #trosa .customer-trait-actions .cw-link,#trosa .habit-actions .cw-link,
+  #trosa .customer-trait-history summary{min-height:44px}
+}
+
+#trosa .dialogue-memory-notice{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;margin-top:10px;
+  padding:8px 12px;border-left:2px solid var(--dl-hair-strong);background:var(--dl-ink-wash-2,rgba(17,17,17,.04));
+  font-size:var(--dl-fs-body-s);line-height:1.55;color:var(--dl-ink-2)}
+#trosa .dialogue-memory-notice-text{flex:1 1 220px;min-width:0}
+#trosa .dialogue-memory-notice-actions{display:flex;gap:2px}
+#trosa .dialogue-memory-link{display:inline-flex;align-items:center;min-height:30px;padding:0 .4rem;border:0;background:none;
+  color:var(--dl-ink-2);font:inherit;font-size:.92em;cursor:pointer;text-decoration:underline;
+  text-decoration-color:var(--dl-hair-strong);text-underline-offset:.24em}
+#trosa .dialogue-memory-link:is(:hover,:focus-visible){color:var(--dl-ink)}
+@media (pointer:coarse){#trosa .dialogue-memory-link{min-height:44px}}
+#trosa .dialogue-basis{margin-top:4px;font-size:var(--dl-fs-body-s);color:var(--dl-ink-2)}
+#trosa .dialogue-basis-body{margin-top:2px;padding:8px 12px;border-left:2px solid var(--dl-hair-strong);background:var(--dl-ink-wash-2,rgba(17,17,17,.04));line-height:1.55}
+#trosa .dialogue-basis-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:3px 0}
+#trosa .dialogue-basis-kind{font-weight:600;color:var(--dl-ink)}
+#trosa .dialogue-basis-meta{color:var(--dl-ink-3,var(--dl-ink-2));font-size:.92em}
+
+/* 我的写作习惯：和业务记忆编辑器同一套字段版式。 */
+#trosa #habitForm .memory-editor-head{justify-content:space-between}
+#trosa #habitForm h4{font-size:var(--dl-fs-body) !important;margin:0;letter-spacing:normal !important}
+#trosa #habitForm .memory-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;
+  padding-block:18px;border-bottom:1px solid var(--dl-hair-2)}
+#trosa #habitForm .memory-wide{grid-column:1 / -1}
+#trosa #habitForm .memory-field{display:flex;flex-direction:column;gap:6px;font-size:var(--dl-fs-body-s);color:var(--dl-ink-2)}
+#trosa #habitForm .form-control{min-width:0;width:100%}
+#trosa #habitForm .memory-footer{padding:16px 0;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#trosa #habitFormError:not(:empty){color:var(--dl-danger) !important}
+#trosa #settings-section-habits:has(#habitForm:not([hidden])) :is(.card-header > div:last-child,#habitListStatus,.memory-filters) { display:none !important; }
+#trosa #settings-section-habits .card-body{padding-top:8px}
+#trosa .habit-list{margin-top:4px}
+@media (max-width:640px){#trosa #habitForm .memory-fields{grid-template-columns:minmax(0,1fr)}}

@@ -24,15 +24,24 @@ CONFIRM_MARK = '请回复「确认」'    # a pending task proposal carries this
 GENERIC_NAMES = {'', '那他', '那她', '那', '那么', '他们', '客户', '他', '她', '它', '这个客户', '那个客户', '这位', '那位', '这家', '那家', '这个', '那个'}
 QUIET_DAYS = 30                    # no rule fires, but a month of silence is worth a nudge
 
-_TOPIC = re.compile(r'跟进|跟了|跟一下|该跟|可以跟|要跟|跟吗|联系|催|怎么样|怎样|咋样|如何|最近')
-# 问句的样子：句末带问号或明确疑问词，或者「怎么样 / 如何 / 最近」收尾。
-# 「如何」出现在句子中途多半是指令（“发一下我们的目录如何简单问…”），不算问客户。
-_QUESTION = re.compile(r'[?？]|是不是|是否|该不该|要不要|需不需要|能不能|可不可以|吗|嘛|呢|(?:怎么样|怎样|咋样|如何|最近)[。!！\s]*$')
-_CUT = re.compile(r'是不是|是否|该不该|要不要|需不需要|能不能|可不可以|可以|适合|应该|该|也|还要|最近|现在|怎么样|怎样|咋样|如何|跟|联系|催')
-_LEAD = re.compile(r'^(请问|问一下|问下|我想问|想问|帮我看看|帮我看下|看看|看下|查一下|查下|对了|还有)+')
+# Only complete single-customer questions have a shortcut. A topic word
+# anywhere in a sentence is not evidence that its prefix is a customer.
+_QUESTION = re.compile(r'[?？]|是不是|是否|要不要|该不该|需不需要|能不能|可不可以|吗|嘛|呢')
+_FOLLOWUP = re.compile(
+    r'(?P<name>[\w .&@+\'-]{1,40}?)\s*'
+    r'(?:(?:最近)?(?:怎么样|怎样|咋样|如何)|'
+    r'(?:是不是|是否|要不要|该不该|需不需要|能不能|可不可以)?(?:也)?'
+    r'(?:可以|应该|该|要|需要|适合)?(?:跟进|跟一下|跟了|联系|催一下|催)了?)'
+    r'(?:吗|嘛|呢)?[。?？!！]*'
+)
+_DATE_REPLY = re.compile(
+    r'(?:明天|后天|下个?月|月底|月末|(?:下个?|这|本)(?:周|星期|礼拜)[一二三四五六日天]|'
+    r'(?:\d{1,3}|[一二两三四五六七八九十])(?:天|日|周|个星期|星期|个月|月)后|'
+    r'\d{1,2}月\d{1,2}[日号]|\d{4}-\d{1,2}-\d{1,2})'
+)
+DATE_PROMPT = '推迟到哪一天？回我「11月5日」或者「下周三」这样的就行。'
 _CONFIRM = re.compile(r'^(确认|好的?|可以|行|记下|记吧|ok|OK|是的?)[。.!！\s]*$')
 _CHOICE = re.compile(r'^第?\s*([1-3])\s*(?:个|位|家)?[。.]?$')
-_POSTPONE_CUE = re.compile(r'推迟|延后|往后|晚点|改到|等到|再跟|再联系|再说|跟进|记下|提醒|过(?:两|几|阵|段|些)天?')
 _WEEKDAY = '一二三四五六日天'
 
 
@@ -54,15 +63,22 @@ def parse_question(text: str):
     m = _CHOICE.match(t)
     if m:
         return 'choose', int(m.group(1))
-    if _QUESTION.search(t) and _TOPIC.search(t):
-        cut = _CUT.search(t)
-        name = t[:cut.start()] if cut else t
-        name = _LEAD.sub('', name.strip())
-        name = re.sub(r'[\s，,。.?？!！、:：的]+$', '', name).strip()
-        name = name.strip('「」"\'“” ')
-        return 'ask', ('' if name in GENERIC_NAMES else name)
-    if _POSTPONE_CUE.search(t):
+    m = _FOLLOWUP.fullmatch(t)
+    if m and (_QUESTION.search(t) or t.endswith(('怎么样', '怎样', '咋样', '如何'))):
+        name = m['name'].strip()
+        if re.search(r'待办|客户们|哪些|谁|什么|有没有|所有|大家|今日|今天|明天|昨天|本周|这周|上周|下周|帮我|怎么|邮件|报价|样品', name):
+            return None
+        if name and name not in {'最近', '可以', '应该', '需要', '该', '要'}:
+            return 'ask', ('' if name in GENERIC_NAMES else name)
+    # Never turn a note, a new question or a request about someone else
+    # into a postponement just because it mentions 跟进 or 提醒.
+    phrase = t.rstrip('。.!！').removesuffix('吧').strip()
+    if phrase in ('推迟', '延后', '晚点', '过几天', '往后推', '再说'):
         return 'postpone', t
+    when = re.sub(r'^(?:推迟到?|延后到?|改到|等到|那就|提醒我)\s*', '', phrase)
+    when = re.sub(r'\s*(?:再跟进|再跟|再联系|跟进|提醒我|再说)$', '', when)
+    if _DATE_REPLY.fullmatch(when):
+        return 'postpone', when
     return None
 
 
@@ -147,6 +163,13 @@ def pick(results, query: str):
 
 def _norm(value) -> str:
     return re.sub(r'[\s\-_.,，。()（）]+', '', str(value or '')).casefold()
+
+
+def matches_label(customer, query: str, *, partial=False) -> bool:
+    """Search also indexes notes and countries. They cannot identify a person."""
+    wanted = _norm(query)
+    labels = [_norm(customer.get(key)) for key in ('company', 'name', 'email')]
+    return bool(wanted) and any((wanted in label if partial else wanted == label) for label in labels)
 
 
 def display_name(customer) -> str:

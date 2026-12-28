@@ -1,0 +1,117 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18197",
+  "generatedAt": "2026-12-28T08:59:40.036Z",
+  "checks": [
+    {
+      "id": "remember-notice-appears",
+      "title": "客户对话里说「记住…」出现轻提示，带 查看 和 撤销，不打断输入",
+      "pass": true,
+      "detail": "{\"text\":\"已记住：客户主要做透明板；已记住：不要用 Following 开头查看撤销\",\"buttons\":[\"查看\",\"撤销\"]}"
+    },
+    {
+      "id": "one-sentence-saved-fact-and-habit",
+      "title": "一句话同时记下客户特点和写作习惯",
+      "pass": true,
+      "detail": "traits=客户主要做透明板 habits=不要用 Following 开头"
+    },
+    {
+      "id": "view-opens-trait-with-source",
+      "title": "点「查看」打开客户资料，特点、来源（你记下的 · 原话）和 纠正/删除 都在",
+      "pass": true,
+      "detail": "{\"text\":\"客户主要做透明板\",\"help\":\"你记下的 · 2026-12-28 · 原话：记住，客户主要做透明板\",\"actions\":[\"纠正\",\"删除\"]}"
+    },
+    {
+      "id": "service-token-ready",
+      "title": "隔离环境可创建测试用 Sela 服务令牌",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "sela-reply-with-run-id",
+      "title": "Sela 服务接口追加回复并带上本次生成编号",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "sela-posts-usage",
+      "title": "Sela 回报本次用了哪条客户特点和哪条写作习惯",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "reply-basis-shows-what-and-source",
+      "title": "回复下方「依据」展开后列出用到的客户特点和写作习惯、来源与检查结果",
+      "pass": true,
+      "detail": "button=依据 rows=[\"客户特点客户主要做透明板你记下的；已用到 · 模型说明用了 · 程序检查通过\",\"写作习惯不要用 Following 开头你明确要求；已用到 · 模型说明用了 · 程序检查通过\"]"
+    },
+    {
+      "id": "correct-trait-in-place",
+      "title": "纠正后新说法立即生效，旧说法留在历史版本里",
+      "pass": true,
+      "detail": "{\"active\":[\"客户主要做磨砂板\"],\"history\":\"历史版本 1客户主要做透明板已被新版本取代\",\"toast\":\"已纠正，下次写信按新的写法 撤销\"}"
+    },
+    {
+      "id": "delete-trait-immediate",
+      "title": "删除客户特点后界面和接口立刻不再返回，并给出可撤销提示",
+      "pass": true,
+      "detail": "{\"apiActive\":[],\"none\":\"还没有客户特点。在客户对话里说一句「客户主要做透明板」，下次写信会自动用上。\",\"toast\":\"已忘记这条客户特点 撤销\"}"
+    },
+    {
+      "id": "undo-delete-restores-trait",
+      "title": "撤销删除后磨砂板立刻回来",
+      "pass": true,
+      "detail": "{\"active\":[\"客户主要做磨砂板\"],\"apiActive\":[\"客户主要做磨砂板\"]}"
+    },
+    {
+      "id": "settings-habits-shows-private-habit",
+      "title": "设置 → 我的写作习惯 显示「不要用 Following 开头」，标注你明确要求，并写明只有自己能看到",
+      "pass": true,
+      "detail": "{\"status\":\"只有你自己能看到这些习惯 · 共 1 条，生效中 1 条\",\"rows\":[{\"text\":\"不要用 Following 开头\",\"meta\":\"客户回信 · 你明确要求 · 生效中\"}],\"mentionsOnlyMe\":true}"
+    },
+    {
+      "id": "delete-habit-immediate",
+      "title": "删除写作习惯后接口立刻为空，界面不残留旧条目，并给出可撤销提示",
+      "pass": true,
+      "detail": "{\"apiActive\":[],\"none\":\"还没有写作习惯。在客户对话里说「以后别用 Following 开头」，或在这里添加。\",\"toast\":\"习惯已删除 撤销\"}"
+    },
+    {
+      "id": "undo-delete-restores-habit",
+      "title": "撤销删除后写作习惯回来",
+      "pass": true,
+      "detail": "[\"不要用 Following 开头\"]"
+    },
+    {
+      "id": "habit-private-to-owner",
+      "title": "amy 的设置里没有 hamid 的写作习惯，即使手写 member=hamid 也只返回 amy 自己的空列表",
+      "pass": true,
+      "detail": "{\"rows\":0,\"none\":\"还没有写作习惯。在客户对话里说「以后别用 Following 开头」，或在这里添加。\",\"status\":\"只有你自己能看到这些习惯 · 共 0 条，生效中 0 条\",\"own\":[],\"forgedMember\":\"amy\",\"forgedHabits\":[]}"
+    },
+    {
+      "id": "non-admin-cannot-mint-service-token",
+      "title": "amy 不能签发 Sela 服务令牌",
+      "pass": true,
+      "detail": "status=403"
+    }
+  ],
+  "screenshots": [
+    "01-memory-notice.png",
+    "02-trait-source.png",
+    "03-reply-basis.png",
+    "04-trait-corrected.png",
+    "05-trait-deleted.png",
+    "06-trait-undo.png",
+    "07-habits-settings.png",
+    "08-habit-deleted.png",
+    "09-habit-undo.png",
+    "10-amy-habits-empty.png"
+  ],
+  "pageErrors": [
+    "dialogueMessages.filter is not a function",
+    "Transition was skipped. New ViewTransition started"
+  ],
+  "browser": "chromium 153.0.8010.12",
+  "threadId": "b40aca2d-9e29-4d23-972d-cff35e3643a7",
+  "runId": "run-ui-1798448388265",
+  "exitCode": 0
+}

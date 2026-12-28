@@ -98,7 +98,10 @@ function updateCustomerWorkspaceIdentity(customer) {
   var second = [customer.source_detail, customerSourceLabel(customer.source)].filter(Boolean).map(escapeHtml);
   if (site.url) second.push('<a class="cw-site" href="' + escapeHtml(site.url) + '" target="_blank" rel="noopener" title="在新窗口访问 ' + escapeHtml(site.host) + '">' + escapeHtml(site.host) + '</a>');
   var aliases = (customer.aliases || []).filter(Boolean);
-  if (aliases.length) second.unshift('又名 ' + aliases.map(escapeHtml).join('、'));
+  if (aliases.length) {
+    var names = [customer.company || customer.name].concat(aliases).filter(Boolean);
+    second.unshift('名称：' + names.map(escapeHtml).join('、'));
+  }
   setHtmlIfChanged(meta, (first ? '<b>' + first + '</b>' : '') + (first && second.length ? '<br>' : '') + second.join(' · '), { silent: true });
 }
 
@@ -688,6 +691,7 @@ async function openEditModal(id, options) {
     _customerSectionLoads = {};
     renderCustomerTimelineMore(c.timeline_pagination);
     showCustomerSection('editTabOutreach');
+    loadCustomerTraits(c.id);
     if (!locateKey) restoreCustomerSection(c.id);
 
     // 基础资料到达后立即显示详情；文件、联系人和待办等次级区块按需加载。

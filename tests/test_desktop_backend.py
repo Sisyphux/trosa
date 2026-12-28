@@ -1,0 +1,474 @@
+"""Regression coverage for the Trosa desktop shell backend contract."""
+
+import importlib.util
+import io
+import itertools
+import json
+import logging
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import db
+from tests import pg_isolation
+
+
+def load_app():
+    spec = importlib.util.spec_from_file_location('trosa_desktop_backend_test', ROOT / 'app.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.app.config.update(TESTING=True)
+    module.schedule_safety_backup = lambda *_args, **_kwargs: None
+    return module
+
+
+class DesktopBackendTest(unittest.TestCase):
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.original_db_dir = db.DB_DIR
+        self.original_demo = os.environ.get('CRM_SEED_DEMO_DATA')
+        db.DB_DIR = self.tempdir.name
+        os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        db.set_db_user(None)
+        pg_isolation.fresh_database()
+        db.init_all_dbs()
+        self.module = load_app()
+        self.client = self.module.app.test_client()
+
+    def tearDown(self):
+        db.cancel_safety_backup()
+        db.set_db_user(None)
+        db.DB_DIR = self.original_db_dir
+        if self.original_demo is None:
+            os.environ.pop('CRM_SEED_DEMO_DATA', None)
+        else:
+            os.environ['CRM_SEED_DEMO_DATA'] = self.original_demo
+        self.tempdir.cleanup()
+
+    def login(self, user='hamid'):
+        response = self.client.post('/api/auth/login', json={'user': user})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        return response
+
+    def db_conn(self, user='hamid'):
+        db.set_db_user(user)
+        return db.get_db()
+
+    def create_customer(self, name='桌面端测试客户'):
+        response = self.client.post('/api/customers', json={
+            'name': name, 'customer_type': 'existing',
+        })
+        self.assertEqual(response.status_code, 201, response.get_json())
+        return response.get_json()['id']
+
+    def insert_reminder(self, customer_id, title, remind_date):
+        conn = self.db_conn()
+        try:
+            conn.execute(
+                """INSERT INTO reminders (customer_id, title, remind_date, is_done, reminder_type)
+                   VALUES (?, ?, ?, 0, 'follow_up')""",
+                (customer_id, title, remind_date),
+            )
+            conn.commit()
+            return pg_isolation.last_id(conn, 'reminders')
+        finally:
+            conn.close()
+
+    def insert_inbox_item(self, item_type, question_kind, question_key, content,
+                          dedupe_key, request_json='', customer_id=None, title='待处理'):
+        conn = self.db_conn()
+        try:
+            conn.execute(
+                """INSERT INTO inbox_items
+                   (item_type, customer_id, title, content, dedupe_key, status, created_at,
+                    question_kind, question_key, source_type, request_json)
+                   VALUES (?, ?, ?, ?, ?, 'open', '2026-09-18 09:00:00', ?, ?, 'sela', ?)""",
+                (item_type, customer_id, title, content, dedupe_key,
+                 question_kind, question_key, request_json),
+            )
+            conn.commit()
+            return pg_isolation.last_id(conn, 'inbox_items')
+        finally:
+            conn.close()
+
+    # ---- auth ----
+
+    def test_auth_me_reports_inactive_account_as_logged_out(self):
+        self.login()
+        original = self.module.USERS['hamid'].get('active', True)
+        self.module.USERS['hamid']['active'] = False
+        try:
+            me = self.client.get('/api/auth/me').get_json()
+            self.assertFalse(me['logged_in'])
+            self.assertIsNone(me['user'])
+            self.assertEqual(self.client.get('/api/reminders/today').status_code, 401)
+        finally:
+            self.module.USERS['hamid']['active'] = original
+
+    def test_logout_clears_the_whole_session_cookie(self):
+        self.login()
+        with self.client.session_transaction() as sess:
+            sess['gmail_oauth_state'] = {'value': 'stale', 'user': 'hamid'}
+        response = self.client.post('/api/auth/logout')
+        self.assertEqual(response.status_code, 200)
+        with self.client.session_transaction() as sess:
+            self.assertNotIn('user', sess)
+            self.assertNotIn('gmail_oauth_state', sess)
+        self.assertFalse(self.client.get('/api/auth/me').get_json()['logged_in'])
+
+    # ---- follow_history idempotency ----
+
+    def test_follow_history_idempotency_key_replays_without_side_effects(self):
+        self.login()
+        customer_id = self.create_customer()
+        earlier = self.insert_reminder(customer_id, '较早逾期待办', '2026-01-01')
+        latest = self.insert_reminder(customer_id, '最近逾期待办', '2026-01-04')
+        payload = {
+            'activity_content': '发送报价并确认样品地址',
+            'activity_result': '客户已读',
+            'direction': 'outbound',
+            'follow_date': '2026-01-05',
+            'source': 'desktop_quick_capture',
+            'next_task': '确认样品寄送地址',
+            'next_follow_up': '2026-01-08',
+        }
+        headers = {'Idempotency-Key': 'desktop-req-001'}
+        first = self.client.post(
+            f'/api/customers/{customer_id}/follow_history', json=payload, headers=headers)
+        self.assertEqual(first.status_code, 200, first.get_json())
+        first_body = first.get_json()
+        self.assertFalse(first_body.get('duplicate', False))
+        self.assertTrue(first_body.get('task_id'))
+        activity_id = first_body['id']
+
+        conn = self.db_conn()
+        try:
+            self.assertEqual(conn.execute(
+                'SELECT count(*) FROM follow_up_logs WHERE customer_id=?', (customer_id,)).fetchone()[0], 1)
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM undo_actions WHERE operation='RECORD_COMMUNICATION'").fetchone()[0], 1)
+            self.assertEqual(conn.execute(
+                'SELECT is_done FROM reminders WHERE id=?', (latest,)).fetchone()[0], 1)
+            self.assertEqual(conn.execute(
+                'SELECT is_done FROM reminders WHERE id=?', (earlier,)).fetchone()[0], 0)
+            task_count = conn.execute(
+                'SELECT count(*) FROM reminders WHERE customer_id=?', (customer_id,)).fetchone()[0]
+        finally:
+            conn.close()
+
+        second = self.client.post(
+            f'/api/customers/{customer_id}/follow_history', json=payload, headers=headers)
+        self.assertEqual(second.status_code, 200, second.get_json())
+        second_body = second.get_json()
+        self.assertTrue(second_body.get('duplicate'))
+        self.assertEqual(second_body['id'], activity_id)
+        self.assertIsNone(second_body.get('task_id'))
+        self.assertEqual(second_body.get('undo_token'), '')
+
+        conn = self.db_conn()
+        try:
+            self.assertEqual(conn.execute(
+                'SELECT count(*) FROM follow_up_logs WHERE customer_id=?', (customer_id,)).fetchone()[0], 1)
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM undo_actions WHERE operation='RECORD_COMMUNICATION'").fetchone()[0], 1)
+            # The retry must not chain-complete the next overdue reminder.
+            self.assertEqual(conn.execute(
+                'SELECT is_done FROM reminders WHERE id=?', (earlier,)).fetchone()[0], 0)
+            self.assertEqual(conn.execute(
+                'SELECT count(*) FROM reminders WHERE customer_id=?', (customer_id,)).fetchone()[0],
+                task_count)
+        finally:
+            conn.close()
+
+    def test_follow_history_idempotency_key_accepts_body_key_and_rejects_conflicts(self):
+        self.login()
+        customer_id = self.create_customer()
+        payload = {
+            'activity_content': '电话确认交期',
+            'direction': 'outbound',
+            'follow_date': '2026-02-01',
+            'source': 'desktop_quick_capture',
+        }
+        conflict = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={**payload, 'idempotency_key': 'body-key'},
+            headers={'Idempotency-Key': 'header-key'},
+        )
+        self.assertEqual(conflict.status_code, 400)
+        invalid = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json=payload, headers={'Idempotency-Key': 'bad key!'},
+        )
+        self.assertEqual(invalid.status_code, 400)
+
+        first = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={**payload, 'client_request_id': 'body-key'},
+        )
+        self.assertEqual(first.status_code, 200, first.get_json())
+        replay = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json=payload, headers={'Idempotency-Key': 'body-key'},
+        )
+        self.assertEqual(replay.status_code, 200, replay.get_json())
+        self.assertTrue(replay.get_json().get('duplicate'))
+        self.assertEqual(replay.get_json()['id'], first.get_json()['id'])
+
+    def test_desktop_quick_capture_retry_without_key_is_deduplicated(self):
+        self.login()
+        customer_id = self.create_customer()
+        payload = {
+            'activity_content': 'WhatsApp 确认样品数量',
+            'activity_result': '等客户回复',
+            'direction': 'outbound',
+            'follow_date': '2026-03-02',
+            'source': 'desktop_quick_capture',
+        }
+        first = self.client.post(f'/api/customers/{customer_id}/follow_history', json=payload)
+        self.assertEqual(first.status_code, 200, first.get_json())
+        self.assertFalse(first.get_json().get('duplicate', False))
+        second = self.client.post(f'/api/customers/{customer_id}/follow_history', json=payload)
+        self.assertEqual(second.status_code, 200, second.get_json())
+        self.assertTrue(second.get_json().get('duplicate'))
+        self.assertEqual(second.get_json()['id'], first.get_json()['id'])
+        different = dict(payload, activity_content='WhatsApp 确认包装方式')
+        third = self.client.post(f'/api/customers/{customer_id}/follow_history', json=different)
+        self.assertEqual(third.status_code, 200, third.get_json())
+        self.assertFalse(third.get_json().get('duplicate', False))
+        self.assertNotEqual(third.get_json()['id'], first.get_json()['id'])
+        conn = self.db_conn()
+        try:
+            if db.postgres_mode():
+                rows = conn.execute(
+                    '''SELECT e.source_reference FROM trosa.timeline_events e
+                         JOIN trosa.legacy_row_refs lr ON lr.target_id=e.id
+                        WHERE lr.organization_id=trosa.compat_org_id()
+                          AND lr.legacy_user_id=trosa.compat_current_user()
+                          AND lr.table_name='follow_up_logs' AND lr.legacy_id=?''',
+                    (first.get_json()['id'],)).fetchone()
+            else:
+                rows = conn.execute(
+                    'SELECT source_reference FROM follow_up_logs WHERE id=?',
+                    (first.get_json()['id'],)).fetchone()
+            self.assertEqual(rows[0] if rows else None, '')
+        finally:
+            conn.close()
+
+    # ---- customer file uploads ----
+
+    def _upload(self, customer_id, files, category=''):
+        data = {'files': files}
+        if category:
+            data['category'] = category
+        return self.client.post(
+            f'/api/customers/{customer_id}/files', data=data, content_type='multipart/form-data')
+
+    def test_identical_upload_reuses_existing_file_and_keeps_order(self):
+        self.login()
+        customer_id = self.create_customer()
+        png = b'\x89PNG\r\n\x1a\n' + b'desktop-capture' * 20
+        first = self._upload(customer_id, [(io.BytesIO(png), '记录截图.png')], category='沟通截图')
+        self.assertEqual(first.status_code, 200, first.get_json())
+        first_record = first.get_json()['created'][0]
+        self.assertFalse(first_record.get('duplicate'))
+        file_id = first_record['id']
+
+        second = self._upload(customer_id, [(io.BytesIO(png), '再次上传.png')], category='沟通截图')
+        self.assertEqual(second.status_code, 200, second.get_json())
+        second_record = second.get_json()['created'][0]
+        self.assertEqual(second_record['id'], file_id)
+        self.assertTrue(second_record.get('duplicate'))
+
+        new_bytes = b'%PDF-1.4\n' + b'new-doc' * 20
+        mixed = self._upload(customer_id, [
+            (io.BytesIO(new_bytes), '新文件.pdf'),
+            (io.BytesIO(png), '重复截图.png'),
+        ], category='沟通截图')
+        self.assertEqual(mixed.status_code, 200, mixed.get_json())
+        created = mixed.get_json()['created']
+        self.assertEqual([item['name'] for item in created], ['新文件.pdf', '记录截图.png'])
+        self.assertFalse(created[0].get('duplicate'))
+        self.assertEqual(created[1]['id'], file_id)
+        self.assertTrue(created[1].get('duplicate'))
+
+        listed = self.client.get(f'/api/customers/{customer_id}/files').get_json()['files']
+        self.assertEqual(len(listed), 2)
+        stored_path = os.path.join(
+            self.tempdir.name, 'uploads', 'customer_files', str(customer_id))
+        self.assertEqual(len(os.listdir(stored_path)), 2)
+
+    def test_failed_upload_removes_the_saved_binary(self):
+        self.login()
+        customer_id = self.create_customer()
+        payload = b'%PDF-1.4\n' + b'will-fail' * 20
+        with mock.patch.object(self.module, '_find_customer_file_by_sha',
+                               side_effect=RuntimeError('simulated lookup failure')):
+            response = self._upload(customer_id, [(io.BytesIO(payload), '失败.pdf')])
+        self.assertEqual(response.status_code, 500)
+        stored_path = os.path.join(
+            self.tempdir.name, 'uploads', 'customer_files', str(customer_id))
+        self.assertFalse(os.path.exists(stored_path) and os.listdir(stored_path))
+        listed = self.client.get(f'/api/customers/{customer_id}/files').get_json()['files']
+        self.assertEqual(listed, [])
+
+    # ---- Gmail OAuth desktop handoff ----
+
+    def _start_gmail_authorize(self, desktop=False):
+        url = '/api/integrations/gmail/authorize' + ('?desktop=1' if desktop else '')
+        with mock.patch.object(self.module, 'build_authorization_url',
+                               return_value='https://accounts.google.test/o/oauth2/auth'):
+            return self.client.get(url)
+
+    def _oauth_state(self):
+        with self.client.session_transaction() as sess:
+            return (sess.get('gmail_oauth_state') or {}).get('value')
+
+    def test_gmail_authorize_logged_out_browser_gets_readable_landing(self):
+        response = self.client.get('/api/integrations/gmail/authorize?desktop=1',
+                                   headers={'Accept': 'text/html'})
+        self.assertEqual(response.status_code, 302)
+        location = response.headers['Location']
+        self.assertIn('gmail=login_required', location)
+        self.assertIn('desktop=1', location)
+        api = self.client.get('/api/integrations/gmail/authorize',
+                              headers={'Accept': 'application/json'})
+        self.assertEqual(api.status_code, 401)
+        self.assertTrue(api.get_json()['login_required'])
+
+    def test_gmail_oauth_callback_desktop_returns_deep_link(self):
+        self.login()
+        started = self._start_gmail_authorize(desktop=True)
+        self.assertEqual(started.status_code, 302)
+        state = self._oauth_state()
+        self.assertTrue(state)
+        with mock.patch.object(self.module, 'complete_oauth_authorization') as complete, \
+                mock.patch.object(self.module, 'start_gmail_sync') as start_sync, \
+                mock.patch.object(self.module, 'log_operation') as operation:
+            callback = self.client.get(
+                f'/api/integrations/gmail/oauth/callback?state={state}&code=code-123')
+        self.assertEqual(callback.status_code, 302)
+        self.assertEqual(callback.headers['Location'], 'trosa://auth-complete?gmail=connected')
+        complete.assert_called_once_with('hamid', 'code-123')
+        start_sync.assert_called_once_with('hamid', reason='oauth_connect')
+        operation.assert_called_once()
+        self.assertIsNone(self._oauth_state())
+
+    def test_gmail_oauth_callback_web_keeps_spa_redirect_and_handles_denied_and_failure(self):
+        self.login()
+        self._start_gmail_authorize(desktop=False)
+        state = self._oauth_state()
+        with mock.patch.object(self.module, 'complete_oauth_authorization'), \
+                mock.patch.object(self.module, 'start_gmail_sync'):
+            web = self.client.get(
+                f'/api/integrations/gmail/oauth/callback?state={state}&code=abc')
+        self.assertEqual(web.status_code, 302)
+        self.assertIn('gmail=connected', web.headers['Location'])
+        self.assertNotIn('trosa://', web.headers['Location'])
+
+        self._start_gmail_authorize(desktop=True)
+        state = self._oauth_state()
+        with mock.patch.object(self.module, 'complete_oauth_authorization') as complete, \
+                mock.patch.object(self.module, 'start_gmail_sync'):
+            denied = self.client.get(
+                f'/api/integrations/gmail/oauth/callback?state={state}&error=access_denied')
+        self.assertEqual(denied.headers['Location'], 'trosa://auth-complete?gmail=denied')
+        complete.assert_not_called()
+
+        self._start_gmail_authorize(desktop=True)
+        state = self._oauth_state()
+        with mock.patch.object(self.module, 'complete_oauth_authorization',
+                               side_effect=self.module.GmailSyncError('token exchange failed')), \
+                mock.patch.object(self.module, 'start_gmail_sync'):
+            failed = self.client.get(
+                f'/api/integrations/gmail/oauth/callback?state={state}&code=abc')
+        self.assertEqual(failed.headers['Location'], 'trosa://auth-complete?gmail=failed')
+
+    def test_gmail_oauth_callback_invalid_state_and_logged_out_browser(self):
+        self.login()
+        self._start_gmail_authorize(desktop=True)
+        wrong = self.client.get('/api/integrations/gmail/oauth/callback?state=wrong&code=abc')
+        self.assertEqual(wrong.headers['Location'], 'trosa://auth-complete?gmail=invalid_state')
+        self.assertIsNone(self._oauth_state())
+
+        self._start_gmail_authorize(desktop=True)
+        state = self._oauth_state()
+        with self.client.session_transaction() as sess:
+            sess.pop('user', None)
+        logged_out = self.client.get(
+            f'/api/integrations/gmail/oauth/callback?state={state}&code=abc')
+        self.assertEqual(logged_out.status_code, 302)
+        self.assertIn('gmail=login_required', logged_out.headers['Location'])
+        self.assertNotIn('trosa://', logged_out.headers['Location'])
+        self.assertEqual(self._oauth_state(), state)
+
+        bare = self.client.get('/api/integrations/gmail/oauth/callback?state=unknown&code=abc')
+        self.assertIn('gmail=invalid_state', bare.headers['Location'])
+
+    # ---- inbox counts ----
+
+    def test_inbox_counts_matches_full_question_counts_without_building_questions(self):
+        self.login()
+        self.insert_inbox_item('gmail_capture', 'identity', 'identity:shared', '第一条待归属', 'g:1')
+        self.insert_inbox_item('gmail_capture', 'identity', 'identity:shared', '第二条待归属', 'g:2')
+        self.insert_inbox_item('customer_reply', 'reply', 'reply:one', '客户回复内容', 'reply:1')
+        self.insert_inbox_item(
+            'sela_agent_request', 'approval', 'sela:decision',
+            '公司：X\n类型：DECISION\n\n选方向', 'sela:decision',
+            request_json=json.dumps({
+                'kind': 'DECISION',
+                'decision': {'question': '选哪个？', 'options': ['A', 'B']},
+            }, ensure_ascii=False),
+        )
+        self.insert_inbox_item(
+            'sela_agent_request', 'approval', 'sela:send',
+            '公司：X\n类型：SEND_APPROVAL\n\n旧发送审批', 'sela:send',
+            request_json=json.dumps({'kind': 'SEND_APPROVAL'}, ensure_ascii=False),
+        )
+        with self.module._INBOX_CACHE_LOCK:
+            self.module._INBOX_CACHE.clear()
+        light = self.client.get('/api/inbox/counts').get_json()
+        with self.module._INBOX_CACHE_LOCK:
+            self.module._INBOX_CACHE.clear()
+        full = self.client.get('/api/inbox').get_json()['counts']
+        self.assertEqual(light, full)
+        self.assertEqual(light['all'], 4)
+        self.assertEqual(light['items'], 5)
+        self.assertEqual(light['actionable'], 3)
+        self.assertEqual(light['capture'], 1)
+        self.assertEqual(light['customer_reply'], 1)
+        self.assertEqual(light['sela_agent_request'], 2)
+
+    # ---- request client tagging ----
+
+    def test_request_client_tag_overrides_and_defaults(self):
+        with self.module.app.test_request_context(
+                '/x', headers={'X-Trosa-Client': 'TrosaDesktop/2.0'}):
+            self.assertEqual(self.module._request_client_tag(), 'trosadesktop2.0')
+        with self.module.app.test_request_context(
+                '/x', headers={'User-Agent': 'Mozilla/5.0 Electron/31.0.0'}):
+            self.assertEqual(self.module._request_client_tag(), 'desktop')
+        with self.module.app.test_request_context(
+                '/x', headers={'User-Agent': 'Mozilla/5.0 Chrome/120.0'}):
+            self.assertEqual(self.module._request_client_tag(), 'web')
+
+    def test_slow_request_log_includes_client_tag(self):
+        clock = itertools.count(0, 1.0)
+        with mock.patch.dict(os.environ, {'TRADE_OS_SLOW_REQUEST_LOG_MS': '1000'}), \
+                mock.patch.object(self.module.time, 'monotonic', side_effect=lambda: next(clock)):
+            with self.assertLogs(self.module.logger, level=logging.WARNING) as captured:
+                self.module.logger.warning('sentinel')
+                self.client.get('/api/network/ping',
+                                headers={'User-Agent': 'TrosaDesktop/2.0 Electron/31'})
+        lines = [line for line in captured.output if 'slow request' in line]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn('client=desktop', lines[0])
+
+
+if __name__ == '__main__':
+    unittest.main()

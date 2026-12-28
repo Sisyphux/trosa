@@ -468,6 +468,94 @@ def weekly_interactions(conn: Any, *, from_date: str, to_date: str) -> list[dict
     return [dict(row) for row in rows]
 
 
+def find_external_interaction(
+    conn: Any, *, customer_id: int, source: str, source_reference: str,
+) -> int | None:
+    """Return the legacy interaction id already stored for a source reference.
+
+    The lookup mirrors the dedupe rule inside :func:`record_external_interaction`
+    so callers can short-circuit a retried write before any side effects run.
+    """
+    reference = str(source_reference or '').strip()
+    if not reference:
+        return None
+    if postgres_mode():
+        row = conn.execute(
+            '''SELECT ref.legacy_id
+                 FROM trosa.legacy_row_refs ref
+                 JOIN trosa.timeline_events event ON event.id=ref.target_id
+                 JOIN trosa.account_legacy_refs acc ON acc.account_id=event.account_id
+                WHERE ref.organization_id=trosa.compat_org_id()
+                  AND ref.legacy_user_id=trosa.compat_current_user()
+                  AND ref.table_name='follow_up_logs'
+                  AND acc.organization_id=ref.organization_id
+                  AND acc.legacy_user_id=ref.legacy_user_id
+                  AND acc.legacy_customer_id=?
+                  AND event.source_module=?
+                  AND event.source_reference=?
+                ORDER BY event.created_at DESC LIMIT 1''',
+            (int(customer_id), str(source or ''), reference),
+        ).fetchone()
+        return int(row[0]) if row else None
+    row = conn.execute(
+        '''SELECT id FROM follow_up_logs
+            WHERE customer_id=? AND source=? AND source_reference=?
+            ORDER BY id DESC LIMIT 1''',
+        (int(customer_id), str(source or ''), reference),
+    ).fetchone()
+    return int(row[0]) if row else None
+
+
+def find_recent_duplicate_interaction(
+    conn: Any, *, customer_id: int, source: str, content: str, result: str,
+    next_plan: str, direction: str, occurred_on: str, minutes: int = 10,
+) -> int | None:
+    """Find an identical recent interaction with no caller-supplied key.
+
+    Desktop quick capture may retry without an idempotency key.  A short window
+    of exact-field matching stops that retry from recording the same fact (and
+    completing another overdue task) twice.
+    """
+    window = max(1, int(minutes))
+    if postgres_mode():
+        rows = conn.execute(
+            f'''SELECT ref.legacy_id AS id, event.content, event.result, event.next_plan,
+                       event.direction,
+                       trosa.compat_local_date(event.occurred_at) AS occurred_on
+                  FROM trosa.timeline_events event
+                  JOIN trosa.account_legacy_refs acc ON acc.account_id=event.account_id
+                  JOIN trosa.legacy_row_refs ref ON ref.target_id=event.id
+                   AND ref.organization_id=acc.organization_id
+                   AND ref.legacy_user_id=acc.legacy_user_id
+                   AND ref.table_name='follow_up_logs'
+                 WHERE acc.organization_id=trosa.compat_org_id()
+                   AND acc.legacy_user_id=trosa.compat_current_user()
+                   AND acc.legacy_customer_id=?
+                   AND event.source_module=?
+                   AND event.created_at >= now() - interval '{window} minutes'
+                   AND COALESCE(event.payload->>'is_deleted', '0') NOT IN ('1', 'true')
+                 ORDER BY event.created_at DESC LIMIT 20''',
+            (int(customer_id), str(source or '')),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            '''SELECT id, content, result, next_plan, direction, follow_date AS occurred_on
+                 FROM follow_up_logs
+                WHERE customer_id=? AND source=? AND COALESCE(is_deleted, 0)=0
+                  AND created_at >= datetime('now', 'localtime', ?)
+                ORDER BY id DESC LIMIT 20''',
+            (int(customer_id), str(source or ''), f'-{window} minutes'),
+        ).fetchall()
+    for row in rows:
+        if ((row['content'] or '') == content
+                and (row['result'] or '') == result
+                and (row['next_plan'] or '') == next_plan
+                and (row['direction'] or '') == direction
+                and str(row['occurred_on'] or '')[:10] == str(occurred_on or '')[:10]):
+            return int(row['id'])
+    return None
+
+
 def record_external_interaction(
     conn: Any, *, customer_id: int, content: str, occurred_on: str,
     direction: str, source: str, activity_type: str = 'email', result: str = '',
@@ -567,13 +655,24 @@ def record_external_interaction(
             (legacy_id, target_id),
         )
         return int(legacy_id)
+    reference = str(source_reference or '').strip()[:1000]
+    if reference:
+        existing = conn.execute(
+            '''SELECT id FROM follow_up_logs
+                WHERE customer_id=? AND source=? AND source_reference=?
+                ORDER BY id DESC LIMIT 1''',
+            (int(customer_id), source, reference),
+        ).fetchone()
+        if existing:
+            return int(existing[0])
     cursor = conn.execute(
         '''INSERT INTO follow_up_logs
            (customer_id, content, follow_date, result, next_plan, activity_type, direction, contact_id,
-            related_task_id, is_reported, source, deal_events, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))''',
+            related_task_id, is_reported, source, source_reference, deal_events, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))''',
         (customer_id, content, occurred_on, result, next_plan, activity_type, direction, contact_id,
-         related_task_id, 1 if is_reported else 0, source, json.dumps(events) if events else ''),
+         related_task_id, 1 if is_reported else 0, source, reference,
+         json.dumps(events) if events else ''),
     )
     return int(cursor.lastrowid)
 

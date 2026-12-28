@@ -31,6 +31,12 @@
 - 修改：`app/static/app-auth.js` 去掉按行号的字形与橙点坐标表，改为 A–Z 矢量笔画光栅化成 9×9 点阵并按需缓存；选中、悬停、进出账号时按该账号名的首字符取字形，橙点落在字形最后一笔，未知首字符（中文、数字等）回落通用标记；同首字母账号共用字形，切换时不重播动画。
 - 影响范围：只改账号选择页的点阵显示，不涉及登录校验、会话、接口与数据。
 - 验证：`npm run typecheck` 通过；真实浏览器复现脚本 `tools/repro_login_initials.cjs` 修复前 3/14 通过（退出码 20，Emma 显示 H、Hamid/Kelley 显示通用标记），修复后 14/14 通过（退出码 0），证据见 `docs/repro/login-initials/`。
+## 2026-12-28 — 团队记忆：客户说过一次的事下次自动用，个人写作习惯只跟本人
+
+- 现象：客户在对话里说过的偏好、同事纠正过一次的写法，换对话或换入口后要重说；新同事接手客户时不了解客户特点。
+- 修改：新增客户特点与个人写作习惯。客户对话里说「记住…」后出现「已记住 · 查看 · 撤销」轻提示；客户资料可查看来源、原话并纠正或删除；设置页可查看只有自己可见的写作习惯；Inbox 回复依据可展开看这次用了哪条记忆、来自哪里、是否经过程序检查；删除立即生效，撤销可恢复；客户转给同事后特点随客户走，个人习惯不跟走。
+- 影响范围：新增表与迁移 `0154_team_memory.sql`、`/api/team-memory/*` 与 Sela 记忆读取接口、客户资料/设置/Inbox 界面（前端逻辑在拆出的 `app/static/app-team-memory.js` 与 `app-dialogue.js`/`app-settings.js`/`app-customer-edit.js`）；Sela 仓库同步接入，含红区文件 `tools/trosa_client.py`。
+- 验证：SQLite 单元 25 项、PostgreSQL 隔离库 1+109 项、真实 Chromium 15/15（`docs/repro/team-memory/after/`）、Sela 两仓真实调用 31/31 与单元 115+150 项；`npm run typecheck` 与 `tests/support/*.cjs` 通过；详细见 `docs/team-memory.md`。
 
 ## 2026-12-28 — 对话里可以引用好几段话再回复
 
