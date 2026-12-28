@@ -1872,7 +1872,12 @@ function setDialogueQuote(quote, opts) {
   var exists = dialogueQuotes.some(function(item) {
     return item.text === text && item.messageId === messageId;
   });
-  if (!exists && dialogueQuotes.length < DIALOGUE_MAX_QUOTES) {
+  if (!exists && dialogueQuotes.length >= DIALOGUE_MAX_QUOTES) {
+    // 挂满了就明说，别让人以为这一段没选上。
+    showToast('一次最多引用 ' + DIALOGUE_MAX_QUOTES + ' 段，先取消一段再选', 'warning');
+    return;
+  }
+  if (!exists) {
     dialogueQuotes.push({
       text: text,
       author: dialogueClipText(quote.author, 40),

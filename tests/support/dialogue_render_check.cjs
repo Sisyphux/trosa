@@ -423,6 +423,15 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.ok(clippedText.startsWith('a'.repeat(499)), clippedText.slice(-6));
   win.clearDialogueQuote();
 
+  // 最多 8 段：挂满后再选第 9 段不加进去，并给出提示。
+  for (let i = 0; i < 8; i += 1) win.setDialogueQuote({ text: '第 ' + i + ' 段', author: '助手' }, { keepFocus: true });
+  assert.equal(composer().querySelectorAll('.dialogue-composer-quote').length, 8, '应能挂满 8 段');
+  win.setDialogueQuote({ text: '第 9 段', author: '助手' }, { keepFocus: true });
+  assert.equal(composer().querySelectorAll('.dialogue-composer-quote').length, 8, '挂满后第 9 段不再加入');
+  const toasts = Array.from(doc.querySelectorAll('.toast')).map((node) => node.textContent).join(' | ');
+  assert.ok(toasts.includes('最多引用 8 段'), '挂满后应提示最多 8 段，实际：' + toasts);
+  win.clearDialogueQuote();
+
   doc.getElementById('dialogueReplyInput').value = '';
   win.dialogueDraftChanged('');
 
