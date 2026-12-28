@@ -9563,13 +9563,12 @@ def _ask_customer_reply_for(conn, thread, last):
         customer, candidates = _ask_customer.pick(_ask_customer_search(value), value)
         if customer is not None and not _ask_customer.matches_label(customer, value):
             return None
-        if customer is None and not candidates:
-            # A sentence fragment is not proof of a customer lookup.
-            # Let the assistant interpret unresolved phrases in context.
-            if not value.endswith('公司'):
-                return None
-            return {'text': _ask_customer.not_found(value)}
         if customer is None:
+            # Search can match arbitrary notes. Only offer choices when
+            # the query actually names the candidates, otherwise let the
+            # assistant interpret the whole request (including public names).
+            if not candidates or not all(_ask_customer.matches_label(c, value, partial=True) for c in candidates):
+                return None
             return {'text': _ask_customer.choose_text(value, [_ask_customer_label(c) for c in candidates])}
         customer_id = int(customer['id'])
     customer = _ask_customer_load(conn, customer_id)

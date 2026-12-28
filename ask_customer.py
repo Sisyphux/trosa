@@ -165,10 +165,11 @@ def _norm(value) -> str:
     return re.sub(r'[\s\-_.,，。()（）]+', '', str(value or '')).casefold()
 
 
-def matches_label(customer, query: str) -> bool:
+def matches_label(customer, query: str, *, partial=False) -> bool:
     """Search also indexes notes and countries. They cannot identify a person."""
     wanted = _norm(query)
-    return bool(wanted) and any(wanted == _norm(customer.get(key)) for key in ('company', 'name', 'email'))
+    labels = [_norm(customer.get(key)) for key in ('company', 'name', 'email')]
+    return bool(wanted) and any((wanted in label if partial else wanted == label) for label in labels)
 
 
 def display_name(customer) -> str:

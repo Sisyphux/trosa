@@ -153,9 +153,11 @@ class ConversationTest(unittest.TestCase):
         thread = self.ask('晨光板材最近怎么样', thread)
         self.assertTrue(self.last_body.get('answered'))    # the page stays on this conversation
 
-    def test_unknown_customer_is_said_plainly(self):
-        msg = self.last(self.ask('不存在的某某公司是不是该跟进了？'))
-        self.assertIn('没有找到', msg['text'])
+    def test_unknown_name_goes_to_assistant_for_context_or_public_search(self):
+        for text in ('不存在的某某公司是不是该跟进了？', '苹果公司最近怎么样？'):
+            thread = self.ask(text)
+            self.assertEqual(thread['awaiting'], 'sela')
+            self.assertEqual(self.last(thread)['text'], text)
 
     def test_ambiguous_asks_which_then_answers(self):
         thread = self.ask('蓝海 最近怎么样')
@@ -244,6 +246,9 @@ class ConversationTest(unittest.TestCase):
 
     def test_general_requests_in_new_and_existing_notes_go_to_sela(self):
         requests = (
+            '今天是周几？',
+            '今天美国有什么新闻？',
+            '翻译成英文：我们要不要跟进？',
             '今天还有什么待办可以跟进的吗',
             '今天还有什么待办可以跟进吗',
             '明天要跟进谁',
