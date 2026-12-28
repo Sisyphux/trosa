@@ -516,7 +516,10 @@ fi
 # 校验优先用线上基线里的审查工具，基线还没有工具（首次上线）才用候选自带的版本。
 if [[ "$DRY_RUN" != 1 && ( "$DRIVER_TIER" == T2 || "$CANDIDATE_TIER" == T2 ) ]]; then
   [[ -n "$BASE_SHA" && -n "$RELEASE_SHA" ]] || fail '无法确定发布基线或候选提交，不能验证红区审查'
-  if [[ "$(git -C "$REL_DIR" rev-parse "$BASE_SHA^{tree}")" == "$(git -C "$REL_DIR" rev-parse "$RELEASE_SHA^{tree}")" ]]; then
+  BASE_TREE="$(git -C "$REL_DIR" rev-parse --verify --quiet "$BASE_SHA^{tree}" || true)"
+  RELEASE_TREE="$(git -C "$REL_DIR" rev-parse --verify --quiet "$RELEASE_SHA^{tree}" || true)"
+  [[ -n "$BASE_TREE" && -n "$RELEASE_TREE" ]] || fail '无法解析发布基线或候选提交的 tree，不能验证红区审查'
+  if [[ "$BASE_TREE" == "$RELEASE_TREE" ]]; then
     printf '线上已是同一份代码，无需重复审查\n'
   else
     REVIEW_TOOL="$REL_DIR/deploy/cloud/red_review.py"
