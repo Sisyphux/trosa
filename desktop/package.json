@@ -1,7 +1,7 @@
 {
   "name": "trosa-desktop",
   "productName": "Trosa",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Trosa 桌面客户端",
   "private": true,
   "main": "src/main.js",
