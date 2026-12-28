@@ -17,6 +17,7 @@ const APP_SCRIPTS = [
   'app-auth.js',
   'app-overview.js',
   'app-dialogue.js',
+  'app-team-memory.js',
 ];
 
 function readAppScripts() {

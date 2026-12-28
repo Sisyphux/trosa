@@ -99,7 +99,9 @@ check('body children except the top overlay become inert', () => {
   const top = doc.getElementById('completeModal');
   assert.equal(top.hasAttribute('inert'), false, 'top overlay must stay interactive');
   assert.equal(doc.getElementById('appLayout').hasAttribute('inert'), true);
-  assert.equal(doc.getElementById('toastContainer').hasAttribute('inert'), true);
+  // 提示条带操作按钮（例如「撤销」），弹窗打开时仍要能点；它显式标了 data-modal-exempt。
+  assert.equal(doc.getElementById('toastContainer').hasAttribute('data-modal-exempt'), true);
+  assert.equal(doc.getElementById('toastContainer').hasAttribute('inert'), false);
   assert.equal(doc.getElementById('customerEditModal').hasAttribute('inert'), true, 'a closed overlay is inert too');
 });
 check('a lower dialog in a nested stack is inert, the top one is not', () => {

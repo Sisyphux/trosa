@@ -62,7 +62,7 @@ win.scrollToSettingsSection('team');
 checkActive('personal');
 team.style.display = '';
 win.initSettingsSectionNav();
-assert.equal(picker.options.length, 10);
+assert.equal(picker.options.length, 11);
 for (const key of Array.from(picker.options, option => option.value)) {
   assert.ok(available(key));
   win.scrollToSettingsSection(key);

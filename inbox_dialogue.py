@@ -818,9 +818,19 @@ def _insert_thread(conn, *, thread_id, subject, title, now, awaiting='human',
 def _insert_message(conn, *, thread_id, seq, role, text, actor=None,
                     suggested_replies=None, refs=None, hints=None, attachments=None,
                     awaiting_after=None, idempotency_key=None, created_at=None,
-                    message_id=None):
+                    message_id=None, decorate=None):
     message_id = str(message_id or uuid.uuid4())
     created_at = created_at or _now()
+    if decorate is not None:
+        # A hook may add to the hints (for example the memory notice).  It runs
+        # inside the caller's transaction and must never break the message
+        # itself: a failed hook leaves the hints exactly as sent.
+        try:
+            extra = decorate(message_id) or {}
+        except Exception:  # noqa: BLE001 - decoration is best effort by design
+            extra = {}
+        if isinstance(extra, dict) and extra:
+            hints = {**(hints or {}), **extra}
     suggested = _dump(suggested_replies or [])
     refs_json = _dump(refs or [])
     attachments_json = _dump(attachments or [])
@@ -1144,7 +1154,7 @@ def user_close(conn, *, thread_id, payload, idempotency_key=None, actor=''):
 
 
 def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
-                attachment_lookup=None):
+                attachment_lookup=None, decorate=None):
     text = _text(payload.get('text'), field='text')
     seen = _seen_revision(payload.get('seen_revision'), required=True)
     attachment_ids = _attachment_ids(payload.get('attachment_ids'))
@@ -1229,6 +1239,7 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
         conn, thread_id=thread_id, seq=seq, role='human', text=text,
         actor=actor or None, hints=hints, attachments=attachments, awaiting_after='sela',
         idempotency_key=idempotency_key, created_at=now,
+        decorate=(lambda mid: decorate(mid, row, customer_dialogue)) if decorate else None,
     )
     _touch_thread(conn, thread_id, revision=seq, awaiting='sela', updated_at=now)
     message = _message_row(conn, message_id)
@@ -1245,7 +1256,7 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
 
 
 def resume_thread(conn, *, thread_id, payload, idempotency_key=None, actor='',
-                  attachment_lookup=None):
+                  attachment_lookup=None, decorate=None):
     """The human continues an archived conversation: reopen it and say the next thing.
 
     Archiving used to be one way: a closed thread had no composer, so a person
@@ -1302,11 +1313,13 @@ def resume_thread(conn, *, thread_id, payload, idempotency_key=None, actor='',
     attachments = []
     if attachment_ids and attachment_lookup is not None:
         attachments = attachment_lookup(conn, attachment_ids) or []
+    customer_dialogue = is_customer_dialogue(conn, row)
     message_id = _insert_message(
         conn, thread_id=thread_id, seq=seq, role='human', text=text,
         actor=actor or None, hints=({'quote': quote} if quote is not None else None),
         attachments=attachments, awaiting_after='sela',
         idempotency_key=idempotency_key, created_at=now,
+        decorate=(lambda mid: decorate(mid, row, customer_dialogue)) if decorate else None,
     )
     _touch_thread(conn, thread_id, revision=seq, awaiting='sela', updated_at=now)
     body = {'success': True, 'reopened': reopened,

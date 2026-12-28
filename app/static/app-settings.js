@@ -748,6 +748,7 @@ async function loadSettings() {
   loadGmailIntegrationStatus();
   loadServerStatus();
   loadCompanyMemories();
+  loadMemberHabits();
   setHtmlIfChanged(document.getElementById('excelUploadResult'), '', { silent: true });
   await loadSystemInfo();
 }

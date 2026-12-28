@@ -610,6 +610,7 @@ async function openEditModal(id, options) {
     _customerSectionLoads = {};
     renderCustomerTimelineMore(c.timeline_pagination);
     showCustomerSection('editTabOutreach');
+    loadCustomerTraits(c.id);
     if (!locateKey) restoreCustomerSection(c.id);
 
     // 基础资料到达后立即显示详情；文件、联系人和待办等次级区块按需加载。

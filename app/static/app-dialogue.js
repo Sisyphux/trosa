@@ -2224,12 +2224,55 @@ function dialogueDraftCardHtml(message) {
   return html + '</div>';
 }
 
+function dialogueBasisHtml(message) {
+  var hints = message && message.hints;
+  if (!hints || typeof hints !== 'object' || String(message.role || '') !== 'sela') return '';
+  var runId = String(hints.memory_run_id || '').trim();
+  if (!runId) return '';
+  return '<div class="dialogue-basis" data-basis-run="' + escapeHtml(runId) + '">' +
+    '<button type="button" class="dialogue-memory-link" onclick="toggleDialogueBasis(this)">依据</button>' +
+    '<div class="dialogue-basis-body" hidden></div></div>';
+}
+
+async function toggleDialogueBasis(button) {
+  var box = button && button.closest ? button.closest('.dialogue-basis') : null;
+  if (!box) return;
+  var body = box.querySelector('.dialogue-basis-body');
+  if (!body) return;
+  if (!body.hidden) { body.hidden = true; return; }
+  body.hidden = false;
+  if (body.dataset.loaded) return;
+  body.textContent = '正在读取依据…';
+  try {
+    var data = await api('/api/team-memory/usage?run_id=' + encodeURIComponent(box.dataset.basisRun || ''));
+    var rows = (data && data.usage) || [];
+    if (!rows.length) { body.textContent = '这次生成没有用到记住的内容'; body.dataset.loaded = '1'; return; }
+    body.innerHTML = rows.map(function(item) {
+      var flags = [];
+      if (item.injected) flags.push('已用到');
+      if (item.declared) flags.push('模型说明用了');
+      if (item.validation === 'passed') flags.push('程序检查通过');
+      else if (item.validation === 'failed') flags.push('程序检查：' + (item.validation_detail || '未通过'));
+      var meta = [item.source || '', flags.join(' · ')].filter(Boolean).join('；');
+      return '<div class="dialogue-basis-row"><span class="dialogue-basis-kind">' + escapeHtml(item.title || '记忆') + '</span>' +
+        '<span class="dialogue-basis-text">' + escapeHtml(item.content || item.id || '') + '</span>' +
+        (meta ? '<span class="dialogue-basis-meta">' + escapeHtml(meta) + '</span>' : '') + '</div>';
+    }).join('');
+    body.dataset.loaded = '1';
+  } catch (error) {
+    body.textContent = '依据暂时读不到，稍后再试';
+  }
+}
+
 function renderDialogueMessageHtml(message, index, messages, focus) {
   var role = String(message.role || 'system');
   var who = role === 'human' ? '你' : (role === 'system' ? '系统' : '助手');
   var refs = renderDialogueRefsHtml(message.refs);
   var attachments = renderDialogueAttachmentsHtml(message.attachments);
   var draftHtml = isCustomerDialogueThread(dialogueThread) ? dialogueDraftCardHtml(message) : '';
+  var noticeHtml = role === 'human' && message.hints && message.hints.memory_notice
+    ? memoryNoticeHtml(message.hints.memory_notice) : '';
+  var basisHtml = dialogueBasisHtml(message);
   // 处理过的建议也留在原话下面：卡片灰掉、原文照旧，一眼能看出这一步做没做。
   var suggestions = isCustomerDialogueThread(dialogueThread)
     ? dialogueCustomerSuggestions.filter(function(item) { return item.source_message_id === message.id; })
@@ -2254,6 +2297,8 @@ function renderDialogueMessageHtml(message, index, messages, focus) {
         (messageText ? '<div class="dialogue-msg-text">' + dialogueTextHtml(messageText, focus) + '</div>' : '') +
         (draftHtml ? '<div class="dialogue-draft">' + draftHtml + '</div>' : '') +
         (attachments ? '<div class="dialogue-msg-attachments">' + attachments + '</div>' : '') +
+        noticeHtml +
+        basisHtml +
         (refs ? '<div class="dialogue-msg-refs">' + refs + '</div>' : '') +
         (suggestions.length ? '<div class="dialogue-ai-suggestions">' + renderDialogueSuggestionsHtml(suggestions) + '</div>' : '') +
       '</div>' +
@@ -2848,6 +2893,26 @@ async function submitDialogueReply(event) {
     reconcileDialogueListEntry(dialogueThread);
   }
   await loadDialogue({ quiet: true });
+  // 这句话可能写了客户特点或个人习惯：列表要跟上，提示条在消息里。
+  var memoryNotice = sent && sent.message && sent.message.hints && sent.message.hints.memory_notice;
+  var memoryItems = memoryNotice && Array.isArray(memoryNotice.items) ? memoryNotice.items : [];
+  var memoryCustomerId = isCustomerDialogueThread(dialogueThread) ? dialogueCustomerIdFromSubject(dialogueThread) : null;
+  // 人自己发的那句已经在对话里；对话数据可能在这一刻还没带上提示，用回包补上，
+  // 让「已记住 · 查看 · 撤销」紧跟着消息出现。
+  var messages = dialogueThread && Array.isArray(dialogueThread.messages) ? dialogueThread.messages : [];
+  var selfEntry = messages.filter(function(item) {
+    return sent && sent.message && String(item.id) === String(sent.message.id);
+  })[0];
+  if (selfEntry) {
+    selfEntry.hints = Object.assign({}, selfEntry.hints || {}, { memory_notice: memoryNotice });
+    renderDialogueThread();
+  }
+  if (memoryItems.length) {
+    showToastAction(memoryNotice.summary || '已记住这句话', 'success', memoryNotice.undo_token ? '撤销' : '好',
+      memoryNotice.undo_token ? function() { undoMemoryNotice(memoryNotice.undo_token); } : function() {});
+  }
+  if (memoryCustomerId) loadCustomerTraits(memoryCustomerId);
+  memberHabitsLoaded = false;
   return false;
 }
 
