@@ -29,13 +29,15 @@ SYSTEM = """你是独立上线审查者。只审查所给差异。输入是 JSON
 PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----|PuTTY-User-Key-" r"File-")
 TOKEN = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_" r"pat_[A-Za-z0-9_]{20,}"
                    r"|xox[bp]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}")
-MARKERS = tuple(a + b for a, b in (
+PATCH_MARKERS = tuple(a + b for a, b in (
     ("BEGIN ", "PRIVATE KEY"), ("BEGIN OPENSSH ", "PRIVATE KEY"), ("BEGIN RSA ", "PRIVATE KEY"),
     ("BEGIN EC ", "PRIVATE KEY"), ("BEGIN DSA ", "PRIVATE KEY"), ("BEGIN PGP ", "PRIVATE KEY"),
     ("BEGIN ENCRYPTED ", "PRIVATE KEY"), ("BEGIN SSH2 ENCRYPTED ", "PRIVATE KEY"),
     ("PuTTY-User-Key-", "File"), ("ANTHROPIC_AUTH_", "TOKEN="), ("ANTHROPIC_API_", "KEY="),
-    ("AWS_SECRET_ACCESS_", "KEY="), ("GITHUB_", "TOKEN="), ("OPENAI_API_", "KEY="),
-    ("oauth_", "token"), ("ghp", "_"), ("github_pat", "_"), ("xoxb", "-"), ("xoxp", "-")))
+    ("AWS_SECRET_ACCESS_", "KEY="), ("OPENAI_API_", "KEY=")))
+MARKERS = PATCH_MARKERS + tuple(a + b for a, b in (
+    ("GITHUB_", "TOKEN="), ("oauth_", "token"), ("ghp", "_"), ("github_pat", "_"),
+    ("xoxb", "-"), ("xoxp", "-")))
 
 
 def require(condition, message):
@@ -43,10 +45,10 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def secret(text, loose=False):
+def secret(text, broad=False):
     if PRIVATE_KEY.search(text) or TOKEN.search(text):
         return True
-    return loose and any(marker in text for marker in MARKERS)
+    return any(marker in text for marker in (MARKERS if broad else PATCH_MARKERS))
 
 
 def tool_sha():
@@ -69,8 +71,10 @@ def commit(repo, ref):
 
 
 def is_ancestor(repo, older, newer):
-    return subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", older, newer],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12).returncode == 0
+    result = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", older, newer],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12)
+    require(result.returncode in (0, 1), "无法确认提交关系，停止")
+    return result.returncode == 0
 
 
 def safe_evidence(evidence, repo):
@@ -87,7 +91,7 @@ def safe_evidence(evidence, repo):
             "请提供不超过 48 KB 的脱敏验证证据")
     proof = evidence.read_text().strip()
     require(len(proof) >= 12, "验证证据过短")
-    require(not secret(proof, loose=True), "验证证据疑似包含凭据，停止")
+    require(not secret(proof, broad=True), "验证证据疑似包含凭据，停止")
     return proof
 
 
@@ -116,15 +120,16 @@ def material(repo, base, head, start, evidence, prior):
     require(paths != [], "没有可审查的差异")
     for name in paths:
         leaf = Path(name).name.lower()
-        require(leaf != "workbench.env" and not leaf.startswith((".env", "id_rsa", "id_ed25519", "id_ecdsa")) and
-                not leaf.endswith((".key", ".pem", ".p12", ".p8", ".pfx", ".env")), "差异含敏感配置，停止")
+        require(leaf == ".env.example" or (leaf != "workbench.env" and
+                not leaf.startswith((".env", "id_rsa", "id_ed25519", "id_ecdsa")) and
+                not leaf.endswith((".key", ".pem", ".p12", ".p8", ".pfx", ".env"))), "差异含敏感配置，停止")
     stats = git(repo, "diff", "--no-renames", "--numstat", start, head, "--", ".", ":(exclude)tests")
     require(not any(line.startswith("-\t") for line in stats.splitlines()), "含二进制文件，需单独核实")
     proof = safe_evidence(evidence, repo)
     rules = git(repo, "show", base + ":REVIEW.md")
     patch = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                 "-U3", start, head, "--", ".", ":(exclude)tests")
-    require(not secret(patch, loose=True), "差异疑似包含凭据，停止")
+    require(not secret(patch), "差异疑似包含凭据，停止")
     payload = json.dumps(dict(files=paths, review=rules, evidence=proof, diff=patch,
                               previous_important=prior), ensure_ascii=False)
     if len(payload.encode()) > 260000:

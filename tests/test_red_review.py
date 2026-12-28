@@ -297,6 +297,19 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "格式无效"):
             rr.run(self.args)
 
+    def test_env_example_allowed_and_generic_markers_not_flagged(self):
+        (self.root / ".env.example").write_text("GITHUB_TOKEN=placeholder\noauth_token=abc\n")
+        self.git("add", ".env.example")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "env")
+        self.report["covered"] = [".env.example"]
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(call.call_count, 1)
+
+    def test_ancestor_check_error_stops(self):
+        with self.assertRaisesRegex(ValueError, "无法确认提交关系"):
+            rr.is_ancestor(self.root / "missing", "HEAD", "HEAD")
+
     def test_diff_with_private_key_name_refused(self):
         (self.root / "id_ed25519").write_text("x")
         self.git("add", "id_ed25519")

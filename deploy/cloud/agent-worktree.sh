@@ -1507,13 +1507,18 @@ cmd_publish() {
       printf '拿到同意后再执行：publish --task %s --user-consent "<用户当时说的原话>"\n' "$task" >&2
       fail "任务 $task 是红区改动，缺少用户放行原话（--user-consent），拒绝发布"
     fi
-    local review_tool="$wt/deploy/cloud/red_review.py"
+    local review_tool="$wt/deploy/cloud/red_review.py" review_tmp=""
     if git -C "$wt" cat-file -e "$publish_base:deploy/cloud/red_review.py" 2>/dev/null; then
-      review_tool="$(mktemp "${TMPDIR:-/tmp}/trosa-red-review.XXXXXX")"
-      git -C "$wt" show "$publish_base:deploy/cloud/red_review.py" > "$review_tool" || fail "无法读取基线审查工具"
+      review_tmp="$(mktemp "${TMPDIR:-/tmp}/trosa-red-review.XXXXXX")"
+      review_tool="$review_tmp"
+      git -C "$wt" show "$publish_base:deploy/cloud/red_review.py" > "$review_tool" \
+        || { rm -f "$review_tmp"; fail "无法读取基线审查工具"; }
     fi
-    python3 -I "$review_tool" check --repo "$wt" --base "$publish_base" --head "$head" \
-      || fail "任务 $task 缺少匹配当前基线和提交的红区审查通过记录"
+    if ! python3 -I "$review_tool" check --repo "$wt" --base "$publish_base" --head "$head"; then
+      [[ -n "$review_tmp" ]] && rm -f "$review_tmp"
+      fail "任务 $task 缺少匹配当前基线和提交的红区审查通过记录"
+    fi
+    [[ -n "$review_tmp" ]] && rm -f "$review_tmp"
     printf '已带用户放行原话，继续发布；原话与时间会写进发布证据。\n' >&2
   fi
   if [[ -n "$message" ]]; then
