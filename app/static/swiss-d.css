@@ -2160,6 +2160,12 @@ html[data-desktop="darwin"] #trosa #customerEditModal .cw-top {
 html[data-desktop="darwin"] :is(#roomTop,.cw-top) :is(button,a,input,nav,.cw-tools) {
   -webkit-app-region: no-drag;
 }
+/* The version pill floats over the drag strip, so its rect must opt out of the
+   drag region too (drag regions are counted by rect, not by DOM nesting). */
+html[data-desktop="darwin"] .version-notice,
+html[data-desktop="darwin"] .version-notice button {
+  -webkit-app-region: no-drag;
+}
 html[data-desktop="darwin"] #loginOverlay::before {
   content: "";
   position: fixed;
