@@ -77,12 +77,20 @@ def is_ancestor(repo, older, newer):
     return result.returncode == 0
 
 
+def sensitive_name(name):
+    leaf = Path(name).name.lower()
+    if leaf in ("workbench.env", ".env") or leaf.startswith(("id_rsa", "id_ed25519", "id_ecdsa")):
+        return True
+    if leaf.endswith((".key", ".pem", ".p12", ".p8", ".pfx")):
+        return True
+    if leaf.endswith(".env") or leaf.startswith(".env."):
+        return not any(word in leaf for word in ("example", "sample", "template", "dist"))
+    return False
+
+
 def safe_evidence(evidence, repo):
     require(not evidence.is_symlink(), "验证证据不能是符号链接")
-    name = evidence.name.lower()
-    require(name != "workbench.env" and not name.startswith((".env", "id_rsa", "id_ed25519", "id_ecdsa")) and
-            not name.endswith((".key", ".pem", ".p12", ".p8", ".pfx", ".env")),
-            "验证证据文件名像敏感配置，停止")
+    require(not sensitive_name(evidence.name), "验证证据文件名像敏感配置，停止")
     resolved = evidence.resolve()
     roots = [Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve(), repo.resolve()]
     require(any(root == resolved or root in resolved.parents for root in roots),
@@ -119,10 +127,7 @@ def material(repo, base, head, start, evidence, prior):
     paths = changed(repo, start, head)
     require(paths != [], "没有可审查的差异")
     for name in paths:
-        leaf = Path(name).name.lower()
-        require(leaf == ".env.example" or (leaf != "workbench.env" and
-                not leaf.startswith((".env", "id_rsa", "id_ed25519", "id_ecdsa")) and
-                not leaf.endswith((".key", ".pem", ".p12", ".p8", ".pfx", ".env"))), "差异含敏感配置，停止")
+        require(not sensitive_name(name), "差异含敏感配置，停止")
     stats = git(repo, "diff", "--no-renames", "--numstat", start, head, "--", ".", ":(exclude)tests")
     require(not any(line.startswith("-\t") for line in stats.splitlines()), "含二进制文件，需单独核实")
     proof = safe_evidence(evidence, repo)
