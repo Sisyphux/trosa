@@ -41,6 +41,38 @@ def tree(repo, ref):
     return git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{tree}").strip()
 
 
+def commit(repo, ref):
+    try:
+        return git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
+    except subprocess.CalledProcessError:
+        return None
+
+
+def is_ancestor(repo, older, newer):
+    return subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", older, newer],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12).returncode == 0
+
+
+def safe_evidence(evidence):
+    require(not evidence.is_symlink(), "验证证据不能是符号链接")
+    name = evidence.name.lower()
+    require(name != "workbench.env" and not name.startswith(".env") and
+            not name.endswith((".key", ".pem", ".p12", ".p8", ".pfx", ".env")) and
+            not name.startswith(("id_rsa", "id_ed25519", "id_ecdsa")),
+            "验证证据文件名像敏感配置，停止")
+    resolved = evidence.resolve()
+    require(not any(part in (".ssh", ".aws", ".gnupg", ".kube") for part in resolved.parts),
+            "验证证据不能来自私有配置目录")
+    require(evidence.is_file() and 0 < evidence.stat().st_size <= 32000,
+            "请提供不超过 32 KB 的脱敏验证证据")
+    proof = evidence.read_text().strip()
+    require(len(proof) >= 12, "验证证据过短")
+    require(not any(marker in proof for marker in (
+        "BEGIN PRIVATE KEY", "ANTHROPIC_AUTH_TOKEN=", "AWS_SECRET_ACCESS_KEY=",
+        "GITHUB_TOKEN=", "OPENAI_API_KEY=")), "验证证据疑似包含凭据，停止")
+    return proof
+
+
 def save(path, data):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2))
@@ -62,10 +94,7 @@ def material(repo, base, head, start, evidence, prior):
                 not leaf.endswith((".key", ".pem", ".p12", ".env")), "差异含敏感配置，停止")
     stats = git(repo, "diff", "--no-renames", "--numstat", start, head, "--", ".", ":(exclude)tests")
     require(not any(line.startswith("-\t") for line in stats.splitlines()), "含二进制文件，需单独核实")
-    require(evidence.name != "workbench.env" and evidence.is_file() and
-            0 < evidence.stat().st_size <= 32000, "请提供不超过 32 KB 的脱敏验证证据")
-    proof = evidence.read_text().strip()
-    require(len(proof) >= 12, "验证证据过短")
+    proof = safe_evidence(evidence)
     rules = git(repo, "show", base + ":REVIEW.md")
     patch = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                 "-U3", start, head, "--", ".", ":(exclude)tests")
@@ -176,6 +205,7 @@ def check(path, base, head, repo):
 def run(args):
     repo = args.repo.resolve()
     base, head = tree(repo, args.base), tree(repo, args.head)
+    base_commit, head_commit = commit(repo, args.base), commit(repo, args.head)
     folder = STORE / base
     path = folder / (head + ".json")
     if args.action == "check":
@@ -196,13 +226,31 @@ def run(args):
             if args.round != 1 or not restartable:
                 raise ValueError("已有未通过的审查记录，不能原样重跑；修复后提交并重新审查")
             require(args.restart_reason and args.restart_reason.strip(), "禁止自动重跑，请先核实阻断原因")
+        if args.round == 1 and head_commit:
+            for other in folder.glob("*.json"):
+                if other == path:
+                    continue
+                try:
+                    old = json.loads(other.read_text())
+                except ValueError:
+                    continue
+                old_report = old.get("report")
+                old_head = old.get("head_commit")
+                if (old.get("status") == "blocked" and isinstance(old_report, dict)
+                        and old_report.get("important") and not old_report.get("gaps")
+                        and isinstance(old_head, str) and old_head
+                        and is_ancestor(repo, old_head, head_commit)):
+                    raise ValueError("同一基线已有 Important 阻断记录 " + old_head[:9] +
+                                     "，修复后请用 --round 2 --previous " + old_head + " 复审")
         start, prior = base, []
         if args.round == 2:
             require(args.previous, "二轮必须指定 --previous 首轮提交")
             start = tree(repo, args.previous)
             prev = json.loads((folder / (start + ".json")).read_text())
+            prev_commit = commit(repo, args.previous)
             require(prev.get("tool_sha") == tool_sha() and prev.get("round") == 1
                     and prev.get("base") == base and prev.get("head") == start
+                    and (not prev.get("head_commit") or not prev_commit or prev.get("head_commit") == prev_commit)
                     and prev.get("status") in ("blocked", "passed")
                     and isinstance(prev.get("report"), dict) and not prev["report"].get("gaps"),
                     "首轮不完整或工具已变更，不能只审增量")
@@ -211,8 +259,8 @@ def run(args):
         paths, payload = material(repo, base, head, start, args.evidence.resolve(), prior)
         stamp = str(time.time_ns())
         partial = folder / (head + "." + stamp + ".txt")
-        record = dict(base=base, head=head, start=start, files=paths, prior=prior,
-                      round=args.round, restart_reason=args.restart_reason,
+        record = dict(base=base, head=head, start=start, base_commit=base_commit, head_commit=head_commit,
+                      files=paths, prior=prior, round=args.round, restart_reason=args.restart_reason,
                       tool_sha=tool_sha(), status="incomplete", partial=str(partial))
         if path.exists():
             path.rename(folder / (head + "." + stamp + ".old"))
@@ -246,9 +294,12 @@ if __name__ == "__main__":
     parser.add_argument("--round", type=int, choices=[1, 2], default=1)
     parser.add_argument("--previous")
     parser.add_argument("--restart-reason")
-    parser.add_argument("--evidence", type=Path, required=sys.argv[1:2] == ["run"])
+    parser.add_argument("--evidence", type=Path)
+    args = parser.parse_args()
+    if args.action == "run" and args.evidence is None:
+        parser.error("run 需要 --evidence")
     try:
-        run(parser.parse_args())
+        run(args)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         print("审查阻断", exc, file=sys.stderr)
         sys.exit(1)
