@@ -188,7 +188,7 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "凭据"):
                 rr.safe_evidence(proof, self.root)
 
-    def test_prior_only_from_latest_blocked_record(self):
+    def test_gaps_records_accumulate_prior(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report.update(important=["app.py:1 first"], gaps=["缺上下文"])
         with patch.object(rr, "invoke", return_value=self.report):
@@ -200,10 +200,27 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rr.run(self.args)
         self.commit("fix2")
-        self.report.update(important=[], gaps=[], resolved=["已修复"])
+        self.report.update(important=[], gaps=[], resolved=["已修复", "已修复"])
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
-            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:2 second"])
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"],
+                             ["app.py:1 first", "app.py:2 second"])
+
+    def test_completed_descendant_supersedes_prior(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report.update(important=["app.py:1 first"], gaps=["缺上下文"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fix1")
+        self.report.update(important=[], gaps=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+        self.commit("fix2")
+        self.report.update(important=[], gaps=[], resolved=[])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], [])
 
     def test_incomplete_record_does_not_hide_blocked_prior(self):
         self.args.base = self.git("rev-parse", "HEAD^")
@@ -324,6 +341,40 @@ class ReviewTests(unittest.TestCase):
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
             self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 bad"])
+
+    def test_off_path_completed_record_does_not_hide_prior(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report.update(important=["app.py:1 first"], gaps=["缺上下文"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fix1")
+        self.report.update(important=[], gaps=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+        self.git("checkout", "-q", "-b", "side", self.args.base)
+        (self.root / "app.py").write_text("other")
+        self.git("add", "app.py")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "side")
+        self.report.update(important=[], gaps=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 first"])
+
+    def test_unrelated_task_record_not_carried(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report.update(important=["app.py:1 bad"], gaps=["缺上下文"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.git("checkout", "-q", "-b", "other", self.args.base)
+        (self.root / "other.py").write_text("x")
+        self.git("add", "other.py")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "other")
+        self.report.update(important=[], gaps=[], resolved=[], covered=["other.py"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], [])
 
     def test_diff_with_private_key_name_refused(self):
         (self.root / "id_ed25519").write_text("x")
