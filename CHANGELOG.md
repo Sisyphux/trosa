@@ -1,3 +1,10 @@
+## 2026-12-28 — 移除全局「沟通记录」页面
+
+- 现象：侧栏「更多」里的「沟通记录」是初版 CRM 留下的全局流水，只列最近 50 条跨客户记录，不能筛选、翻页或点进客户；客户页时间线已经覆盖同样信息，这个入口没有使用场景。
+- 修改：移除页面入口、`page-history` 页面区块、`loadHistory()` 与相关样式/路由映射；`switchPage('history')` 按退役页面回退，旧 `/history` 链接回到「今天」。客户工作区里的沟通记录时间线、编辑 / 删除 / 撤销和 `/api/follow-history` 接口（Sela 只读集成使用）保持不变。
+- 影响范围：`app/static/index.html`、`app.js`、`app-auth.js`、`app-settings.js`、`app-attachments.js`、`app-inbox-forms.js`、相关 CSS，桌面端 `desktop/src/core.js` 页面路径映射，以及对应回归脚本；不改后端接口和数据。
+- 验证：`node tests/support/load_failure_state_check.cjs`、`frontend_architecture_check.cjs`、`timeline_local_echo_check.cjs`、`customer_context_race_check.cjs`、`desktop && npm test`（68 项）、`tests.test_frontend_js_syntax`、`ShellNestingRegressionTest`、`LoadFailureStateRegressionTest`、`FrontendArchitectureInvariantTest` 全部通过；`load_failure_state_check` 新增断言确认入口和页节不在、`loadHistory` 不存在、旧 `/history` 地址回落到 `/today`。真实浏览器（隔离开发库）打开旧 `/history` 回到 `/today` 且今天页激活；「更多」菜单无沟通记录、其余入口保留；`switchPage('history')` 回退客户页；客户工作区「沟通记录」tab 与时间线仍正常，全程无页面错误。
+
 ## 2026-12-28 — 桌面端「有新版本」的刷新按钮可以点动了
 
 - 现象：macOS 桌面端顶部出现「有新版本 · 刷新」胶囊时，点「刷新」没有反应。胶囊浮在顶栏的窗口拖拽区上，按钮没有声明 `-webkit-app-region: no-drag`，点击被系统当作拖动窗口吞掉，页面重载没有执行。

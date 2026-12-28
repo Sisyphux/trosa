@@ -181,7 +181,7 @@ function showCustomModal(title, bodyHtml) {
   requestAnimationFrame(function() { focusFirstModalControl(overlay); });
 }
 
-// ========== FOLLOW-UP HISTORY ==========
+// ========== 客户时间线：沟通记录的编辑 / 移除 ==========
 // 沟通记录的日期：同年写“10月21日”，跨年才带年份，和全站日期写法一致。
 function historyDateLabel(dateStr) {
   var value = String(dateStr || '').trim();
@@ -190,49 +190,6 @@ function historyDateLabel(dateStr) {
   var text = formatChineseDate(value);
   return Number(match[1]) === new Date().getFullYear() ? text : match[1] + '年' + text;
 }
-var _historyLoadToken = 0;
-async function loadHistory() {
-  _pageDataLoadedAt = Date.now();
-  var token = ++_historyLoadToken;
-  var el = document.getElementById('historyTimeline');
-  if (!el) return;
-  var hasRendered = el.dataset.loaded === '1';
-  if (!hasRendered) {
-    el.innerHTML = loadLoadingHtml('正在加载沟通记录…');
-    el._htmlSig = undefined;
-  }
-  try {
-    var history = await api('/api/follow-history');
-    // 快速切换 / 重复进入页面时，先发后到的响应不能覆盖新结果。
-    if (token !== _historyLoadToken) return;
-    // GET 命中 401 时 apiOnce 返回 null：那是登录过期，不是“暂无沟通记录”。
-    if (history === null) throw loadAuthError();
-    if (!history || history.length === 0) {
-      setHtmlIfChanged(el, emptyStateHtml('log', '暂无沟通记录', ''));
-      el.dataset.loaded = '1';
-      return;
-    }
-    _followTimelineCache = {};
-    var html = '<div class="timeline">';
-    history.forEach(function(h) {
-      _followTimelineCache[h.id] = h;
-      html += '<div class="timeline-item"><div class="timeline-date" title="' + escapeHtml((h.follow_date || '') + (h.created_at ? ' ' + h.created_at.substring(11, 16) : '')) + '">' + historyDateLabel(h.follow_date) + (h.created_at ? ' ' + h.created_at.substring(11, 16) : '') + '</div><div class="timeline-title">' + escapeHtml(h.customer_name || '未命名客户') + '</div><div class="timeline-desc" data-rich-log-id="' + h.id + '" data-rich-field="content">' + renderRecordedText(communicationDisplayText(h.content || '', h.activity_type, h.direction), h.customer_id) + '</div>' +
-        (h.result ? '<div class="timeline-desc" style="margin-top:2px;"><strong>结果：</strong> <span data-rich-log-id="' + h.id + '" data-rich-field="result">' + renderRichText(h.result) + '</span></div>' : '') +
-        (h.next_plan ? '<div class="timeline-desc" style="margin-top:2px;"><strong>下一步：</strong> <span data-rich-log-id="' + h.id + '" data-rich-field="next_plan">' + renderRichText(h.next_plan) + '</span></div>' : '') +
-        '<div class="timeline-actions">' +
-          '<button class="btn-icon" data-iconified="true" aria-label="编辑沟通记录" data-tip="编辑沟通记录" onclick="openFollowEditModal(' + h.id + ')">' + rowGlyph('edit', '编辑') + '</button>' +
-          '<button class="btn-icon" data-iconified="true" aria-label="移除沟通记录" data-tip="移除沟通记录" onclick="deleteFollowLog(' + h.id + ')">' + rowGlyph('trash', '删除') + '</button>' +
-        '</div></div>';
-    });
-    html += '</div>';
-    setHtmlIfChanged(el, html);
-    el.dataset.loaded = '1';
-  } catch(e) {
-    if (token !== _historyLoadToken) return;
-    el.dataset.loaded = '';
-    setHtmlIfChanged(el, loadFailureHtml(e, '沟通记录', 'loadHistory()'));
-  }
-}
 
 // Follow-up history: edit & delete (stored in memory for modal use)
 var _followCache = {};
@@ -240,10 +197,6 @@ var _followCache = {};
 async function openFollowEditModal(logId) {
   try {
     var log = _followTimelineCache[logId];
-    if (!log) {
-      var history = await api('/api/follow-history');
-      log = history.find(function(h) { return h.id === logId; });
-    }
     if (!log) { showToast('记录未找到', 'error'); return; }
     _followCache = log;
     document.getElementById('followEditId').value = log.id;
@@ -453,7 +406,6 @@ async function saveFollowEdit() {
     showToast('沟通记录已更新', 'success');
     closeModal('followEditModal', true);
     if (customerModal) reconcileCustomerTimeline({ includeSummary: true, ensureKey: changedKey }).catch(function() {});
-    else loadHistory();
   } catch(e) { showToast('更新失败', 'error'); }
   finally { endWrite('followEdit'); resetFollow(0); }
 }
@@ -469,13 +421,8 @@ async function deleteFollowLog(logId) {
   try {
     await api('/api/follow-history/' + logId, { method: 'DELETE', silentError: true });
     finishActionStatus(actionId, 'success', '记录已移除');
-    if (customerModal) {
-      showFollowUndoToast(logId, removed);
-      reconcileCustomerTimeline({ includeSummary: true }).catch(function() {});
-    } else {
-      showFollowUndoToast(logId, removed);
-      loadHistory();
-    }
+    showFollowUndoToast(logId, removed);
+    if (customerModal) reconcileCustomerTimeline({ includeSummary: true }).catch(function() {});
   } catch(e) {
     if (customerModal && removed && liveCustomerCache(scope)) {
       var changedKey = upsertCustomerTimelineEntry(removed);
@@ -506,7 +453,6 @@ function showFollowUndoToast(logId, removed) {
       dismissToast(toast);
       showToast('记录已恢复', 'success');
       if (customerModal) reconcileCustomerTimeline({ includeSummary: true, ensureKey: changedKey }).catch(function() {});
-      else loadHistory();
     } catch(e) {}
   };
   container.appendChild(toast);

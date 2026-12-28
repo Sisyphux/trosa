@@ -2226,7 +2226,7 @@ function switchPage(page, options) {
   if (_cancelTodayTaskDrag) _cancelTodayTaskDrag();
   if (currentUser && page === 'overview' && userPreferences && userPreferences.modules && userPreferences.modules.weekly_overview === false) page = 'dashboard';
   var nextPage = page;
-  // 退役页面（新客户池）没有任何导航 / hash / 默认页入口可达：目标 section
+  // 退役页面（新客户池、沟通记录）没有任何导航 / hash / 默认页入口可达：目标 section
   // 不存在或带 hidden 属性时一律退回客户列表，绝不激活空壳，也不调用它的 loader。
   var targetSection = document.getElementById('page-' + nextPage);
   if (!targetSection || targetSection.hasAttribute('hidden')) nextPage = 'customers';
@@ -2265,7 +2265,6 @@ function switchPage(page, options) {
     case 'dialogue': loadDialogue(); break;
     case 'customers': loadCustomers(); break;
     case 'calendar': loadCalendar(); break;
-    case 'history': loadHistory(); break;
     case 'logs': loadLogs(_logsAction); break;
     case 'settings': loadSettings(); break;
     case 'overview': loadOverview(); break;
@@ -2284,7 +2283,7 @@ function switchPage(page, options) {
 // live in one full-screen index layer that the user summons and dismisses.
 var ROOM_PAGE_NAMES = {
   dashboard: '今天', inbox: 'Inbox', dialogue: 'Inbox', customers: '客户', overview: '本周工作',
-  calendar: '跟进日历', history: '沟通记录', logs: '操作日志', settings: '设置'
+  calendar: '跟进日历', logs: '操作日志', settings: '设置'
 };
 var _roomIndexReturnFocus = null;
 var _roomIndexCloseTimer = null;
@@ -2319,12 +2318,12 @@ function updateRoomChrome(page) {
 // local storage so they never clutter a shared link.
 var APP_PAGE_PATHS = {
   dashboard: '/today', inbox: '/inbox', dialogue: '/inbox?tab=dialogue',
-  customers: '/customers', calendar: '/calendar', history: '/history',
+  customers: '/customers', calendar: '/calendar',
   logs: '/logs', overview: '/weekly', settings: '/settings'
 };
 var APP_PATH_PAGES = {
   '/today': 'dashboard', '/inbox': 'inbox', '/customers': 'customers',
-  '/calendar': 'calendar', '/history': 'history', '/logs': 'logs',
+  '/calendar': 'calendar', '/logs': 'logs',
   '/weekly': 'overview', '/settings': 'settings'
 };
 // A customer workspace is addressed by the customer's name; a numeric segment
@@ -2357,6 +2356,8 @@ function appRouteFromLocation() {
   }
   var page = APP_PATH_PAGES[path] || '';
   if (!page && path === '/') page = 'dashboard';
+  // 沟通记录页已移除；旧地址回落到今天，由 showApp() 把地址换回 /today。
+  if (path === '/history' || path === '/history/') page = 'dashboard';
   if (page === 'inbox' && new URLSearchParams(search).get('tab') === 'dialogue') page = 'dialogue';
   return { page: page, customerId: 0, customerRef: '', search: search };
 }
@@ -3340,7 +3341,7 @@ async function apiOnce(url, options) {
   }
 }
 
-// ===== 加载失败态（日历 / 沟通记录 / 操作日志共用）=====
+// ===== 加载失败态（日历 / 操作日志共用）=====
 // 加载失败绝不能显示成“没有数据”：每一类失败都明确说明已保存的记录仍在，并给出
 // 重试。沿用现有 .empty-state.list-error-state 样式，不新增 CSS。
 var _LOAD_FAILURE_TEXT = {
@@ -3673,7 +3674,7 @@ if (window.trosaDesktop?.isDesktop) {
   more.textContent = '更多';
   toolsMenu.id = 'desktopTools';
   toolsMenu.setAttribute('popover', 'auto');
-  ['settings', 'overview', 'logs', 'history', 'calendar'].forEach(function(key) {
+  ['settings', 'overview', 'logs', 'calendar'].forEach(function(key) {
     toolsMenu.querySelector('[onclick*="' + key + '"]').dataset.desktopPage = key;
   });
   var calendarKey = toolsMenu.querySelector('[data-desktop-page="calendar"]');

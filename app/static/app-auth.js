@@ -1174,7 +1174,8 @@ async function showApp() {
   if (fromOverviewBoard) {
     initialRoute = { page: 'dashboard', customerId: 0, customerRef: '', search: window.location.search || '' };
   }
-  var explicitRoute = window.location.pathname !== '/' && !fromOverviewBoard;
+  var legacyHistoryRoute = window.location.pathname === '/history' || window.location.pathname === '/history/';
+  var explicitRoute = window.location.pathname !== '/' && !fromOverviewBoard && !legacyHistoryRoute;
   applyRouteQuery(initialRoute);
   document.getElementById('dashDate').textContent = formatChineseToday(now);
   switchPage(initialRoute.page || 'dashboard', { fromRoute: true, restoreScroll: true });

@@ -29,7 +29,6 @@ const PAGES = [
   { key: 'inbox', call: () => switchPage('inbox'), section: 'page-inbox', label: 'Inbox 其他事项' },
   { key: 'customers', call: () => switchPage('customers'), section: 'page-customers', label: '客户' },
   { key: 'calendar', call: () => switchPage('calendar'), section: 'page-calendar', label: '跟进日历' },
-  { key: 'history', call: () => switchPage('history'), section: 'page-history', label: '沟通记录' },
   { key: 'logs', call: () => switchPage('logs'), section: 'page-logs', label: '操作日志' },
   { key: 'settings', call: () => switchPage('settings'), section: 'page-settings', label: '设置' },
   { key: 'overview', call: () => switchPage('overview'), section: 'page-overview', label: '本周工作' },

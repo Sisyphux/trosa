@@ -433,7 +433,6 @@ if (captureButton && window.trosaDesktop?.isDesktop && window.trosaDesktop.openQ
   window.trosaDesktop.onCaptureSaved?.(function() {
     if (!currentUser || document.querySelector('.modal-overlay.show')) return;
     if (currentPage === 'dashboard') loadDashboard();
-    if (currentPage === 'history') loadHistory();
     if (currentPage === 'calendar') loadCalendar({ background: true });
   });
   captureButton.addEventListener('click', async function() {
