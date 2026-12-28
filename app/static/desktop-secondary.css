@@ -1,12 +1,12 @@
 /* Compact secondary pages in the native desktop shell. */
-html[data-desktop] #trosa :is(#page-calendar,#page-history,#page-logs,#page-overview) .page-header {
+html[data-desktop] #trosa :is(#page-calendar,#page-logs,#page-overview) .page-header {
   padding-bottom: 12px !important;
 }
-html[data-desktop] #trosa :is(#page-calendar,#page-history,#page-logs,#page-overview) .page-header h2 {
+html[data-desktop] #trosa :is(#page-calendar,#page-logs,#page-overview) .page-header h2 {
   font-size: 24px !important;
   line-height: 1.2;
 }
-html[data-desktop] #trosa :is(#page-calendar,#page-history,#page-logs,#page-overview) .page-body {
+html[data-desktop] #trosa :is(#page-calendar,#page-logs,#page-overview) .page-body {
   padding-top: 0 !important;
 }
 html[data-desktop] #trosa .calendar-header { padding: 8px 0 10px; }
@@ -46,9 +46,6 @@ html[data-desktop] #trosa .wk-person-body { gap: 22px; padding-bottom: 22px; }
 }
 #trosa :is(#logsList,#recentActivity) .log-detail { overflow-wrap:anywhere; font-size:14px }
 #trosa #logsList .logs-filter-bar button { font-size:13px !important }
-#trosa #historyTimeline .timeline-item { position:relative; padding:0 80px 14px 0; margin-bottom:14px }
-#trosa #historyTimeline .timeline-actions { position:absolute; top:0; right:0; margin:0; opacity:1 }
-#trosa #historyTimeline .timeline-desc { overflow-wrap:anywhere }
 #trosa #page-settings .settings-picker-row { justify-content:flex-start !important; gap:10px }
 #trosa #page-settings #settingsPicker { margin-left:0; min-height:34px; height:34px }
 #trosa #page-settings .settings-sections .card-header h3 { font-size:20px !important }

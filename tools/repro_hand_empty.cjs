@@ -120,11 +120,6 @@ async function inspect(p, scope, kind, tag, shotName, out) {
       await p.evaluate(() => closeModal && closeModal('customerEditModal')).catch(() => {});
       const overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(`${sc.key}: 无横向滚动`, overflow <= 1, overflow);
-
-      // 沟通记录页
-      await p.evaluate(() => switchPage('history'));
-      await p.waitForTimeout(1500);
-      await inspect(p, '#historyTimeline', 'log', sc.key, `${sc.key}-history`, out).catch((e) => check(`${sc.key}: 沟通记录页空状态`, false, e.message));
       await ctx.close();
     }
   } catch (e) {

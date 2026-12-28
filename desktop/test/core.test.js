@@ -38,6 +38,8 @@ test('通知 / 思维链接解析成站内路由', () => {
   assert.equal(core.routeFromUrl('/inbox', base).page, 'inbox');
   assert.equal(core.routeFromUrl('/weekly', base).page, 'overview');
   assert.equal(core.routeFromUrl('/today', base).page, 'dashboard');
+  assert.equal(core.routeFromUrl('/history', base).page, 'dashboard');
+  assert.equal(core.routeFromUrl('trosa://page/history', base), null);
   assert.deepEqual(core.routeFromUrl('trosa://customer/42', base), {
     kind: 'customer', customerId: 42, url: '/customers/42',
   });

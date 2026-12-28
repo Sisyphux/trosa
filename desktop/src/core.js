@@ -17,7 +17,6 @@ const PAGE_PATHS = {
   dialogue: '/inbox?tab=dialogue',
   customers: '/customers',
   calendar: '/calendar',
-  history: '/history',
   logs: '/logs',
   overview: '/weekly',
   settings: '/settings',

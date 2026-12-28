@@ -4436,7 +4436,7 @@ class ShellNestingRegressionTest(unittest.TestCase):
             self.fail('#roomMain 没有闭合')
         self.assertIn('id="roomMain"', main_markup)
         for page in ('page-dashboard', 'page-inbox', 'page-dialogue', 'page-customers',
-                     'page-calendar', 'page-history', 'page-logs', 'page-settings', 'page-overview'):
+                     'page-calendar', 'page-logs', 'page-settings', 'page-overview'):
             self.assertIn(f'id="{page}"', main_markup, f'{page} 被甩到 #roomMain 之外了')
         self.assertNotIn('id="roomBot"', main_markup, '页脚不能在 main 里面')
 
@@ -4505,7 +4505,7 @@ class DialogueRenderRegressionTest(unittest.TestCase):
 
 
 class LoadFailureStateRegressionTest(unittest.TestCase):
-    """加载失败态回归：日历/沟通记录/操作日志失败不再显示成空数据，退役新客户池不可达。"""
+    """加载失败态回归：日历/操作日志失败不再显示成空数据，退役页面（新客户池、沟通记录）不可达。"""
 
     def test_load_failure_states_in_a_real_dom(self):
         harness = ROOT / 'tests' / 'support' / 'load_failure_state_check.cjs'

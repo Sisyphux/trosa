@@ -136,7 +136,6 @@
         <div class="sidebar-tools-menu room-index-more">
           <button type="button" data-module="weekly_overview" onclick="switchPage('overview')" aria-label="打开本周工作" title="打开本周工作"><span class="ui-icon ui-icon-week" aria-hidden="true"></span><span class="sidebar-tool-label">本周工作</span></button>
           <button type="button" class="room-personal-tool" data-module="calendar_sync" onclick="switchPage('calendar')" aria-label="打开完整日历" title="打开完整日历"><span class="ui-icon ui-icon-calendar" aria-hidden="true"></span><span class="sidebar-tool-label">完整日历</span></button>
-          <button type="button" class="room-personal-tool" onclick="switchPage('history')" aria-label="打开沟通记录" title="打开沟通记录"><span class="ui-icon ui-icon-message" aria-hidden="true"></span><span class="sidebar-tool-label">沟通记录</span></button>
           <button type="button" class="room-personal-tool" onclick="switchPage('logs')" aria-label="打开操作日志" title="打开操作日志"><span class="ui-icon ui-icon-list" aria-hidden="true"></span><span class="sidebar-tool-label">操作日志</span></button>
           <button type="button" class="room-personal-tool" onclick="switchPage('settings')" aria-label="设置" title="设置"><span class="ui-icon ui-icon-settings" aria-hidden="true"></span><span class="sidebar-tool-label">设置</span></button>
           <button type="button" id="accountButton" onclick="accountButtonAction()" aria-label="登录" title="登录"><span class="sidebar-tool-label">登录</span></button>
@@ -464,19 +463,6 @@
         <div class="calendar-detail" id="calendarDetail"></div>
       </div>
     </div>
-
-    <!-- ==================== FOLLOW-UP HISTORY ==================== -->
-    <div class="page-section" id="page-history">
-      <h1 class="sr-only">沟通记录</h1>
-      <div class="page-header">
-        <h2>沟通记录</h2>
-      </div>
-      <div class="page-body">
-        <div class="record-sheet" id="historyTimeline"><div class="empty-state"><p>正在加载...</p></div></div>
-      </div>
-    </div>
-
-
 
     <!-- ==================== ACTIVITY LOGS ==================== -->
     <div class="page-section" id="page-logs">

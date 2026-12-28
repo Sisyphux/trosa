@@ -914,7 +914,6 @@ async function deleteOutreach(outreachId) {
     showToast('记录已删除', 'success');
     finishActionStatus(actionId, 'success', '记录已删除');
     if (customerModal) reconcileCustomerTimeline({ includeSummary: true }).catch(function() {});
-    else loadHistory();
   } catch(e) {
     if (customerModal && removed && liveCustomerCache(scope)) {
       var changedKey = upsertCustomerTimelineEntry(removed);
