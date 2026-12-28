@@ -91,6 +91,14 @@ def safe_evidence(evidence, repo):
     return proof
 
 
+def load(path):
+    try:
+        data = json.loads(path.read_text())
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def save(path, data):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2))
@@ -204,7 +212,8 @@ def validate(report, paths, prior):
 
 def check(path, base, head, repo):
     require(path.is_file(), "没有匹配本次基线和目标的独立审查，请先 run")
-    record = json.loads(path.read_text())
+    record = load(path)
+    require(record is not None, "审查记录格式无效")
     require(record.get("tool_sha") == tool_sha(), "审查工具已变更，旧记录失效，需重新审查")
     start = record.get("start")
     require(isinstance(start, str) and start, "审查记录缺少起点")
@@ -214,11 +223,12 @@ def check(path, base, head, repo):
     if record.get("round") == 2:
         prev_path = path.parent / (start + ".json")
         require(prev_path.is_file(), "缺少首轮审查记录")
-        prev = json.loads(prev_path.read_text())
+        prev = load(prev_path)
+        require(prev is not None, "首轮审查记录格式无效")
         prev_report = prev.get("report")
         require(prev.get("tool_sha") == tool_sha() and prev.get("round") == 1
                 and prev.get("base") == base and prev.get("head") == start
-                and prev.get("status") in ("blocked", "passed")
+                and prev.get("status") == "blocked"
                 and isinstance(prev_report, dict) and not prev_report.get("gaps")
                 and record.get("prior") == prev_report.get("important"),
                 "首轮审查记录无效或与二轮不匹配")
@@ -243,7 +253,8 @@ def run(args):
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if path.exists():
-            old = json.loads(path.read_text())
+            old = load(path)
+            require(old is not None, "已有审查记录格式无效，请人工核实后删除")
             print("已有记录", path)
             if old["status"] == "passed" and old.get("tool_sha") == tool_sha():
                 return check(path, base, head, repo)
@@ -262,9 +273,8 @@ def run(args):
             for other in folder.glob("*.json"):
                 if other == path:
                     continue
-                try:
-                    old = json.loads(other.read_text())
-                except ValueError:
+                old = load(other)
+                if old is None:
                     continue
                 old_head = old.get("head_commit")
                 if isinstance(old_head, str) and old_head and is_ancestor(repo, old_head, head_commit):
@@ -280,14 +290,16 @@ def run(args):
                        and all(item in (later.get("prior") or []) for item in old_report["important"])
                        for later_head, later in history):
                     continue
-                if old.get("tool_sha") == tool_sha() and not old_report.get("gaps"):
+                if (old.get("round") == 1 and old.get("tool_sha") == tool_sha()
+                        and not old_report.get("gaps")):
                     raise ValueError("同一基线已有 Important 阻断记录 " + old_head[:9] +
                                      "，修复后请用 --round 2 --previous " + old_head + " 复审")
                 prior.extend(old_report["important"])
         if args.round == 2:
             require(args.previous, "二轮必须指定 --previous 首轮提交")
             start = tree(repo, args.previous)
-            prev = json.loads((folder / (start + ".json")).read_text())
+            prev = load(folder / (start + ".json"))
+            require(prev is not None, "首轮审查记录格式无效")
             prev_commit = commit(repo, args.previous)
             require(prev.get("tool_sha") == tool_sha() and prev.get("round") == 1
                     and prev.get("base") == base and prev.get("head") == start
@@ -300,12 +312,11 @@ def run(args):
             for other in folder.glob("*.json"):
                 if other == path:
                     continue
-                try:
-                    old = json.loads(other.read_text())
-                except ValueError:
+                old = load(other)
+                if old is None:
                     continue
                 if (old.get("round") == 2 and old.get("start") == start
-                        and old.get("tool_sha") == tool_sha()):
+                        and old.get("tool_sha") == tool_sha() and old.get("status") != "incomplete"):
                     raise ValueError("该首轮已有二轮记录，最多两轮，请重新考虑方案")
         paths, payload = material(repo, base, head, start, args.evidence, prior)
         stamp = str(time.time_ns())
@@ -326,6 +337,8 @@ def run(args):
             except ValueError:
                 record["status"] = "blocked" if isinstance(report, dict) and report.get("important") else "incomplete"
                 raise
+            if record["status"] == "blocked" and not report["important"] and not report["gaps"]:
+                record["status"] = "incomplete"
         except subprocess.TimeoutExpired:
             raise ValueError("审查超时，未放行。请查看保留输出，不自动重试") from None
         finally:

@@ -222,6 +222,81 @@ class ReviewTests(unittest.TestCase):
             rr.run(self.args)
             self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 first"])
 
+    def test_round2_blocked_then_new_commit_carries_prior(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report["important"] = ["app.py:1 first"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fix1")
+        self.args.previous, self.args.round = "HEAD^", 2
+        self.report.update(important=["app.py:2 second"], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fix2")
+        self.args.previous, self.args.round = None, 1
+        self.report.update(important=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:2 second"])
+
+    def test_round2_timeout_then_new_commit_allows_round2(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report["important"] = ["app.py:1 first"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fix1")
+        self.args.previous, self.args.round = "HEAD^", 2
+        self.report.update(important=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", side_effect=subprocess.TimeoutExpired("claude", 120)):
+            with self.assertRaisesRegex(ValueError, "超时"):
+                rr.run(self.args)
+        self.commit("fix2")
+        self.args.previous, self.args.round = None, 1
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            with self.assertRaisesRegex(ValueError, "请用 --round 2"):
+                rr.run(self.args)
+            self.assertEqual(call.call_count, 0)
+        self.args.previous, self.args.round = "HEAD^^", 2
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(call.call_count, 1)
+
+    def test_block_without_findings_restartable(self):
+        self.report["verdict"] = "block"
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        folder = next(rr.STORE.iterdir())
+        path = folder / (rr.tree(self.root, "HEAD") + ".json")
+        self.assertEqual(json.loads(path.read_text())["status"], "incomplete")
+        self.args.restart_reason = "模型未给原因"
+        self.report["verdict"] = "pass"
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(call.call_count, 1)
+
+    def test_non_dict_record_ignored(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report.update(important=["app.py:1 bad"], gaps=["缺上下文"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        folder = next(rr.STORE.iterdir())
+        (folder / ("0" * 40 + ".json")).write_text("[1, 2]")
+        self.commit("fixed")
+        self.report.update(important=[], gaps=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(call.call_count, 1)
+        self.args.action = "check"
+        path = folder / (rr.tree(self.root, "HEAD") + ".json")
+        path.write_text("[1, 2]")
+        with self.assertRaisesRegex(ValueError, "格式无效"):
+            rr.run(self.args)
+
     def test_diff_with_private_key_name_refused(self):
         (self.root / "id_ed25519").write_text("x")
         self.git("add", "id_ed25519")
