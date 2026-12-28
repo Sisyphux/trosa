@@ -61,7 +61,7 @@ def material(repo, base, head, start, evidence, prior):
     proof = evidence.read_text().strip()
     require(len(proof) >= 12, "验证证据过短")
     rules = git(repo, "show", base + ":REVIEW.md")
-    for context in (16, 6, 3):
+    for context in (3, 6, 16):
         patch = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                     "-U" + str(context), start, head)
         payload = json.dumps(dict(files=paths, review=rules, evidence=proof, diff=patch,
