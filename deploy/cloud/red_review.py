@@ -83,8 +83,8 @@ def safe_evidence(evidence, repo):
     roots = [Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve(), repo.resolve()]
     require(any(root == resolved or root in resolved.parents for root in roots),
             "验证证据只能放在仓库或临时目录")
-    require(evidence.is_file() and 0 < evidence.stat().st_size <= 32000,
-            "请提供不超过 32 KB 的脱敏验证证据")
+    require(evidence.is_file() and 0 < evidence.stat().st_size <= 48000,
+            "请提供不超过 48 KB 的脱敏验证证据")
     proof = evidence.read_text().strip()
     require(len(proof) >= 12, "验证证据过短")
     require(not secret(proof, loose=True), "验证证据疑似包含凭据，停止")
