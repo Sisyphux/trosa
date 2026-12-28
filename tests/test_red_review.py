@@ -147,6 +147,59 @@ class ReviewTests(unittest.TestCase):
                 rr.safe_evidence(bad)
         with self.assertRaises(ValueError):
             rr.safe_evidence(secret)
+        self.args.evidence = link
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            with self.assertRaisesRegex(ValueError, "符号链接"):
+                rr.run(self.args)
+            self.assertEqual(call.call_count, 0)
+
+    def test_tree_head_with_blocked_record_refused(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("next")
+        self.args.head = self.git("rev-parse", "HEAD^{tree}")
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            with self.assertRaisesRegex(ValueError, "无法确认提交关系"):
+                rr.run(self.args)
+            self.assertEqual(call.call_count, 0)
+
+    def test_important_with_gaps_carries_prior(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report.update(important=["app.py:1 bad"], gaps=["缺少上下文"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fixed")
+        self.report.update(important=[], gaps=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 bad"])
+
+    def test_round2_repeat_refused(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fix1")
+        self.args.previous, self.args.round = "HEAD^", 2
+        self.report.update(resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fix2")
+        self.args.previous = self.git("rev-parse", "HEAD^^")
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            with self.assertRaisesRegex(ValueError, "已有二轮记录"):
+                rr.run(self.args)
+            self.assertEqual(call.call_count, 0)
+
+    def test_nit_limit(self):
+        with self.assertRaises(ValueError):
+            rr.validate(dict(self.report, nit=["1", "2", "3", "4"]), ["app.py"], [])
 
     def test_coverage(self):
         for invalid in (dict(covered=[]), dict(risks=[]), dict(evidence=""), dict(resolved=["x"])):

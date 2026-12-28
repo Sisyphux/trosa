@@ -20,7 +20,7 @@ SYSTEM = """你是独立上线审查者。只审查所给差异。输入是 JSON
 仅输出一个合法 JSON 对象，禁止 Markdown。字段按以下顺序，数组为空时写 []：
 {"important":["文件:行号 触发条件及后果"],"gaps":["未覆盖点"],"nit":[],"preexisting":[],
 "covered":["逐一列出确实检查的文件相对路径"],"risks":["按顺序逐条说明四类风险各自的具体依据或不涉及的原因，共四条"],
-"evidence":"说明实际测试或运行证据覆盖了哪些关键行为","resolved":["按顺序逐一解释首轮每条 important 如何解决，首轮为空数组"],
+"evidence":"说明实际测试或运行证据覆盖了哪些关键行为","resolved":["按顺序逐一解释 previous_important 中每条如何解决，没有则为空数组"],
 "verdict":"pass 或 block"}。仅在所有文件已覆盖、证据充分、无 important 和 gaps 时 pass。Nit 最多三条。简明中文。"""
 
 
@@ -151,8 +151,13 @@ def invoke(payload, seconds, partial):
     raw = result.get("result")
     require(isinstance(raw, str) and raw.strip(), "审查未返回结果")
     raw = raw.strip()
-    if raw.startswith("```json") and raw.endswith("```"):
-        raw = raw[7:-3]
+    if raw.startswith("```"):
+        raw = raw[3:]
+        if raw[:4].lower() == "json":
+            raw = raw[4:]
+        raw = raw.strip()
+        if raw.endswith("```"):
+            raw = raw[:-3].strip()
     return json.loads(raw)
 
 
@@ -163,6 +168,7 @@ def structure(report, paths, prior):
         require(isinstance(values, list) and all(isinstance(x, str) and x.strip() for x in values),
                 "审查字段无效 " + key)
     require(set(report["covered"]) == set(paths) and len(report["risks"]) == 4 and
+            len(report["nit"]) <= 3 and
             isinstance(report.get("evidence"), str) and report["evidence"].strip() and
             len(report["resolved"]) == len(prior), "文件、风险、证据或上轮问题覆盖不完整")
     require(report.get("verdict") in ("pass", "block"), "缺少明确结论")
@@ -226,7 +232,8 @@ def run(args):
             if args.round != 1 or not restartable:
                 raise ValueError("已有未通过的审查记录，不能原样重跑；修复后提交并重新审查")
             require(args.restart_reason and args.restart_reason.strip(), "禁止自动重跑，请先核实阻断原因")
-        if args.round == 1 and head_commit:
+        start, prior = base, []
+        if args.round == 1:
             for other in folder.glob("*.json"):
                 if other == path:
                     continue
@@ -236,13 +243,16 @@ def run(args):
                     continue
                 old_report = old.get("report")
                 old_head = old.get("head_commit")
-                if (old.get("status") == "blocked" and isinstance(old_report, dict)
-                        and old_report.get("important") and not old_report.get("gaps")
-                        and isinstance(old_head, str) and old_head
-                        and is_ancestor(repo, old_head, head_commit)):
-                    raise ValueError("同一基线已有 Important 阻断记录 " + old_head[:9] +
-                                     "，修复后请用 --round 2 --previous " + old_head + " 复审")
-        start, prior = base, []
+                if not (old.get("status") == "blocked" and isinstance(old_report, dict)
+                        and old_report.get("important")):
+                    continue
+                if not head_commit or not isinstance(old_head, str) or not old_head:
+                    raise ValueError("同一基线已有 Important 阻断记录，无法确认提交关系；请用提交作为 --head")
+                if is_ancestor(repo, old_head, head_commit):
+                    if not old_report.get("gaps"):
+                        raise ValueError("同一基线已有 Important 阻断记录 " + old_head[:9] +
+                                         "，修复后请用 --round 2 --previous " + old_head + " 复审")
+                    prior.extend(old_report["important"])
         if args.round == 2:
             require(args.previous, "二轮必须指定 --previous 首轮提交")
             start = tree(repo, args.previous)
@@ -251,12 +261,21 @@ def run(args):
             require(prev.get("tool_sha") == tool_sha() and prev.get("round") == 1
                     and prev.get("base") == base and prev.get("head") == start
                     and (not prev.get("head_commit") or not prev_commit or prev.get("head_commit") == prev_commit)
-                    and prev.get("status") in ("blocked", "passed")
+                    and prev.get("status") == "blocked"
                     and isinstance(prev.get("report"), dict) and not prev["report"].get("gaps"),
-                    "首轮不完整或工具已变更，不能只审增量")
+                    "首轮不完整、已通过或工具已变更，不能只审增量")
             prior = prev["report"]["important"]
-            require(prior or prev["status"] == "passed", "首轮未给出可核实问题")
-        paths, payload = material(repo, base, head, start, args.evidence.resolve(), prior)
+            require(prior, "首轮未给出可核实问题")
+            for other in folder.glob("*.json"):
+                if other == path:
+                    continue
+                try:
+                    old = json.loads(other.read_text())
+                except ValueError:
+                    continue
+                if old.get("round") == 2 and old.get("start") == start:
+                    raise ValueError("该首轮已有二轮记录，最多两轮，请重新考虑方案")
+        paths, payload = material(repo, base, head, start, args.evidence, prior)
         stamp = str(time.time_ns())
         partial = folder / (head + "." + stamp + ".txt")
         record = dict(base=base, head=head, start=start, base_commit=base_commit, head_commit=head_commit,
