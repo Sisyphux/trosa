@@ -3372,8 +3372,9 @@ html.motion-lite #trosa .ld-lens, html.motion-reduced #trosa .ld-lens { transiti
 #trosa .dialogue-composer-quote + .dialogue-composer-quote { border-top: 0; padding-top: 2px; }
 #trosa .dialogue-composer-quote:last-of-type { margin-bottom: 4px; }
 #trosa .dialogue-composer-quote-bar { align-self: stretch; background: var(--dl-ink); }
-#trosa .dialogue-composer-quote-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; min-width: 0; }
-#trosa .dialogue-composer-quote-who { flex: none; font-size: var(--dl-fs-caption); font-weight: 600; color: var(--dl-ink-3); }
+/* 出处和摘录排在同一行：出处固定宽度靠左，摘录在右边自己折行，不会各占一行。 */
+#trosa .dialogue-composer-quote-body { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; column-gap: 8px; row-gap: 2px; min-width: 0; }
+#trosa .dialogue-composer-quote-who { font-size: var(--dl-fs-caption); font-weight: 600; color: var(--dl-ink-3); white-space: nowrap; }
 #trosa .dialogue-composer-quote-text { font-size: var(--dl-fs-body-s); line-height: 1.6; color: var(--dl-ink-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 #trosa .dialogue-composer-quote-close {
   display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; margin: 0;

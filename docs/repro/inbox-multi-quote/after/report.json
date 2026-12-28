@@ -1,13 +1,13 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18196",
-  "generatedAt": "2026-12-28T05:42:26.183Z",
+  "generatedAt": "2026-12-28T05:53:06.561Z",
   "checks": [
     {
       "id": "thread-created",
       "title": "建好一条测试对话（虚构公司，只写隔离开发库）",
       "pass": true,
-      "detail": "thread=deb7e59d-bf10-43eb-a690-5483d97a468f"
+      "detail": "thread=90dab152-0047-401d-bfd3-0f6f3d2ec179"
     },
     {
       "id": "assistant-paragraph-present",
