@@ -106,5 +106,29 @@ class MergeCustomerOwnerTest(unittest.TestCase):
         self.assertEqual([row['id'] for row in snapshot['prospect_profiles']], [1, 2])
 
 
+class CompanyPeopleCollisionTest(unittest.TestCase):
+    def test_duplicate_company_person_row_is_dropped_before_move(self):
+        """同一 person_id+title 已在目标公司存在时，移动前先去重，不能撞唯一键回滚整次合并。"""
+        conn = ProfileConnection()
+        source = {'id': 157, 'account_id': 'amy-source', 'company_uuid': 'source-company'}
+        target = {'id': 158, 'account_id': 'amy-target', 'company_uuid': 'target-company'}
+        calls = []
+
+        def execute(c, sql, params=()):
+            if 'agent_prospect_profiles' in sql:
+                return c.db.execute(sql.replace('trosa.compat_org_id()', 'compat_org_id()').replace('trosa.compat_current_user()', 'compat_current_user()'), params).rowcount
+            calls.append((' '.join(sql.split()), params))
+            return 0
+
+        with mock.patch.object(merge, '_exec', side_effect=execute), mock.patch.object(merge, '_rebind_payload', return_value={}), mock.patch.object(merge, '_validate_owner'):
+            merge._merge(conn, source, target, 'merged', 'amy')
+        people = [sql for sql, _ in calls if 'core.company_people' in sql]
+        self.assertEqual(len(people), 2)
+        self.assertTrue(people[0].startswith('DELETE FROM core.company_people'))
+        self.assertTrue(people[1].startswith('UPDATE core.company_people'))
+        self.assertIn('duplicate.person_id=existing.person_id', people[0])
+        self.assertIn('duplicate.title=existing.title', people[0])
+
+
 if __name__ == '__main__':
     unittest.main()

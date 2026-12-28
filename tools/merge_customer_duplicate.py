@@ -27,6 +27,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import sys
 import uuid
 from pathlib import Path
@@ -42,6 +43,15 @@ DEFAULT_BACKUP_DIR = '/var/lib/trade-os/merge-backups'
 
 def _now():
     return datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+
+def _company_name_key(value):
+    """Same conservative key app.py uses for company-name identity."""
+    text = str(value or '').strip().casefold().replace('&', ' and ')
+    text = re.sub(r'\b(incorporated|corporation|company|limited|llc|ltd|inc|co|corp|plc|pty)\b',
+                  ' ', text)
+    return re.sub(r'\s+', ' ', re.sub(r'[^a-z0-9\u4e00-\u9fff]+', ' ', text)).strip()
+
 
 
 def _rows(conn, sql, params=()):
@@ -346,6 +356,30 @@ def _merge(conn, source, target, note, user):
         conn,
         "UPDATE core.company_aliases SET company_id=? WHERE company_id=?",
         (target_company, source_company),
+    )
+    # The duplicate's own name is a confirmed spelling of the survivor too, so
+    # sela and later matching resolve that name back to this Customer.
+    for raw_name in (source.get('company'), source.get('name')):
+        alias = str(raw_name or '').strip()
+        normalized = _company_name_key(alias)
+        if not alias or not normalized:
+            continue
+        _exec(
+            conn,
+            '''INSERT INTO core.company_aliases
+                   (id, company_id, alias, normalized_alias, source, confidence)
+               VALUES (gen_random_uuid(), ?, ?, ?, 'merge_customer_duplicate', 'confirmed')
+               ON CONFLICT (company_id, normalized_alias) DO NOTHING''',
+            (target_company, alias, normalized),
+        )
+    _exec(
+        conn,
+        """DELETE FROM core.company_people duplicate
+             USING core.company_people existing
+            WHERE duplicate.company_id=? AND existing.company_id=?
+              AND duplicate.person_id=existing.person_id
+              AND duplicate.title=existing.title""",
+        (source_company, target_company),
     )
     _exec(
         conn,
