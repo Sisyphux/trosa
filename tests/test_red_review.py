@@ -47,7 +47,7 @@ class ReviewTests(unittest.TestCase):
             rr.run(self.args)
             rr.run(self.args)
             self.assertEqual(call.call_count, 1)
-            self.assertEqual(call.call_args.args[1], 420)
+            self.assertEqual(call.call_args.args[1], 600)
         self.args.action = "check"
         rr.run(self.args)
         self.args.base = "HEAD"
