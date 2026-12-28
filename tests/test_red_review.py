@@ -310,6 +310,21 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "无法确认提交关系"):
             rr.is_ancestor(self.root / "missing", "HEAD", "HEAD")
 
+    def test_sibling_blocked_record_carries_prior(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.git("checkout", "-q", "-b", "other", self.args.base)
+        (self.root / "app.py").write_text("fixed")
+        self.git("add", "app.py")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "sibling")
+        self.report.update(important=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 bad"])
+
     def test_diff_with_private_key_name_refused(self):
         (self.root / "id_ed25519").write_text("x")
         self.git("add", "id_ed25519")

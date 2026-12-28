@@ -282,7 +282,7 @@ def run(args):
                 if old is None:
                     continue
                 old_head = old.get("head_commit")
-                if isinstance(old_head, str) and old_head and is_ancestor(repo, old_head, head_commit):
+                if isinstance(old_head, str) and old_head:
                     history.append((old_head, old))
             for old_head, old in history:
                 old_report = old.get("report")
@@ -296,7 +296,7 @@ def run(args):
                        for later_head, later in history):
                     continue
                 if (old.get("round") == 1 and old.get("tool_sha") == tool_sha()
-                        and not old_report.get("gaps")):
+                        and not old_report.get("gaps") and is_ancestor(repo, old_head, head_commit)):
                     raise ValueError("同一基线已有 Important 阻断记录 " + old_head[:9] +
                                      "，修复后请用 --round 2 --previous " + old_head + " 复审")
                 prior.extend(old_report["important"])
