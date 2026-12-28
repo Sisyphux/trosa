@@ -274,6 +274,7 @@ def run(args):
                 require(args.restart_reason and args.restart_reason.strip(), "禁止自动重跑，请先核实阻断原因")
         start, prior = base, []
         if args.round == 1:
+            paths_now = set(changed(repo, base, head))
             history = []
             for other in folder.glob("*.json"):
                 if other == path:
@@ -290,15 +291,19 @@ def run(args):
                         and old_report.get("important")):
                     continue
                 if any(later_head != old_head and later.get("status") in ("blocked", "passed")
-                       and isinstance(later.get("report"), dict)
+                       and isinstance(later.get("report"), dict) and not later["report"].get("gaps")
                        and is_ancestor(repo, old_head, later_head)
+                       and is_ancestor(repo, later_head, head_commit)
                        and all(item in (later.get("prior") or []) for item in old_report["important"])
                        for later_head, later in history):
                     continue
+                ancestor = is_ancestor(repo, old_head, head_commit)
                 if (old.get("round") == 1 and old.get("tool_sha") == tool_sha()
-                        and not old_report.get("gaps") and is_ancestor(repo, old_head, head_commit)):
+                        and not old_report.get("gaps") and ancestor):
                     raise ValueError("同一基线已有 Important 阻断记录 " + old_head[:9] +
                                      "，修复后请用 --round 2 --previous " + old_head + " 复审")
+                if not ancestor and not (set(old.get("files") or []) & paths_now):
+                    continue
                 prior.extend(old_report["important"])
         if args.round == 2:
             require(args.previous, "二轮必须指定 --previous 首轮提交")
