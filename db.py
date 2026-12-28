@@ -1997,6 +1997,138 @@ USER_TABLE_SQL = [
     CREATE INDEX IF NOT EXISTS memory_usage_memory_idx
         ON memory_usage (organization_id, memory_id, used_at DESC)
     ''',
+    # Team memory (migrations/0154_team_memory.sql): customer traits shared
+    # inside the organization, one member's private habits, delete
+    # suppression and per-run usage.  Mirrors the PostgreSQL shape exactly.
+    '''
+    CREATE TABLE IF NOT EXISTS customer_traits (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL DEFAULT '',
+        account_id TEXT NOT NULL,
+        topic_key TEXT NOT NULL,
+        content TEXT NOT NULL,
+        structured TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'active'
+            CHECK(status IN ('active', 'candidate', 'superseded', 'retired', 'rejected')),
+        source_kind TEXT NOT NULL,
+        source_thread_id TEXT,
+        source_message_id TEXT,
+        evidence TEXT NOT NULL DEFAULT '[]',
+        effective_from TEXT NOT NULL DEFAULT (date('now', 'localtime')),
+        effective_to TEXT,
+        supersedes_id TEXT,
+        created_by TEXT NOT NULL DEFAULT '',
+        confirmed_by TEXT,
+        confirmed_at TEXT,
+        updated_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT,
+        updated_at TEXT,
+        CHECK(status <> 'active' OR (length(trim(created_by)) > 0 AND effective_to IS NULL)),
+        CHECK(status <> 'candidate' OR (source_kind = 'system_observed' AND effective_to IS NULL)),
+        FOREIGN KEY(supersedes_id) REFERENCES customer_traits(id)
+    )
+    ''',
+    '''
+    CREATE UNIQUE INDEX IF NOT EXISTS customer_traits_active_topic_idx
+        ON customer_traits (organization_id, account_id, topic_key)
+        WHERE status = 'active'
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS customer_traits_account_idx
+        ON customer_traits (organization_id, account_id, status, updated_at DESC)
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS customer_traits_topic_idx
+        ON customer_traits (organization_id, topic_key, updated_at DESC)
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS member_habits (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL DEFAULT '',
+        legacy_user_id TEXT NOT NULL,
+        task_scope TEXT NOT NULL DEFAULT 'any'
+            CHECK(task_scope IN ('any', 'writer', 'reply', 'inbox', 'followup', 'quote')),
+        account_id TEXT,
+        topic_key TEXT NOT NULL,
+        content TEXT NOT NULL,
+        structured TEXT NOT NULL DEFAULT '{}',
+        strength TEXT NOT NULL DEFAULT 'explicit'
+            CHECK(strength IN ('explicit', 'observed')),
+        observation_count INTEGER NOT NULL DEFAULT 1 CHECK(observation_count >= 0),
+        status TEXT NOT NULL DEFAULT 'active'
+            CHECK(status IN ('active', 'candidate', 'retired', 'rejected')),
+        evidence TEXT NOT NULL DEFAULT '[]',
+        effective_from TEXT NOT NULL DEFAULT (date('now', 'localtime')),
+        effective_to TEXT,
+        confirmed_by TEXT,
+        confirmed_at TEXT,
+        created_at TEXT,
+        updated_at TEXT,
+        CHECK(status <> 'active' OR effective_to IS NULL)
+    )
+    ''',
+    '''
+    CREATE UNIQUE INDEX IF NOT EXISTS member_habits_active_key_idx
+        ON member_habits (organization_id, legacy_user_id, task_scope, topic_key,
+                          COALESCE(account_id, ''))
+        WHERE status = 'active'
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS member_habits_owner_idx
+        ON member_habits (organization_id, legacy_user_id, status, updated_at DESC)
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS memory_suppressions (
+        id TEXT PRIMARY KEY,
+        organization_id TEXT NOT NULL DEFAULT '',
+        scope TEXT NOT NULL CHECK(scope IN ('customer_trait', 'member_habit')),
+        scope_key TEXT NOT NULL,
+        topic_key TEXT NOT NULL DEFAULT '',
+        source_ref TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL DEFAULT '',
+        created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT
+    )
+    ''',
+    '''
+    CREATE UNIQUE INDEX IF NOT EXISTS memory_suppressions_key_idx
+        ON memory_suppressions (organization_id, scope, scope_key, topic_key, source_ref)
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS memory_run_usage (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        organization_id TEXT NOT NULL DEFAULT '',
+        run_id TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        member TEXT NOT NULL DEFAULT '',
+        memory_kind TEXT NOT NULL
+            CHECK(memory_kind IN ('company', 'customer_trait', 'member_habit')),
+        memory_id TEXT NOT NULL,
+        memory_version TEXT NOT NULL DEFAULT '',
+        thread_id TEXT,
+        customer_id INTEGER,
+        injected INTEGER NOT NULL DEFAULT 1 CHECK(injected IN (0, 1)),
+        declared INTEGER NOT NULL DEFAULT 0 CHECK(declared IN (0, 1)),
+        validation TEXT NOT NULL DEFAULT 'not_checked'
+            CHECK(validation IN ('not_checked', 'passed', 'failed', 'unverifiable')),
+        validation_detail TEXT NOT NULL DEFAULT '',
+        run_record_path TEXT NOT NULL DEFAULT '',
+        metadata TEXT NOT NULL DEFAULT '{}',
+        used_at TEXT
+    )
+    ''',
+    '''
+    CREATE UNIQUE INDEX IF NOT EXISTS memory_run_usage_key_idx
+        ON memory_run_usage (organization_id, run_id, memory_kind, memory_id)
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS memory_run_usage_run_idx
+        ON memory_run_usage (organization_id, run_id, used_at DESC)
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS memory_run_usage_memory_idx
+        ON memory_run_usage (organization_id, memory_kind, memory_id, used_at DESC)
+    ''',
     '''
     CREATE TABLE IF NOT EXISTS legacy_row_refs (
         organization_id TEXT NOT NULL DEFAULT '',

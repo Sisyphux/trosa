@@ -85,6 +85,8 @@ from gmail_sync import (
 import inbox_questions as _inbox_questions
 import inbox_dialogue as _dialogue
 import company_memories
+import team_memory
+import team_memory_dialogue
 from tools import migrate_company_memories as _memory_migration
 import followup_store as _followup_store
 import ask_customer as _ask_customer
@@ -407,6 +409,7 @@ def _sela_integration_path_allowed():
             '/api/integrations/sela/customer-threads',
             '/api/integrations/sela/inbox-observability',
             '/api/integrations/sela/outreach-history',
+            '/api/integrations/sela/memory-block',
         })
         or (request.method == 'POST' and request.path in {
             '/api/integrations/sela/send-barrier/prepare',
@@ -418,6 +421,7 @@ def _sela_integration_path_allowed():
             '/api/integrations/sela/needs',
             '/api/integrations/sela/inbox-captures',
             '/api/integrations/sela/threads',
+            '/api/integrations/sela/memory-usage',
         })
         or (request.method == 'GET' and re.fullmatch(
             r'/api/integrations/sela/threads/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
@@ -431,12 +435,12 @@ def _sela_integration_path_allowed():
         ))
         or (request.method == 'GET' and re.fullmatch(
             r'/api/integrations/sela/customer-threads/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-            r'/(?:context|model-route|outbound-targets|attachments/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/(?:spreadsheet|text))?)',
+            r'/(?:context|model-route|outbound-targets|memory-block|attachments/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/(?:spreadsheet|text))?)',
             request.path,
         ))
         or (request.method == 'POST' and re.fullmatch(
             r'/api/integrations/sela/customer-threads/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-            r'/(?:suggestions|summary|public-search|outbound-replies)',
+            r'/(?:suggestions|summary|public-search|outbound-replies|memory-usage|memory-feedback)',
             request.path,
         ))
         or (request.method == 'GET' and re.fullmatch(
@@ -1806,12 +1810,16 @@ _UNDO_TABLES = {
     'reminders', 'follow_up_logs', 'customers', 'inbox_items', 'contacts',
     'communication_sources', 'communication_source_items', 'outreach_emails',
     'inbox_customer_memories', 'inbox_customer_suggestions', 'inbox_customer_summaries',
-    'company_memories',
+    'company_memories', 'customer_traits', 'member_habits',
 }
 _CANONICAL_UNDO_TABLES = {
     'inbox_customer_memories', 'inbox_customer_suggestions', 'inbox_customer_summaries',
-    'company_memories',
+    'company_memories', 'customer_traits', 'member_habits',
 }
+# Tables whose restore goes through their owning module instead of a column
+# copy: the "one active row per topic" rule and the suppression written by a
+# delete are not plain columns, so undo calls the module's restore.
+_TEAM_MEMORY_UNDO_TABLES = {'customer_traits', 'member_habits'}
 
 # Columns the database maintains itself, so their value is not a business
 # signal and can change without any user edit.  ``updated_at`` is the one this
@@ -1906,12 +1914,48 @@ def _undo_entity_matches(conn, table_name, entity_id, expected):
     return True
 
 
+def _restore_team_memory_entity(conn, entity):
+    """Undo one trait/habit step through the module that owns its rules.
+
+    A column copy cannot restore these rows: ``status`` decides which version
+    is in use, and the single-active-row index means putting one row back may
+    have to retire another.  ``before is None`` is the undo of "remember": the
+    row leaves use without a suppression (the person did not say "forget").
+    """
+    table_name = entity['table']
+    entity_id = str(entity.get('id') or '')
+    before = entity.get('before') or None
+    actor = _db_scope_user()
+    if table_name == 'customer_traits':
+        if before is None:
+            row = team_memory.get_trait(conn, entity_id)
+            if row and row.get('status') in ('active', 'candidate'):
+                team_memory.retire_trait(conn, entity_id, actor=actor,
+                                         reason='undo_remember', suppress_sources=False)
+        else:
+            team_memory.restore_trait(
+                conn, entity_id, actor=actor,
+                to_status=str(before.get('status') or 'active'))
+        return
+    owner = str((before or entity.get('after') or {}).get('legacy_user_id') or '')
+    if before is None:
+        row = team_memory.get_habit(conn, entity_id)
+        if row and row.get('status') in ('active', 'candidate') and owner:
+            team_memory.retire_habit(conn, entity_id, member=owner,
+                                     reason='undo_remember', suppress_sources=False)
+    elif owner:
+        team_memory.restore_habit(conn, entity_id, member=owner)
+
+
 def _restore_undo_entity(conn, entity):
     table_name = entity.get('table')
     entity_id = entity.get('id')
     before = entity.get('before')
     if table_name not in _UNDO_TABLES or not entity_id:
         raise ValueError('撤销快照目标无效')
+    if table_name in _TEAM_MEMORY_UNDO_TABLES:
+        _restore_team_memory_entity(conn, entity)
+        return
     canonical = table_name in _CANONICAL_UNDO_TABLES
     key_column = 'thread_id' if table_name == 'inbox_customer_summaries' else 'id'
     relation = (f'trosa.{table_name}' if postgres_mode() and canonical
@@ -1995,11 +2039,19 @@ def _undo_action_for_user(conn, token):
     if not isinstance(entities, list) or not entities:
         return None, '撤销记录没有有效快照'
     for entity in entities:
+        if entity.get('table') in _TEAM_MEMORY_UNDO_TABLES:
+            continue  # versioned rows: their own restore below decides what is current
         if not _undo_entity_matches(conn, entity.get('table'), entity.get('id'), entity.get('after')):
             _undo_action_update(conn, token, status='blocked')
             return None, '相关数据已经被再次修改，系统拒绝用旧快照覆盖新数据'
     for entity in reversed(entities):
         _restore_undo_entity(conn, entity)
+        # A delete also wrote a suppression so the old source cannot revive
+        # the memory; undoing the delete clears that mark for the same scope.
+        if entity.get('suppression_id'):
+            team_memory.remove_suppression(
+                conn, entity['suppression_id'],
+                scope_key=str(entity.get('suppression_scope_key') or ''))
     now = _calendar_now_text()
     _undo_action_update(conn, token, status='undone', undone_at=now)
     return dict(action), ''
@@ -9498,6 +9550,127 @@ def _ask_customer_answer(thread_id, message_id):
         conn.close()
 
 
+def _attach_memory_notice(body, outcome, conn=None):
+    """Run the memory step after the reply committed and put the notice in the reply.
+
+    The notice lives on the human message's hints.  It is also kept in the
+    response, because the thread the route returns was read before the step
+    ran; the message row itself is updated so a reload sees the same notice.
+    """
+    hook_remember = outcome.get('remember') if isinstance(outcome, dict) else None
+    if not callable(hook_remember):
+        return None
+    notice = hook_remember() or {}
+    hint = notice.get('memory_notice') if isinstance(notice, dict) else None
+    if not hint:
+        return None
+    message = body.get('message') if isinstance(body, dict) else None
+    if isinstance(message, dict):
+        message['hints'] = {**(message.get('hints') or {}), 'memory_notice': hint}
+    message_id = (message or {}).get('id')
+    if conn is not None and message_id:
+        try:
+            row = conn.execute('SELECT hints FROM inbox_messages WHERE id=?',
+                               (message_id,)).fetchone()
+            hints = _dialogue._load(row[0] if row else None, {}) or {}
+            hints = {**hints, 'memory_notice': hint}
+            conn.execute(
+                f'UPDATE {_dialogue._t("inbox_messages")} SET hints=' + ('?::jsonb' if postgres_mode() else '?') + ' WHERE id=?',
+                (json.dumps(hints, ensure_ascii=False), message_id))
+            conn.commit()
+        except Exception:  # noqa: BLE001 - the reply itself already succeeded
+            logger.warning('memory notice could not be stored on the message', exc_info=True)
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+    noticed = {'message_id': message_id, 'memory_notice': hint}
+    _merge_message_notice(body, noticed)
+    return noticed
+
+
+def _merge_message_notice(body, noticed):
+    """Keep the notice after a refreshed thread replaced the message list."""
+    message_id = noticed.get('message_id')
+    for message in (body.get('thread') or {}).get('messages') or []:
+        if str(message.get('id')) == str(message_id):
+            message['hints'] = {**(message.get('hints') or {}),
+                                'memory_notice': noticed['memory_notice']}
+            break
+
+
+def _team_memory_remember_hook(payload, outcome=None):
+    """Remember what a human message said, after the reply transaction commits.
+
+    The extraction writes traits/habits and reads the customer and thread, so
+    ``team_memory_dialogue.apply`` commits its own short transaction and then
+    the undo record and notice are written in a second one.  That keeps the
+    reply's transaction short (SQLite has a single writer; a second connection
+    inside the reply would wait on the reply's own lock) and order is still
+    guaranteed because the reply is committed before this runs.  The text and
+    the message id are handed back through ``outcome`` so the route can attach
+    the notice to the response it already built.
+    """
+    text = payload.get('text') if isinstance(payload, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return None
+    actor = str(getattr(g, 'current_user', '') or '')
+    if not actor:
+        return None
+    seen = {}
+
+    def decorate(message_id, thread_row, customer_dialogue):
+        seen['message_id'] = message_id
+        seen['thread_id'] = str(thread_row.get('id') or '')
+        seen['customer_dialogue'] = bool(customer_dialogue)
+
+    def remember():
+        message_id = seen.get('message_id')
+        if not message_id:
+            return {}
+        conn = get_db()
+        try:
+            customer_id = None
+            if seen.get('customer_dialogue'):
+                customer_id = _dialogue.thread_customer_id(
+                    conn, _dialogue._thread_row(conn, seen['thread_id']))
+            receipt = team_memory_dialogue.apply(
+                conn, thread_id=seen['thread_id'], customer_id=customer_id,
+                member=actor, text=text, source_message_id=message_id)
+            conn.commit()
+            notice = receipt.get('decorations') or {}
+            entities = (notice.get('memory_notice') or {}).pop('entities', None) or []
+            if entities:
+                # One undo record per message: 「已记住 · 撤销」puts back every
+                # row this sentence wrote, never a half of them.
+                undo_token = _create_undo_action(
+                    conn, 'REMEMBER_TEAM_MEMORY', 'team_memory', message_id, entities,
+                    '撤销这条消息记住的内容')
+                if notice.get('memory_notice'):
+                    notice['memory_notice']['undo_token'] = undo_token
+            if receipt.get('written'):
+                _record_operation_log(
+                    conn, 'REMEMBER', 'team_memory', message_id,
+                    details=json.dumps(
+                        [{'kind': item['kind'], 'id': item['id']} for item in receipt['written']],
+                        ensure_ascii=False))
+            conn.commit()
+            return notice
+        except Exception:  # noqa: BLE001 - memory extraction must never fail the reply
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            logger.warning('team memory dialogue extraction failed', exc_info=True)
+            return {}
+        finally:
+            conn.close()
+
+    if outcome is not None:
+        outcome['remember'] = remember
+    return decorate
+
+
 @app.route('/api/inbox/threads/<thread_id>/reply', methods=['POST'])
 @login_required
 def inbox_thread_reply(thread_id):
@@ -9513,15 +9686,20 @@ def inbox_thread_reply(thread_id):
                 }}), 403
         key = _dialogue_idempotency_key(payload)
         conn.execute('BEGIN IMMEDIATE')
+        outcome = {}
         body = _dialogue.reply_human(
             conn, thread_id=thread_id, payload=payload, idempotency_key=key,
             actor=str(getattr(g, 'current_user', '') or ''),
             attachment_lookup=_dialogue_attachments,
+            decorate=_team_memory_remember_hook(payload, outcome),
         )
         conn.commit()
+        noticed = _attach_memory_notice(body, outcome, conn)
         answered = _ask_customer_answer(thread_id, (body.get('message') or {}).get('id'))
         if answered:
             body = {**body, 'thread': answered, 'answered': True}
+            if noticed:
+                _merge_message_notice(body, noticed)
         return jsonify(body)
     except _dialogue.DialogueError as error:
         conn.rollback()
@@ -9542,12 +9720,15 @@ def inbox_thread_resume(thread_id):
         payload = _dialogue_json_body()
         key = _dialogue_idempotency_key(payload)
         conn.execute('BEGIN IMMEDIATE')
+        outcome = {}
         body = _dialogue.resume_thread(
             conn, thread_id=thread_id, payload=payload, idempotency_key=key,
             actor=str(getattr(g, 'current_user', '') or ''),
             attachment_lookup=_dialogue_attachments,
+            decorate=_team_memory_remember_hook(payload, outcome),
         )
         conn.commit()
+        _attach_memory_notice(body, outcome, conn)
         return jsonify(body)
     except _dialogue.DialogueError as error:
         conn.rollback()
@@ -9745,8 +9926,47 @@ def _customer_ai_attachment_manifest(conn, thread_id, customer_id):
     return manifest
 
 
-def _customer_ai_context(conn, thread_id):
-    row, customer_id, customer = _customer_ai_thread(conn, thread_id)
+def _customer_thread_memory(conn, thread_id):
+    """Traits and the caller's own habits for one customer dialogue.
+
+    The two product screens (客户资料里的客户特点, 设置里的写作习惯) and the
+    generation context read the same rows through this function, so what a
+    member sees is what the next letter is given.  A failed read says so
+    instead of reading as "no rules".
+    """
+    row, customer_id, _customer = _customer_ai_thread(conn, thread_id)
+    member = str(getattr(g, 'current_user', '') or '')
+    try:
+        memory = team_memory.memory_block(
+            conn, member=member, task='inbox', customer_id=customer_id,
+            thread_id=thread_id)
+        # memory_block already filters by effective date and marks a failed
+        # section; keep each row's source and version so the screen can show
+        # where it came from.
+        for item in memory.get('customer_traits') or []:
+            item['customer_id'] = customer_id
+            item['version'] = str(item.get('updated_at') or item.get('effective_from') or '')
+        for item in memory.get('member_habits') or []:
+            item['version'] = str(item.get('updated_at') or item.get('effective_from') or '')
+        memory['unavailable'] = False
+    except Exception:  # noqa: BLE001 - the dialogue itself keeps working
+        logger.warning('customer team memory read failed', exc_info=True)
+        memory = {'customer_traits': [], 'member_habits': [],
+                  'company': {'rules': [], 'strategies': [], 'precedents': [],
+                              'habits': [], 'index': {}, 'counts': {},
+                              'unavailable': True},
+                  'unavailable': True,
+                  'warnings': ['记忆读取失败，本次先按对话和客户资料处理，不要把缺失当成没有限制']}
+    return row, customer_id, memory
+
+
+def _customer_ai_context(conn, thread_id, run_id=None):
+    row, customer_id, _customer = _customer_ai_thread(conn, thread_id)
+    row, customer_id, memory = _customer_thread_memory(conn, thread_id)
+    customer = _customer_record(conn, customer_id) or {}
+    for group in ('customer_traits', 'member_habits'):
+        for item in memory.get(group) or []:
+            item['version'] = str(item.get('updated_at') or item.get('effective_from') or '')
     return {
         'success': True,
         'mode': 'customer_restricted',
@@ -9757,6 +9977,12 @@ def _customer_ai_context(conn, thread_id):
         'open_tasks': [dict(item) for item in (_customer_tasks(conn, customer_id) or [])],
         'active_memories': _dialogue.list_customer_memories(
             conn, thread_id=thread_id, customer_id=customer_id, active_only=True),
+        'customer_traits': memory['customer_traits'],
+        'member_habits': memory['member_habits'],
+        'company_memories': memory.get('company') or {},
+        'memory_warnings': memory['warnings'],
+        'memory_unavailable': bool(memory.get('unavailable')),
+        'run_id': run_id,
         'rolling_summary': _dialogue.get_customer_summary(
             conn, thread_id=thread_id, customer_id=customer_id),
         'attachment_manifest': _customer_ai_attachment_manifest(conn, thread_id, customer_id),
@@ -9795,13 +10021,45 @@ def inbox_customer_thread_open(customer_id):
 def sela_customer_thread_context(thread_id):
     conn = get_db()
     try:
-        return jsonify(_customer_ai_context(conn, thread_id))
+        return jsonify(_customer_ai_context(
+            conn, thread_id, run_id=str(request.args.get('run_id') or '').strip()[:200] or None))
     except _dialogue.DialogueError as error:
         return _dialogue_error_response(error)
     except Exception:
         return _dialogue_write_failure('customer_context')
     finally:
         conn.close()
+
+
+@app.route('/api/inbox/customer-threads/<thread_id>/memory', methods=['GET'])
+@login_required
+def inbox_customer_thread_memory(thread_id):
+    """What this customer dialogue already remembers, for the dialogue screen.
+
+    The member sees the customer's shared traits and only their own habits —
+    the same rows the next generation is given — plus where each came from.
+    """
+    conn = get_db()
+    try:
+        _row, customer_id, memory = _customer_thread_memory(conn, thread_id)
+        items = [_team_memory_visible_trait(conn, item)
+                 for item in memory['customer_traits']]
+        response = jsonify({
+            'success': True,
+            'customer_id': customer_id,
+            'traits': items,
+            'habits': memory['member_habits'],
+            'warnings': memory['warnings'],
+            'unavailable': bool(memory.get('unavailable')),
+        })
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        return _dialogue_write_failure('customer_memory_read')
+    finally:
+        conn.close()
+    response.headers.update(_TEAM_MEMORY_NO_STORE)
+    return response
 
 
 @app.route('/api/integrations/sela/customer-threads', methods=['GET'])
@@ -9923,6 +10181,220 @@ def _append_suggestion_to_undo(conn, suggestion_id, before, after, undo_token):
                and str(item.get('id')) == str(suggestion_id) for item in entities):
         entities.append(_undo_entity('inbox_customer_suggestions', suggestion_id, before, after))
         _undo_action_update(conn, undo_token, entities=entities)
+
+
+# ---- Sela: one memory cursor, per-run usage and human feedback ----
+
+_TEAM_MEMORY_NO_STORE = {
+    'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+}
+
+
+@app.route('/api/integrations/sela/customer-threads/<thread_id>/memory-block', methods=['GET'])
+@login_required
+def sela_customer_thread_memory_block(thread_id):
+    """Everything a generation for this thread may use, in one read.
+
+    The member is the thread's owner (``before_request`` switched the request
+    to it), never a query parameter.  ``task`` selects which of the member's
+    scoped habits apply; ``run_id`` is echoed so the client can post its usage
+    back under the same id.
+    """
+    allowed = {'task', 'run_id', 'unattended'}
+    unknown = set(request.args.keys()) - allowed
+    if unknown:
+        return _sela_memories_error('记忆查询参数无效：' + ', '.join(sorted(unknown)))
+    task = str(request.args.get('task') or 'inbox').strip().lower()
+    if task not in company_memories.TASKS:
+        return _sela_memories_error('task 参数无效')
+    run_id = str(request.args.get('run_id') or '').strip()[:200] or None
+    unattended = str(request.args.get('unattended') or '').strip().lower() in ('1', 'true', 'yes')
+    conn = get_db()
+    try:
+        row, customer_id, _customer = _customer_ai_thread(conn, thread_id)
+        block = team_memory.memory_block(
+            conn, member=str(getattr(g, 'current_user', '') or ''), task=task,
+            customer_id=customer_id, thread_id=thread_id, run_id=run_id,
+            unattended=unattended)
+        # Sela needs a stamp per memory so a later delete is visible in a
+        # cached prompt.  The version is the row's own updated_at.
+        block['thread_id'] = thread_id
+        block['customer_id'] = customer_id
+        for group in ('customer_traits', 'member_habits'):
+            for item in block.get(group) or []:
+                item['version'] = str(item.get('updated_at') or item.get('effective_from') or '')
+    except _dialogue.DialogueError as error:
+        return _dialogue_error_response(error)
+    except Exception:
+        logger.exception('Sela memory block read failed')
+        return _sela_memories_error('记忆读取失败，已停止', 503)
+    finally:
+        conn.close()
+    response = jsonify(block)
+    response.headers.update(_TEAM_MEMORY_NO_STORE)
+    return response
+
+
+@app.route('/api/integrations/sela/customer-threads/<thread_id>/memory-usage', methods=['POST'])
+@login_required
+def sela_customer_thread_memory_usage(thread_id):
+    """Record which memories this run was given, claimed and how they checked out.
+
+    Idempotent per ``(run_id, kind, id)``: a retried run never doubles a row.
+    """
+    payload = _dialogue_json_body()
+    run_id = str(payload.get('run_id') or '').strip()
+    agent = str(payload.get('agent') or 'inbox').strip().lower()
+    items = payload.get('usage')
+    if not isinstance(items, list) or not items:
+        return _sela_memories_error('usage 必须是非空列表')
+    if len(items) > 200:
+        return _sela_memories_error('usage 条目过多')
+    if not run_id or len(run_id) > 200:
+        return _sela_memories_error('run_id 无效')
+    if agent not in company_memories.TASKS:
+        return _sela_memories_error('agent 无效')
+    conn = get_db()
+    try:
+        row, customer_id, _customer = _customer_ai_thread(conn, thread_id)
+        member = str(getattr(g, 'current_user', '') or '')
+        conn.execute('BEGIN IMMEDIATE')
+        written = team_memory.record_usage(
+            conn, run_id=run_id, agent=agent, member=member, items=items,
+            thread_id=thread_id, customer_id=customer_id,
+            run_record_path=str(payload.get('run_record_path') or '')[:500],
+            metadata=payload.get('metadata') if isinstance(payload.get('metadata'), dict) else {})
+        conn.commit()
+    except _dialogue.DialogueError as error:
+        conn.rollback()
+        return _dialogue_error_response(error)
+    except team_memory.TeamMemoryError as exc:
+        conn.rollback()
+        return jsonify(exc.body()), exc.status
+    except Exception:
+        conn.rollback()
+        logger.exception('Sela memory usage write failed')
+        return _sela_memories_error('使用记录写入失败', 503)
+    finally:
+        conn.close()
+    response = jsonify({'success': True, 'written': written, 'run_id': run_id})
+    response.headers.update(_TEAM_MEMORY_NO_STORE)
+    return response
+
+
+@app.route('/api/integrations/sela/customer-threads/<thread_id>/memory-feedback', methods=['POST'])
+@login_required
+def sela_customer_thread_memory_feedback(thread_id):
+    """What a generation did with the memory it was given.
+
+    A ``correction`` (the person changed a letter and said so) becomes a
+    confirmed habit; an ``observed`` edit seen twice becomes a weak one.
+    ``rejected``/``delete`` feedback removes a row the model should not have
+    used.  Only this thread's own customer and the owner's own habits can be
+    touched; anything else is refused.
+    """
+    payload = _dialogue_json_body()
+    action = str(payload.get('action') or '').strip().lower()
+    if action not in ('correction', 'observed', 'rejected', 'delete'):
+        return _sela_memories_error('action 无效')
+    kind = str(payload.get('kind') or '').strip()
+    memory_id = str(payload.get('id') or '').strip()
+    run_id = str(payload.get('run_id') or '').strip()[:200]
+    conn = get_db()
+    try:
+        row, customer_id, _customer = _customer_ai_thread(conn, thread_id)
+        member = str(getattr(g, 'current_user', '') or '')
+        conn.execute('BEGIN IMMEDIATE')
+        result = {}
+        if action in ('delete', 'rejected'):
+            if kind == 'customer_trait':
+                trait = team_memory.get_trait(conn, memory_id)
+                if not trait or _team_memory_trait_customer_id(conn, trait.get('account_id')) != customer_id:
+                    raise team_memory.NotFound('记忆不存在')
+                item, _ = team_memory.retire_trait(
+                    conn, memory_id, actor=member,
+                    reason=str(payload.get('reason') or action))
+            elif kind == 'member_habit':
+                habit = team_memory.get_habit(conn, memory_id)
+                if not habit:
+                    raise team_memory.NotFound('记忆不存在')
+                if habit.get('account_id'):
+                    account_id, _customer = team_memory.account_id_for_customer(conn, customer_id)
+                    if str(habit.get('account_id')) != str(team_memory._account_uuid(account_id)):
+                        raise team_memory.NotFound('记忆不存在')
+                item, _ = team_memory.retire_habit(
+                    conn, memory_id, member=member,
+                    reason=str(payload.get('reason') or action))
+            else:
+                raise team_memory.ValidationError('kind 无效')
+            result['memory'] = item
+        elif kind == 'member_habit':
+            content = str(payload.get('content') or '').strip()
+            topic_key = str(payload.get('topic_key') or '').strip()
+            structured = payload.get('structured') if isinstance(payload.get('structured'), dict) else {}
+            if action == 'correction':
+                item, _entities, created = team_memory.create_habit(
+                    conn, member=member, task_scope=str(payload.get('task_scope') or 'any'),
+                    customer_id=payload.get('customer_id') or None,
+                    topic_key=topic_key, content=content, structured=structured,
+                    strength='explicit',
+                    evidence=[{'type': 'correction', 'run_id': run_id,
+                               'thread_id': thread_id}],
+                    confirmed=True)
+                result.update({'memory': item, 'created': created})
+            else:
+                if not topic_key:
+                    raise team_memory.ValidationError('topic_key 无效')
+                draft_id = str(payload.get('draft_id') or '').strip()[:200]
+                source = draft_id or run_id
+                if not source:
+                    raise team_memory.ValidationError('run_id 或 draft_id 无效')
+                entry = {'type': 'edit', 'run_id': run_id, 'thread_id': thread_id}
+                if draft_id:
+                    entry['draft_id'] = draft_id
+                diff = str(payload.get('diff') or '').strip()[:200]
+                if diff:
+                    entry['diff'] = diff
+                evidence = [entry]
+                item, _entities, promoted = team_memory.observe_habit(
+                    conn, member=member, topic_key=topic_key, content=content,
+                    task_scope=str(payload.get('task_scope') or 'any'),
+                    customer_id=payload.get('customer_id') or None,
+                    structured=structured, evidence=evidence)
+                result.update({'memory': item, 'promoted': promoted})
+        elif kind == 'customer_trait':
+            content = str(payload.get('content') or '').strip()
+            item, _entities = team_memory.create_trait(
+                conn, actor=member, customer_id=customer_id,
+                topic_key=str(payload.get('topic_key') or ''),
+                content=content, source_kind='human_correction',
+                structured=payload.get('structured'),
+                evidence=[{'type': 'correction', 'run_id': run_id, 'thread_id': thread_id}],
+                source_thread_id=thread_id, confirmed=True)
+            result['memory'] = item
+        else:
+            raise team_memory.ValidationError('kind 无效')
+        if result.get('memory'):
+            _record_operation_log(
+                conn, 'FEEDBACK', 'team_memory', str(result['memory'].get('id') or ''),
+                details=json.dumps({'action': action, 'kind': kind, 'run_id': run_id},
+                                   ensure_ascii=False))
+        conn.commit()
+    except _dialogue.DialogueError as error:
+        conn.rollback()
+        return _dialogue_error_response(error)
+    except team_memory.TeamMemoryError as exc:
+        conn.rollback()
+        return jsonify(exc.body()), exc.status
+    except Exception:
+        conn.rollback()
+        logger.exception('Sela memory feedback failed')
+        return _sela_memories_error('记忆反馈失败', 503)
+    finally:
+        conn.close()
+    response = jsonify({'success': True, **result})
+    response.headers.update(_TEAM_MEMORY_NO_STORE)
+    return response
 
 
 _CUSTOMER_CONTACT_CARD_FIELDS = ('name', 'title', 'email', 'phone', 'whatsapp', 'linkedin',
@@ -12062,6 +12534,411 @@ def _sela_memories_error(message, status=400, code=None, details=None):
     return response, status
 
 
+# ========== 团队记忆：客户特点（共享）与个人习惯（私有） ==========
+
+def _team_memory_error(exc):
+    """One error envelope for every team-memory failure."""
+    if isinstance(exc, team_memory.TeamMemoryError):
+        return jsonify(exc.body()), exc.status
+    if isinstance(exc, sqlite3.IntegrityError):
+        return jsonify({'error': '同主题已有生效条目，或数据不符合约束',
+                        'code': 'memory_conflict'}), 409
+    logger.exception('team memory operation failed')
+    return jsonify({'error': '记忆操作失败，原数据未被修改', 'code': 'memory_failed'}), 503
+
+
+def _team_memory_payload():
+    payload = request.get_json(silent=True)
+    return payload if isinstance(payload, dict) else {}
+
+
+def _team_memory_actor():
+    return str(getattr(g, 'current_user', '') or '')
+
+
+def _team_memory_trait_customer_id(conn, account_id):
+    """The current member's own customer id for a shared account UUID."""
+    if not account_id:
+        return None
+    if team_memory.is_postgres():
+        try:
+            row = conn.execute(
+                '''SELECT id FROM trosa.customer_records
+                    WHERE account_id=?::uuid AND deleted_at IS NULL
+                      AND trosa.compat_current_user()=? LIMIT 1''',
+                (str(account_id), getattr(g, 'current_user', '')),
+            ).fetchone()
+        except Exception:  # noqa: BLE001 - unreadable scope is "not their customer"
+            return None
+        return int(row['id']) if row else None
+    # SQLite: account ids are derived from the member-local customer id.
+    raw = str(account_id)
+    if raw.startswith('legacy:') and raw[7:].isdigit():
+        return int(raw[7:])
+    return None
+
+
+def _team_memory_visible_trait(conn, trait):
+    """Replace the opaque account id with the caller's own customer id."""
+    item = team_memory._public_source(trait, viewer=getattr(g, 'current_user', None))
+    item['customer_id'] = _team_memory_trait_customer_id(conn, trait.get('account_id'))
+    # The organization-wide account id is opaque and only meaningful under
+    # PostgreSQL; the SQLite development store keeps the member-local key as
+    # text, which is an implementation detail the screen has no use for.
+    if team_memory.is_postgres():
+        item['account_id'] = str(trait.get('account_id') or '')
+    else:
+        item.pop('account_id', None)
+    item['shared'] = True
+    return item
+
+
+@app.route('/api/team-memory/traits', methods=['GET'])
+@login_required
+def team_memory_traits_list():
+    """Customer traits of one customer, as its working members may see them."""
+    raw_customer = str(request.args.get('customer_id') or '').strip()
+    if not raw_customer.isdigit():
+        return jsonify({'error': 'customer_id 无效', 'code': 'invalid_request'}), 400
+    status = str(request.args.get('status') or 'active').strip().lower()
+    if status not in ('active', 'candidate', 'superseded', 'retired', 'all'):
+        return jsonify({'error': 'status 参数无效', 'code': 'invalid_request'}), 400
+    conn = get_db()
+    try:
+        traits = team_memory.list_traits(conn, customer_id=int(raw_customer), status=status)
+        items = [_team_memory_visible_trait(conn, item) for item in traits]
+    except Exception as exc:
+        return _team_memory_error(exc)
+    finally:
+        conn.close()
+    response = jsonify({'success': True, 'traits': items,
+                        'can_edit': bool(_team_memory_actor()),
+                        'status': status})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.route('/api/team-memory/traits/<trait_id>', methods=['GET'])
+@login_required
+def team_memory_trait_get(trait_id):
+    conn = get_db()
+    try:
+        trait = team_memory.get_trait(conn, trait_id)
+        if not trait:
+            return jsonify({'error': '记忆不存在', 'code': 'not_found'}), 404
+        customer_id = _team_memory_trait_customer_id(conn, trait.get('account_id'))
+        if not customer_id:
+            # Not this member's customer: behave exactly like a missing row.
+            return jsonify({'error': '记忆不存在', 'code': 'not_found'}), 404
+        item = _team_memory_visible_trait(conn, trait)
+        item['usage'] = team_memory.usage_for_memory(
+            conn, 'customer_trait', trait_id, limit=20)
+    except Exception as exc:
+        return _team_memory_error(exc)
+    finally:
+        conn.close()
+    return jsonify({'success': True, 'trait': item})
+
+
+@app.route('/api/team-memory/traits', methods=['POST'])
+@login_required
+def team_memory_trait_create():
+    """Record one customer trait by hand (or correct an existing one)."""
+    payload = _team_memory_payload()
+    raw_customer = payload.get('customer_id')
+    try:
+        customer_id = int(raw_customer)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'customer_id 无效', 'code': 'invalid_request'}), 400
+    actor = _team_memory_actor()
+    conn = get_db()
+    try:
+        conn.execute('BEGIN')
+        item, entities = team_memory.create_trait(
+            conn, actor=actor, customer_id=customer_id,
+            topic_key=str(payload.get('topic_key') or ''),
+            content=str(payload.get('content') or ''),
+            source_kind=str(payload.get('source_kind') or 'human_statement'),
+            structured=payload.get('structured'),
+            evidence=payload.get('evidence'),
+            supersedes_id=payload.get('supersedes_id'),
+            confirmed=True,
+        )
+        _record_operation_log(
+            conn, 'CREATE', 'customer_trait', item['id'],
+            details=json.dumps({'id': item['id'], 'topic_key': item['topic_key'],
+                                'content': item['content']}, ensure_ascii=False))
+        undo_token = _create_undo_action(
+            conn, 'CREATE_CUSTOMER_TRAIT', 'customer_trait', item['id'], entities,
+            '撤销记住客户特点')
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        return _team_memory_error(exc)
+    finally:
+        conn.close()
+    visible = dict(item)
+    item_customer = customer_id
+    visible['customer_id'] = item_customer
+    return jsonify({'success': True, 'trait': visible,
+                    'undo_token': undo_token}), 201
+
+
+@app.route('/api/team-memory/traits/<trait_id>', methods=['PATCH'])
+@login_required
+def team_memory_trait_update(trait_id):
+    """Correct a trait: the old version is superseded, not edited in place."""
+    payload = _team_memory_payload()
+    conn = get_db()
+    try:
+        current = team_memory.get_trait(conn, trait_id)
+        if not current:
+            return jsonify({'error': '记忆不存在', 'code': 'not_found'}), 404
+        customer_id = _team_memory_trait_customer_id(conn, current.get('account_id'))
+        if not customer_id:
+            return jsonify({'error': '记忆不存在', 'code': 'not_found'}), 404
+        if current.get('status') != 'active':
+            return jsonify({'error': '这条记忆已经不在使用中', 'code': 'memory_conflict'}), 409
+        conn.execute('BEGIN')
+        item, entities = team_memory.create_trait(
+            conn, actor=_team_memory_actor(), customer_id=customer_id,
+            topic_key=str(payload.get('topic_key') or current['topic_key']),
+            content=str(payload.get('content') or ''),
+            source_kind='human_correction',
+            structured=payload.get('structured') if payload.get('structured') is not None
+            else current.get('structured'),
+            evidence=[{'type': 'correction', 'of': trait_id}],
+            supersedes_id=trait_id,
+            confirmed=True,
+        )
+        _record_operation_log(
+            conn, 'UPDATE', 'customer_trait', item['id'],
+            details=json.dumps({'id': item['id'], 'supersedes_id': trait_id,
+                                'content': item['content']}, ensure_ascii=False))
+        undo_token = _create_undo_action(
+            conn, 'CORRECT_CUSTOMER_TRAIT', 'customer_trait', item['id'], entities,
+            '撤销纠正客户特点')
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        return _team_memory_error(exc)
+    finally:
+        conn.close()
+    visible = dict(item)
+    visible['customer_id'] = customer_id
+    return jsonify({'success': True, 'trait': visible, 'undo_token': undo_token})
+
+
+@app.route('/api/team-memory/traits/<trait_id>/delete', methods=['POST'])
+@login_required
+def team_memory_trait_delete(trait_id):
+    """Forget a trait immediately and block its source from bringing it back."""
+    payload = _team_memory_payload()
+    conn = get_db()
+    try:
+        current = team_memory.get_trait(conn, trait_id)
+        if not current:
+            return jsonify({'error': '记忆不存在', 'code': 'not_found'}), 404
+        if not _team_memory_trait_customer_id(conn, current.get('account_id')):
+            return jsonify({'error': '记忆不存在', 'code': 'not_found'}), 404
+        conn.execute('BEGIN')
+        item, result = team_memory.delete_trait(
+            conn, trait_id, actor=_team_memory_actor(),
+            reason=str(payload.get('reason') or ''))
+        _record_operation_log(
+            conn, 'DELETE', 'customer_trait', trait_id,
+            details=json.dumps({'id': trait_id, 'content': item['content']},
+                               ensure_ascii=False))
+        undo_token = _create_undo_action(
+            conn, 'DELETE_CUSTOMER_TRAIT', 'customer_trait', trait_id,
+            result['entities'], '撤销删除客户特点')
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        return _team_memory_error(exc)
+    finally:
+        conn.close()
+    return jsonify({'success': True, 'trait': item, 'undo_token': undo_token})
+
+
+@app.route('/api/team-memory/habits', methods=['GET'])
+@login_required
+def team_memory_habits_list():
+    """The caller's own habits.  There is no way to name another member."""
+    status = str(request.args.get('status') or 'active').strip().lower()
+    if status not in ('active', 'candidate', 'retired', 'all'):
+        return jsonify({'error': 'status 参数无效', 'code': 'invalid_request'}), 400
+    task_scope = str(request.args.get('task_scope') or '').strip().lower() or None
+    if task_scope and task_scope not in team_memory.HABIT_TASK_SCOPES:
+        return jsonify({'error': 'task_scope 参数无效', 'code': 'invalid_request'}), 400
+    raw_customer = str(request.args.get('customer_id') or '').strip()
+    customer_id = int(raw_customer) if raw_customer.isdigit() else None
+    conn = get_db()
+    try:
+        items = team_memory.list_habits(
+            conn, member=_team_memory_actor(), task_scope=task_scope,
+            customer_id=customer_id, status=status)
+    except Exception as exc:
+        return _team_memory_error(exc)
+    finally:
+        conn.close()
+    response = jsonify({'success': True, 'habits': items, 'member': _team_memory_actor()})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.route('/api/team-memory/habits', methods=['POST'])
+@login_required
+def team_memory_habit_create():
+    payload = _team_memory_payload()
+    raw_customer = payload.get('customer_id')
+    customer_id = None
+    if raw_customer not in (None, ''):
+        try:
+            customer_id = int(raw_customer)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'customer_id 无效', 'code': 'invalid_request'}), 400
+    member = _team_memory_actor()
+    conn = get_db()
+    try:
+        conn.execute('BEGIN')
+        item, entities, created = team_memory.create_habit(
+            conn, member=member,
+            task_scope=str(payload.get('task_scope') or 'any'),
+            customer_id=customer_id,
+            topic_key=str(payload.get('topic_key') or ''),
+            content=str(payload.get('content') or ''),
+            structured=payload.get('structured'),
+            strength='explicit',
+            evidence=[{'type': 'settings'}],
+            confirmed=True,
+        )
+        _record_operation_log(
+            conn, 'CREATE' if created else 'UPDATE', 'member_habit', item['id'],
+            details=json.dumps({'id': item['id'], 'topic_key': item['topic_key']},
+                               ensure_ascii=False))
+        undo_token = _create_undo_action(
+            conn, 'CREATE_MEMBER_HABIT', 'member_habit', item['id'], entities,
+            '撤销记住个人习惯')
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        return _team_memory_error(exc)
+    finally:
+        conn.close()
+    return jsonify({'success': True, 'habit': item, 'created': created,
+                    'undo_token': undo_token}), 201 if created else 200
+
+
+@app.route('/api/team-memory/habits/<habit_id>', methods=['DELETE'])
+@app.route('/api/team-memory/habits/<habit_id>/delete', methods=['POST'])
+@login_required
+def team_memory_habit_delete(habit_id):
+    conn = get_db()
+    try:
+        conn.execute('BEGIN')
+        item, entity = team_memory.retire_habit(
+            conn, habit_id, member=_team_memory_actor(),
+            reason=str(_team_memory_payload().get('reason') or ''))
+        _record_operation_log(
+            conn, 'DELETE', 'member_habit', habit_id,
+            details=json.dumps({'id': habit_id, 'topic_key': item['topic_key']},
+                               ensure_ascii=False))
+        undo_token = _create_undo_action(
+            conn, 'DELETE_MEMBER_HABIT', 'member_habit', habit_id, [entity],
+            '撤销删除个人习惯')
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        return _team_memory_error(exc)
+    finally:
+        conn.close()
+    return jsonify({'success': True, 'habit': item, 'undo_token': undo_token})
+
+
+def _team_memory_visible_usage(conn, run_id):
+    """A run's receipt, trimmed to what the caller may see, with what each row said.
+
+    A receipt names the member a habit belonged to and the customer a trait
+    belongs to.  Habits are private to their member; a trait shows only when
+    the caller has its customer.  Each visible row also carries its current
+    text and a short source label, which is what the 依据 panel shows next to
+    "injected / declared / checked".
+    """
+    member = _team_memory_actor()
+    visible = []
+    for item in team_memory.usage_for_run(conn, run_id, viewer=member):
+        kind = item.get('kind')
+        if kind == 'customer_trait':
+            trait = team_memory.get_trait(conn, str(item.get('id') or ''))
+            customer_id = _team_memory_trait_customer_id(conn, (trait or {}).get('account_id'))
+            if not customer_id:
+                continue
+            item['customer_id'] = customer_id
+            item['title'] = '客户特点'
+            item['content'] = str((trait or {}).get('content') or '')
+            item['source'] = {
+                'human_statement': '你记下的', 'human_correction': '你纠正过',
+                'customer_committed': '客户来信里说过',
+                'suggestion_confirmed': '确认过助手建议', 'system_observed': '系统观察',
+            }.get(str((trait or {}).get('source_kind') or ''), '你记下的')
+        elif kind == 'member_habit':
+            habit = team_memory.get_habit(conn, str(item.get('id') or ''))
+            item['title'] = '写作习惯'
+            item['content'] = str((habit or {}).get('content') or '')
+            item['source'] = ('重复改稿形成' if (habit or {}).get('strength') == 'observed'
+                              else '你明确要求')
+        else:
+            item['title'] = '公司口径'
+        visible.append(item)
+    return visible
+
+
+@app.route('/api/team-memory/usage', methods=['GET'])
+@login_required
+def team_memory_usage():
+    """Which memories one run was given, claimed and verified."""
+    run_id = str(request.args.get('run_id') or '').strip()
+    if not run_id or len(run_id) > 200:
+        return jsonify({'error': 'run_id 无效', 'code': 'invalid_request'}), 400
+    conn = get_db()
+    try:
+        items = _team_memory_visible_usage(conn, run_id)
+    except Exception as exc:
+        return _team_memory_error(exc)
+    finally:
+        conn.close()
+    response = jsonify({'success': True, 'run_id': run_id, 'usage': items})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.route('/api/team-memory/overview', methods=['GET'])
+@login_required
+def team_memory_overview():
+    """What one customer's dialogue screen shows: traits plus this member's habits."""
+    raw_customer = str(request.args.get('customer_id') or '').strip()
+    if not raw_customer.isdigit():
+        return jsonify({'error': 'customer_id 无效', 'code': 'invalid_request'}), 400
+    customer_id = int(raw_customer)
+    conn = get_db()
+    try:
+        traits = [_team_memory_visible_trait(conn, item) for item in
+                  team_memory.list_traits(conn, customer_id=customer_id, status='active')]
+        for item in traits:
+            item['customer_id'] = customer_id
+        habits = team_memory.active_habits_for(
+            conn, member=_team_memory_actor(), task_scope='inbox', customer_id=customer_id,
+            limit=20)
+    except Exception as exc:
+        return _team_memory_error(exc)
+    finally:
+        conn.close()
+    response = jsonify({'success': True, 'traits': traits, 'habits': habits})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 @app.route('/api/integrations/sela/memories', methods=['GET'])
 @login_required
 @sela_service_required
@@ -12115,6 +12992,99 @@ def sela_integration_memories():
         conn.close()
     response = jsonify(body)
     response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return response
+
+
+@app.route('/api/integrations/sela/memory-block', methods=['GET'])
+@login_required
+@sela_service_required
+def sela_integration_memory_block():
+    """The company-line memory block for a service run that is not a thread.
+
+    The service identity is mapped to its own member server-side; an unattended
+    company task gets no personal habits (``unattended=1`` is the default and
+    only an explicit ``unattended=0`` turns it off, for a run that represents a
+    person).  Customer traits are only included when the caller names the
+    customer and that customer is in the identity's own scope.
+    """
+    allowed = {'task', 'for', 'customer_id', 'run_id', 'unattended'}
+    unknown = set(request.args.keys()) - allowed
+    if unknown:
+        return _sela_memories_error('记忆查询参数无效：' + ', '.join(sorted(unknown)))
+    task = str(request.args.get('task') or request.args.get('for') or 'writer').strip().lower()
+    if task not in company_memories.TASKS:
+        return _sela_memories_error('task 参数无效')
+    customer_id = None
+    raw_customer = str(request.args.get('customer_id') or '').strip()
+    if raw_customer:
+        if not raw_customer.isdigit():
+            return _sela_memories_error('customer_id 无效')
+        customer_id = int(raw_customer)
+    run_id = str(request.args.get('run_id') or '').strip()[:200] or None
+    unattended = str(request.args.get('unattended') or '1').strip().lower() not in ('0', 'false', 'no')
+    member = str(getattr(g, 'current_user', '') or '')
+    conn = get_db()
+    try:
+        block = team_memory.memory_block(
+            conn, member=member, task=task, customer_id=customer_id,
+            run_id=run_id, unattended=unattended)
+        for group in ('customer_traits', 'member_habits'):
+            for item in block.get(group) or []:
+                item['version'] = str(item.get('updated_at') or item.get('effective_from') or '')
+    except Exception:
+        logger.exception('Sela memory block read failed')
+        return _sela_memories_error('记忆读取失败，已停止', 503)
+    finally:
+        conn.close()
+    response = jsonify(block)
+    response.headers.update(_TEAM_MEMORY_NO_STORE)
+    return response
+
+
+@app.route('/api/integrations/sela/memory-usage', methods=['POST'])
+@login_required
+@sela_service_required
+def sela_integration_memory_usage():
+    """Usage receipt for a service run that is not tied to a customer thread."""
+    payload = request.get_json(silent=True)
+    payload = payload if isinstance(payload, dict) else {}
+    run_id = str(payload.get('run_id') or '').strip()
+    agent = str(payload.get('agent') or '').strip().lower()
+    items = payload.get('usage')
+    if not run_id or len(run_id) > 200:
+        return _sela_memories_error('run_id 无效')
+    if agent not in company_memories.TASKS:
+        return _sela_memories_error('agent 无效')
+    if not isinstance(items, list) or not items or len(items) > 200:
+        return _sela_memories_error('usage 必须是非空列表且不超过 200 条')
+    member = str(getattr(g, 'current_user', '') or '')
+    customer_id = None
+    if str(payload.get('customer_id') or '').strip():
+        try:
+            customer_id = int(payload.get('customer_id'))
+        except (TypeError, ValueError):
+            return _sela_memories_error('customer_id 无效')
+    thread_id = str(payload.get('thread_id') or '').strip() or None
+    conn = get_db()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        written = team_memory.record_usage(
+            conn, run_id=run_id, agent=agent, member=member, items=items,
+            thread_id=thread_id, customer_id=customer_id,
+            run_record_path=str(payload.get('run_record_path') or '')[:500],
+            metadata=payload.get('metadata') if isinstance(payload.get('metadata'), dict) else {})
+        conn.commit()
+    except team_memory.TeamMemoryError as exc:
+        conn.rollback()
+        return jsonify(exc.body()), exc.status
+    except Exception:
+        conn.rollback()
+        logger.exception('Sela memory usage write failed')
+        return _sela_memories_error('使用记录写入失败', 503)
+    finally:
+        conn.close()
+    response = jsonify({'success': True, 'written': written, 'run_id': run_id})
+    response.headers.update(_TEAM_MEMORY_NO_STORE)
     return response
 
 
@@ -22074,6 +23044,10 @@ def undo_action(token):
             status = 409 if '再次修改' in error else 404
             return jsonify({'error': error, 'undo_blocked': status == 409}), status
         conn.commit()
+    except team_memory.Conflict as exc:
+        conn.rollback()
+        conn.close()
+        return jsonify({'error': exc.message, 'undo_blocked': True}), 409
     except Exception as exc:
         conn.rollback()
         conn.close()
