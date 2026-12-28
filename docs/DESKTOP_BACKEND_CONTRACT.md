@@ -1,0 +1,72 @@
+# 桌面端与后端接口契约
+
+本文记录 Trosa 桌面端（`agent/desktop-ui` 分支的 Electron 外壳）实际依赖的后端行为、本次为正式交付补齐的契约，以及上线前仍需桌面端或运维配合的事项。桌面端加载的就是服务端 SPA，业务逻辑只在服务端维护，没有第二套接口。
+
+## 认证与会话
+
+- `POST /api/auth/login` / `POST /api/auth/logout` / `GET /api/auth/me` 与网页端共用同一套 Flask 签名会话 cookie（`HttpOnly`、`SameSite=Lax`、生产 `Secure`，`SESSION_REFRESH_EACH_REQUEST` 滑动续期，默认 720 小时）。
+- `GET /api/auth/me` 永远返回 200：未登录、会话失效或账号已停用时 `logged_in: false`，桌面端据此回到登录界面；其它业务接口此时返回 401 `{error: '未登录', login_required: true}`。
+- 登录成功与退出登录都会清空整个会话 cookie。退出后不能残留 OAuth state 等上一账号的会话字段。
+- 多设备可以同时持有各自的服务端签名 cookie；同一浏览器切换账号时请先调用 `POST /api/auth/logout` 再登录，避免沿用上一账号的 `gmail_oauth_state`。
+- 服务端没有按设备维度的会话表；改 PIN 版本或轮换 `CRM_SESSION_SECRET` 会让所有设备的登录态失效，这是现有设计，桌面端按 401 处理重新登录即可。
+
+## 记录沟通：幂等与重试
+
+`POST /api/customers/<id>/follow_history`
+
+- 新增支持 `Idempotency-Key` 请求头（也支持 `X-Idempotency-Key`，或请求体 `idempotency_key` / `client_request_id`）。格式须为 1–128 位 `[A-Za-z0-9._:-]`；请求头和请求体的键不一致返回 400。
+- 有幂等键时按 `(customer_id, source, 'idem:<key>')` 去重。重复提交返回 200，响应带 `duplicate: true`，`id` 是原沟通记录 id，`task_id` 为 `null`、`undo_token` 为空字符串；不会新增沟通记录、不会再次自动完成下一条逾期待办、不会重复创建/合并待办、不会新增 undo 记录或操作日志。
+- 没有幂等键但 `source == 'desktop_quick_capture'` 时，服务端对 10 分钟内 `customer_id / activity_content / activity_result / next_plan / direction / follow_date` 完全一致的记录做兜底去重，返回同样的 `duplicate: true` 重放响应。桌面端仍应在每次「保存记录」提交时生成新的幂等键，并在同一提交的网络重试中复用；新的一次提交使用新键。
+- 首次成功响应形态不变，仅额外包含 `duplicate: false`。
+- 客户端超时（桌面端当前 30 秒）短于原文摘要可能耗时（服务端预算 60 秒）；超时重试现在不会产生重复记录。
+
+## 截图与附件上传
+
+`POST /api/customers/<id>/files`
+
+- 上传按 `(customer_id, sha256, category, 未删除)` 去重：内容相同的重复上传不再新增文件记录或占用磁盘，直接复用已有记录返回 `duplicate: true`；响应 `created` 按本次上传顺序排列，每项包含 `duplicate` 布尔值。
+- 写入数据库失败时会清理本次已经落盘的临时文件，不再留下孤儿文件。
+- `created[0].id` 仍可作为截图记录 id 使用。
+
+## Gmail 授权与深链接回跳
+
+- `GET /api/integrations/gmail/authorize`：
+  - 未登录且带 `desktop=1`（或浏览器 `Accept` 接受 HTML）时，302 到 SPA `/?gmail=login_required`（桌面流程附带 `desktop=1`），不再把原始 401 JSON 展示给系统浏览器；纯 API 调用仍返回 401 JSON。
+  - 已登录时在会话中保存 state；`desktop=1` 会一并记录在 state 中，有效期 10 分钟。
+- `GET /api/integrations/gmail/oauth/callback`：
+  - state 必须与当前浏览器登录会话一致，校验通过后才消费 state。
+  - `desktop=1` 的流程最终 302 到 `trosa://auth-complete?gmail=<status>`，状态为 `connected` / `denied` / `failed` / `invalid_state`；普通网页流程仍 302 回 SPA `/?gmail=<status>`。
+  - 浏览器在回调时已退出登录时，保留 state，302 回 SPA `/?gmail=login_required`。
+  - SPA 的 `showGmailOAuthNotice` 已补充 `login_required` 文案。
+- 关键边界：桌面端 Electron 的 cookie 与系统浏览器不共享。授权必须在系统浏览器里已经登录**同一个 Trosa 账号**；如果系统浏览器未登录，会看到 `login_required` 提示，登录后再点一次连接即可。授权绑定当前浏览器会话的保护不能去掉，否则会引入 OAuth 登录 CSRF。
+- 桌面端建议把系统浏览器打开的授权地址改为 `/api/integrations/gmail/authorize?desktop=1`（现有 `external.js` 的 `handleCompletion` 已支持 `trosa://auth-complete`）。未改之前授权仍可完成，桌面端通过 5 秒轮询 `/api/integrations/gmail/status` 感知结果。
+
+## 轮询与负载
+
+- `GET /api/inbox/counts` 现在直接从 open 条目按问题分组计算计数，沿用与 `/api/inbox` 相同的 `question_key` 主条目、`question_kind` 和 `SEND_APPROVAL` 退休规则，但不再构造完整问题、客户资料和归属建议。桌面端 45 秒轮询的开销明显降低；`/api/inbox` 未命中缓存时仍走完整构建。
+- `GET /api/reminders/today`、`GET /api/integrations/gmail/status` 维持轻量只读；45 秒一次的频率对服务端负载可接受。
+- `GET /api/changes` 仍可用作文本 token 的变更探测（返回 `{token}`），没有实现条件 ETag/304；响应带 `Cache-Control: no-store`。桌面端目前未使用它，若后续需要比轮询更细的刷新，可按 token 变化触发 SPA 刷新。
+- 后台 Gmail 同步写入不会主动清空 `_INBOX_CACHE`，最迟在 30 秒缓存过期或下一次写请求后反映到计数。
+
+## 版本与兼容
+
+- `/api/version` 保持公开，返回 `APP_VERSION`（`app.py`、`app/static/app*.js`、`index.html`、`swiss-d.css` 内容哈希前 12 位；重启不变，内容变才变）。
+- 桌面窗口加载服务端 SPA，页面脚本和后端同版发布，不需要客户端二次发版；主进程直接调用的接口（`/api/auth/*`、`/api/reminders/today`、`/api/inbox/counts`、`/api/integrations/gmail/*`、`/api/customers/<id>/follow_history`、`/api/customers/<id>/files`）只做向后兼容的增补（新增可选请求头/字段、响应增加 `duplicate`）。
+- 版本轮换仍以服务端滚动发布为准：桌面主进程不要在启动时缓存 `/api/version` 作为写入前置条件；若未来需要强版本门槛，应先加能力协商字段。
+
+## 可观测性
+
+- 慢请求日志（默认阈值 1000ms，`TRADE_OS_SLOW_REQUEST_LOG_MS`）新增 `client=` 字段：优先取 `X-Trosa-Client` 头（清洗为 `[A-Za-z0-9._-]` 后最多 32 位并转小写），否则按 User-Agent 中的 `TrosaDesktop` / `Electron` 识别为 `desktop`，其余记为 `web`。日志仍只记录 query 参数名，不记录值。
+- 桌面端可在主进程请求附加 `X-Trosa-Client: desktop/<version>`，便于区分 Web 与桌面端的慢请求和错误。
+- Gmail 授权失败写入服务端 warning 日志（只含用户名与错误类型），回调结果通过 `gmail=` 状态或深链接返回，不记录 code/token。
+
+## 正式上线前仍需注意
+
+1. 系统浏览器必须登录与桌面端相同的 Trosa 账号后才能完成 Gmail 授权；需要桌面端 UI 明确引导。
+2. WorkBuddy 登录轮询 `_pending_logins` 为进程内存态，服务重启后需重新发起；单进程 Waitress 下正常，未来多进程部署前需改为共享存储。
+3. 服务端无按设备吊销会话的能力；如需远程强制下线，需要新增会话版本或会话表（目前只支持全局改密/轮换 secret）。
+4. Gmail 一个成员只有一个授权槽位，重新授权会覆盖旧 refresh token；同一 Gmail 账号目前也未限制只能被一个成员绑定，上线前按运营要求决定是否加唯一性校验。
+5. `CRM_SESSION_SECRET` 同时用于会话签名和 Gmail token 加密回退密钥，轮换前需先配置独立的 `GMAIL_TOKEN_ENCRYPTION_KEY`，否则已授权 Gmail 会失效需重新连接。
+6. `GET /api/changes` 不探测附件表变更，也没有真实 ETag/304；桌面端如需增量刷新列表，优先扩展探针而不是另起接口。
+7. 登录限流 `_PIN_ATTEMPTS` 是进程内内存计数，重启清零；单进程部署够用，多进程前需迁移到共享存储。
+8. 桌面端当前未发送 `Idempotency-Key`、Gmail 授权未带 `desktop=1`，属于桌面端可选的配合改动；服务端兜底已保证未改版桌面端重试不重复写入。

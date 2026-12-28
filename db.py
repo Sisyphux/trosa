@@ -1212,6 +1212,7 @@ USER_TABLE_SQL = [
         contact_id INTEGER,
         related_task_id INTEGER,
         source TEXT DEFAULT 'manual',
+        source_reference TEXT DEFAULT '',
         is_reported INTEGER DEFAULT 0,
         is_deleted INTEGER DEFAULT 0,
         deleted_at TEXT DEFAULT '',
@@ -2067,6 +2068,7 @@ USER_MIGRATIONS = {
     },
     'follow_up_logs': {
         'source': "TEXT DEFAULT 'manual'",
+        'source_reference': "TEXT DEFAULT ''",
         'is_reported': "INTEGER DEFAULT 0",
         'activity_type': "TEXT DEFAULT 'follow_up'",
         'direction': "TEXT DEFAULT 'unknown'",
@@ -2622,6 +2624,9 @@ def init_user_tables(user):
                      ON follow_up_logs(customer_id, follow_date DESC, created_at DESC)''')
         c.execute('''CREATE INDEX IF NOT EXISTS idx_follow_logs_reported_date
                      ON follow_up_logs(is_reported, follow_date, is_deleted, customer_id)''')
+        c.execute('''CREATE INDEX IF NOT EXISTS idx_follow_logs_source_reference
+                     ON follow_up_logs(customer_id, source, source_reference)
+                     WHERE source_reference != '' ''')
         c.execute('''CREATE INDEX IF NOT EXISTS idx_gmail_message_states_customer_time
                      ON gmail_message_states(customer_id, message_time DESC)''')
         c.execute('''CREATE INDEX IF NOT EXISTS idx_gmail_message_states_status_time

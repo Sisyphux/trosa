@@ -685,6 +685,7 @@ function showGmailOAuthNotice() {
     connected: 'Gmail 已连接，正在后台同步最近邮件。',
     denied: '未完成 Gmail 授权，尚未读取任何邮件。',
     invalid_state: 'Gmail 授权已过期或不属于当前登录会话，请重新连接。',
+    login_required: '此浏览器尚未登录 Trosa，请先在此浏览器登录，再重新连接 Gmail。',
     failed: 'Gmail 连接未完成，请检查设置后重试。'
   }[state];
   if (message) showToast(message, state === 'connected' ? 'success' : 'warning');

@@ -114,6 +114,8 @@ from trosa_domain import (
     customer_interaction_count as _customer_interaction_count,
     customer_interactions as _customer_interactions,
     customer_record as _customer_record,
+    find_external_interaction as _find_external_interaction,
+    find_recent_duplicate_interaction as _find_recent_duplicate_interaction,
     customer_tasks as _customer_tasks,
     recent_interactions as _recent_interactions,
     complete_task as _complete_task,
@@ -955,6 +957,21 @@ def _slow_request_clock():
     g._slow_request_started = time.monotonic()
 
 
+def _request_client_tag():
+    """Classify the caller for slow-request diagnosis without storing user data.
+
+    Desktop builds may send ``X-Trosa-Client``; otherwise Electron's default
+    user agent identifies the shell.  Anything else is treated as the web SPA.
+    """
+    header = re.sub(r'[^A-Za-z0-9._-]', '', str(request.headers.get('X-Trosa-Client') or ''))[:32]
+    if header:
+        return header.lower()
+    agent = str(request.headers.get('User-Agent') or '').lower()
+    if 'trosadesktop' in agent or 'electron' in agent:
+        return 'desktop'
+    return 'web'
+
+
 @app.after_request
 def _log_slow_request(response):
     """One line per slow request: method, path (no query values), status, time.
@@ -969,9 +986,9 @@ def _log_slow_request(response):
         elapsed_ms = (time.monotonic() - started) * 1000
         if elapsed_ms >= threshold:
             logger.warning(
-                'slow request %s %s status=%s ms=%d args=%s',
+                'slow request %s %s status=%s ms=%d args=%s client=%s',
                 request.method, request.path, response.status_code, elapsed_ms,
-                ','.join(sorted(request.args.keys())) or '-',
+                ','.join(sorted(request.args.keys())) or '-', _request_client_tag(),
             )
     return response
 
@@ -2777,8 +2794,9 @@ def auth_setup_pin():
 @app.route('/api/auth/logout', methods=['POST'])
 def auth_logout():
     """退出登录"""
-    session.pop('user', None)
-    session.pop('weekly_viewer', None)
+    # Clear the whole signed cookie: a stale OAuth state or other per-session
+    # marker must not survive into the next account on the same browser.
+    session.clear()
     set_db_user(None)
     g.current_user = ''
     return jsonify({'success': True})
@@ -2788,7 +2806,7 @@ def auth_logout():
 def auth_me():
     """获取当前登录用户信息"""
     user_id = session.get('user', '')
-    if user_id in USERS:
+    if user_id in USERS and USERS[user_id].get('active', True):
         user_info = dict(USERS[user_id])
         user_info['id'] = user_id
         return jsonify({'user': user_info, 'logged_in': True,
@@ -3256,15 +3274,47 @@ def gmail_integration_status():
     return jsonify(gmail_status(g.current_user))
 
 
+def _gmail_oauth_landing(status, desktop=False):
+    """Return the browser to the SPA, or wake the desktop shell with a deep link.
+
+    The OAuth state stays bound to the browser session that started it; the
+    desktop flag only chooses where the final status is reported.
+    """
+    if desktop:
+        return redirect(f'trosa://auth-complete?gmail={status}')
+    return redirect(url_for('index', gmail=status))
+
+
+def _gmail_login_required_landing(desktop=False):
+    params = {'gmail': 'login_required'}
+    if desktop:
+        params['desktop'] = '1'
+    return redirect(url_for('index', **params))
+
+
 @app.route('/api/integrations/gmail/authorize', methods=['GET'])
-@login_required
 def gmail_integration_authorize():
-    """Start a server-side OAuth flow tied to the current browser session."""
+    """Start a server-side OAuth flow tied to the current browser session.
+
+    The desktop shell opens this URL in the system browser, whose cookie jar
+    is separate from Electron's.  A logged-out browser is sent back to the SPA
+    with a readable notice instead of raw 401 JSON; ``desktop=1`` is carried in
+    the session state so the callback can return via ``trosa://``.
+    """
+    if getattr(g, 'gateway_principal', None):
+        return jsonify({'error': 'Agent Gateway token 不能访问网页登录接口'}), 403
+    desktop = str(request.args.get('desktop') or '').strip().lower() in ('1', 'true', 'yes')
+    if not g.current_user:
+        wants_html = 'text/html' in (request.headers.get('Accept') or '').lower()
+        if desktop or wants_html:
+            return _gmail_login_required_landing(desktop)
+        return jsonify({'error': '未登录', 'login_required': True}), 401
     state = secrets.token_urlsafe(32)
     session['gmail_oauth_state'] = {
         'value': state,
         'user': g.current_user,
         'expires_at': time.time() + 10 * 60,
+        'desktop': desktop,
     }
     try:
         return redirect(build_authorization_url(state))
@@ -3276,30 +3326,43 @@ def gmail_integration_authorize():
 @app.route('/api/integrations/gmail/oauth/callback', methods=['GET'])
 def gmail_integration_callback():
     """Complete OAuth only when the originating logged-in session still matches."""
-    pending = session.pop('gmail_oauth_state', None)
+    pending = session.get('gmail_oauth_state')
+    pending_is_dict = isinstance(pending, dict)
+    desktop = bool(pending_is_dict and pending.get('desktop'))
     supplied_state = str(request.args.get('state') or '')
     current_user = getattr(g, 'current_user', '')
-    valid = (
-        isinstance(pending, dict)
-        and pending.get('user') == current_user
-        and pending.get('expires_at', 0) >= time.time()
-        and supplied_state
+    state_matches = bool(
+        pending_is_dict and supplied_state
         and secrets.compare_digest(str(pending.get('value') or ''), supplied_state)
     )
+    # The browser lost its login between opening authorize and returning from
+    # Google.  Keep the state so a page reload that regains the same sign-in
+    # can still finish; the SPA shows that the browser needs to sign in first.
+    if pending_is_dict and state_matches and not current_user:
+        return _gmail_login_required_landing(desktop)
+    valid = (
+        pending_is_dict
+        and bool(current_user)
+        and pending.get('user') == current_user
+        and pending.get('expires_at', 0) >= time.time()
+        and state_matches
+    )
     if not valid:
-        return redirect(url_for('index', gmail='invalid_state'))
+        session.pop('gmail_oauth_state', None)
+        return _gmail_oauth_landing('invalid_state', desktop)
+    session.pop('gmail_oauth_state', None)
     if request.args.get('error'):
-        return redirect(url_for('index', gmail='denied'))
+        return _gmail_oauth_landing('denied', desktop)
     try:
         complete_oauth_authorization(current_user, request.args.get('code'))
         # Initial history can be sizable, so it begins in the local worker and
         # never holds Google’s browser redirect open.
         start_gmail_sync(current_user, reason='oauth_connect')
         log_operation('CONNECT', 'gmail_integration', details='连接 Gmail 沟通同步')
-        return redirect(url_for('index', gmail='connected'))
+        return _gmail_oauth_landing('connected', desktop)
     except GmailSyncError as error:
         logger.warning('Gmail OAuth callback failed for %s: %s', current_user, error)
-        return redirect(url_for('index', gmail='failed'))
+        return _gmail_oauth_landing('failed', desktop)
 
 
 @app.route('/api/integrations/gmail/sync', methods=['POST'])
@@ -15768,6 +15831,46 @@ def list_customer_files(customer_id):
         conn.close()
 
 
+def _find_customer_file_by_sha(conn, customer_id, checksum, category):
+    """Return an existing live attachment with the same content and category."""
+    if not checksum:
+        return None
+    if postgres_mode():
+        row = conn.execute(
+            '''SELECT compat.id, ar.legacy_customer_id AS customer_id,
+                      fo.original_name, split_part(fo.storage_key, '/', -1) AS stored_name,
+                      fo.storage_key AS file_path, fo.size_bytes AS file_size, fo.mime_type,
+                      fo.category, fo.sha256, fo.uploaded_by, fo.deleted_at::text AS deleted_at,
+                      CASE WHEN fo.deleted_at IS NULL THEN 0 ELSE 1 END AS is_deleted,
+                      fo.created_at::text AS created_at
+                 FROM core.entity_files ef
+                 JOIN core.file_objects fo ON fo.id=ef.file_object_id
+                 JOIN trosa.account_legacy_refs ar ON ar.account_id=ef.account_id
+                 LEFT JOIN trade_os_compat.customer_file_rows compat
+                   ON compat.file_object_id=fo.id
+                  AND compat.legacy_user_id=trosa.compat_current_user()
+                WHERE ar.organization_id=trosa.compat_org_id()
+                  AND ar.legacy_user_id=trosa.compat_current_user()
+                  AND ar.legacy_customer_id=?
+                  AND fo.deleted_at IS NULL
+                  AND fo.sha256=?
+                  AND COALESCE(fo.category, '')=?
+                ORDER BY fo.created_at ASC, compat.id ASC NULLS LAST LIMIT 1''',
+            (customer_id, checksum, category),
+        ).fetchone()
+        return dict(row) if row else None
+    row = conn.execute(
+        '''SELECT id, customer_id, original_name, file_size, mime_type, category,
+                  sha256, uploaded_by, created_at, file_path, stored_name
+             FROM customer_files
+            WHERE customer_id=? AND sha256=? AND COALESCE(category, '')=?
+              AND (is_deleted=0 OR is_deleted IS NULL)
+            ORDER BY id ASC LIMIT 1''',
+        (customer_id, checksum, category),
+    ).fetchone()
+    return dict(row) if row else None
+
+
 @app.route('/api/customers/<int:customer_id>/files', methods=['POST'])
 @login_required
 def upload_customer_files(customer_id):
@@ -15784,7 +15887,9 @@ def upload_customer_files(customer_id):
     user = get_current_user()
     created = []
     created_ids = []
+    entries = []
     rejected = []
+    saved_paths = []
     max_bytes = CUSTOMER_FILE_MAX_MB * 1024 * 1024
     if len(uploaded) > CUSTOMER_FILE_MAX_FILES:
         conn.close()
@@ -15820,8 +15925,26 @@ def upload_customer_files(customer_id):
             os.makedirs(customer_dir, exist_ok=True)
             stored_name = secrets.token_hex(16) + ext
             save_path = os.path.join(customer_dir, stored_name)
+            saved_paths.append(save_path)
             upload.save(save_path)
             checksum = _customer_file_sha256(save_path)
+            # Retried uploads reuse the stored binary instead of growing the
+            # customer's attachment list (and disk) with identical copies.
+            existing = _find_customer_file_by_sha(conn, customer_id, checksum, category)
+            if existing:
+                existing_record = _customer_file_record(existing)
+                try:
+                    os.remove(save_path)
+                except OSError:
+                    pass
+                if save_path in saved_paths:
+                    saved_paths.remove(save_path)
+                if existing_record is not None:
+                    existing_record['name'] = existing_record.get('original_name', original_name)
+                    existing_record['duplicate'] = True
+                    entries.append(('existing', existing_record))
+                    created.append(existing_record)
+                continue
             relative_path = os.path.join('uploads', 'customer_files', str(customer_id), stored_name)
             now = _calendar_now_text()
             if postgres_mode():
@@ -15841,29 +15964,54 @@ def upload_customer_files(customer_id):
                                 _customer_file_mime(ext), category, checksum, user, now))
                 file_id = cursor.lastrowid
             created_ids.append(file_id)
+            entries.append(('new', file_id))
             created.append({'id': file_id, 'name': original_name, 'size': size,
                             'category': category, 'sha256': checksum})
         conn.commit()
-        created_records = []
+        records_by_id = {}
         if created_ids:
+            unique_ids = list(dict.fromkeys(int(file_id) for file_id in created_ids))
             if postgres_mode():
-                rows = [row for file_id in created_ids for row in _modern_file_rows(
+                rows = [row for file_id in unique_ids for row in _modern_file_rows(
                     conn, customer_id, include_deleted=True, file_id=file_id
                 )]
             else:
-                placeholders = ','.join('?' for _ in created_ids)
+                placeholders = ','.join('?' for _ in unique_ids)
                 rows = conn.execute(f'''SELECT id, customer_id, original_name, file_size, mime_type, category,
                                                sha256, uploaded_by, created_at, file_path, stored_name
-                                        FROM customer_files WHERE id IN ({placeholders})''', created_ids).fetchall()
-            created_records = [record for record in (_customer_file_record(row) for row in rows) if record is not None]
-            for record in created_records:
+                                        FROM customer_files WHERE id IN ({placeholders})''', unique_ids).fetchall()
+            for row in rows:
+                record = _customer_file_record(row)
+                if record is None:
+                    continue
                 # Keep the compact upload acknowledgement compatible with
                 # older callers while returning the full file-list record.
                 record['name'] = record.get('original_name', '')
+                records_by_id[int(record['id'])] = record
+        created_records = []
+        for kind, value in entries:
+            if kind == 'existing':
+                created_records.append(value)
+            else:
+                record = records_by_id.get(int(value))
+                if record is not None:
+                    record['duplicate'] = False
+                    created_records.append(record)
     except Exception as e:
         logger.error(f'upload_customer_files error: {e}', exc_info=True)
-        conn.rollback()
-        conn.close()
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+        for saved_path in saved_paths:
+            try:
+                os.remove(saved_path)
+            except OSError:
+                pass
         return jsonify({'error': f'保存文件失败: {str(e)}'}), 500
     conn.close()
     if not created:
@@ -15871,10 +16019,12 @@ def upload_customer_files(customer_id):
             detail = '；'.join(f'{item["name"]}（{item["error"]}）' for item in rejected[:3])
             return jsonify({'error': '没有成功上传的文件：' + detail}), 400
         return jsonify({'error': '请选择需要上传的文件'}), 400
-    if created:
+    if created_ids:
+        duplicate_count = len(created) - len(created_ids)
         log_operation('CREATE', 'customer_file', customer_id,
-                      f'上传 {len(created)} 个客户文件' +
-                      (f'（跳过 {len(rejected)} 个不支持的文件）' if rejected else ''))
+                      f'上传 {len(created_ids)} 个客户文件' +
+                      (f'（跳过 {len(rejected)} 个不支持的文件）' if rejected else '') +
+                      (f'（{duplicate_count} 个重复文件已复用）' if duplicate_count > 0 else ''))
     return jsonify({'success': True, 'created': created_records, 'rejected': rejected})
 
 
@@ -18459,6 +18609,44 @@ def _inbox_question_counts(questions, items):
     return counts
 
 
+def _inbox_item_retired_for_human(item):
+    """Mirror the response-schema retirement rule without building a form."""
+    kind = (item or {}).get('question_kind') or _inbox_questions.QUESTION_IDENTITY
+    if kind != _inbox_questions.QUESTION_SELA_REQUEST:
+        return False
+    payload = _sela_agent_request_structured(item or {})
+    request_kind = str(payload.get('kind') or _sela_request_display(item or {}).get('kind') or '').upper()
+    return request_kind == 'SEND_APPROVAL'
+
+
+def _inbox_question_counts_from_items(items):
+    """Count open questions straight from items; same rules as the full builder.
+
+    ``/api/inbox/counts`` is polled every 45s by the desktop shell.  Building
+    every question (customer lookups, evidence, Sela prospect projection) is
+    unnecessary for a badge; grouping and the one retirement rule are the only
+    inputs to the counts.
+    """
+    groups = {}
+    for item in items:
+        key = item.get('question_key') or (str(item.get('item_type')) + ':' + str(item.get('id')))
+        groups.setdefault(key, []).append(item)
+    counts = {'all': len(groups), 'questions': len(groups), 'items': len(items)}
+    actionable = 0
+    for members in groups.values():
+        members.sort(key=lambda row: (row.get('created_at') or '', row.get('id') or 0))
+        primary = members[0]
+        kind = primary.get('question_kind') or _inbox_questions.QUESTION_IDENTITY
+        if not _inbox_item_retired_for_human(primary):
+            actionable += 1
+        counts[kind] = counts.get(kind, 0) + 1
+    counts['actionable'] = actionable
+    counts['capture'] = counts.get(_inbox_questions.QUESTION_IDENTITY, 0)
+    counts['customer_reply'] = counts.get(_inbox_questions.QUESTION_REPLY, 0)
+    counts['sela_agent_request'] = counts.get(_inbox_questions.QUESTION_SELA_REQUEST, 0)
+    return counts
+
+
 def _inbox_group_item_ids(conn, item_id):
     """Return the open Inbox evidence that makes up one human question."""
     try:
@@ -18588,8 +18776,7 @@ def get_inbox_counts():
     conn = get_db()
     try:
         items = _load_open_inbox_items(conn)
-        questions = _build_inbox_questions(items, {}, conn)
-        counts = _inbox_question_counts(questions, items)
+        counts = _inbox_question_counts_from_items(items)
     finally:
         conn.close()
     return jsonify(counts)
@@ -22145,6 +22332,53 @@ def _summarize_raw_communication(content, direction='unknown', activity_type='')
     return fallback.split('：')[0] + '：' + raw
 
 
+def _normalize_idempotency_key(value):
+    key = str(value or '').strip()
+    if not key:
+        return ''
+    if len(key) > 128 or not re.fullmatch(r'[A-Za-z0-9._:\-]+', key):
+        raise CrmWriteError('幂等键格式无效')
+    return key
+
+
+def _communication_activity_and_next(conn, customer_id, activity_id):
+    if postgres_mode():
+        activity = next((item for item in _customer_interactions(conn, customer_id)
+                         if int(item.get('id') or 0) == int(activity_id)), None) or {}
+        next_task_row = next(iter(_customer_tasks(conn, customer_id)), None)
+    else:
+        row = conn.execute('''SELECT id, customer_id, content, follow_date, result, next_plan,
+                                     activity_type, direction, contact_id, related_task_id,
+                                     source, is_reported, deal_events, created_at
+                              FROM follow_up_logs WHERE id=?''', (activity_id,)).fetchone()
+        activity = dict(row) if row else {}
+        if activity:
+            activity['deal_events'] = _normalize_deal_events(activity.get('deal_events'))
+        next_task_row = conn.execute('''SELECT id, title, content, reason, remind_date, reminder_type,
+                                               source_activity_id, created_at
+                                        FROM reminders WHERE customer_id=? AND is_done=0
+                                          AND COALESCE(reminder_type, 'follow_up') NOT LIKE 'outreach_%'
+                                        ORDER BY remind_date ASC, manual_order ASC, id ASC LIMIT 1''',
+                                     (customer_id,)).fetchone()
+    return activity, next_task_row
+
+
+def _communication_replay_response(conn, customer_id, activity_id, follow_date):
+    """Return the original interaction as a side-effect-free idempotent replay."""
+    activity, next_task_row = _communication_activity_and_next(conn, customer_id, activity_id)
+    return {
+        'success': True, 'id': activity_id, 'task_id': None, 'next_follow_up': '',
+        'attention': None, 'activity': activity,
+        'recent_contact_date': follow_date,
+        'current_waiting': '',
+        'completed_task': None,
+        'next_step': dict(next_task_row) if next_task_row else None,
+        'resolved_inbox_item_id': '',
+        'undo_token': '', 'undo_description': '撤销记录沟通',
+        'duplicate': True,
+    }
+
+
 def record_customer_communication(customer_id, data, before_commit=None):
     """Record a verified communication, its task consequences and Inbox resolution atomically."""
     data = data or {}
@@ -22157,13 +22391,38 @@ def record_customer_communication(customer_id, data, before_commit=None):
     recorded_next_plan, next_task, next_follow_date = _communication_next_step(data)
     if not activity_content:
         raise CrmWriteError('请填写发生了什么')
+    source = str(data.get('source') or 'manual').strip() or 'manual'
+    idempotency_key = _normalize_idempotency_key(
+        data.get('idempotency_key') or data.get('client_request_id'))
+    source_reference = str(data.get('source_reference') or '').strip()[:1000]
+    if idempotency_key:
+        derived_reference = 'idem:' + idempotency_key
+        if source_reference and source_reference != derived_reference:
+            raise CrmWriteError('幂等键与来源引用冲突')
+        source_reference = derived_reference
+    # Sela replies keep their own receipt-backed replay inside before_commit.
+    dedupe_by_reference = bool(source_reference) and source != 'sela_reply_engine'
+    follow_date = _normalize_required_date(
+        data.get('follow_date') or _calendar_today().isoformat(), '沟通日期'
+    )
+    # A retried request with a stable reference should be answered before the
+    # raw-message summariser spends another model call on it.
+    if dedupe_by_reference:
+        probe = get_db()
+        try:
+            existing_id = _find_external_interaction(
+                probe, customer_id=customer_id, source=source, source_reference=source_reference)
+            if existing_id:
+                return _communication_replay_response(probe, customer_id, existing_id, follow_date)
+        finally:
+            probe.close()
     # Entry gate: a captured mail/chat body is summarised before it becomes a
     # record (human-confirmed summaries pass through untouched).
     if looks_like_raw_message(activity_content):
         activity_content = _summarize_raw_communication(activity_content, direction, activity_type)
-    follow_date = _normalize_required_date(
-        data.get('follow_date') or _calendar_today().isoformat(), '沟通日期'
-    )
+    stored_content = sanitize_mark_html(activity_content)
+    stored_result = sanitize_mark_html(activity_result)
+    stored_next_plan = sanitize_mark_html(recorded_next_plan)
     inbox_item_id = _normalize_positive_id(data.get('inbox_item_id'), 'Inbox 条目')
     contact_id = _normalize_positive_id(data.get('contact_id'), '联系人')
     resolution_source = str(data.get('resolution_source') or 'human').strip() or 'human'
@@ -22175,6 +22434,25 @@ def record_customer_communication(customer_id, data, before_commit=None):
         ).fetchone()
         if not customer:
             raise CrmWriteError('客户不存在', 404)
+        # Serialize the check-then-insert for one natural key so two racing
+        # retries cannot both create a record and its task side effects.
+        if dedupe_by_reference and postgres_mode():
+            c.execute(
+                'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))',
+                ('trosa:communication-idempotency', f'{customer_id}:{source}:{source_reference}'),
+            )
+        duplicate_id = None
+        if dedupe_by_reference:
+            duplicate_id = _find_external_interaction(
+                conn, customer_id=customer_id, source=source, source_reference=source_reference)
+        elif source == 'desktop_quick_capture':
+            duplicate_id = _find_recent_duplicate_interaction(
+                conn, customer_id=customer_id, source=source, content=stored_content,
+                result=stored_result, next_plan=stored_next_plan, direction=direction,
+                occurred_on=follow_date,
+            )
+        if duplicate_id:
+            return _communication_replay_response(conn, customer_id, duplicate_id, follow_date)
         if contact_id:
             if postgres_mode():
                 contact_exists = any(int(row.get('id') or 0) == int(contact_id)
@@ -22229,11 +22507,11 @@ def record_customer_communication(customer_id, data, before_commit=None):
         if completed_reminder_id:
             related_reminders_before[completed_reminder_id] = _snapshot_entity(conn, 'reminders', completed_reminder_id)
         activity_id = _record_interaction(
-            conn, customer_id=customer_id, content=sanitize_mark_html(activity_content),
-            occurred_on=follow_date, result=sanitize_mark_html(activity_result),
-            next_plan=sanitize_mark_html(recorded_next_plan), activity_type=activity_type,
-            direction=direction, source=str(data.get('source', 'manual')), contact_id=contact_id,
-            source_reference=str(data.get('source_reference') or '').strip()[:1000],
+            conn, customer_id=customer_id, content=stored_content,
+            occurred_on=follow_date, result=stored_result,
+            next_plan=stored_next_plan, activity_type=activity_type,
+            direction=direction, source=source, contact_id=contact_id,
+            source_reference=source_reference,
             is_reported=bool(data.get('is_reported')), related_task_id=completed_reminder_id,
             deal_events=data.get('deal_events') if 'deal_events' in data else None,
         )
@@ -22273,21 +22551,7 @@ def record_customer_communication(customer_id, data, before_commit=None):
             if resolution_source == 'human' and inbox_item['item_type'] in _CAPTURE_INBOX_TYPES:
                 _persist_confirmed_capture_identity(
                     conn, inbox_item, customer_id, created_by=get_current_user() or '')
-        if postgres_mode():
-            activity = next((item for item in _customer_interactions(conn, customer_id)
-                             if int(item.get('id') or 0) == int(activity_id)), None) or {}
-            next_task_row = next(iter(_customer_tasks(conn, customer_id)), None)
-        else:
-            activity = dict(c.execute('''SELECT id, customer_id, content, follow_date, result, next_plan,
-                                                activity_type, direction, contact_id, related_task_id,
-                                                source, is_reported, deal_events, created_at
-                                         FROM follow_up_logs WHERE id=?''', (activity_id,)).fetchone())
-            activity['deal_events'] = _normalize_deal_events(activity.get('deal_events'))
-            next_task_row = c.execute('''SELECT id, title, content, reason, remind_date, reminder_type,
-                                                source_activity_id, created_at
-                                         FROM reminders WHERE customer_id=? AND is_done=0
-                                           AND COALESCE(reminder_type, 'follow_up') NOT LIKE 'outreach_%'
-                                         ORDER BY remind_date ASC, manual_order ASC, id ASC LIMIT 1''', (customer_id,)).fetchone()
+        activity, next_task_row = _communication_activity_and_next(conn, customer_id, activity_id)
         undo_entities = [
             _undo_entity('reminders', reminder_id, before, _snapshot_entity(conn, 'reminders', reminder_id))
             for reminder_id, before in related_reminders_before.items()
@@ -22318,7 +22582,8 @@ def record_customer_communication(customer_id, data, before_commit=None):
         }
 
     result = _run_crm_write(operation, before_commit)
-    log_operation('FOLLOW_UP', 'customer', customer_id, f'添加活动: {activity_content}')
+    if not result.get('duplicate'):
+        log_operation('FOLLOW_UP', 'customer', customer_id, f'添加活动: {activity_content}')
     return result
 
 
@@ -22958,7 +23223,19 @@ def assign_customer_inbox_item(inbox_item_id, customer_id, data=None, before_com
 @login_required
 def add_follow_history(customer_id):
     try:
-        return jsonify(record_customer_communication(customer_id, request.get_json(silent=True) or {}))
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            data = {}
+        header_key = _normalize_idempotency_key(
+            request.headers.get('Idempotency-Key') or request.headers.get('X-Idempotency-Key'))
+        body_key = _normalize_idempotency_key(
+            data.get('idempotency_key') or data.get('client_request_id'))
+        if header_key and body_key and header_key != body_key:
+            raise CrmWriteError('Idempotency-Key 与请求体中的幂等键不一致')
+        if header_key and not body_key:
+            data = dict(data)
+            data['idempotency_key'] = header_key
+        return jsonify(record_customer_communication(customer_id, data))
     except CrmWriteError as error:
         return jsonify({'error': error.message}), error.status
     except Exception as error:
