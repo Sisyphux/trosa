@@ -61,23 +61,23 @@ def material(repo, base, head, start, evidence, prior):
     proof = evidence.read_text().strip()
     require(len(proof) >= 12, "验证证据过短")
     rules = git(repo, "show", base + ":REVIEW.md")
-    for context in (3, 6, 16):
-        patch = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-                    "-U" + str(context), start, head)
-        payload = json.dumps(dict(files=paths, review=rules, evidence=proof, diff=patch,
-                                  previous_important=prior), ensure_ascii=False)
-        if len(payload.encode()) <= 260000:
-            return paths, payload
-    raise ValueError("完整差异及证据超过 260 KB，请拆分任务，不截断送审")
+    patch = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                "-U3", start, head)
+    payload = json.dumps(dict(files=paths, review=rules, evidence=proof, diff=patch,
+                              previous_important=prior), ensure_ascii=False)
+    if len(payload.encode()) > 260000:
+        raise ValueError("完整差异及证据超过 260 KB，请拆分任务，不截断送审")
+    return paths, payload
 
 
 def invoke(payload, seconds, partial):
     args = ["claude", "-p", "--safe-mode", "--tools", "", "--strict-mcp-config",
             "--no-session-persistence", "--max-turns", "1", "--system-prompt", SYSTEM,
             "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
+    env = dict(os.environ, CLAUDE_CODE_MAX_OUTPUT_TOKENS="64000")
     with tempfile.TemporaryDirectory() as wd, tempfile.TemporaryFile() as out:
         proc = subprocess.Popen(args, cwd=wd, stdin=subprocess.PIPE, stdout=out,
-                                start_new_session=True)
+                                start_new_session=True, env=env)
         timed_out = False
         try:
             proc.communicate(payload.encode(), timeout=seconds)
@@ -138,7 +138,9 @@ def check(path, base, head, repo):
     require(path.is_file(), "没有匹配本次基线和目标的独立审查，请先 run")
     record = json.loads(path.read_text())
     require(record.get("tool_sha") == tool_sha(), "审查工具已变更，旧记录失效，需重新审查")
-    paths = git(repo, "diff", "--no-renames", "--name-only", "-z", base, head).rstrip("\0").split("\0")
+    start = record.get("start")
+    require(isinstance(start, str) and start, "审查记录缺少起点")
+    paths = git(repo, "diff", "--no-renames", "--name-only", "-z", start, head).rstrip("\0").split("\0")
     require(record["base"] == base and record["head"] == head and record["status"] == "passed"
             and record["files"] == paths and validate(record["report"], record["files"], record["prior"]),
             "审查未通过或未完成，拒绝上线")
