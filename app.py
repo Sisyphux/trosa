@@ -22494,9 +22494,15 @@ def record_customer_communication(customer_id, data, before_commit=None):
             }
         now = _calendar_now_text()
         if postgres_mode():
-            completed_reminder = next((task for task in _customer_tasks(conn, customer_id)
-                                       if task.get('reminder_type') == 'follow_up'
-                                       and str(task.get('remind_date') or '')[:10] <= follow_date), None)
+            # Match the SQLite branch: the most recent overdue follow-up is the
+            # one this communication closes (_customer_tasks itself is ordered
+            # ascending for Today/Customer display).
+            completed_reminder = max((
+                task for task in _customer_tasks(conn, customer_id)
+                if task.get('reminder_type') == 'follow_up'
+                and str(task.get('remind_date') or '')[:10] <= follow_date
+            ), key=lambda task: (str(task.get('remind_date') or '')[:10], int(task.get('id') or 0)),
+                default=None)
         else:
             completed_reminder = c.execute('''SELECT id, title, content, reason, remind_date, reminder_type
                                               FROM reminders WHERE customer_id=? AND is_done=0

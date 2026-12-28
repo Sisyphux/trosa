@@ -244,9 +244,18 @@ class DesktopBackendTest(unittest.TestCase):
         self.assertNotEqual(third.get_json()['id'], first.get_json()['id'])
         conn = self.db_conn()
         try:
-            rows = conn.execute(
-                'SELECT source_reference FROM follow_up_logs WHERE id=?',
-                (first.get_json()['id'],)).fetchone()
+            if db.postgres_mode():
+                rows = conn.execute(
+                    '''SELECT e.source_reference FROM trosa.timeline_events e
+                         JOIN trosa.legacy_row_refs lr ON lr.target_id=e.id
+                        WHERE lr.organization_id=trosa.compat_org_id()
+                          AND lr.legacy_user_id=trosa.compat_current_user()
+                          AND lr.table_name='follow_up_logs' AND lr.legacy_id=?''',
+                    (first.get_json()['id'],)).fetchone()
+            else:
+                rows = conn.execute(
+                    'SELECT source_reference FROM follow_up_logs WHERE id=?',
+                    (first.get_json()['id'],)).fetchone()
             self.assertEqual(rows[0] if rows else None, '')
         finally:
             conn.close()
