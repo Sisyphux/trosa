@@ -316,12 +316,18 @@ class ReviewTests(unittest.TestCase):
 
     def test_env_example_allowed_and_generic_markers_not_flagged(self):
         (self.root / ".env.example").write_text("GITHUB_" + "TOKEN=placeholder\noauth_" + "token=abc\n")
-        self.git("add", ".env.example")
+        (self.root / ".envrc").write_text("export FOO=bar\n")
+        (self.root / "sample.env").write_text("FOO=bar\n")
+        self.git("add", ".env.example", ".envrc", "sample.env")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "env")
-        self.report["covered"] = [".env.example"]
+        self.report["covered"] = [".env.example", ".envrc", "sample.env"]
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
             self.assertEqual(call.call_count, 1)
+        for bad in (".env", ".env.local", "prod.env", "id_rsa", "server.key"):
+            self.assertTrue(rr.sensitive_name(bad), bad)
+        for good in (".env.example", ".env.sample", ".env.template", ".envrc", "example.env"):
+            self.assertFalse(rr.sensitive_name(good), good)
 
     def test_ancestor_check_error_stops(self):
         with self.assertRaisesRegex(ValueError, "无法确认提交关系"):
