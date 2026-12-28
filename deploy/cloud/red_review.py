@@ -126,7 +126,7 @@ def invoke(payload, seconds, partial):
                     pass
                 proc.wait()
             out.seek(0)
-            chunks, result = [], {}
+            chunks, thoughts, result = [], [], {}
             for line in out:
                 try:
                     event = json.loads(line)
@@ -138,11 +138,14 @@ def invoke(payload, seconds, partial):
                     result = event
                 inner = event.get("event")
                 delta = inner.get("delta") if isinstance(inner, dict) else None
-                if (isinstance(delta, dict) and delta.get("type") == "text_delta"
-                        and isinstance(delta.get("text"), str)):
+                if not isinstance(delta, dict):
+                    continue
+                if delta.get("type") == "text_delta" and isinstance(delta.get("text"), str):
                     chunks.append(delta["text"])
+                elif delta.get("type") == "thinking_delta" and isinstance(delta.get("thinking"), str):
+                    thoughts.append(delta["thinking"])
             text = result.get("result")
-            partial.write_text(text if isinstance(text, str) and text else "".join(chunks))
+            partial.write_text(text if isinstance(text, str) and text else "".join(thoughts) + "".join(chunks))
     if timed_out:
         raise subprocess.TimeoutExpired(args, seconds)
     require(proc.returncode == 0 and result.get("subtype") == "success" and
@@ -244,14 +247,13 @@ def run(args):
                     continue
                 old_report = old.get("report")
                 old_head = old.get("head_commit")
-                # 旧工具版本的记录已失效且无法二轮核实，只约束当前工具版本
                 if not (old.get("status") == "blocked" and isinstance(old_report, dict)
-                        and old_report.get("important") and old.get("tool_sha") == tool_sha()):
+                        and old_report.get("important")):
                     continue
                 if not isinstance(old_head, str) or not old_head:
-                    raise ValueError("同一基线已有 Important 阻断记录，无法确认提交关系；请用提交作为 --head")
+                    continue
                 if is_ancestor(repo, old_head, head_commit):
-                    if not old_report.get("gaps"):
+                    if old.get("tool_sha") == tool_sha() and not old_report.get("gaps"):
                         raise ValueError("同一基线已有 Important 阻断记录 " + old_head[:9] +
                                          "，修复后请用 --round 2 --previous " + old_head + " 复审")
                     prior.extend(old_report["important"])

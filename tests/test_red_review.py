@@ -185,6 +185,23 @@ class ReviewTests(unittest.TestCase):
             rr.run(self.args)
             self.assertEqual(call.call_count, 1)
 
+    def test_old_tool_blocked_record_carries_prior(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        folder = next(rr.STORE.iterdir())
+        old_path = folder / (rr.tree(self.root, "HEAD") + ".json")
+        old = json.loads(old_path.read_text())
+        old["tool_sha"] = "0" * 64
+        old_path.write_text(json.dumps(old))
+        self.commit("fixed")
+        self.report.update(important=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 bad"])
+
     def test_important_with_gaps_carries_prior(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report.update(important=["app.py:1 bad"], gaps=["缺少上下文"])
