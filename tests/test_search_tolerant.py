@@ -97,7 +97,7 @@ class TolerantCustomerListTests(unittest.TestCase):
                 'country': '', 'status': '', 'created_at': '2026-09-18 09:00:00',
                 'is_deleted': 0, 'deleted_at': None, 'last_interaction_on': '', 'next_task_on': ''}
 
-    def search(self, query, customers):
+    def search_payload(self, query, customers, registry=None):
         facts = {item['id']: {'next_task_date': '', 'next_task_title': '',
                               'latest_communication_date': '', 'latest_email_date': '',
                               'latest_email_status': '', 'has_contact': False,
@@ -111,12 +111,15 @@ class TolerantCustomerListTests(unittest.TestCase):
         with mock.patch.object(app_module, '_active_customers', return_value=[dict(item) for item in customers]), \
              mock.patch.object(app_module, '_customer_business_facts', return_value=facts), \
              mock.patch.object(app_module, '_customer_contacts', return_value=[]), \
-             mock.patch.object(app_module, '_customer_search_match_contexts', return_value={}):
+             mock.patch.object(app_module, '_customer_search_match_contexts', return_value={}), \
+             mock.patch.object(app_module, '_sela_company_registry', return_value=registry or {}):
             empty_conn = mock.Mock()
-            # The company registry (domains and aliases) is read through the connection; empty is what these tests need.
-            empty_conn.execute.return_value.fetchall.return_value = []
             payload = app_module._get_customers_postgres(
                 empty_conn, cleaned_search=query, search_tokens=query.split(), **kwargs)
+        return payload
+
+    def search(self, query, customers, registry=None):
+        payload = self.search_payload(query, customers, registry=registry)
         return [item['id'] for item in payload['customers']]
 
     def test_loose_and_typo_queries_find_the_customer(self):
@@ -140,6 +143,28 @@ class TolerantCustomerListTests(unittest.TestCase):
     def test_exact_hit_ranks_before_tolerant_hit(self):
         customers = [self.customer(1, 'Acrylc Works'), self.customer(2, 'Acrylic Works')]
         self.assertEqual(self.search('acrylic', customers), [2, 1])
+
+    def test_every_registered_name_and_domain_is_an_equal_identity(self):
+        target = self.customer(1, 'Plastics Source')
+        target['country'] = '加拿大'
+        target['field'] = 'PMMA / Acrylic'
+        target['website'] = 'https://plasticssource.ca'
+        distractor = self.customer(2, 'Acrylic Depot')
+        distractor['country'] = '加拿大'
+        distractor['field'] = 'PMMA / Acrylic'
+        registry = {1: {'aliases': ['Acrylic Plexiglass Canada'],
+                        'domains': ['acrylicplexiglass.ca', 'plasticssource.ca']}}
+        customers = [distractor, target]
+        payload = self.search_payload('Acrylic Plexiglass Canada', customers, registry=registry)
+        self.assertEqual(payload['customers'][0]['id'], 1)
+        self.assertEqual(payload['customers'][0]['match_context']['content'], 'Acrylic Plexiglass Canada')
+        self.assertEqual(payload['customers'][0]['match_context']['label'], '公司名称')
+        for query in ('Plastics Source', 'Acrylic Plexiglass Canada',
+                      'acrylicplexiglass.ca', 'https://acrylicplexiglass.ca', 'plasticssource.ca'):
+            self.assertIn(1, self.search(query, customers, registry=registry), query)
+        self.assertEqual(self.search('acrylicplexiglass.ca', customers, registry=registry), [1])
+        self.assertEqual(self.search('plasticssource.ca', customers, registry=registry), [1])
+        self.assertEqual(self.search('https://acrylicplexiglass.ca', customers, registry=registry), [1])
 
 
 if __name__ == '__main__':

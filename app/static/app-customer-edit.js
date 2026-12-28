@@ -97,7 +97,10 @@ function updateCustomerWorkspaceIdentity(customer) {
   var second = [customer.source_detail, customerSourceLabel(customer.source)].filter(Boolean).map(escapeHtml);
   if (site.url) second.push('<a class="cw-site" href="' + escapeHtml(site.url) + '" target="_blank" rel="noopener" title="在新窗口访问 ' + escapeHtml(site.host) + '">' + escapeHtml(site.host) + '</a>');
   var aliases = (customer.aliases || []).filter(Boolean);
-  if (aliases.length) second.unshift('又名 ' + aliases.map(escapeHtml).join('、'));
+  if (aliases.length) {
+    var names = [customer.company || customer.name].concat(aliases).filter(Boolean);
+    second.unshift('名称：' + names.map(escapeHtml).join('、'));
+  }
   setHtmlIfChanged(meta, (first ? '<b>' + first + '</b>' : '') + (first && second.length ? '<br>' : '') + second.join(' · '), { silent: true });
 }
 

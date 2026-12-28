@@ -15067,16 +15067,22 @@ def _search_match_level(value, token, fuzzy=False, pinyin=False):
     return 0
 
 
-def _customer_search_rank_data(cursor, customers, search_tokens, contexts=None, country_aliases=None):
+def _customer_search_rank_data(cursor, customers, search_tokens, contexts=None, country_aliases=None,
+                               registered_identity=None):
     """Return deterministic scores and bounded explanations for customer rows.
 
     ``country_aliases`` maps a token to the country spellings it names (see
     ``customer_country_search``); a stored country in that set counts as an
     exact country hit even when it is written in the other language.
+    ``registered_identity`` maps a customer id to the names and domains
+    registered for the same company.  Every one of them is the company's own
+    identity, so they score and explain exactly like the stored company name
+    and website.
     """
     if not customers or not search_tokens:
         return {}
     country_aliases = country_aliases or {}
+    registered_identity = registered_identity or {}
 
     if contexts is None:
         customer_ids = [customer['id'] for customer in customers]
@@ -15104,6 +15110,41 @@ def _customer_search_rank_data(cursor, customers, search_tokens, contexts=None, 
                                             pinyin=field not in ('notes', 'profile'))
                 if not level and field == 'country' and _country_matches(value, country_aliases.get(token)):
                     level = 3
+                if not level:
+                    continue
+                score = weight + _CUSTOMER_SEARCH_MATCH_BONUS[level]
+                entry = {
+                    'type': 'customer_field', 'field': field, 'label': label,
+                    'text': value[:240], 'token': token, 'score': score,
+                }
+                key = ('customer_field', field)
+                if key not in field_entries or field_entries[key]['score'] < score:
+                    field_entries[key] = entry
+                token_best[token] = max(token_best.get(token, 0), score)
+
+        # Every registered name and domain belongs to the same company and is
+        # ranked as an identity in its own right, not as a secondary alias.
+        identity = registered_identity.get(customer['id']) or {}
+        seen_names = {_search_normalize(customer.get('company')), _search_normalize(customer.get('name'))}
+        seen_domains = set()
+        identity_values = []
+        for name in identity.get('aliases') or ():
+            value = str(name or '').strip()
+            name_key = _search_normalize(value)
+            if value and name_key not in seen_names:
+                seen_names.add(name_key)
+                identity_values.append(('company_name', '公司名称', 130, value))
+        for domain in identity.get('domains') or ():
+            value = str(domain or '').strip()
+            if value and value.casefold() not in seen_domains:
+                seen_domains.add(value.casefold())
+                identity_values.append(('website', '网站', 100, value))
+        for field, label, weight, value in identity_values:
+            for token in search_tokens:
+                match_token = token
+                if field == 'website':
+                    match_token = _canonical_website_domain(token) or token
+                level = _search_match_level(value, match_token, fuzzy=field == 'company_name')
                 if not level:
                     continue
                 score = weight + _CUSTOMER_SEARCH_MATCH_BONUS[level]
@@ -15287,29 +15328,44 @@ def _get_customers_postgres(conn, *, cleaned_search, search_tokens, business_sta
         country_aliases = _country_aliases_for_tokens(cleaned_search, search_tokens)
         country_token_keys = {_search_normalize(token): keys for token, keys in country_aliases.items()}
         related_hits = {}
-        # Other names a person registered for a company ("又名") count as the
-        # company's own name: searching a brand finds the customer.
-        registered_aliases = {customer_id: entry.get('aliases') or []
-                              for customer_id, entry in _sela_company_registry(conn).items()}
+        # Every name and domain registered for a company is the company itself:
+        # searching any of them finds the customer and ranks the same way.
+        registered_identity = {}
+        for customer_id, entry in _sela_company_registry(conn).items():
+            registered_identity[customer_id] = {
+                'aliases': list(entry.get('aliases') or ()),
+                'domains': list(entry.get('domains') or ()),
+            }
         for customer in list(customers):
-            aliases = tuple(registered_aliases.get(customer['id'], ()))
+            identity = registered_identity.setdefault(customer['id'], {'aliases': [], 'domains': []})
+            names = tuple(identity.get('aliases') or ())
+            domains = list(identity.get('domains') or ())
+            for domain in _canonical_website_domains(customer.get('website')):
+                if domain not in domains:
+                    domains.append(domain)
+            identity['domains'] = domains
             values = (
                 customer.get('name'), customer.get('company'), customer.get('country'),
                 customer.get('field'), customer.get('industry'), customer.get('type'),
                 customer.get('tags'), customer.get('notes'), customer.get('profile'),
                 customer.get('source'), customer.get('source_detail'),
                 customer_source_display(customer.get('source')),
-            ) + aliases
+            ) + names + tuple(domains)
             # Names and the company tolerate a small typo; long free text does not.
             field_hits = _search_token_hits(normalized_tokens, values)
             rest = [token for token in normalized_tokens if token not in field_hits]
             if rest:
                 field_hits |= _search_token_hits(
-                    rest, (customer.get('name'), customer.get('company')) + aliases, fuzzy=True)
+                    rest, (customer.get('name'), customer.get('company')) + names + tuple(domains), fuzzy=True)
                 rest = [token for token in rest if token not in field_hits]
             if rest:
                 # Short labels may be typed as pinyin; long notes are not converted.
                 field_hits |= _search_token_hits(rest, values[:7], pinyin=True)
+            # A pasted URL or a www. host names the same site host.
+            for token in normalized_tokens:
+                host = _canonical_website_domain(token)
+                if host and any(host.casefold() == domain.casefold() for domain in domains):
+                    field_hits.add(token)
             customer['_search_field_hits'] = field_hits
             for token, keys in country_token_keys.items():
                 if _country_matches(customer.get('country'), keys):
@@ -15447,7 +15503,8 @@ def _get_customers_postgres(conn, *, cleaned_search, search_tokens, business_sta
 
     if cleaned_search:
         ranks = _customer_search_rank_data(conn, customers, search_tokens, contexts=contexts,
-                                           country_aliases=country_aliases)
+                                           country_aliases=country_aliases,
+                                           registered_identity=registered_identity)
         for item in customers:
             rank = ranks.get(item['id'], {})
             item['search_matches'] = rank.get('matches', [])
