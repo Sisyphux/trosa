@@ -121,7 +121,7 @@ def invoke(payload, seconds, partial):
     return json.loads(raw)
 
 
-def validate(report, paths, prior):
+def structure(report, paths, prior):
     require(isinstance(report, dict), "审查格式无效")
     for key in ("important", "gaps", "nit", "preexisting", "covered", "risks", "resolved"):
         values = report.get(key)
@@ -131,6 +131,11 @@ def validate(report, paths, prior):
             isinstance(report.get("evidence"), str) and report["evidence"].strip() and
             len(report["resolved"]) == len(prior), "文件、风险、证据或上轮问题覆盖不完整")
     require(report.get("verdict") in ("pass", "block"), "缺少明确结论")
+    return report
+
+
+def validate(report, paths, prior):
+    structure(report, paths, prior)
     return report["verdict"] == "pass" and not report["important"] and not report["gaps"]
 
 
@@ -140,9 +145,24 @@ def check(path, base, head, repo):
     require(record.get("tool_sha") == tool_sha(), "审查工具已变更，旧记录失效，需重新审查")
     start = record.get("start")
     require(isinstance(start, str) and start, "审查记录缺少起点")
+    require(record.get("base") == base and record.get("head") == head, "审查记录与本次基线或目标不符")
     paths = git(repo, "diff", "--no-renames", "--name-only", "-z", start, head).rstrip("\0").split("\0")
-    require(record["base"] == base and record["head"] == head and record["status"] == "passed"
-            and record["files"] == paths and validate(record["report"], record["files"], record["prior"]),
+    require(record.get("files") == paths, "审查记录的文件集与实际差异不符")
+    if record.get("round") == 2:
+        prev_path = path.parent / (start + ".json")
+        require(prev_path.is_file(), "缺少首轮审查记录")
+        prev = json.loads(prev_path.read_text())
+        prev_report = prev.get("report")
+        require(prev.get("tool_sha") == tool_sha() and prev.get("round") == 1
+                and prev.get("base") == base and prev.get("head") == start
+                and prev.get("status") in ("blocked", "passed")
+                and isinstance(prev_report, dict) and not prev_report.get("gaps")
+                and record.get("prior") == prev_report.get("important"),
+                "首轮审查记录无效或与二轮不匹配")
+        structure(prev_report, prev.get("files", []), prev.get("prior", []))
+        prev_paths = git(repo, "diff", "--no-renames", "--name-only", "-z", base, start).rstrip("\0").split("\0")
+        require(prev.get("files") == prev_paths, "首轮审查记录的文件集与实际差异不符")
+    require(record.get("status") == "passed" and validate(record["report"], record["files"], record["prior"]),
             "审查未通过或未完成，拒绝上线")
     print("审查通过", path)
 
@@ -163,8 +183,10 @@ def run(args):
             if old["status"] == "passed":
                 return check(path, base, head, repo)
             report = old.get("report") or {}
-            restartable = old["status"] == "incomplete" or (
-                old["status"] == "blocked" and report.get("gaps") and not report.get("important"))
+            important = report.get("important") if isinstance(report, dict) else None
+            gaps = report.get("gaps") if isinstance(report, dict) else None
+            restartable = not important and (
+                old["status"] == "incomplete" or (old["status"] == "blocked" and gaps))
             if args.round != 1 or not restartable:
                 raise ValueError("已有未通过的审查记录，不能原样重跑；修复后提交并重新审查")
             require(args.restart_reason and args.restart_reason.strip(), "禁止自动重跑，请先核实阻断原因")
@@ -173,9 +195,11 @@ def run(args):
             require(args.previous, "二轮必须指定 --previous 首轮提交")
             start = tree(repo, args.previous)
             prev = json.loads((folder / (start + ".json")).read_text())
-            require(prev["round"] == 1 and prev["base"] == base and prev["head"] == start
-                    and prev["status"] in ("blocked", "passed") and not prev["report"]["gaps"],
-                    "首轮不完整，不能只审增量")
+            require(prev.get("tool_sha") == tool_sha() and prev.get("round") == 1
+                    and prev.get("base") == base and prev.get("head") == start
+                    and prev.get("status") in ("blocked", "passed")
+                    and isinstance(prev.get("report"), dict) and not prev["report"].get("gaps"),
+                    "首轮不完整或工具已变更，不能只审增量")
             prior = prev["report"]["important"]
             require(prior or prev["status"] == "passed", "首轮未给出可核实问题")
         paths, payload = material(repo, base, head, start, args.evidence.resolve(), prior)
@@ -192,7 +216,11 @@ def run(args):
         try:
             report = invoke(payload, LIMIT[args.round], partial)
             record["report"] = report
-            record["status"] = "passed" if validate(report, paths, prior) else "blocked"
+            try:
+                record["status"] = "passed" if validate(report, paths, prior) else "blocked"
+            except ValueError:
+                record["status"] = "blocked" if isinstance(report, dict) and report.get("important") else "incomplete"
+                raise
         except subprocess.TimeoutExpired:
             raise ValueError("审查超时，未放行。请查看保留输出，不自动重试") from None
         finally:
