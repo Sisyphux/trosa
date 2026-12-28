@@ -54,7 +54,7 @@
         <div id="loginUsers" aria-live="polite"></div>
       </div>
       <div id="entryLaunch" aria-hidden="true">
-        <button type="button" id="entryLaunchBack" aria-label="返回账号选择">← 选择其他账号</button>
+        <button type="button" id="entryLaunchBack" aria-label="返回账号选择">← 切换账号</button>
         <h1 id="entryLaunchName"></h1>
         <form id="loginPinForm" hidden>
           <label id="loginPinLabel" for="loginPin">个人访问码</label>
@@ -667,11 +667,11 @@
                 <label class="memory-field"><span>主题键（硬规则和价格必填）</span>
                   <input class="form-control" id="memoryTopicKey" type="text" maxlength="80" placeholder="例如 colour_surcharge">
                 </label>
-                <label class="memory-field memory-wide"><span>标题</span>
-                  <input class="form-control" id="memoryTitle" type="text" maxlength="200">
+                <label class="memory-field memory-wide"><span>标题 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></span>
+                  <input class="form-control" id="memoryTitle" aria-required="true" type="text" maxlength="200">
                 </label>
-                <label class="memory-field memory-wide"><span>正文</span>
-                  <textarea class="form-control" id="memoryBody" rows="4" maxlength="8000"></textarea>
+                <label class="memory-field memory-wide"><span>正文 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></span>
+                  <textarea class="form-control" id="memoryBody" aria-required="true" rows="4" maxlength="8000"></textarea>
                 </label>
               </div>
               <div class="memory-fields memory-scope">

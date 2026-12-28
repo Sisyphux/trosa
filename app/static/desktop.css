@@ -156,3 +156,14 @@ html[data-desktop] #trosa .modal-overlay:not(#customerEditModal) > .modal {
 #trosa :is(#appDialogModal,#unsavedChangesModal) .modal-footer button { width:auto !important; flex:0 1 auto !important; min-width:76px }
 #trosa #todayRoom .today-clear > span:empty { display:none }
 #trosa #todayRoom.is-clear .today-clear { padding:8px 0 }
+#trosa #loginOverlay .entry-sheet { max-width:380px }
+#trosa #loginOverlay #loginUsers .entry-field { font-size:20px; padding:12px 8px; letter-spacing:0; gap:12px }
+#trosa #loginOverlay #loginUsers { border-top:1px solid var(--dl-hair-strong) }
+#trosa #loginOverlay #entryLaunchName { font-size:25px; margin-block:16px }
+#trosa #loginOverlay #loginPinForm:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center }
+#trosa #loginOverlay #loginPinLabel { grid-column:1/-1 }
+#trosa #loginOverlay #loginPin { width:100%; min-width:0 }
+#trosa #loginOverlay #loginPinSubmit { min-width:68px; margin:0 }
+#trosa #whatsNewModal .modal-footer button { flex:0 1 auto !important; width:auto !important; min-width:86px }
+#trosa #whatsNewModal .whats-new-body { padding-block:12px }
+#trosa #whatsNewModal .whats-new-section { margin-top:12px }

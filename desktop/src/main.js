@@ -331,8 +331,8 @@ function showRetryPage(win, failedUrl) {
 <style>
   body { min-height:100vh; margin:0; display:grid; place-items:center; background:#fff;
          color:#111; font:16px/1.6 "PingFang SC","Microsoft YaHei UI",system-ui,sans-serif; }
-  main { width:min(460px,82vw); padding:48px 0; }
-  h1 { margin:0 0 10px; font-size:32px; line-height:1.25; letter-spacing:-.04em; }
+  main { width:min(360px,82vw); padding:24px 0; }
+  h1 { margin:0 0 10px; font-size:24px; line-height:1.25; }
   p { margin:0; color:#444; }
   .status { margin-top:18px; font-size:14px; color:#686868; }
   .row { display:flex; gap:8px; margin-top:24px; }
@@ -346,12 +346,12 @@ function showRetryPage(win, failedUrl) {
 </style></head>
 <body><main>
   <h1>无法连接服务器</h1>
-  <p>请检查网络或 VPN 连接，然后重试。</p>
+  <p>请检查网络或 VPN。</p>
   <div class="row">
     <button id="retry" type="button">重试</button>
     <button id="help" class="quiet" type="button">连接帮助</button>
   </div>
-  <div class="status" id="status" role="status" aria-live="polite">网络恢复后会自动重试。</div>
+  <div class="status" id="status" role="status" aria-live="polite">联网后自动重试</div>
 </main>
 <script>
   const target = ${JSON.stringify(retryTarget)};
@@ -779,8 +779,9 @@ function buildApplicationMenu() {
       label: '转到',
       submenu: [
         { label: '今天', accelerator: 'CommandOrControl+1', click: () => navigate({ page: 'dashboard', url: '/today' }) },
-        { label: 'Inbox', accelerator: 'CommandOrControl+2', click: () => navigate({ page: 'inbox', url: '/inbox' }) },
+        { label: 'Inbox', accelerator: 'CommandOrControl+2', click: () => navigate({ page: 'dialogue', url: '/inbox?tab=dialogue' }) },
         { label: '客户', accelerator: 'CommandOrControl+3', click: () => navigate({ page: 'customers', url: '/customers' }) },
+        { label: '日历', accelerator: 'CommandOrControl+5', click: () => navigate({ page: 'calendar', url: '/calendar' }) },
         { label: '设置', accelerator: 'CommandOrControl+4', click: () => navigate({ page: 'settings', url: '/settings' }) },
         { type: 'separator' },
         {

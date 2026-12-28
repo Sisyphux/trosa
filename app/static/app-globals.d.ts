@@ -30,7 +30,8 @@ interface TrosaDesktop {
   revealDownload?(index: number): Promise<boolean>;
   openQuickCapture?(seed?: { customerId?: number }): Promise<boolean>;
   closeQuickCapture?(): Promise<boolean>;
-  refreshNow?(): Promise<{ counts: Record<string, number>; reminders: number }>;
+  onCaptureSaved?(handler: () => void): void;
+  refreshNow?(): Promise<{ ok?: boolean; busy?: boolean; pending?: number; counts: Record<string, number>; reminders: number }>;
   setOpenAtLogin?(enabled: boolean): Promise<boolean>;
   openAtLoginStatus?(): Promise<boolean>;
   openOfflineHelp?(): Promise<void>;

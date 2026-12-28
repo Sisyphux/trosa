@@ -140,3 +140,22 @@ html[data-desktop] #trosa .customer-clear-filters {
   border:0; background:none; padding:4px 8px; color:#444; font:inherit;
   text-decoration:underline; text-underline-offset:3px; cursor:pointer;
 }
+
+/* The virtual list measures these same rows via its probes. */
+#trosa #ledgerRoom { --ld-hrow:2.5rem; --ld-erow:3.85rem }
+#trosa #ledgerRoom .ld-ent { display:flex; flex-direction:column; justify-content:center; padding-block:4px; border-bottom:1px solid var(--dl-hair-2) }
+#trosa #ledgerRoom .ld-co { font-size:1.05rem; font-weight:500 }
+#trosa #ledgerRoom .ld-l2 { display:flex; align-items:baseline; gap:12px; min-width:0 }
+#trosa #ledgerRoom .ld-l2 :is(.ld-cf:empty,.ld-sn:empty,.ld-nx.is-none) { display:none }
+#trosa #ledgerRoom .ld-l2 .ld-sn:not(:empty) { display:block; flex:1 }
+#trosa #ledgerRoom .ld-l2 .ld-cf { max-width:45% }
+#trosa #ledgerRoom .ld-l2 .ld-nx:not(.is-none) { margin:0 0 0 auto; max-width:52% }
+@media (max-width:1099px) {
+  #trosa #customerEditModal.desktop-customer-reader .cw-top {
+    display:grid !important; grid-template-columns:auto minmax(0,1fr); grid-template-areas:"back actions" "sections sections";
+    padding-block:6px !important; align-items:center; column-gap:8px;
+  }
+  #trosa #customerEditModal.desktop-customer-reader .cw-brand { grid-area:back; font-size:14px }
+  #trosa #customerEditModal.desktop-customer-reader #cwExportTools { grid-area:actions; justify-self:end; width:auto }
+  #trosa #customerEditModal.desktop-customer-reader .cw-nav { grid-area:sections; min-width:0; width:100%; overflow-x:auto }
+}
