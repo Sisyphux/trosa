@@ -395,6 +395,17 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.ok(composer().querySelector('.dialogue-composer-quote'), '切回来草稿里的引用应还在');
   assert.ok(composer().querySelector('.dialogue-composer-quote').textContent.includes('Northwind'));
   win.clearDialogueQuote();
+
+  // 长摘录在 emoji 处截断：不能留下半个代理字符（后端存不进去，整条回复会失败）。
+  const emojiQuote = 'a'.repeat(499) + '😀' + 'b'.repeat(10);
+  win.setDialogueQuote({ text: emojiQuote, author: '助手' }, { keepFocus: true });
+  const clippedText = win.dialogueQuote.text;
+  assert.ok(Array.from(clippedText).length <= 500, '截断后不能超过 500 个字符');
+  assert.ok(!/[\uD800-\uDFFF]/.test(clippedText.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')),
+    '截断后不能留下孤立的代理字符');
+  assert.ok(clippedText.startsWith('a'.repeat(499)), clippedText.slice(-6));
+  win.clearDialogueQuote();
+
   doc.getElementById('dialogueReplyInput').value = '';
   win.dialogueDraftChanged('');
 

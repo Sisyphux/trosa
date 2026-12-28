@@ -25,7 +25,10 @@
    让日后回看也知道当时答的是哪句。引用用掉即收起。
 
 边界：摘录最长 500 字、出处最长 40 字，`message_id` 若有必须是 UUID，否则返回
-`invalid_request`，不落盘。
+`invalid_request`，不落盘。截断按字符（码点）算，不会把 emoji 切成半个；后端也拒绝
+存不进去的半个代理字符（报 `invalid_request`，不会在写库时变成 500）。只有在真的消息
+正文（`.dialogue-msg-text`）里选字才算引用，草稿卡片的输入框、AI 建议区里选字不挂引用。
+确认发送草稿卡片时，挂着的引用会一起收起，不会留到之后某条无关回复上。
 
 ## 证据
 
@@ -46,11 +49,11 @@
 ## 回归测试
 
 - `tests/test_inbox_dialogue.py`：`reply_human` 带合法 quote 时存进 `hints.quote` 且同
-  idempotency key 重放不重复；超长摘录、超长出处、非法 `message_id`、非对象返回
-  `invalid_request` 且不落盘；`resume_thread` 同样保留引用。
+  idempotency key 重放不重复；超长摘录、超长出处、非法 `message_id`、非对象、半个代理
+  字符返回 `invalid_request` 且不落盘；`resume_thread` 同样保留引用。
 - `tests/support/dialogue_render_check.cjs`：挂上引用后回复框上方出现引用块（出处和摘录）；
   发送请求带 `quote`；发出去的消息显示原话；发出后引用收起；取消后下一条请求不带 `quote`；
-  引用跟着草稿切走再切回还在，另一条对话不显示。
+  引用跟着草稿切走再切回还在，另一条对话不显示；长摘录按字符截断不留半个 emoji。
 
 ## 未覆盖 / 说明
 

@@ -219,6 +219,10 @@ class InboxDialogueMatrixTest(DialogueTestCase):
             {'text': '长' * (dialogue.MAX_QUOTE_TEXT + 1)},
             {'text': '摘录', 'author': '长' * (dialogue.MAX_QUOTE_AUTHOR + 1)},
             {'text': '摘录', 'message_id': 'not-a-uuid'},
+            # 半个代理字符（客户端按 UTF-16 切在 emoji 中间时会出现）：报 invalid_request，
+            # 不能让它在写库时炸成 500。
+            {'text': 'a' * (dialogue.MAX_QUOTE_TEXT - 1) + '\ud83d'},
+            {'text': '摘录', 'author': '\ud83d'},
         ]
         for quote in cases:
             with self.assertRaises(dialogue.DialogueError) as ctx:

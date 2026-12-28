@@ -1804,16 +1804,36 @@ async function dropDialogueAttachment(event) {
   return false;
 }
 
+// 引用只属于挂上它的那条对话：换了身份或对话键，旧引用既不显示也不会发出去。
+function dialogueActiveQuote() {
+  if (!dialogueQuote) return null;
+  return dialogueQuoteScope === dialogueCurrentDraftKey() ? dialogueQuote : null;
+}
+
+// 按字符（码点）截断。不能按 UTF-16 切：切在 emoji 中间会留下半个代理，
+// 后端存不进去，整条回复都会失败。孤立代理本身也一并丢掉。
+function dialogueClipText(text, limit) {
+  var chars = Array.from(String(text || ''));
+  var out = [];
+  for (var i = 0; i < chars.length && out.length < limit; i++) {
+    var code = chars[i].charCodeAt(0);
+    if (chars[i].length === 1 && code >= 0xD800 && code <= 0xDFFF) continue;
+    out.push(chars[i]);
+  }
+  return out.join('');
+}
+
 // 引用：在消息里选中一段话，它就直接挂到回复框上方，答的就是这一句。
 // 引用只是随回复带上的一个摘录（hints.quote），不改消息本身，发完就收起。
 function dialogueComposerQuoteHtml() {
-  if (!dialogueQuote) return '';
-  var who = dialogueQuote.author || '';
+  var quote = dialogueActiveQuote();
+  if (!quote) return '';
+  var who = quote.author || '';
   return '<div class="dialogue-composer-quote" role="group" aria-label="正在引用">' +
     '<span class="dialogue-composer-quote-bar" aria-hidden="true"></span>' +
     '<span class="dialogue-composer-quote-body">' +
       (who ? '<span class="dialogue-composer-quote-who">' + escapeHtml(who) + '</span>' : '') +
-      '<span class="dialogue-composer-quote-text">' + escapeHtml(dialogueQuote.text) + '</span>' +
+      '<span class="dialogue-composer-quote-text">' + escapeHtml(quote.text) + '</span>' +
     '</span>' +
     '<button type="button" class="dialogue-composer-quote-close" aria-label="取消引用"' +
       ' title="取消引用" onclick="clearDialogueQuote()">' + uiIcon('close') + '</button>' +
@@ -1822,21 +1842,24 @@ function dialogueComposerQuoteHtml() {
 
 // 发给后端的引用：只带摘录、出处和（知道的话）被引用那条消息的 id。
 function dialogueQuotePayload() {
-  if (!dialogueQuote) return null;
-  var payload = { text: dialogueQuote.text };
-  if (dialogueQuote.author) payload.author = dialogueQuote.author;
+  var quote = dialogueActiveQuote();
+  if (!quote) return null;
+  var payload = { text: quote.text };
+  if (quote.author) payload.author = quote.author;
   // 后端只收 UUID；id 不对就当没有，别为了一个出处让整条回复发不出去。
-  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(dialogueQuote.messageId || '')) {
-    payload.message_id = dialogueQuote.messageId;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(quote.messageId || '')) {
+    payload.message_id = quote.messageId;
   }
   return payload;
 }
 
 function setDialogueQuote(quote, opts) {
-  if (!quote || !String(quote.text || '').trim()) return;
+  if (!quote) return;
+  var text = dialogueClipText(String(quote.text || '').replace(/\s+/g, ' ').trim(), 500);
+  if (!text) return;
   dialogueQuote = {
-    text: String(quote.text).trim().slice(0, 500),
-    author: String(quote.author || '').slice(0, 40),
+    text: text,
+    author: dialogueClipText(quote.author, 40),
     messageId: String(quote.messageId || '')
   };
   dialogueQuoteScope = dialogueCurrentDraftKey();
@@ -1873,7 +1896,9 @@ function renderDialogueComposerQuote() {
   field.replaceChild(holder.firstElementChild, existing);
 }
 
-// 从当前选中的文字拼出一句引用；不在消息正文里选字就返回 null。
+// 从当前选中的文字拼出一句引用；只在真的消息正文里选字才算数。
+// 草稿卡片的输入框、AI 建议区、归档摘要也长在 .dialogue-msg-body 里，
+// 所以必须落在 .dialogue-msg-text 内、且有明确身份的消息上。
 function dialogueQuoteFromSelection() {
   var selection = window.getSelection && window.getSelection();
   if (!selection || !selection.rangeCount || selection.isCollapsed) return null;
@@ -1881,10 +1906,10 @@ function dialogueQuoteFromSelection() {
   if (!text) return null;
   var node = selection.getRangeAt(0).commonAncestorContainer;
   var el = node && (node.nodeType === 1 ? node : node.parentNode);
-  var body = el && el.closest ? el.closest('.dialogue-msg-body') : null;
-  var msg = body && body.closest ? body.closest('.dialogue-msg') : null;
+  var textEl = el && el.closest ? el.closest('.dialogue-msg-text') : null;
+  var msg = textEl && textEl.closest ? textEl.closest('.dialogue-msg[data-role]') : null;
   if (!msg) return null;
-  var role = msg.getAttribute('data-role') || 'sela';
+  var role = msg.getAttribute('data-role');
   var author = role === 'human' ? '你说' : (role === 'system' ? '系统' : '助手');
   return { text: text, author: author, messageId: msg.getAttribute('data-message-id') || '' };
 }
@@ -2243,6 +2268,8 @@ async function confirmDialogueDraftCard(draftId) {
       })
     });
     dialogueDraftSending = false;
+    // 引用是给人下一句回复用的：确认发送这封草稿不算回复它，别让旧引用留到之后的回复里。
+    if (dialogueActiveQuote()) clearDialogueQuote();
     await reloadDialogueThread();
   } catch (error) {
     dialogueDraftSending = false;

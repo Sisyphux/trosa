@@ -350,6 +350,15 @@ def _quote(value):
     author = value.get('author')
     if author is not None:
         author = _hint_text(author, field='quote.author', minimum=1, maximum=MAX_QUOTE_AUTHOR)
+    # 落库前先确认能按 UTF-8 编码：客户端按 UTF-16 切出来的半个代理存不进去，
+    # 放到这里报 invalid_request，别让整条回复在写库时炸成 500。
+    for field_name, field_value in (('quote.text', text), ('quote.author', author)):
+        if field_value is None:
+            continue
+        try:
+            field_value.encode('utf-8')
+        except UnicodeEncodeError:
+            raise DialogueError('invalid_request', f'hints.{field_name} 无效') from None
     message_id = value.get('message_id')
     if message_id is not None and not _is_uuid(message_id):
         raise DialogueError('invalid_request', 'quote.message_id 无效')
