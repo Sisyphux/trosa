@@ -25,6 +25,7 @@ deploy/cloud/agent-worktree.sh prune --yes --delete-branch          # 所有已�
 - 只改文档、规则文件的小改动，可以直接在主工作区提交，不需要建任务。
 - 红区清单只有一份：`REVIEW.md` 里的 ```redzone 代码块。`publish` 和
   `release-commit.sh` 都读它，命中即 T2；脚本读不到清单时按红区处理（fail closed）。
+- 红区按 `REVIEW.md` 执行限时独立审查；正式发布会校验实际基线及候选的审查证据。
 - 红区上线前给用户一段白话摘要：影响谁、怎么发现问题、怎么撤销，用户同意后再发布，
   并把他的原话传给 `--user-consent`——原话、时间和命中的文件一起写进发布证据。
   非红区不用问。
