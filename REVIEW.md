@@ -54,9 +54,9 @@ tools/*backup*
    证据文件包含脱敏后的测试命令、结果和必要的调用方片段。超时、覆盖不足或 Important 未解决均阻断发布；
    不得另开普通 Agent 代替，也不得自动重跑。首轮超时或有缺口时先停止，经人工确认调整范围后才能以
    `--restart-reason "调整说明"` 重新开始。
-4. Trosa 先运行 `deploy/cloud/auto-publish.sh --dry-run --commit <任务提交>` 构造发布候选，
-   从 `RELEASE_DRY_RUN_OK` 读取 `base` 和 `release_commit`，用这两个提交作为上述 `--base`、
-   `--head`。审查证据按基线和候选的 tree 匹配；正式发布重建候选后任一 tree 变化须重新审查。
+4. 常规任务先同步基线，在任务工作区用 `--base origin/main --head HEAD`，复用已有验证。
+   仅在单独挑选提交导致发布内容与任务分支不同时，才用 `deploy/cloud/auto-publish.sh --dry-run --commit <任务提交>`
+   输出的 `RELEASE_DRY_RUN_OK` 中的 `base` 和 `release_commit`。审查证据按基线和候选的 tree 匹配；正式发布重建候选后任一 tree 变化须重新审查。
    正式发布在用户授权检查后以 `check` 校验实际发布基线及候选的审查证据，失败即停止。
    审查通过不等于用户同意，红区上线仍须用户明确同意。
 

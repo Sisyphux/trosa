@@ -1507,6 +1507,8 @@ cmd_publish() {
       printf '拿到同意后再执行：publish --task %s --user-consent "<用户当时说的原话>"\n' "$task" >&2
       fail "任务 $task 是红区改动，缺少用户放行原话（--user-consent），拒绝发布"
     fi
+    python3 "$HOME/Workspace/资料/red_review.py" check --repo "$wt" --base "$publish_base" --head "$head" \
+      || fail "任务 $task 缺少匹配当前基线和提交的红区审查通过记录"
     printf '已带用户放行原话，继续发布；原话与时间会写进发布证据。\n' >&2
   fi
   if [[ -n "$message" ]]; then
