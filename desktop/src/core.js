@@ -247,6 +247,9 @@ function buildFollowPayload(input) {
     follow_date: String(data.date || '').slice(0, 10) || localDateString(),
     source: 'desktop_quick_capture',
   };
+  // 同一次保存的失败重试复用同一个幂等键，服务端据此去重，避免重复写入时间线和待办。
+  const idempotencyKey = String(data.idempotencyKey || data.idempotency_key || '').trim();
+  if (idempotencyKey) payload.idempotency_key = idempotencyKey;
   const nextTask = String(data.nextTask || '').trim();
   const nextDate = String(data.nextDate || '').slice(0, 10);
   if (nextTask && nextDate) {

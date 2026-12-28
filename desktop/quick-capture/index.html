@@ -180,6 +180,8 @@
     active: -1,
     seedSeq: 0,
     busy: false,
+    pendingSaveKey: '',
+    pendingSaveFingerprint: '',
   };
 
   function pad2(value) {
@@ -532,7 +534,7 @@
         });
       })
       .then(function (uploaded) {
-        return cap.save({
+        var payload = {
           customerId: customer.id,
           content: [contentForRequest(), uploaded && '[截图：客户文件 #' + uploaded.id + ']'].filter(Boolean).join('\n'),
           result: summary.value.trim(),
@@ -540,7 +542,15 @@
           date: dateInput.value || localToday(),
           nextTask: nextTask.value.trim(),
           nextDate: nextDate.value || ''
-        });
+        };
+        // 保存失败后内容不变的重试沿用同一个幂等键，避免超时重试写出两条记录。
+        var fingerprint = JSON.stringify(payload);
+        if (!state.pendingSaveKey || state.pendingSaveFingerprint !== fingerprint) {
+          state.pendingSaveKey = 'q' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+          state.pendingSaveFingerprint = fingerprint;
+        }
+        payload.idempotencyKey = state.pendingSaveKey;
+        return cap.save(payload);
       })
       .then(function (payload) {
         if (!payload || !payload.ok) {
@@ -562,6 +572,8 @@
   }
 
   function resetForm() {
+    state.pendingSaveKey = '';
+    state.pendingSaveFingerprint = '';
     state.customer = null;
     state.image = '';
     form.reset();
