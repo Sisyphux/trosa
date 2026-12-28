@@ -166,6 +166,40 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "凭据"):
                 rr.safe_evidence(proof, self.root)
 
+    def test_diff_body_with_private_key_refused(self):
+        (self.root / "notes.txt").write_text("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n")
+        self.git("add", "notes.txt")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "notes")
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            with self.assertRaisesRegex(ValueError, "差异疑似包含凭据"):
+                rr.run(self.args)
+            self.assertEqual(call.call_count, 0)
+
+    def test_encrypted_key_markers_refused(self):
+        for marker in ("-----BEGIN ENCRYPTED PRIVATE KEY-----", "PuTTY-User-Key-File-2: ssh-rsa",
+                       "ghp_" + "a" * 24):
+            proof = self.root / "proof.txt"
+            proof.write_text("证据 " + marker)
+            with self.assertRaisesRegex(ValueError, "凭据"):
+                rr.safe_evidence(proof, self.root)
+
+    def test_prior_only_from_latest_blocked_record(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report.update(important=["app.py:1 first"], gaps=["缺上下文"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fix1")
+        self.report.update(important=["app.py:2 second"], gaps=["缺上下文"], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fix2")
+        self.report.update(important=[], gaps=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:2 second"])
+
     def test_diff_with_private_key_name_refused(self):
         (self.root / "id_ed25519").write_text("x")
         self.git("add", "id_ed25519")
