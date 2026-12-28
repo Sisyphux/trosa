@@ -1,0 +1,351 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18189",
+  "startedAt": "2026-12-28T12:37:15.187Z",
+  "checks": [
+    {
+      "id": "accounts-listed",
+      "title": "账号列表读到",
+      "pass": true,
+      "detail": "Amy(amy) / Emma(emma) / Erin(erin) / Hamid(hamid) / Kelley(kelley)"
+    },
+    {
+      "id": "initial-amy",
+      "title": "Amy 选中/悬停时点阵应显示首字母 A",
+      "pass": true,
+      "detail": "painted=36 beads, best=A@0.87, own(A)=0.87, orange=5,0"
+    },
+    {
+      "id": "initial-emma",
+      "title": "Emma 选中/悬停时点阵应显示首字母 E",
+      "pass": false,
+      "detail": "painted=40 beads, best=H@0.97, own(E)=0.905, orange=8,4"
+    },
+    {
+      "id": "initial-erin",
+      "title": "Erin 选中/悬停时点阵应显示首字母 E",
+      "pass": false,
+      "detail": "painted=36 beads, best=K@0.957, own(E)=0.882, orange=4,4"
+    },
+    {
+      "id": "initial-hamid",
+      "title": "Hamid 选中/悬停时点阵应显示首字母 H",
+      "pass": false,
+      "detail": "painted=17 beads, best=MARK@0.988, own(H)=0.682, orange=8,1"
+    },
+    {
+      "id": "initial-kelley",
+      "title": "Kelley 选中/悬停时点阵应显示首字母 K",
+      "pass": false,
+      "detail": "painted=17 beads, best=MARK@0.988, own(K)=0.706, orange=8,1"
+    },
+    {
+      "id": "orange-amy",
+      "title": "Amy 的橙点应落在字形最后一笔附近",
+      "pass": false,
+      "detail": "orange=5,0 expected≈8,8"
+    },
+    {
+      "id": "orange-emma",
+      "title": "Emma 的橙点应落在字形最后一笔附近",
+      "pass": false,
+      "detail": "orange=8,4 expected≈8,8"
+    },
+    {
+      "id": "orange-erin",
+      "title": "Erin 的橙点应落在字形最后一笔附近",
+      "pass": false,
+      "detail": "orange=4,4 expected≈8,8"
+    },
+    {
+      "id": "orange-hamid",
+      "title": "Hamid 的橙点应落在字形最后一笔附近",
+      "pass": false,
+      "detail": "orange=8,1 expected≈8,8"
+    },
+    {
+      "id": "orange-kelley",
+      "title": "Kelley 的橙点应落在字形最后一笔附近",
+      "pass": false,
+      "detail": "orange=8,1 expected≈8,8"
+    },
+    {
+      "id": "shared-initial-same-letter",
+      "title": "同首字母的两个账号显示同一个字母",
+      "pass": false,
+      "detail": "Emma / Erin → 2 种画面"
+    },
+    {
+      "id": "shared-initial-no-remorph",
+      "title": "同首字母之间切换不重新播放字形动画",
+      "pass": false,
+      "detail": "settled=##.....##|##.....##|##.....##|##.....##|########.|##.....##|##.....##|##.....##|##.....## afterSwitch=##.....##|##....###|##...####|##..##..#|####.....|##..##...|##...##..|##....##.|##.....## start=11763->12562.100000143051"
+    },
+    {
+      "id": "cancel-restores-letter",
+      "title": "取消进入后点阵回到该账号的首字母",
+      "pass": true,
+      "detail": "before=...##....|...###...|..##.##..|..##.##..|.##...##.|.#######.|.##...##.|##.....##|##.....## after=...##....|...###...|..##.##..|..##.##..|.##...##.|.#######.|.##...##.|##.....##|##.....##"
+    }
+  ],
+  "screenshots": [
+    "01-hover-amy.png",
+    "02-hover-emma.png",
+    "03-hover-erin.png",
+    "04-hover-hamid.png",
+    "05-hover-kelley.png"
+  ],
+  "pageErrors": [],
+  "accounts": [
+    {
+      "id": "amy",
+      "name": "Amy"
+    },
+    {
+      "id": "emma",
+      "name": "Emma"
+    },
+    {
+      "id": "erin",
+      "name": "Erin"
+    },
+    {
+      "id": "hamid",
+      "name": "Hamid"
+    },
+    {
+      "id": "kelley",
+      "name": "Kelley"
+    }
+  ],
+  "accountsPaint": {
+    "amy": {
+      "name": "Amy",
+      "initial": "A",
+      "rows": [
+        "...##....",
+        "...###...",
+        "..##.##..",
+        "..##.##..",
+        ".##...##.",
+        ".#######.",
+        ".##...##.",
+        "##.....##",
+        "##.....##"
+      ],
+      "orange": [
+        5,
+        0
+      ],
+      "matches": [
+        {
+          "letter": "A",
+          "score": 0.87
+        },
+        {
+          "letter": "E",
+          "score": 0.856
+        },
+        {
+          "letter": "Z",
+          "score": 0.833
+        },
+        {
+          "letter": "K",
+          "score": 0.741
+        },
+        {
+          "letter": "H",
+          "score": 0.71
+        },
+        {
+          "letter": "MARK",
+          "score": 0.562
+        }
+      ]
+    },
+    "emma": {
+      "name": "Emma",
+      "initial": "E",
+      "rows": [
+        "##.....##",
+        "##.....##",
+        "##.....##",
+        "##.....##",
+        "########.",
+        "##.....##",
+        "##.....##",
+        "##.....##",
+        "##.....##"
+      ],
+      "orange": [
+        8,
+        4
+      ],
+      "matches": [
+        {
+          "letter": "H",
+          "score": 0.97
+        },
+        {
+          "letter": "A",
+          "score": 0.923
+        },
+        {
+          "letter": "E",
+          "score": 0.905
+        },
+        {
+          "letter": "K",
+          "score": 0.881
+        },
+        {
+          "letter": "Z",
+          "score": 0.772
+        },
+        {
+          "letter": "MARK",
+          "score": 0.64
+        }
+      ]
+    },
+    "erin": {
+      "name": "Erin",
+      "initial": "E",
+      "rows": [
+        "##.....##",
+        "##....##.",
+        "##...##..",
+        "##..##...",
+        "####.....",
+        "##..##...",
+        "##...##..",
+        "##....##.",
+        "##.....##"
+      ],
+      "orange": [
+        4,
+        4
+      ],
+      "matches": [
+        {
+          "letter": "K",
+          "score": 0.957
+        },
+        {
+          "letter": "E",
+          "score": 0.882
+        },
+        {
+          "letter": "A",
+          "score": 0.854
+        },
+        {
+          "letter": "H",
+          "score": 0.831
+        },
+        {
+          "letter": "Z",
+          "score": 0.774
+        },
+        {
+          "letter": "MARK",
+          "score": 0.654
+        }
+      ]
+    },
+    "hamid": {
+      "name": "Hamid",
+      "initial": "H",
+      "rows": [
+        ".........",
+        ".........",
+        ".......##",
+        "......##.",
+        "#....##..",
+        "##..##...",
+        ".####....",
+        "..##.....",
+        "........."
+      ],
+      "orange": [
+        8,
+        1
+      ],
+      "matches": [
+        {
+          "letter": "MARK",
+          "score": 0.988
+        },
+        {
+          "letter": "K",
+          "score": 0.706
+        },
+        {
+          "letter": "H",
+          "score": 0.682
+        },
+        {
+          "letter": "E",
+          "score": 0.639
+        },
+        {
+          "letter": "A",
+          "score": 0.629
+        },
+        {
+          "letter": "Z",
+          "score": 0.627
+        }
+      ]
+    },
+    "kelley": {
+      "name": "Kelley",
+      "initial": "K",
+      "rows": [
+        ".........",
+        ".........",
+        ".......##",
+        "......##.",
+        "#....##..",
+        "##..##...",
+        ".####....",
+        "..##.....",
+        "........."
+      ],
+      "orange": [
+        8,
+        1
+      ],
+      "matches": [
+        {
+          "letter": "MARK",
+          "score": 0.988
+        },
+        {
+          "letter": "K",
+          "score": 0.706
+        },
+        {
+          "letter": "H",
+          "score": 0.682
+        },
+        {
+          "letter": "E",
+          "score": 0.639
+        },
+        {
+          "letter": "A",
+          "score": 0.629
+        },
+        {
+          "letter": "Z",
+          "score": 0.627
+        }
+      ]
+    }
+  },
+  "finishedAt": "2026-12-28T12:37:29.438Z",
+  "passed": 3,
+  "failed": 11
+}

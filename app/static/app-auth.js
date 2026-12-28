@@ -243,26 +243,129 @@ function entrySelect(field) {
   if (_entryLaunch.entered) return;
   // The shared weekly board is not an account: it keeps whatever letter is up.
   if (!field.hasAttribute('data-user-id')) return;
-  var index = entryUserFields().indexOf(field);
-  index = Math.min(Math.max(index, 0), LOGIN_GLYPHS.length - 1);
-  // Only a change of row redraws the letter; moving within one row must not
-  // restart the animation on every pointer event.
-  if (!_loginArt || _loginArt.target !== index) loginDotsMorph(index);
+  var glyph = loginGlyphForField(field);
+  // Only a change of letter redraws it; moving between accounts that share an
+  // initial must not restart the animation on every pointer event.
+  if (!_loginArt || _loginArt.target !== glyph) loginDotsMorph(glyph);
+}
+
+/** @param {Element} field */
+function entryUserForField(field) {
+  var userId = field && field.dataset ? field.dataset.userId : '';
+  if (!userId) return null;
+  return _entryLaunch.users.find(function(item) {
+    return String(item.id) === String(userId);
+  }) || null;
+}
+
+/** @param {any} user */
+function entryAccountInitial(user) {
+  var source = String((user && (user.name || user.label || user.id)) || '').trim();
+  var first = Array.from(source)[0] || '';
+  return first.toUpperCase();
 }
 
 /* ---------- dot matrix ----------
-   A 9x9 field of beads plus one orange bead. Each account row morphs the field
-   into that account's glyph (T / R / O for three accounts, then two dots for
-   any further member). Pointers push the beads aside for a moment and every
-   keystroke rings out from the centre. When the OS asks for reduced motion
-   the field settles into its final state with no animation at all. */
-var LOGIN_GLYPHS = [
-  ['...###...', '...###...', '..##.##..', '..##.##..', '.##...##.', '.#######.', '.##...##.', '##.....##', '##.....##'],
-  ['##.....##', '##.....##', '##.....##', '##.....##', '#########', '##.....##', '##.....##', '##.....##', '##.....##'],
-  ['##.....##', '##....##.', '##...##..', '##..##...', '#####....', '##..##...', '##...##..', '##....##.', '##.....##'],
-  ['.........', '........#', '.......##', '......##.', '#....##..', '##..##...', '.####....', '..##.....', '.........']
-];
-var LOGIN_GLYPH_ACTIVE = [[5, 0], [8, 0], [8, 0], [8, 1]];
+   A 9x9 field of beads plus one orange bead. Each account morphs the field into
+   the first letter of its own name, so selecting a row always shows that
+   account's initial instead of whatever sat at that row number. The orange
+   bead rests on the letter's last stroke. Unknown initials (CJK names, digits)
+   fall back to the brand mark; the same mark confirms a successful sign-in.
+   Pointers push the beads aside for a moment and every keystroke rings out
+   from the centre. When the OS asks for reduced motion the field settles into
+   its final state with no animation at all. */
+var LOGIN_GLYPH_THRESHOLD = 0.92;
+/** @type {Record<string, number[][][]>} */
+var LOGIN_GLYPH_STROKES = {
+  A: [[[0, 8], [4, 0], [8, 8]], [[1.7, 4.8], [6.3, 4.8]]],
+  B: [[[1, 8], [1, 0], [5.8, 0], [7.4, 1.4], [7.4, 2.9], [5.8, 4.2], [1, 4.2]], [[5.8, 4.2], [7.8, 5.4], [7.8, 6.8], [6, 8], [1, 8]]],
+  C: [[[7.4, 1.5], [5.5, 0], [2.8, 0], [1, 1.4], [0.4, 4], [1, 6.6], [2.8, 8], [5.5, 8], [7.4, 6.5]]],
+  D: [[[1, 0], [1, 8], [4.8, 8], [7.4, 6.3], [8, 4], [7.4, 1.7], [4.8, 0], [1, 0]]],
+  E: [[[7.5, 0], [1, 0], [1, 8], [7.5, 8]], [[1, 4], [6.2, 4]]],
+  F: [[[7.5, 0], [1, 0], [1, 8]], [[1, 4], [6.2, 4]]],
+  G: [[[7.4, 1.5], [5.5, 0], [2.8, 0], [1, 1.4], [0.4, 4], [1, 6.6], [2.8, 8], [5.5, 8], [7.4, 6.6], [7.8, 4.8], [4.4, 4.8]]],
+  H: [[[1, 0], [1, 8]], [[7, 0], [7, 8]], [[1, 4], [7, 4]]],
+  I: [[[1, 0], [7, 0]], [[4, 0], [4, 8]], [[1, 8], [7, 8]]],
+  J: [[[3.5, 0], [7.2, 0]], [[6, 0], [6, 6], [4.6, 7.7], [3, 8], [1.4, 7.6], [0.8, 6.2]]],
+  K: [[[1, 0], [1, 8]], [[7.4, 0], [1, 4.4]], [[3.1, 3.2], [7.8, 8]]],
+  L: [[[1, 0], [1, 8], [7.5, 8]]],
+  M: [[[0.8, 8], [0.8, 0], [4, 4.8], [7.2, 0], [7.2, 8]]],
+  N: [[[1, 8], [1, 0], [7, 8], [7, 0]]],
+  O: [[[4, 0], [5.8, 0.6], [7.4, 2], [8, 4], [7.4, 6], [5.8, 7.4], [4, 8], [2.2, 7.4], [0.6, 6], [0, 4], [0.6, 2], [2.2, 0.6], [4, 0]]],
+  P: [[[1, 8], [1, 0], [5.8, 0], [7.4, 1.4], [7.4, 3], [5.8, 4.4], [1, 4.4]]],
+  Q: [[[4, 0], [5.8, 0.6], [7.4, 2], [8, 4], [7.4, 6], [5.8, 7.4], [4, 8], [2.2, 7.4], [0.6, 6], [0, 4], [0.6, 2], [2.2, 0.6], [4, 0]], [[5, 5], [8, 8]]],
+  R: [[[1, 8], [1, 0], [5.8, 0], [7.4, 1.4], [7.4, 3], [5.8, 4.4], [1, 4.4]], [[4.2, 4.4], [8, 8]]],
+  S: [[[7.4, 1.4], [5.8, 0], [2.8, 0], [1.2, 1.4], [1.2, 2.8], [2.8, 3.9], [5.4, 4.2], [7.2, 5.3], [7.2, 6.8], [5.6, 8], [2.8, 8], [1, 6.6]]],
+  T: [[[0.5, 0], [7.5, 0]], [[4, 0], [4, 8]]],
+  U: [[[1, 0], [1, 5.6], [1.8, 7.2], [3.2, 8], [4.8, 8], [6.2, 7.2], [7, 5.6], [7, 0]]],
+  V: [[[0.5, 0], [4, 8], [7.5, 0]]],
+  W: [[[0.2, 0], [2.1, 8], [4, 2.8], [5.9, 8], [7.8, 0]]],
+  X: [[[0.8, 0], [7.2, 8]], [[7.2, 0], [0.8, 8]]],
+  Y: [[[0.8, 0], [4, 4.4], [7.2, 0]], [[4, 4.4], [4, 8]]],
+  Z: [[[0.8, 0], [7.2, 0], [0.8, 8], [7.2, 8]]]
+};
+var LOGIN_GLYPH_MARK = loginGlyphFromRows([
+  '.........', '........#', '.......##', '......##.', '#....##..', '##..##...', '.####....', '..##.....', '.........'
+]);
+/** @type {Record<string, { rows: string[], active: number[] }>} */
+var _loginGlyphCache = {};
+
+function loginSegmentDistance(/** @type {number} */ px, /** @type {number} */ py, /** @type {number[]} */ a, /** @type {number[]} */ b) {
+  var dx = b[0] - a[0];
+  var dy = b[1] - a[1];
+  var len = dx * dx + dy * dy;
+  var t = len ? ((px - a[0]) * dx + (py - a[1]) * dy) / len : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+}
+
+/** @param {number[][][]} strokes */
+function loginGlyphRaster(strokes) {
+  var rows = [];
+  for (var y = 0; y < 9; y++) {
+    var row = '';
+    for (var x = 0; x < 9; x++) {
+      var on = false;
+      for (var s = 0; s < strokes.length && !on; s++) {
+        var points = strokes[s];
+        for (var i = 0; i < points.length - 1; i++) {
+          if (loginSegmentDistance(x, y, points[i], points[i + 1]) <= LOGIN_GLYPH_THRESHOLD) { on = true; break; }
+        }
+      }
+      row += on ? '#' : '.';
+    }
+    rows.push(row);
+  }
+  return loginGlyphFromRows(rows);
+}
+
+/** @param {string[]} rows */
+function loginGlyphFromRows(rows) {
+  // Orange bead goes on the final stroke: the lowest row's rightmost bead.
+  var active = [8, 0];
+  for (var y = rows.length - 1; y >= 0; y--) {
+    var x = rows[y].lastIndexOf('#');
+    if (x >= 0) { active = [x, y]; break; }
+  }
+  return { rows: rows, active: active };
+}
+
+/** @param {string} initial */
+function loginGlyphForInitial(initial) {
+  if (!initial || !LOGIN_GLYPH_STROKES[initial]) return LOGIN_GLYPH_MARK;
+  if (!_loginGlyphCache[initial]) _loginGlyphCache[initial] = loginGlyphRaster(LOGIN_GLYPH_STROKES[initial]);
+  return _loginGlyphCache[initial];
+}
+
+/** @param {any} user */
+function loginGlyphForUser(user) {
+  return loginGlyphForInitial(entryAccountInitial(user));
+}
+
+/** @param {Element} field */
+function loginGlyphForField(field) {
+  return loginGlyphForUser(entryUserForField(field));
+}
 var LOGIN_RADII = [2.85, 3.15, 3.5, 4, 4.5, 5.1, 5.7, 5.9, 7.6];
 
 function loginDots() {
@@ -277,7 +380,7 @@ function loginDots() {
     motion: window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null,
     beads: [],
     orange: { X: 0, Y: 0, r: 0, sx: 0, sy: 0, sr: 0, tx: 0, ty: 0, tr: 0, t: 0 },
-    target: -1,
+    target: /** @type {null | { rows: string[], active: number[] }} */ (null),
     start: 0,
     frame: 0,
     pulse: -1e5,
@@ -347,31 +450,32 @@ function loginDotsReset(dot, x, y, r, t) {
   dot.t = t;
 }
 
-// Glyph n, or -1 for the resting arrangement of concentric dots.
-function loginDotsMorph(n) {
+// Glyph to draw, or null for the resting arrangement of concentric dots.
+/** @param {{ rows: string[], active: number[] } | null} glyph */
+function loginDotsMorph(glyph) {
   var state = loginDots();
   if (!state) return;
   loginDotsSize(state);
-  state.target = n;
+  state.target = glyph;
   var t = performance.now();
-  var active = LOGIN_GLYPH_ACTIVE[n] || [8, 0];
-  if (n === 1) active = [8, 4];
-  if (n === 2) active = [4, 4];
+  var rows = glyph ? glyph.rows : null;
+  var rest = !rows;
+  var active = glyph ? glyph.active : [8, 0];
   for (var i = 0; i < state.beads.length; i++) {
     var dot = state.beads[i];
     var x = dot.x;
     var y = dot.y;
     var u = 64 + (x - 4) * 10;
     var v = 64 + (y - 4) * 10;
-    var high = x === active[0] && y === active[1];
-    var on = n >= 0 && LOGIN_GLYPHS[n] && LOGIN_GLYPHS[n][y] && LOGIN_GLYPHS[n][y][x] === '#';
-    var X = n < 0 ? 64 + (x - 4) * 9 : u;
-    var Y = n < 0 ? 64 + (y - 4) * 9 : v;
-    var R = n < 0 ? (dot.a ? LOGIN_RADII[(x + 8 - y) / 2] * 1.2 : 0) : (on ? 4.35 : 0.74);
+    var high = !rest && x === active[0] && y === active[1];
+    var on = !rest && rows[y] && rows[y][x] === '#';
+    var X = rest ? 64 + (x - 4) * 9 : u;
+    var Y = rest ? 64 + (y - 4) * 9 : v;
+    var R = rest ? (dot.a ? LOGIN_RADII[(x + 8 - y) / 2] * 1.2 : 0) : (on ? 4.35 : 0.74);
     loginDotsReset(dot, X, Y, high ? 0 : R, t + 9 * (8 - y + x * .55));
-    dot.on = n < 0 || on;
+    dot.on = rest || on;
   }
-  loginDotsReset(state.orange, n < 0 ? 100 : 64 + (active[0] - 4) * 10, n < 0 ? 28 : 64 + (active[1] - 4) * 10, n < 0 ? 9.12 : 4.85, t);
+  loginDotsReset(state.orange, rest ? 100 : 64 + (active[0] - 4) * 10, rest ? 28 : 64 + (active[1] - 4) * 10, rest ? 9.12 : 4.85, t);
   state.start = t;
   loginDotsWake(state);
 }
@@ -597,8 +701,7 @@ function entryOpen(field) {
   if (launchName) launchName.textContent = user.name || user.label || user.id;
   var errorEl = document.getElementById('loginError');
   if (errorEl) errorEl.textContent = '';
-  var index = Math.min(Math.max(entryUserFields().indexOf(field), 0), LOGIN_GLYPHS.length - 1);
-  loginDotsMorph(index);
+  loginDotsMorph(loginGlyphForUser(user));
   if (_entryLaunch.requiresPin || user.password_login) {
     selectLoginUser(user, true);
   } else {
@@ -636,15 +739,14 @@ function entryFinish(name) {
   success.appendChild(strong);
   success.appendChild(note);
   launch.appendChild(success);
-  loginDotsMorph(3);
+  loginDotsMorph(LOGIN_GLYPH_MARK);
 }
 
 function entryClose() {
   if (!_entryLaunch.entered || _entryLaunch.busy) return;
   var field = _entryLaunch.field;
-  var index = field ? entryUserFields().indexOf(field) : -1;
   entryReset();
-  loginDotsMorph(index >= 0 ? Math.min(index, LOGIN_GLYPHS.length - 1) : -1);
+  loginDotsMorph(field ? loginGlyphForField(field) : null);
   if (field && field.focus) field.focus({ preventScroll: true });
 }
 
@@ -956,7 +1058,7 @@ function showLogin() {
   if (errorEl) errorEl.textContent = '';
   // Draw the resting mark while the account list is still in flight, so the
   // page never flashes an empty left column.
-  loginDotsMorph(-1);
+  loginDotsMorph(null);
   
   // Other-device address (local/LAN only; the API reports enabled:false in production).
   entryBindLan();
