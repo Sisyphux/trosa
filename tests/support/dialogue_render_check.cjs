@@ -761,8 +761,9 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   await win.loadDialogue();
 
   // 对话内编辑 / 回退 / 重试：只有本人对话、未归档、等自己回复时才出现操作。
-  const actionTexts = (node) => Array.from(node.querySelectorAll('button.dialogue-msg-action'))
-    .map((button) => button.textContent);
+  // 操作按钮只露图标：可读名称放在 aria-label / data-tip，按钮里没有可见文字。
+  const actionLabels = (node) => Array.from(node.querySelectorAll('button.dialogue-msg-action'))
+    .map((button) => button.getAttribute('aria-label'));
   const paneMessages = () => Array.from(doc.getElementById('dialogueThreadPane')
     .querySelectorAll('.dialogue-msg:not(.dialogue-msg--writing)'));
   assert.equal(win.dialogueSelectedId, E, '前一段停在客户固定对话');
@@ -786,9 +787,17 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   let bMsgs = paneMessages();
   assert.equal(bMsgs.length, 3);
   assert.equal(win.dialogueThread.awaiting, 'human');
-  assert.deepEqual(actionTexts(bMsgs[0]), [], '第一条 sela 没有可执行操作');
-  assert.deepEqual(actionTexts(bMsgs[1]), ['编辑消息', '回退到这条']);
-  assert.deepEqual(actionTexts(bMsgs[2]), ['重试回复', '回退到这条']);
+  assert.deepEqual(actionLabels(bMsgs[0]), [], '第一条 sela 没有可执行操作');
+  assert.deepEqual(actionLabels(bMsgs[1]), ['编辑消息', '回退到这条']);
+  assert.deepEqual(actionLabels(bMsgs[2]), ['重试回复', '回退到这条']);
+  const humanActions = bMsgs[1].querySelectorAll('button.dialogue-msg-action');
+  assert.equal(humanActions[0].textContent.trim(), '', '操作按钮只用图标，不显示文字');
+  assert.ok(humanActions[0].querySelector('.ui-icon-edit'), '编辑用铅笔图标');
+  assert.ok(humanActions[1].querySelector('.ui-icon-undo'), '回退用弯箭头图标');
+  assert.equal(humanActions[0].getAttribute('data-tip'), '编辑消息', '悬停提示简短说明用途');
+  const selaActions = bMsgs[2].querySelectorAll('button.dialogue-msg-action');
+  assert.ok(selaActions[0].querySelector('.ui-icon-refresh'), '重试用循环箭头图标');
+  assert.ok(selaActions[1].querySelector('.ui-icon-undo'), '回退用弯箭头图标');
   assert.equal(rewriteCalls.length, 0);
 
   // 编辑：内联输入框带原话和「后面会撤回」提示，其他消息的操作先藏起来；Escape 取消。
@@ -801,7 +810,7 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   const escEvent = { key: 'Escape', isComposing: false, keyCode: 27, preventDefault() {}, stopPropagation() {} };
   assert.equal(win.dialogueEditKeydown(escEvent), false);
   assert.equal(doc.getElementById('dialogueEditInput'), null, 'Escape 应关闭编辑框');
-  assert.equal(actionTexts(paneMessages()[1]).length, 2, '取消后操作按钮回来');
+  assert.equal(actionLabels(paneMessages()[1]).length, 2, '取消后操作按钮回来');
 
   // 空消息不发请求，就地显示错误。
   win.startDialogueEdit('m4');
@@ -847,8 +856,8 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   counts.awaiting_human += 1;
   counts.open += 1;
   await win.selectDialogueThread(G, { keepList: true });
-  assert.deepEqual(actionTexts(paneMessages()[1]), ['编辑消息', '回退到这条']);
-  assert.deepEqual(actionTexts(paneMessages()[2]), ['重试回复', '回退到这条']);
+  assert.deepEqual(actionLabels(paneMessages()[1]), ['编辑消息', '回退到这条']);
+  assert.deepEqual(actionLabels(paneMessages()[2]), ['重试回复', '回退到这条']);
 
   win.askDialogueRollback('g3');
   assert.ok(threadPaneActions.querySelector('.dialogue-rollback').textContent.includes('回退会撤回这条消息'));
@@ -899,7 +908,7 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   counts.awaiting_human += 1;
   counts.open += 1;
   await win.selectDialogueThread(H, { keepList: true });
-  assert.deepEqual(actionTexts(paneMessages()[2]), ['重试回复', '回退到这条']);
+  assert.deepEqual(actionLabels(paneMessages()[2]), ['重试回复', '回退到这条']);
   const retryPromise = win.retryDialogueMessage('h3');
   assert.ok(threadPaneActions.textContent.includes('重试中…'), '重试进行中应显示状态');
   await retryPromise;

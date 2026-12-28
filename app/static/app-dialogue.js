@@ -1846,7 +1846,7 @@ function dialogueComposerQuoteHtml() {
   return quotes.map(function(quote, index) {
     var who = quote.author || '';
     return '<div class="dialogue-composer-quote" role="group" aria-label="正在引用第 ' + (index + 1) + ' 段"' +
-        ' title="这是你选中消息里的原话，会随下一条回复一起发给助手；点 × 取消">' +
+        ' title="选中消息里的原话，随下一条回复发给助手">' +
       '<span class="dialogue-composer-quote-bar" aria-hidden="true"></span>' +
       '<span class="dialogue-composer-quote-body">' +
         '<span class="dialogue-composer-quote-label">引用</span>' +
@@ -2260,25 +2260,27 @@ function dialogueMessageActionsHtml(message, index, messages) {
   if (role !== 'human' && role !== 'sela') return '';
   var id = escapeHtml(String(message.id || ''));
   if (dialogueRetryBusyId && String(message.id || '') === dialogueRetryBusyId) {
-    return '<div class="dialogue-msg-actions"><span class="dialogue-msg-action is-busy" role="status">重试中…</span></div>';
+    return '<div class="dialogue-msg-actions"><span class="dialogue-msg-action is-busy" role="status"' +
+      ' aria-label="重试中…" data-tip="重试中…">' + uiIcon('refresh') +
+      '<span class="sr-only">重试中…</span></span></div>';
   }
   if (dialogueEditState || dialogueRollbackState || dialogueRetryBusyId) return '';
   var buttons = [];
   if (role === 'human') {
-    buttons.push('<button type="button" class="dialogue-msg-action" title="修改这条消息，后面的消息会撤回，助手重新回答"' +
-      ' onclick="startDialogueEdit(\'' + id + '\')">编辑消息</button>');
-    if (index > 0) buttons.push('<button type="button" class="dialogue-msg-action" title="撤回这条和它后面的消息"' +
-      ' onclick="askDialogueRollback(\'' + id + '\')">回退到这条</button>');
+    buttons.push('<button type="button" class="dialogue-msg-action" aria-label="编辑消息" data-tip="编辑消息"' +
+      ' onclick="startDialogueEdit(\'' + id + '\')">' + uiIcon('edit') + '</button>');
+    if (index > 0) buttons.push('<button type="button" class="dialogue-msg-action" aria-label="回退到这条" data-tip="回退到这条"' +
+      ' onclick="askDialogueRollback(\'' + id + '\')">' + uiIcon('undo') + '</button>');
   } else {
     var isLast = index === messages.length - 1;
     var hasHumanBefore = false;
     for (var i = 0; i < index; i++) {
       if (messages[i] && messages[i].role === 'human') { hasHumanBefore = true; break; }
     }
-    if (isLast && hasHumanBefore) buttons.push('<button type="button" class="dialogue-msg-action" title="撤回这条助手回复，让助手重新回答"' +
-      ' onclick="retryDialogueMessage(\'' + id + '\')">重试回复</button>');
-    if (index > 0) buttons.push('<button type="button" class="dialogue-msg-action" title="撤回这条和它后面的消息"' +
-      ' onclick="askDialogueRollback(\'' + id + '\')">回退到这条</button>');
+    if (isLast && hasHumanBefore) buttons.push('<button type="button" class="dialogue-msg-action" aria-label="重试回复" data-tip="重试回复"' +
+      ' onclick="retryDialogueMessage(\'' + id + '\')">' + uiIcon('refresh') + '</button>');
+    if (index > 0) buttons.push('<button type="button" class="dialogue-msg-action" aria-label="回退到这条" data-tip="回退到这条"' +
+      ' onclick="askDialogueRollback(\'' + id + '\')">' + uiIcon('undo') + '</button>');
   }
   return buttons.length ? '<div class="dialogue-msg-actions">' + buttons.join('') + '</div>' : '';
 }

@@ -86,6 +86,7 @@
 .ui-icon-trash { --ui-icon: url("icons/hand/trash-16.svg?v=2aadfb5eccfd"); --ui-icon-md: url("icons/hand/trash-20.svg?v=3634fc4f3fa5"); --ui-icon-id: url("icons/hand/trash.svg?v=c07571cc2f34"); }
 .ui-icon-export { --ui-icon: url("icons/hand/export-16.svg?v=0aaff940f507"); --ui-icon-md: url("icons/hand/export-20.svg?v=b8c696455e22"); --ui-icon-id: url("icons/hand/export.svg?v=f719d0a3a4cb"); }
 .ui-icon-refresh { --ui-icon: url("icons/hand/refresh-16.svg?v=f684f3ac022b"); --ui-icon-md: url("icons/hand/refresh-20.svg?v=6d6b03037fba"); --ui-icon-id: url("icons/hand/refresh.svg?v=c911e4c1fd03"); }
+.ui-icon-undo { --ui-icon: url("icons/hand/undo-16.svg?v=18be0956411a"); --ui-icon-md: url("icons/hand/undo-20.svg?v=6b50fe39ade2"); --ui-icon-id: url("icons/hand/undo.svg?v=0e404590f868"); }
 .ui-icon-external { --ui-icon: url("icons/hand/external-16.svg?v=219e047bdfa4"); --ui-icon-md: url("icons/hand/external-20.svg?v=c26bcf55f9ae"); --ui-icon-id: url("icons/hand/external.svg?v=51643db449ee"); }
 .ui-icon-open { --ui-icon: url("icons/hand/open-16.svg?v=9011125b0da5"); --ui-icon-md: url("icons/hand/open-20.svg?v=f18689ee52ba"); --ui-icon-id: url("icons/hand/open.svg?v=9ba6fbe5f636"); }
 .ui-icon-link { --ui-icon: url("icons/hand/link-16.svg?v=46a22f4b4b6f"); --ui-icon-md: url("icons/hand/link-20.svg?v=4f2b13b936da"); --ui-icon-id: url("icons/hand/link.svg?v=9659c6ff7a89"); }
