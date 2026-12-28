@@ -511,7 +511,7 @@ fi
 
 # 红区审查必须覆盖实际发布候选；缺少工具或证据均拒绝正式发布。
 if [[ "$DRY_RUN" != 1 && ( "$DRIVER_TIER" == T2 || "$CANDIDATE_TIER" == T2 ) ]]; then
-  REVIEW_TOOL="$HOME/Workspace/资料/red_review.py"
+  REVIEW_TOOL="$REL_DIR/deploy/cloud/red_review.py"
   [[ -r "$REVIEW_TOOL" ]] || fail "红区审查工具不存在：$REVIEW_TOOL"
   run_step '校验红区独立审查证据' python3 "$REVIEW_TOOL" check \
     --repo "$REL_DIR" --base "$BASE_SHA" --head "$RELEASE_SHA"

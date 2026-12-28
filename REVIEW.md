@@ -49,12 +49,13 @@ tools/*backup*
    不跑门禁、不推送。带上之后，原话、时间、命中的文件一起写进发布证据。
 2. 上线前给用户一段白话摘要：会影响哪些客户或哪类数据、怎么发现出问题、怎么撤销。不要贴代码。
 3. 对发布基线及待发布提交执行独立限时审查，附真实运行验证证据：
-   `python3 "$HOME/Workspace/资料/red_review.py" run --repo <仓库路径> --base <基线提交> --head <待发布提交> --evidence <验证证据文件>`。
+   `python3 deploy/cloud/red_review.py run --repo <仓库路径> --base <基线提交> --head <待发布提交> --evidence <验证证据文件>`。
    首轮限时 300 秒；最多两轮，第二轮加 `--round 2 --previous <首轮目标提交>`，限时 120 秒，只审首轮后的新增改动。
    证据文件包含脱敏后的测试命令、结果和必要的调用方片段。超时、覆盖不足或 Important 未解决均阻断发布；
-   不得另开普通 Agent 代替，也不得自动重跑。只有首轮超时或覆盖缺口（且没有 Important）才可在人工确认
+   不得另开普通 Agent 代替，也不得自动重跑。只有首轮超时、调用失败或覆盖缺口（且没有 Important）才可在人工确认
    调整范围后以 `--restart-reason "调整说明"` 重跑首轮；Important 阻断必须修复并提交新提交后重新审查，
    不能原样重跑。审查记录绑定基线和目标的 tree 及审查工具版本，工具变更后旧记录失效。
+   审查工具在仓库内 `deploy/cloud/red_review.py`，属于 `deploy/**` 红区，改它同样要审查和用户同意。
 4. 常规任务先同步基线，在任务工作区用 `--base origin/main --head HEAD`，复用已有验证。
    仅在单独挑选提交导致发布内容与任务分支不同时，才用 `deploy/cloud/auto-publish.sh --dry-run --commit <任务提交>`
    输出的 `RELEASE_DRY_RUN_OK` 中的 `base` 和 `release_commit`。审查证据按基线和候选的 tree 匹配；正式发布重建候选后任一 tree 变化须重新审查。

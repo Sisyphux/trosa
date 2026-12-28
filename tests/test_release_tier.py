@@ -198,6 +198,11 @@ class PublishConsentTests(unittest.TestCase):
         self.assertIn('[[ "$tier" == T2 ]]', body)
         self.assertIn("缺少用户放行原话", body)
 
+    def test_publish_checks_review_evidence_with_repo_tool(self):
+        body = function_body(self.text, "cmd_publish")
+        self.assertIn('python3 "$wt/deploy/cloud/red_review.py" check', body)
+        self.assertIn('--repo "$wt" --base "$publish_base" --head "$head"', body)
+
     def test_publish_records_consent_in_evidence(self):
         body = function_body(self.text, "cmd_publish")
         self.assertIn("用户放行原话", body)
@@ -316,6 +321,10 @@ class ReleaseCommitConsentTests(unittest.TestCase):
     def test_unknown_flag_still_rejected(self):
         proc = run_cmd(["bash", str(RELEASE_COMMIT), "--pipeline"])
         self.assertIn("未知参数：--pipeline", proc.stderr)
+
+    def test_release_checks_review_evidence_with_repo_tool(self):
+        self.assertIn('REVIEW_TOOL="$REL_DIR/deploy/cloud/red_review.py"', self.text)
+        self.assertIn('--repo "$REL_DIR" --base "$BASE_SHA" --head "$RELEASE_SHA"', self.text)
 
 
 if __name__ == "__main__":
