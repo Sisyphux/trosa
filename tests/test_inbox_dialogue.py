@@ -580,6 +580,253 @@ class InboxDialogueMatrixTest(DialogueTestCase):
         self.assertIsNone(observed['oldest_wait_seconds'])
 
 
+class MessageRewriteTest(DialogueTestCase):
+    def _append_sela(self, thread_id, text, seen_revision, awaiting='human'):
+        return dialogue.append_message(
+            self.conn, thread_id=thread_id,
+            payload={'text': text, 'seen_revision': seen_revision, 'awaiting': awaiting})
+
+    def _thread(self, thread_id):
+        return dialogue.get_thread(self.conn, thread_id=thread_id)['thread']
+
+    def test_edit_human_message_regenerates_reply_and_bumps_revision(self):
+        created = self.create(text='助手提问')
+        thread_id = created['thread']['id']
+        replied = dialogue.reply_human(
+            self.conn, thread_id=thread_id,
+            payload={'text': '旧回复', 'seen_revision': 1})
+        human_id = replied['message']['id']
+        self._append_sela(thread_id, '助手回答', 2, awaiting='human')
+        thread = self._thread(thread_id)
+        self.assertEqual(thread['revision'], 3)
+
+        edited = dialogue.edit_human_message(
+            self.conn, thread_id=thread_id, message_id=human_id,
+            payload={'text': '新回复', 'seen_revision': 3}, idempotency_key='edit-1')
+        self.assertTrue(edited['success'])
+        self.assertEqual(edited['removed'], 1)
+        self.assertEqual(edited['awaiting'], 'sela')
+        self.assertEqual(edited['thread']['revision'], 4)
+        self.assertEqual(edited['thread']['awaiting'], 'sela')
+        self.assertEqual([m['role'] for m in edited['thread']['messages']], ['sela', 'human'])
+        self.assertEqual(edited['thread']['messages'][1]['id'], human_id)
+        self.assertEqual(edited['thread']['messages'][1]['text'], '新回复')
+        self.assertTrue(edited['thread']['messages'][1]['hints']['edited_at'])
+        self.assertEqual(edited['message']['text'], '新回复')
+
+        # Replay with the same key returns the same body without editing again.
+        replay = dialogue.edit_human_message(
+            self.conn, thread_id=thread_id, message_id=human_id,
+            payload={'text': '新回复', 'seen_revision': 3}, idempotency_key='edit-1')
+        self.assertEqual(replay, edited)
+
+        # The next assistant message clears both remaining seq and the bumped revision.
+        appended = self._append_sela(thread_id, '重新回答', 4, awaiting='human')
+        self.assertEqual(appended['thread']['revision'], 5)
+        self.assertEqual(appended['thread']['messages'][-1]['seq'], 5)
+
+    def test_edit_rejects_stale_wrong_role_closed_customer_and_busy(self):
+        created = self.create(text='助手提问')
+        thread_id = created['thread']['id']
+        sela_id = created['thread']['messages'][0]['id']
+        replied = dialogue.reply_human(
+            self.conn, thread_id=thread_id,
+            payload={'text': '旧回复', 'seen_revision': 1})
+        human_id = replied['message']['id']
+
+        # While the assistant is still working, edits wait instead of racing it.
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.edit_human_message(
+                self.conn, thread_id=thread_id, message_id=human_id,
+                payload={'text': '在等助手时改', 'seen_revision': 2})
+        error = self.assert_error(ctx, 'sela_working')
+        self.assertEqual(error.details['current_revision'], 2)
+
+        answered = self._append_sela(thread_id, '助手回答', 2, awaiting='human')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.edit_human_message(
+                self.conn, thread_id=thread_id, message_id=human_id,
+                payload={'text': '过期', 'seen_revision': 2})
+        self.assert_error(ctx, 'thread_changed')
+
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.edit_human_message(
+                self.conn, thread_id=thread_id, message_id=sela_id,
+                payload={'text': '改助手', 'seen_revision': answered['thread']['revision']})
+        self.assert_error(ctx, 'invalid_request')
+
+        customer = dialogue.open_customer_thread(
+            self.conn, customer_id=321, title='客户', idempotency_key='cust-open')
+        customer_id = customer['thread']['id']
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.edit_human_message(
+                self.conn, thread_id=customer_id, message_id=human_id,
+                payload={'text': '改', 'seen_revision': 0})
+        self.assert_error(ctx, 'customer_restricted')
+
+        plain = self.create(subject='prospect:closed-edit', text='助手提问')['thread']['id']
+        closed_msg = dialogue.reply_human(
+            self.conn, thread_id=plain,
+            payload={'text': '回复', 'seen_revision': 1})['message']['id']
+        dialogue.close_thread(self.conn, thread_id=plain, payload={'summary': '完成'})
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.edit_human_message(
+                self.conn, thread_id=plain, message_id=closed_msg,
+                payload={'text': '改', 'seen_revision': 2})
+        self.assert_error(ctx, 'thread_closed')
+
+    def test_edit_note_opening_message_updates_title(self):
+        created = dialogue.create_human_thread(
+            self.conn, payload={'text': '今天和 Carlos 通了电话'}, actor='hamid')
+        thread_id = created['thread']['id']
+        message_id = created['thread']['messages'][0]['id']
+        self.assertEqual(created['thread']['title'], '今天和 Carlos 通了电话')
+        self._append_sela(thread_id, '收到', 1, awaiting='human')
+        edited = dialogue.edit_human_message(
+            self.conn, thread_id=thread_id, message_id=message_id,
+            payload={'text': '今天和 Ana 通了电话', 'seen_revision': 2})
+        self.assertEqual(edited['thread']['title'], '今天和 Ana 通了电话')
+        self.assertEqual(edited['thread']['messages'][0]['text'], '今天和 Ana 通了电话')
+        self.assertEqual(len(edited['thread']['messages']), 1)
+
+    def test_rollback_removes_target_and_later_messages(self):
+        created = self.create(text='助手提问')
+        thread_id = created['thread']['id']
+        replied = dialogue.reply_human(
+            self.conn, thread_id=thread_id,
+            payload={'text': '我的回复', 'seen_revision': 1})
+        human_id = replied['message']['id']
+        self._append_sela(thread_id, '助手回答', 2, awaiting='human')
+        thread = self._thread(thread_id)
+
+        # First message cannot be rolled back.
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.rollback_thread(
+                self.conn, thread_id=thread_id,
+                message_id=created['thread']['messages'][0]['id'],
+                payload={'seen_revision': thread['revision']})
+        self.assert_error(ctx, 'invalid_request')
+
+        # Rolling back an assistant reply leaves the human tail waiting on sela.
+        rolled = dialogue.rollback_thread(
+            self.conn, thread_id=thread_id,
+            message_id=thread['messages'][-1]['id'],
+            payload={'seen_revision': thread['revision']})
+        self.assertEqual(rolled['removed'], 1)
+        self.assertEqual(rolled['awaiting'], 'sela')
+        self.assertEqual(rolled['thread']['awaiting'], 'sela')
+        self.assertEqual([m['role'] for m in rolled['thread']['messages']], ['sela', 'human'])
+
+        # While sela is working on that human reply, nothing else can be rolled back.
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.rollback_thread(
+                self.conn, thread_id=thread_id, message_id=human_id,
+                payload={'seen_revision': rolled['thread']['revision']})
+        self.assert_error(ctx, 'sela_working')
+
+        # Once sela answers, rolling back the human reply also drops that answer.
+        answered = self._append_sela(thread_id, '重答', rolled['thread']['revision'], awaiting='human')
+        rolled = dialogue.rollback_thread(
+            self.conn, thread_id=thread_id, message_id=human_id,
+            payload={'seen_revision': answered['thread']['revision']})
+        self.assertEqual(rolled['removed'], 2)
+        self.assertEqual(rolled['awaiting'], 'human')
+        self.assertEqual([m['role'] for m in rolled['thread']['messages']], ['sela'])
+        self.assertEqual(rolled['thread']['messages'][0]['id'], created['thread']['messages'][0]['id'])
+
+    def test_retry_drops_last_assistant_reply_and_waits_for_sela(self):
+        created = self.create(text='助手提问')
+        thread_id = created['thread']['id']
+        replied = dialogue.reply_human(
+            self.conn, thread_id=thread_id,
+            payload={'text': '我的回复', 'seen_revision': 1})
+        first_reply = self._append_sela(thread_id, '错误回答', 2, awaiting='human')
+        second_reply = self._append_sela(thread_id, '又一句', 3, awaiting='human')
+        thread = self._thread(thread_id)
+
+        # Not the last message.
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.retry_message(
+                self.conn, thread_id=thread_id,
+                message_id=first_reply['thread']['messages'][-1]['id'],
+                payload={'seen_revision': thread['revision']})
+        self.assert_error(ctx, 'invalid_request')
+
+        # Human message is not retryable.
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.retry_message(
+                self.conn, thread_id=thread_id, message_id=replied['message']['id'],
+                payload={'seen_revision': thread['revision']})
+        self.assert_error(ctx, 'invalid_request')
+
+        retried = dialogue.retry_message(
+            self.conn, thread_id=thread_id,
+            message_id=second_reply['thread']['messages'][-1]['id'],
+            payload={'seen_revision': thread['revision']}, idempotency_key='retry-1')
+        self.assertEqual(retried['removed'], 1)
+        self.assertEqual(retried['awaiting'], 'sela')
+        self.assertEqual([m['text'] for m in retried['thread']['messages']],
+                         ['助手提问', '我的回复', '错误回答'])
+        replay = dialogue.retry_message(
+            self.conn, thread_id=thread_id,
+            message_id=second_reply['thread']['messages'][-1]['id'],
+            payload={'seen_revision': thread['revision']}, idempotency_key='retry-1')
+        self.assertEqual(replay, retried)
+
+        # A thread with no human message before the assistant cannot retry it.
+        bare = self.create(subject='prospect:bare-retry', text='只有助手')['thread']
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.retry_message(
+                self.conn, thread_id=bare['id'],
+                message_id=bare['messages'][0]['id'],
+                payload={'seen_revision': bare['revision']})
+        self.assert_error(ctx, 'invalid_request')
+
+    def test_rewrite_is_blocked_after_irreversible_action_or_recorded_fact(self):
+        created = self.create(text='提议')
+        thread_id = created['thread']['id']
+        proposal_id = created['thread']['messages'][-1]['id']
+        replied = dialogue.reply_human(
+            self.conn, thread_id=thread_id,
+            payload={'text': '确认执行', 'seen_revision': 1})
+        confirmation_id = replied['message']['id']
+        dialogue.irreversible_action(
+            self.conn, thread_id=thread_id, action='merge_identity', arguments={},
+            proposal_message_id=proposal_id, confirmed_by_message_id=confirmation_id,
+            handler=lambda conn, arguments, now: {}, idempotency_key='irr-lock')
+        later = self._append_sela(thread_id, '动作之后', 2, awaiting='human')
+        later_id = later['thread']['messages'][-1]['id']
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.rollback_thread(
+                self.conn, thread_id=thread_id, message_id=later_id,
+                payload={'seen_revision': later['thread']['revision']})
+        self.assert_error(ctx, 'action_already_done')
+
+        fact_thread = self.create(subject='prospect:fact-lock', text='助手提问')['thread']
+        fid = fact_thread['id']
+        source = dialogue.reply_human(
+            self.conn, thread_id=fid,
+            payload={'text': '我的邮箱是 a@b.c', 'seen_revision': 1})['message']['id']
+        dialogue.record_fact(
+            self.conn, thread_id=fid, fact='note', arguments={},
+            source_message_id=source, handler=lambda conn, arguments, now: {})
+        self._append_sela(fid, '记下了', 2, awaiting='human')
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.edit_human_message(
+                self.conn, thread_id=fid, message_id=source,
+                payload={'text': '改掉', 'seen_revision': 3})
+        self.assert_error(ctx, 'action_already_done')
+        later_human = dialogue.reply_human(
+            self.conn, thread_id=fid,
+            payload={'text': '后面再说', 'seen_revision': 3})['message']['id']
+        after = self._append_sela(fid, '好', 4, awaiting='human')
+        # A later message not cited by the fact can still be edited.
+        edited = dialogue.edit_human_message(
+            self.conn, thread_id=fid, message_id=later_human,
+            payload={'text': '后面再说一句', 'seen_revision': after['thread']['revision']})
+        self.assertEqual(edited['thread']['messages'][-1]['text'], '后面再说一句')
+
+
 class InboxDialogueContractConsistencyTest(DialogueTestCase):
     @classmethod
     def setUpClass(cls):

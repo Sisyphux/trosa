@@ -11,6 +11,8 @@
 //   * 归档的对话照样有输入框，发一句走 /resume 把它重新打开，不当成新对话。
 //   * 列表为空显示明确空状态；加载失败显示失败原因而不是「没有数据」。
 //   * J/K 在列表内切换，界面里没有按问题类型生成的表单分支。
+//   * 对话里可编辑自己的消息、重试最后一条助手回复、回退到某条消息；客户对话/已归档/等助手时不显示操作；
+//     编辑空消息拦在本地；回退先确认；冲突显示「有新消息，请先看」，助手处理中提示等它回完。
 //
 // app.js 的顶层 let/var 绑定不在 window 上，因此用 fetch 桩走真实数据路径。
 //
@@ -123,6 +125,8 @@ let replyPosts = 0;
 const replyBodies = [];
 let closePosts = 0;
 let resumePosts = 0;
+let rewriteMode = 'success'; // 'success' | 'thread_changed' | 'sela_working'
+const rewriteCalls = [];
 
 const jsonResponse = (payload, status) => ({
   ok: (status || 200) < 400, status: status || 200, json: async () => payload,
@@ -137,6 +141,67 @@ win.fetch = async (url, options) => {
   // 保持自动会话探测挂起：解析为“无会话”会退回账号界面，丢掉本检查渲染的状态。
   if (target.indexOf('/api/auth/me') === 0) return new Promise(() => {});
   if (target.indexOf('/api/inbox/threads') !== -1) {
+    const rewriteMatch = /^\/api\/inbox\/threads\/([^/]+)\/messages\/([^/]+)\/(edit|rollback|retry)$/.exec(target);
+    if (method === 'POST' && rewriteMatch) {
+      const rewriteThreadId = decodeURIComponent(rewriteMatch[1]);
+      const rewriteMessageId = decodeURIComponent(rewriteMatch[2]);
+      const rewriteAction = rewriteMatch[3];
+      let rewritePayload = {};
+      try { rewritePayload = JSON.parse((options && options.body) || '{}'); } catch (error) { rewritePayload = {}; }
+      rewriteCalls.push({ action: rewriteAction, threadId: rewriteThreadId, messageId: rewriteMessageId,
+        payload: rewritePayload });
+      if (rewriteMode === 'thread_changed') {
+        return errorResponse({ error: { code: 'thread_changed', message: '对话已被更新',
+          details: { current_revision: 99, current_awaiting: 'human' } } }, 409);
+      }
+      if (rewriteMode === 'sela_working') {
+        return errorResponse({ error: { code: 'sela_working', message: '助手还在处理，等它回完再改',
+          details: { current_revision: 1, current_awaiting: 'sela' } } }, 409);
+      }
+      const current = threads[rewriteThreadId];
+      if (!current) return errorResponse({ error: { code: 'not_found', message: '对话不存在' } }, 404);
+      const currentMessages = current.messages || [];
+      const index = currentMessages.findIndex((item) => String(item.id) === rewriteMessageId);
+      if (index < 0) return errorResponse({ error: { code: 'not_found', message: '消息不存在' } }, 404);
+      const target = currentMessages[index];
+      const maxSeq = currentMessages.reduce((m, item) => Math.max(m, Number(item.seq) || 0), 0);
+      let kept;
+      let message = null;
+      if (rewriteAction === 'edit') {
+        if (target.role !== 'human') {
+          return errorResponse({ error: { code: 'invalid_request', message: '只能编辑你发出的消息' } }, 400);
+        }
+        message = Object.assign({}, target, {
+          text: rewritePayload.text,
+          hints: Object.assign({}, target.hints || {}, { edited_at: now() }),
+        });
+        kept = currentMessages.slice(0, index + 1);
+        kept[kept.length - 1] = message;
+      } else {
+        kept = currentMessages.slice(0, index);
+      }
+      const removed = currentMessages.length - kept.length;
+      const awaiting = rewriteAction === 'rollback'
+        ? ((kept.length && kept[kept.length - 1].role === 'human') ? 'sela' : 'human')
+        : 'sela';
+      const updated = Object.assign({}, current, {
+        messages: kept, awaiting,
+        revision: Math.max(Number(current.revision) || 0, maxSeq) + 1,
+      });
+      threads[rewriteThreadId] = updated;
+      const summary = summaries.find((item) => item.id === rewriteThreadId);
+      if (summary) {
+        const last = kept.length ? kept[kept.length - 1] : null;
+        Object.assign(summary, { awaiting, revision: updated.revision });
+        if (last) {
+          summary.last_message_preview = { role: last.role, text: String(last.text || '').slice(0, 500),
+            created_at: last.created_at };
+        }
+      }
+      const rewriteBody = { success: true, removed, awaiting, thread: updated, undo_token: null };
+      if (message) rewriteBody.message = message;
+      return jsonResponse(rewriteBody);
+    }
     if (method === 'POST' && /\/resume$/.test(target)) {
       resumePosts += 1;
       const resumedId = decodeURIComponent(target.split('/api/inbox/threads/')[1].split('/')[0]);
@@ -691,6 +756,164 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.equal(win.apiErrorText({ error: '邮箱已属于客户' }), '邮箱已属于客户');
   assert.equal(win.apiErrorText({}, 'HTTP 500'), 'HTTP 500');
   win.fetch = originalFetch;
+  listMode = 'ok';
+  await win.loadDialogue();
+
+  // 对话内编辑 / 回退 / 重试：只有本人对话、未归档、等自己回复时才出现操作。
+  const actionTexts = (node) => Array.from(node.querySelectorAll('button.dialogue-msg-action'))
+    .map((button) => button.textContent);
+  const paneMessages = () => Array.from(doc.getElementById('dialogueThreadPane')
+    .querySelectorAll('.dialogue-msg:not(.dialogue-msg--writing)'));
+  assert.equal(win.dialogueSelectedId, E, '前一段停在客户固定对话');
+
+  // 客户固定对话不显示编辑/回退/重试。
+  await win.selectDialogueThread(E, { keepList: true });
+  assert.equal(doc.getElementById('dialogueThreadPane').querySelectorAll('button.dialogue-msg-action').length, 0,
+    '客户对话不能编辑或回退');
+
+  // 等助手处理中（C）和已归档（D）也不显示操作。
+  await win.selectDialogueThread(C, { keepList: true });
+  assert.equal(doc.getElementById('dialogueThreadPane').querySelectorAll('button.dialogue-msg-action').length, 0,
+    '等助手处理时不能改');
+  await win.selectDialogueThread(D, { keepList: true });
+  assert.equal(doc.getElementById('dialogueThreadPane').querySelectorAll('button.dialogue-msg-action').length, 0,
+    '已归档对话不能改');
+
+  // B 有三条：sela / human / sela，正等自己回复。第一条 sela 不给操作，human 给编辑+回退，最后 sela 给重试+回退。
+  await win.selectDialogueThread(B, { keepList: true });
+  const threadPaneActions = doc.getElementById('dialogueThreadPane');
+  let bMsgs = paneMessages();
+  assert.equal(bMsgs.length, 3);
+  assert.equal(win.dialogueThread.awaiting, 'human');
+  assert.deepEqual(actionTexts(bMsgs[0]), [], '第一条 sela 没有可执行操作');
+  assert.deepEqual(actionTexts(bMsgs[1]), ['编辑', '回退']);
+  assert.deepEqual(actionTexts(bMsgs[2]), ['重试', '回退']);
+  assert.equal(rewriteCalls.length, 0);
+
+  // 编辑：内联输入框带原话和「后面会撤回」提示，其他消息的操作先藏起来；Escape 取消。
+  win.startDialogueEdit('m4');
+  assert.ok(doc.getElementById('dialogueEditInput'), '打开编辑时应出现输入框');
+  assert.equal(doc.getElementById('dialogueEditInput').value, '稍后补');
+  assert.ok(threadPaneActions.querySelector('.dialogue-edit-hint').textContent.includes('后面的 1 条消息会撤回'),
+    threadPaneActions.querySelector('.dialogue-edit-hint').textContent);
+  assert.equal(threadPaneActions.querySelectorAll('button.dialogue-msg-action').length, 0, '编辑中不显示其他操作');
+  const escEvent = { key: 'Escape', isComposing: false, keyCode: 27, preventDefault() {}, stopPropagation() {} };
+  assert.equal(win.dialogueEditKeydown(escEvent), false);
+  assert.equal(doc.getElementById('dialogueEditInput'), null, 'Escape 应关闭编辑框');
+  assert.equal(actionTexts(paneMessages()[1]).length, 2, '取消后操作按钮回来');
+
+  // 空消息不发请求，就地显示错误。
+  win.startDialogueEdit('m4');
+  const editInput = doc.getElementById('dialogueEditInput');
+  editInput.value = '   ';
+  win.dialogueEditInputChanged(editInput.value);
+  await win.saveDialogueEdit();
+  assert.equal(rewriteCalls.length, 0, '空消息不应发请求');
+  assert.ok(threadPaneActions.querySelector('.dialogue-edit-error').textContent.includes('消息不能为空'));
+
+  // 保存：POST /edit 带 seen_revision 和幂等键，更新文本、撤回后面的 sela 回复，提示已保存。
+  const editInputAgain = doc.getElementById('dialogueEditInput');
+  editInputAgain.value = '邮箱已确认：info@beta.example';
+  win.dialogueEditInputChanged(editInputAgain.value);
+  await win.saveDialogueEdit();
+  assert.equal(rewriteCalls.length, 1);
+  const editCall = rewriteCalls[0];
+  assert.equal(editCall.action, 'edit');
+  assert.equal(editCall.threadId, B);
+  assert.equal(editCall.messageId, 'm4');
+  assert.equal(editCall.payload.text, '邮箱已确认：info@beta.example');
+  assert.equal(editCall.payload.seen_revision, 3);
+  assert.ok(editCall.payload.idempotency_key, '编辑请求应带幂等键');
+  assert.ok(doc.getElementById('toastContainer').textContent.includes('已保存，助手重新回答'));
+  bMsgs = paneMessages();
+  assert.equal(bMsgs.length, 2, '编辑后后面的 sela 回复应撤回');
+  assert.ok(bMsgs[1].textContent.includes('邮箱已确认：info@beta.example'));
+  assert.ok(bMsgs[1].textContent.includes('已编辑'), '编辑过的消息应标已编辑');
+  assert.equal(win.dialogueThread.awaiting, 'sela');
+  assert.equal(threadPaneActions.querySelectorAll('button.dialogue-msg-action').length, 0, '等助手处理时不能改');
+
+  // 新建 G 测回退：先确认弹层（单条/多条文案），取消不提交；冲突/助手处理中就地提示，成功后撤回并刷新。
+  const G = 'gggggggg-7777-4777-8777-777777777777';
+  const gMsg = (id, seq, role, text) => ({ id: id, thread_id: G, seq: seq, role: role, text: text,
+    suggested_replies: [], refs: [], hints: null, attachments: [], created_at: now() });
+  threads[G] = { id: G, subject: 'prospect:eta', title: 'Eta 报价确认', status: 'open', awaiting: 'human',
+    revision: 3, opened_at: now(), updated_at: now(), closed_at: null, closed_by: null, closed_summary: null,
+    messages: [gMsg('g1', 1, 'sela', '报价确认了吗？'), gMsg('g2', 2, 'human', '已确认'),
+      gMsg('g3', 3, 'sela', '好的，我记下')] };
+  summaries.push({ id: G, subject: 'prospect:eta', title: 'Eta 报价确认', status: 'open', awaiting: 'human',
+    revision: 3, opened_at: now(), updated_at: now(), closed_at: null, closed_by: null, closed_summary: null,
+    last_message_preview: { role: 'sela', text: '好的，我记下', created_at: now() } });
+  counts.awaiting_human += 1;
+  counts.open += 1;
+  await win.selectDialogueThread(G, { keepList: true });
+  assert.deepEqual(actionTexts(paneMessages()[1]), ['编辑', '回退']);
+  assert.deepEqual(actionTexts(paneMessages()[2]), ['重试', '回退']);
+
+  win.askDialogueRollback('g3');
+  assert.ok(threadPaneActions.querySelector('.dialogue-rollback').textContent.includes('回退会撤回这条消息'));
+  win.cancelDialogueRollback();
+  assert.equal(threadPaneActions.querySelector('.dialogue-rollback'), null, '取消后确认层消失');
+
+  win.askDialogueRollback('g2');
+  const rollbackText = threadPaneActions.querySelector('.dialogue-rollback-text').textContent;
+  assert.ok(rollbackText.includes('这条和后面的 1 条消息'), rollbackText);
+  assert.ok(rollbackText.includes('已经记到客户档案或已经办的事不会撤销'), rollbackText);
+  rewriteMode = 'sela_working';
+  await win.confirmDialogueRollback();
+  assert.equal(rewriteCalls.length, 2);
+  assert.equal(rewriteCalls[1].action, 'rollback');
+  assert.equal(rewriteCalls[1].payload.seen_revision, 3);
+  assert.ok(doc.getElementById('toastContainer').textContent.includes('助手还在处理，等它回完再改'));
+  assert.equal(threadPaneActions.querySelector('.dialogue-rollback'), null, '处理中错误后关闭确认层');
+
+  rewriteMode = 'thread_changed';
+  win.askDialogueRollback('g2');
+  await win.confirmDialogueRollback();
+  assert.equal(rewriteCalls.length, 3);
+  assert.ok(threadPaneActions.querySelector('.dialogue-conflict'), '冲突应显示横幅');
+  assert.ok(threadPaneActions.querySelector('.dialogue-conflict').textContent.includes('有新消息，请先看'));
+  assert.ok(doc.getElementById('toastContainer').textContent.includes('有新消息，请先看'));
+
+  rewriteMode = 'success';
+  win.askDialogueRollback('g2');
+  await win.confirmDialogueRollback();
+  assert.equal(rewriteCalls.length, 4);
+  assert.ok(doc.getElementById('toastContainer').textContent.includes('已回退'));
+  assert.equal(threadPaneActions.querySelector('.dialogue-conflict'), null, '成功后冲突提示消失');
+  assert.equal(paneMessages().length, 1, '回退撤回这条和后面的消息');
+  assert.equal(win.dialogueThread.awaiting, 'human');
+  assert.equal(threadPaneActions.querySelectorAll('button.dialogue-msg-action').length, 0,
+    '只剩第一条 sela 时没有可执行操作');
+
+  // 重试：点重试先显示「重试中…」，POST /retry 后撤回最后一条助手回复并等助手重新回答。
+  const H = 'hhhhhhhh-8888-4888-8888-888888888888';
+  const hMsg = (id, seq, role, text) => ({ id: id, thread_id: H, seq: seq, role: role, text: text,
+    suggested_replies: [], refs: [], hints: null, attachments: [], created_at: now() });
+  threads[H] = { id: H, subject: 'prospect:theta', title: 'Theta 报价', status: 'open', awaiting: 'human',
+    revision: 3, opened_at: now(), updated_at: now(), closed_at: null, closed_by: null, closed_summary: null,
+    messages: [hMsg('h1', 1, 'sela', '第一条回复'), hMsg('h2', 2, 'human', '继续'), hMsg('h3', 3, 'sela', '第二条回复')] };
+  summaries.push({ id: H, subject: 'prospect:theta', title: 'Theta 报价', status: 'open', awaiting: 'human',
+    revision: 3, opened_at: now(), updated_at: now(), closed_at: null, closed_by: null, closed_summary: null,
+    last_message_preview: { role: 'sela', text: '第二条回复', created_at: now() } });
+  counts.awaiting_human += 1;
+  counts.open += 1;
+  await win.selectDialogueThread(H, { keepList: true });
+  assert.deepEqual(actionTexts(paneMessages()[2]), ['重试', '回退']);
+  const retryPromise = win.retryDialogueMessage('h3');
+  assert.ok(threadPaneActions.textContent.includes('重试中…'), '重试进行中应显示状态');
+  await retryPromise;
+  assert.equal(rewriteCalls.length, 5);
+  assert.equal(rewriteCalls[4].action, 'retry');
+  assert.equal(rewriteCalls[4].threadId, H);
+  assert.equal(rewriteCalls[4].messageId, 'h3');
+  assert.equal(rewriteCalls[4].payload.seen_revision, 3);
+  assert.ok(rewriteCalls[4].payload.idempotency_key);
+  assert.ok(doc.getElementById('toastContainer').textContent.includes('已重新发送，助手在处理'));
+  const afterRetry = paneMessages();
+  assert.equal(afterRetry.length, 2, '重试撤回最后一条助手回复');
+  assert.equal(afterRetry[1].textContent.includes('第二条回复'), false);
+  assert.equal(win.dialogueThread.awaiting, 'sela');
+  assert.equal(threadPaneActions.querySelectorAll('button.dialogue-msg-action').length, 0, '重试后等助手处理');
 
   process.stdout.write('dialogue render regression: OK\n', () => process.exit(0));
 })().catch((error) => {

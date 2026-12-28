@@ -3292,6 +3292,38 @@ html.motion-lite #trosa .ld-lens, html.motion-reduced #trosa .ld-lens { transiti
 #trosa .dialogue-msg.is-focus .dialogue-p--ask { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--dl-hair); font-size: 1.25rem; font-weight: 600; letter-spacing: -.02em; line-height: 1.4; }
 #trosa .dialogue-msg.is-focus .dialogue-pt-n { color: var(--dl-gold-ink); }
 #trosa .dialogue-msg--writing .dialogue-msg-body { color: var(--dl-ink-3); font-size: var(--dl-fs-body-s); }
+#trosa .dialogue-msg-edited { display: inline; margin-left: 6px; font-size: var(--dl-fs-caption); color: var(--dl-ink-3); }
+#trosa .dialogue-msg-actions { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; }
+#trosa .dialogue-msg-action {
+  padding: 0; border: 0; background: none; font: inherit; font-size: var(--dl-fs-caption);
+  color: var(--dl-ink-3); cursor: pointer; text-decoration: underline; text-decoration-color: transparent;
+  text-underline-offset: 3px;
+}
+#trosa .dialogue-msg-action:hover { color: var(--dl-ink); text-decoration-color: currentColor; }
+#trosa .dialogue-msg-action:focus-visible { outline: 2px solid var(--dl-focus); outline-offset: 3px; border-radius: 2px; }
+#trosa .dialogue-msg-action.is-busy { cursor: default; text-decoration: none; }
+#trosa .dialogue-edit { max-width: 660px; margin-top: 2px; }
+#trosa .dialogue-edit-input {
+  display: block; width: 100%; box-sizing: border-box; min-height: 76px; margin: 0;
+  padding: 2px 8px 2px 0; border: 0; border-bottom: 2px solid var(--dl-ink); border-radius: 0;
+  background: var(--dl-paper);
+  background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 35px, var(--dl-hair-2) 35px, var(--dl-hair-2) 36px);
+  background-attachment: local;
+  font: inherit; font-size: 1.12rem; line-height: 36px; color: var(--dl-ink); resize: none;
+}
+#trosa .dialogue-edit-input:focus,
+#trosa .dialogue-edit-input:focus-visible { outline: none !important; box-shadow: none !important; border-bottom-width: 3px; }
+#trosa .dialogue-edit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 10px; }
+#trosa .dialogue-edit-hint { flex: 1 1 220px; font-size: var(--dl-fs-caption); color: var(--dl-ink-3); }
+#trosa .dialogue-edit-error,
+#trosa .dialogue-rollback-error { flex: 1 1 100%; margin-top: 4px; color: var(--dl-danger-ink); font-size: var(--dl-fs-body-s); }
+#trosa .dialogue-rollback {
+  max-width: 660px; margin-top: 12px; padding: 12px 14px;
+  border: 1px solid var(--dl-hair-strong); background: var(--dl-paper);
+  font-size: var(--dl-fs-body-s); color: var(--dl-ink-2);
+}
+#trosa .dialogue-rollback-text { display: block; line-height: 1.6; }
+#trosa .dialogue-rollback-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 10px; }
 #trosa .dialogue-msg--writing .wait { gap: 8px; }
 #trosa .dialogue-closed-note .dialogue-msg-head { font-weight: 600; padding-top: 16px; }
 #trosa .dialogue-closed-note .dialogue-msg-body { padding-top: 16px; color: var(--dl-ink-3); font-size: var(--dl-fs-body-s); }

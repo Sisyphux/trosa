@@ -30,6 +30,9 @@ class ParseTest(unittest.TestCase):
         # 指令里出现「如何」「跟进」「过」时不等于在问某位客户该不该跟进
         self.assertIsNone(ask.parse_question('发一下我们的目录如何很简单问一下需求就行，不要超过五十次'))
         self.assertIsNone(ask.parse_question('发一下我们的目录，怎么简单问一下需求就行，不要超过五十次'))
+        # 泛泛的跟进问句不是在问某位客户，不能把「今天还有什么待办」当成客户名去查
+        self.assertIsNone(ask.parse_question('今天还有什么待办可以跟进的吗'))
+        self.assertIsNone(ask.parse_question('有什么需要跟进的客户吗'))
 
     def test_when(self):
         today = date(2026, 10, 30)
@@ -187,6 +190,13 @@ class ConversationTest(unittest.TestCase):
         thread = self.ask('今天和晨光板材的赵总通了电话，他要报价')
         self.assertEqual(len(thread['messages']), 1)
         self.assertEqual(thread['awaiting'], 'sela')
+
+    def test_generic_followup_question_is_not_answered_as_a_customer_name(self):
+        thread = self.ask('今天还有什么待办可以跟进的吗')
+        self.assertEqual(len(thread['messages']), 1, thread)
+        self.assertEqual(thread['awaiting'], 'sela')
+        self.assertFalse(self.last_body.get('answered'))
+        self.assertNotIn('没有找到', thread['messages'][0].get('text', ''))
 
     def test_replay_does_not_answer_twice(self):
         first = self.ask('晨光板材是不是该跟进了？')

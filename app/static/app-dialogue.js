@@ -36,6 +36,10 @@ var dialogueWorkbuddyPollStarted = 0;
 var dialogueNoteMode = false;
 var dialogueConflictNote = null;
 var dialogueMobileView = 'list';
+// 在对话里改/撤回自己发过的消息：编辑框或回退确认一次只开一处。
+var dialogueEditState = null;      // { messageId, text, busy, error }
+var dialogueRollbackState = null;  // { messageId, busy, error }
+var dialogueRetryBusyId = null;
 // 每条对话各自留一份没发出去的草稿（文字 + 附件）；「和 sela 说」用 'note' 这个键。
 var dialogueDrafts = {};
 // 回复框上方挂着的引用：每条 {text, author, messageId}。一次可以引好几段，
@@ -865,6 +869,11 @@ async function selectDialogueThread(id, options) {
   if (notePage) notePage.classList.remove('dialogue-note-open');
   if (id !== dialogueSelectedId) dialogueConflictNote = null;
   var changed = id !== dialogueSelectedId;
+  if (changed) {
+    dialogueEditState = null;
+    dialogueRollbackState = null;
+    dialogueRetryBusyId = null;
+  }
   dialogueSelectedId = id;
   dialogueLoadDraft(id);
   dialogueMarkRead(id);
@@ -2224,6 +2233,277 @@ function dialogueDraftCardHtml(message) {
   return html + '</div>';
 }
 
+// 非客户对话、未归档、且助手不在处理时，才允许改/重试/回退消息。
+// 客户回信线程会写客户档案与记忆，改动风险大，先只开放给普通对话。
+function dialogueCanModifyMessages() {
+  return !!(dialogueThread && dialogueThread.id && dialogueThread.status === 'open' &&
+    !isCustomerDialogueThread(dialogueThread) && dialogueThread.awaiting !== 'sela');
+}
+
+function dialogueMessageActionKey(prefix) {
+  return prefix + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+}
+
+function dialogueFindMessageIndex(messages, messageId) {
+  var list = Array.isArray(messages) ? messages : [];
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && String(list[i].id || '') === String(messageId || '')) return i;
+  }
+  return -1;
+}
+
+function dialogueMessageActionsHtml(message, index, messages) {
+  if (!dialogueCanModifyMessages()) return '';
+  var role = String(message.role || 'system');
+  if (role !== 'human' && role !== 'sela') return '';
+  var id = escapeHtml(String(message.id || ''));
+  if (dialogueRetryBusyId && String(message.id || '') === dialogueRetryBusyId) {
+    return '<div class="dialogue-msg-actions"><span class="dialogue-msg-action is-busy" role="status">重试中…</span></div>';
+  }
+  if (dialogueEditState || dialogueRollbackState || dialogueRetryBusyId) return '';
+  var buttons = [];
+  if (role === 'human') {
+    buttons.push('<button type="button" class="dialogue-msg-action" onclick="startDialogueEdit(\'' + id + '\')">编辑</button>');
+    if (index > 0) buttons.push('<button type="button" class="dialogue-msg-action" onclick="askDialogueRollback(\'' + id + '\')">回退</button>');
+  } else {
+    var isLast = index === messages.length - 1;
+    var hasHumanBefore = false;
+    for (var i = 0; i < index; i++) {
+      if (messages[i] && messages[i].role === 'human') { hasHumanBefore = true; break; }
+    }
+    if (isLast && hasHumanBefore) buttons.push('<button type="button" class="dialogue-msg-action" onclick="retryDialogueMessage(\'' + id + '\')">重试</button>');
+    if (index > 0) buttons.push('<button type="button" class="dialogue-msg-action" onclick="askDialogueRollback(\'' + id + '\')">回退</button>');
+  }
+  return buttons.length ? '<div class="dialogue-msg-actions">' + buttons.join('') + '</div>' : '';
+}
+
+function dialogueEditFormHtml(message, index, messages) {
+  var state = dialogueEditState || { text: message.text || '', busy: false, error: '' };
+  var removed = Math.max(0, (Array.isArray(messages) ? messages.length : 0) - index - 1);
+  var hint = removed > 0
+    ? '保存后，后面的 ' + removed + ' 条消息会撤回，助手重新回答'
+    : '保存后，助手会重新回答';
+  return '<div class="dialogue-edit">' +
+    '<label class="sr-only" for="dialogueEditInput">编辑消息</label>' +
+    '<textarea id="dialogueEditInput" class="dialogue-edit-input" rows="2"' +
+      ' oninput="dialogueEditInputChanged(this.value)" onkeydown="return dialogueEditKeydown(event)">' +
+      escapeHtml(state.text || '') + '</textarea>' +
+    '<div class="dialogue-edit-actions">' +
+      '<span class="dialogue-edit-hint">' + escapeHtml(hint) + '</span>' +
+      '<button type="button" class="btn btn-sm btn-primary" onclick="saveDialogueEdit()"' + (state.busy ? ' disabled' : '') + '>' +
+        (state.busy ? '保存中…' : '保存') + '</button>' +
+      '<button type="button" class="dialogue-link-btn" onclick="cancelDialogueEdit()"' + (state.busy ? ' disabled' : '') + '>取消</button>' +
+    '</div>' +
+    (state.error ? '<div class="dialogue-edit-error" role="alert">' + escapeHtml(state.error) + '</div>' : '') +
+  '</div>';
+}
+
+function dialogueRollbackConfirmHtml(index, messages) {
+  var state = dialogueRollbackState || { busy: false, error: '' };
+  var count = Math.max(1, (Array.isArray(messages) ? messages.length : 0) - index);
+  var what = count > 1 ? '这条和后面的 ' + (count - 1) + ' 条消息' : '这条消息';
+  return '<div class="dialogue-rollback" role="alert">' +
+    '<span class="dialogue-rollback-text">回退会撤回' + what + '；已经记到客户档案或已经办的事不会撤销。</span>' +
+    '<div class="dialogue-rollback-actions">' +
+      '<button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueRollback()"' + (state.busy ? ' disabled' : '') + '>' +
+        (state.busy ? '回退中…' : '确认回退') + '</button>' +
+      '<button type="button" class="dialogue-link-btn" onclick="cancelDialogueRollback()"' + (state.busy ? ' disabled' : '') + '>取消</button>' +
+    '</div>' +
+    (state.error ? '<div class="dialogue-rollback-error" role="alert">' + escapeHtml(state.error) + '</div>' : '') +
+  '</div>';
+}
+
+function growDialogueEditInput() {
+  var input = document.getElementById('dialogueEditInput');
+  if (!input || !input.style) return;
+  input.style.height = 'auto';
+  var contentHeight = input.scrollHeight;
+  input.style.height = Math.min(260, contentHeight) + 'px';
+  input.style.overflowY = contentHeight > 260 ? 'auto' : 'hidden';
+}
+
+function startDialogueEdit(messageId) {
+  if (!dialogueCanModifyMessages()) return;
+  var messages = dialogueThread && Array.isArray(dialogueThread.messages) ? dialogueThread.messages : [];
+  var index = dialogueFindMessageIndex(messages, messageId);
+  if (index < 0 || messages[index].role !== 'human') return;
+  dialogueRollbackState = null;
+  dialogueEditState = { messageId: String(messageId), text: String(messages[index].text || ''), busy: false, error: '' };
+  renderDialogueThread();
+  var input = document.getElementById('dialogueEditInput');
+  if (input) {
+    growDialogueEditInput();
+    input.focus();
+    try { input.setSelectionRange(input.value.length, input.value.length); } catch (error) {}
+  }
+}
+
+function dialogueEditInputChanged(value) {
+  if (!dialogueEditState) return;
+  dialogueEditState.text = value;
+  growDialogueEditInput();
+}
+
+function dialogueEditKeydown(event) {
+  if (event.isComposing || event.keyCode === 229) return true;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    cancelDialogueEdit();
+    return false;
+  }
+  if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    event.preventDefault();
+    saveDialogueEdit();
+    return false;
+  }
+  return true;
+}
+
+function cancelDialogueEdit() {
+  if (dialogueEditState && dialogueEditState.busy) return;
+  dialogueEditState = null;
+  renderDialogueThread();
+}
+
+function askDialogueRollback(messageId) {
+  if (!dialogueCanModifyMessages()) return;
+  var messages = dialogueThread && Array.isArray(dialogueThread.messages) ? dialogueThread.messages : [];
+  var index = dialogueFindMessageIndex(messages, messageId);
+  if (index <= 0) return;
+  dialogueEditState = null;
+  dialogueRollbackState = { messageId: String(messageId), busy: false, error: '' };
+  renderDialogueThread();
+  var confirmBtn = document.querySelector('.dialogue-rollback .btn-primary');
+  if (confirmBtn) confirmBtn.focus();
+}
+
+function cancelDialogueRollback() {
+  if (dialogueRollbackState && dialogueRollbackState.busy) return;
+  dialogueRollbackState = null;
+  renderDialogueThread();
+}
+
+async function handleDialogueMessageActionError(error, kind) {
+  var code = error && error.error && error.error.code;
+  var message = (error && error.error && error.error.message) || (error && error.message) || '操作失败，请重试';
+  if (code === 'thread_changed') {
+    dialogueEditState = null;
+    dialogueRollbackState = null;
+    dialogueRetryBusyId = null;
+    dialogueConflictNote = true;
+    if (dialogueSelectedId) await selectDialogueThread(dialogueSelectedId, { keepList: true, keepConflict: true });
+    showToast('有新消息，请先看', 'warning');
+    return;
+  }
+  if (code === 'sela_working') {
+    dialogueEditState = null;
+    dialogueRollbackState = null;
+    dialogueRetryBusyId = null;
+    showToast(message, 'warning');
+    if (dialogueSelectedId) await selectDialogueThread(dialogueSelectedId, { keepList: true });
+    return;
+  }
+  if (kind === 'edit' && dialogueEditState) {
+    dialogueEditState.busy = false;
+    dialogueEditState.error = message;
+    renderDialogueThread();
+    return;
+  }
+  if (kind === 'rollback' && dialogueRollbackState) {
+    dialogueRollbackState.busy = false;
+    dialogueRollbackState.error = message;
+    renderDialogueThread();
+    return;
+  }
+  dialogueRetryBusyId = null;
+  renderDialogueThread();
+  showToast(message, 'error');
+}
+
+async function saveDialogueEdit() {
+  if (!dialogueEditState || dialogueEditState.busy || !dialogueThread) return;
+  var input = document.getElementById('dialogueEditInput');
+  if (input) dialogueEditState.text = input.value;
+  var text = String(dialogueEditState.text || '').trim();
+  if (!text) {
+    dialogueEditState.error = '消息不能为空';
+    renderDialogueThread();
+    var emptyInput = document.getElementById('dialogueEditInput');
+    if (emptyInput) emptyInput.focus();
+    return;
+  }
+  var thread = dialogueThread;
+  var messageId = dialogueEditState.messageId;
+  dialogueEditState.busy = true;
+  dialogueEditState.error = '';
+  renderDialogueThread();
+  try {
+    var result = await api('/api/inbox/threads/' + encodeURIComponent(thread.id) + '/messages/' + encodeURIComponent(messageId) + '/edit', {
+      method: 'POST',
+      body: JSON.stringify({ text: text, seen_revision: thread.revision, idempotency_key: dialogueMessageActionKey('edit') })
+    });
+    dialogueEditState = null;
+    if (result && result.thread) {
+      dialogueThread = Object.assign({}, dialogueThread, result.thread);
+      reconcileDialogueListEntry(dialogueThread);
+    }
+    showToast(result && result.answered ? '已改好，助手重新回答' : '已保存，助手重新回答', 'success');
+    await loadDialogue({ quiet: true });
+  } catch (error) {
+    if (dialogueEditState) dialogueEditState.busy = false;
+    await handleDialogueMessageActionError(error, 'edit');
+  }
+}
+
+async function confirmDialogueRollback() {
+  if (!dialogueRollbackState || dialogueRollbackState.busy || !dialogueThread) return;
+  var thread = dialogueThread;
+  var messageId = dialogueRollbackState.messageId;
+  dialogueRollbackState.busy = true;
+  dialogueRollbackState.error = '';
+  renderDialogueThread();
+  try {
+    var result = await api('/api/inbox/threads/' + encodeURIComponent(thread.id) + '/messages/' + encodeURIComponent(messageId) + '/rollback', {
+      method: 'POST',
+      body: JSON.stringify({ seen_revision: thread.revision, idempotency_key: dialogueMessageActionKey('rollback') })
+    });
+    dialogueRollbackState = null;
+    if (result && result.thread) {
+      dialogueThread = Object.assign({}, dialogueThread, result.thread);
+      reconcileDialogueListEntry(dialogueThread);
+    }
+    showToast('已回退', 'success');
+    await loadDialogue({ quiet: true });
+  } catch (error) {
+    if (dialogueRollbackState) dialogueRollbackState.busy = false;
+    await handleDialogueMessageActionError(error, 'rollback');
+  }
+}
+
+async function retryDialogueMessage(messageId) {
+  if (!dialogueCanModifyMessages() || dialogueRetryBusyId || !dialogueThread) return;
+  var thread = dialogueThread;
+  dialogueRetryBusyId = String(messageId);
+  renderDialogueThread();
+  try {
+    var result = await api('/api/inbox/threads/' + encodeURIComponent(thread.id) + '/messages/' + encodeURIComponent(messageId) + '/retry', {
+      method: 'POST',
+      body: JSON.stringify({ seen_revision: thread.revision, idempotency_key: dialogueMessageActionKey('retry') })
+    });
+    dialogueRetryBusyId = null;
+    if (result && result.thread) {
+      dialogueThread = Object.assign({}, dialogueThread, result.thread);
+      reconcileDialogueListEntry(dialogueThread);
+    }
+    showToast('已重新发送，助手在处理', 'success');
+    await loadDialogue({ quiet: true });
+  } catch (error) {
+    dialogueRetryBusyId = null;
+    await handleDialogueMessageActionError(error, 'retry');
+  }
+}
+
 function dialogueBasisHtml(message) {
   var hints = message && message.hints;
   if (!hints || typeof hints !== 'object' || String(message.role || '') !== 'sela') return '';
@@ -2288,19 +2568,27 @@ function renderDialogueMessageHtml(message, index, messages, focus) {
       return '<div class="dialogue-msg-quote" title="引用的原话"><span>' + escapeHtml(item.author ? String(item.author) : '') +
         '</span>' + escapeHtml(String(item.text)) + '</div>';
     }).join('');
+  var editable = dialogueCanModifyMessages();
+  var editingThis = !!(editable && dialogueEditState && String(message.id || '') === dialogueEditState.messageId && role === 'human');
+  var rollbackThis = !!(editable && dialogueRollbackState && String(message.id || '') === dialogueRollbackState.messageId);
+  var edited = !!(message.hints && typeof message.hints === 'object' && message.hints.edited_at);
   return '<div class="dialogue-msg dialogue-msg--' + escapeHtml(role) + (continued ? ' is-cont' : '') + (focus ? ' is-focus' : '') + '" data-role="' + escapeHtml(role) + '" data-message-id="' + escapeHtml(message.id || '') + '">' +
       '<div class="dialogue-msg-head"><span class="dialogue-msg-who">' + escapeHtml(who) + '</span>' +
         dialogueClockHtml(message.created_at) +
+        (edited ? '<span class="dialogue-msg-edited">已编辑</span>' : '') +
         (focus ? '<span class="dialogue-msg-ask">等你回答</span>' : '') + '</div>' +
       '<div class="dialogue-msg-body">' +
         quoteHtml +
-        (messageText ? '<div class="dialogue-msg-text">' + dialogueTextHtml(messageText, focus) + '</div>' : '') +
+        (messageText && !editingThis ? '<div class="dialogue-msg-text">' + dialogueTextHtml(messageText, focus) + '</div>' : '') +
+        (editingThis ? dialogueEditFormHtml(message, index, messages) : '') +
         (draftHtml ? '<div class="dialogue-draft">' + draftHtml + '</div>' : '') +
         (attachments ? '<div class="dialogue-msg-attachments">' + attachments + '</div>' : '') +
         noticeHtml +
         basisHtml +
         (refs ? '<div class="dialogue-msg-refs">' + refs + '</div>' : '') +
         (suggestions.length ? '<div class="dialogue-ai-suggestions">' + renderDialogueSuggestionsHtml(suggestions) + '</div>' : '') +
+        (rollbackThis ? dialogueRollbackConfirmHtml(index, messages) : '') +
+        (editingThis ? '' : dialogueMessageActionsHtml(message, index, messages)) +
       '</div>' +
     '</div>';
 }
@@ -2745,6 +3033,9 @@ function startDialogueNote() {
   dialogueThread = null;
   dialogueThreadError = null;
   dialogueConflictNote = null;
+  dialogueEditState = null;
+  dialogueRollbackState = null;
+  dialogueRetryBusyId = null;
   dialogueLoadDraft('note');
   dialogueMobileView = 'thread';
   var page = document.getElementById('page-dialogue');

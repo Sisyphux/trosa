@@ -9783,6 +9783,84 @@ def inbox_thread_reply(thread_id):
         conn.close()
 
 
+@app.route('/api/inbox/threads/<thread_id>/messages/<message_id>/edit', methods=['POST'])
+@login_required
+def inbox_thread_message_edit(thread_id, message_id):
+    """Edit one of the human's messages in place; later messages are rolled back and sela is asked again."""
+    conn = get_db()
+    try:
+        payload = _dialogue_json_body()
+        key = _dialogue_idempotency_key(payload)
+        conn.execute('BEGIN IMMEDIATE')
+        body = _dialogue.edit_human_message(
+            conn, thread_id=thread_id, message_id=message_id, payload=payload,
+            idempotency_key=key, actor=str(getattr(g, 'current_user', '') or ''),
+        )
+        conn.commit()
+        answered = _ask_customer_answer(thread_id, (body.get('message') or {}).get('id'))
+        if answered:
+            body = {**body, 'thread': answered, 'answered': True}
+        return jsonify(body)
+    except _dialogue.DialogueError as error:
+        conn.rollback()
+        return _dialogue_error_response(error)
+    except Exception:
+        conn.rollback()
+        return _dialogue_write_failure('edit')
+    finally:
+        conn.close()
+
+
+@app.route('/api/inbox/threads/<thread_id>/messages/<message_id>/rollback', methods=['POST'])
+@login_required
+def inbox_thread_message_rollback(thread_id, message_id):
+    """Delete this message and everything after it; the kept tail decides who speaks next."""
+    conn = get_db()
+    try:
+        payload = _dialogue_json_body()
+        key = _dialogue_idempotency_key(payload)
+        conn.execute('BEGIN IMMEDIATE')
+        body = _dialogue.rollback_thread(
+            conn, thread_id=thread_id, message_id=message_id, payload=payload,
+            idempotency_key=key, actor=str(getattr(g, 'current_user', '') or ''),
+        )
+        conn.commit()
+        return jsonify(body)
+    except _dialogue.DialogueError as error:
+        conn.rollback()
+        return _dialogue_error_response(error)
+    except Exception:
+        conn.rollback()
+        return _dialogue_write_failure('rollback')
+    finally:
+        conn.close()
+
+
+@app.route('/api/inbox/threads/<thread_id>/messages/<message_id>/retry', methods=['POST'])
+@login_required
+def inbox_thread_message_retry(thread_id, message_id):
+    """Remove the assistant's last reply and queue the thread for another answer."""
+    conn = get_db()
+    try:
+        payload = _dialogue_json_body()
+        key = _dialogue_idempotency_key(payload)
+        conn.execute('BEGIN IMMEDIATE')
+        body = _dialogue.retry_message(
+            conn, thread_id=thread_id, message_id=message_id, payload=payload,
+            idempotency_key=key, actor=str(getattr(g, 'current_user', '') or ''),
+        )
+        conn.commit()
+        return jsonify(body)
+    except _dialogue.DialogueError as error:
+        conn.rollback()
+        return _dialogue_error_response(error)
+    except Exception:
+        conn.rollback()
+        return _dialogue_write_failure('retry')
+    finally:
+        conn.close()
+
+
 @app.route('/api/inbox/threads/<thread_id>/resume', methods=['POST'])
 @login_required
 def inbox_thread_resume(thread_id):
