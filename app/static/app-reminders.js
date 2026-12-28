@@ -1438,7 +1438,7 @@ function renderSmartFillPreview(type, result) {
     (facts ? '<section class="smart-preview-contacts smart-preview-facts"><span>官网直接提取的事实</span><ul>' + facts + '</ul></section>' : '') +
     (contacts ? '<section class="smart-preview-contacts"><span>识别到的联系方式</span><ul>' + contacts + '</ul></section>' : '') +
     (sourceLinks ? '<section class="smart-preview-contacts smart-preview-sources"><span>外部来源（只读）</span><ul>' + sourceLinks + '</ul></section>' : '') +
-    '<p class="smart-preview-note">' + escapeHtml(methodNote) + '.这些内容还没有存进客户资料。点“填入表单”后会先填进表单，要真正保存还要再点一次保存。</p>';
+    '<p class="smart-preview-note">' + escapeHtml(methodNote) + '。填入后仍需保存。</p>';
   document.getElementById('smartFillApplyButton').textContent = statusOk ? '填入表单' : '填入可用信息';
   openModal('smartFillPreviewModal');
 }

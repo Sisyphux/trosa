@@ -843,7 +843,7 @@
               <div class="cw-compose-panel" data-compose-panel="history">
                 <div class="form-group"><label class="form-label" for="followHistoryType">沟通方式</label><select class="form-control" id="followHistoryType"><option value="WhatsApp">WhatsApp</option><option value="邮件">邮件</option><option value="电话">电话</option><option value="会议">会议</option><option value="报价">报价</option><option value="寄样">寄样</option><option value="展会现场">展会现场</option><option value="微信">微信</option><option value="视频会议">视频会议</option><option value="客户来访">客户来访</option><option value="其他跟进">其他跟进</option></select></div>
                 <div class="form-group"><label class="form-label" for="followHistoryDate">沟通日期</label><input type="date" class="form-control" id="followHistoryDate" onchange="updateFollowHistoryReportHint()"></div>
-                <div class="form-group"><div class="form-label-row"><label class="form-label">这次发生了什么？ <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label><button type="button" class="text-action" onclick="analyzeCommunication('history')">AI 帮我整理</button></div><div class="rich-text-area" id="followHistoryContent" contenteditable="true" data-placeholder="可直接粘贴完整邮件、WhatsApp 对话或会议内容" role="textbox" aria-multiline="true" aria-label="这次发生了什么" oninput="updateAutoDirectionPreview('history')"></div><div class="auto-direction-row"><span id="historyDirectionHint">系统会根据发言人自动区分双方</span><details><summary>识别有误？</summary><select class="form-control" id="followHistoryDirectionOverride" onchange="updateAutoDirectionPreview('history')"><option value="auto">自动识别</option><option value="outbound">我发给客户</option><option value="inbound">客户发给我</option><option value="two_way">双方沟通</option></select></details></div></div>
+                <div class="form-group"><div class="form-label-row"><label class="form-label">沟通内容 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label><button type="button" class="text-action" onclick="analyzeCommunication('history')">AI 帮我整理</button></div><div class="rich-text-area" id="followHistoryContent" contenteditable="true" data-placeholder="可直接粘贴完整邮件、WhatsApp 对话或会议内容" role="textbox" aria-multiline="true" aria-label="这次发生了什么" oninput="updateAutoDirectionPreview('history')"></div><div class="auto-direction-row"><span id="historyDirectionHint">系统会根据发言人自动区分双方</span><details><summary>识别有误？</summary><select class="form-control" id="followHistoryDirectionOverride" onchange="updateAutoDirectionPreview('history')"><option value="auto">自动识别</option><option value="outbound">我发给客户</option><option value="inbound">客户发给我</option><option value="two_way">双方沟通</option></select></details></div></div>
                 <div class="quick-reply-analysis" id="followHistoryAnalysis" hidden></div>
                 <div class="form-group"><label class="form-label">结果或判断</label><div class="rich-text-area rich-text-area-compact" id="followHistoryResult" contenteditable="true" data-placeholder="例如：客户接受交期，准备内部确认数量" role="textbox" aria-multiline="true" aria-label="结果或判断"></div></div>
                 <div class="form-group"><div class="form-label-row"><label class="form-label" for="followHistoryNextTask">下一步</label><span class="ai-tag ai-field-tag" id="followHistoryNextTaskAi" hidden>AI 建议</span></div><input type="text" class="form-control" id="followHistoryNextTask" placeholder="可留空，例如：发送再生料方案报价" oninput="onFollowHistoryNextTaskInput()"></div>
@@ -1599,7 +1599,7 @@
 <div class="modal-overlay" id="todayQuickEditModal">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="todayQuickEditModalTitle" style="max-width:440px;">
     <div class="modal-header">
-      <h3 id="todayQuickEditModalTitle">快速编辑选中客户</h3>
+      <h3 id="todayQuickEditModalTitle">批量编辑</h3>
       <button class="modal-close" onclick="closeModal('todayQuickEditModal')" aria-label="关闭"><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button>
     </div>
     <div class="modal-body">
@@ -1613,14 +1613,14 @@
       </div>
       <div class="form-group"><label class="form-label">下次跟进日期</label><input type="date" class="form-control" id="todayQuickEditNextFollowUp"></div>
       <div class="modal-subhead">
-        <div class="modal-subhead-title">批量填写沟通记录（可选）</div>
-        <div class="modal-note-hint">会为每个选中客户创建同一条沟通记录，并完成今日待办</div>
+        <div class="modal-subhead-title">沟通记录（选填）</div>
+        <div class="modal-note-hint">填写后将为所选客户添加相同记录，并完成今日待办。</div>
       </div>
       <div class="form-row">
         <div class="form-group"><label class="form-label">沟通方式</label><select class="form-control" id="todayQuickEditActivityType"><option value="follow_up">其他跟进</option><option value="whatsapp">WhatsApp</option><option value="email">邮件</option><option value="phone">电话</option><option value="meeting">会议</option><option value="quote">报价</option><option value="sample">寄样</option></select></div>
         <div class="form-group"><label class="form-label">信息方向</label><select class="form-control" id="todayQuickEditDirection"><option value="unknown">未标记</option><option value="outbound">我发给客户</option><option value="inbound">客户发给我</option><option value="two_way">双方沟通</option></select></div>
       </div>
-      <div class="form-group"><label class="form-label">跟进内容 <span class="form-label-aside">（填写则创建记录）</span></label><textarea class="form-control" id="todayQuickEditContent" rows="3" placeholder="例如：发送产品目录并确认需求..."></textarea></div>
+      <div class="form-group"><label class="form-label">跟进内容</label><textarea class="form-control" id="todayQuickEditContent" rows="3" placeholder="例如：发送产品目录并确认需求..."></textarea></div>
       <div class="form-group"><label class="form-label">结果或判断</label><textarea class="form-control" id="todayQuickEditResult" rows="2" placeholder="可留空"></textarea></div>
     </div>
     <div class="modal-footer">

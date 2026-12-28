@@ -1023,7 +1023,13 @@ function changeCustomerPage(delta) {
 function renderCustomerTable(tbodyId, customers, type) {
   var tbody = document.getElementById(tbodyId);
   if (!customers || customers.length === 0) {
-    tbody.innerHTML = '<div class="empty-state"><p>暂未找到客户</p></div>';
+    var emptyText = '暂未找到客户';
+    if (window.trosaDesktop?.isDesktop && type === 'existing' && !getCustomerSearchQuery() &&
+        !Object.values(customerFilters || {}).some(Boolean)) {
+      if (customerView === 'archived') emptyText = '暂无归档客户';
+      if (customerView === 'priority') emptyText = '标记客户后可在此排序';
+    }
+    tbody.innerHTML = '<div class="empty-state"><p>' + emptyText + '</p></div>';
     return Promise.resolve([]);
   }
   if (type === 'existing') {

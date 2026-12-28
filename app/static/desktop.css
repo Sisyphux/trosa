@@ -167,3 +167,12 @@ html[data-desktop] #trosa .modal-overlay:not(#customerEditModal) > .modal {
 #trosa #whatsNewModal .modal-footer button { flex:0 1 auto !important; width:auto !important; min-width:86px }
 #trosa #whatsNewModal .whats-new-body { padding-block:12px }
 #trosa #whatsNewModal .whats-new-section { margin-top:12px }
+#trosa :is(#todayQuickEditModal,#batchCompleteModal,#followEditModal) .form-row {
+  display:grid !important; grid-template-columns:repeat(2,minmax(0,1fr)) !important; gap:12px;
+}
+#trosa :is(#todayQuickEditModal,#batchCompleteModal,#followEditModal) .form-group { min-width:0; margin-bottom:10px }
+#trosa :is(#todayQuickEditModal,#batchCompleteModal,#followEditModal,#customerTaskModal,#batchSetModal) .modal-footer button {
+  width:auto !important; flex:0 1 auto !important; min-width:76px;
+}
+#trosa #todayQuickEditModal .modal { width:min(540px,94vw); max-width:calc(100vw - 36px) !important }
+#trosa #todayQuickEditModal textarea { min-height:60px !important }

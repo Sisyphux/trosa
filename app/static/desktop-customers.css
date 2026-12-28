@@ -159,3 +159,28 @@ html[data-desktop] #trosa .customer-clear-filters {
   #trosa #customerEditModal.desktop-customer-reader #cwExportTools { grid-area:actions; justify-self:end; width:auto }
   #trosa #customerEditModal.desktop-customer-reader .cw-nav { grid-area:sections; min-width:0; width:100%; overflow-x:auto }
 }
+
+/* Manual ordering and archived customers still use the classic list. */
+#trosa #page-customers #customerLegacyBar .customer-index-actions { display:none !important }
+#trosa #page-customers #customerCardWorkspace .customer-card-header .customer-select-cell {
+  position:static !important; display:flex; gap:8px; padding:0; align-items:center; flex:0 0 auto;
+}
+#trosa #page-customers #customerCardWorkspace:not(:has(#customerTableBody .table-checkbox)) .customer-card-header { display:none !important }
+#trosa #page-customers #customerCardWorkspace .customer-card-header .customer-select-cell::after { content:"全选"; letter-spacing:normal; font-size:13px }
+#trosa #page-customers #customerTableBody .empty-state { margin:0 !important; padding:18px 0 !important; border:none !important; min-height:0 !important }
+#trosa #page-customers #customerLegacyBar .customer-view-chips { gap:4px; flex-wrap:wrap }
+#trosa #page-customers #customerLegacyBar .customer-view-chip { padding:6px 8px; min-height:32px; font-size:13px }
+#trosa #page-customers #customerTableBody .customer-row-card:has(.table-checkbox) {
+  position:relative !important; padding-left:42px !important;
+}
+#trosa #page-customers #customerTableBody .customer-row-card > .customer-select-cell {
+  position:absolute !important; inset:14px auto auto 8px !important; padding:0 !important;
+}
+#trosa #page-customers #customerTableBody .customer-row-card > .customer-company-cell .customer-company-heading {
+  max-width:100%; overflow-wrap:anywhere; min-width:0;
+}
+#trosa #page-customers #customerTableBody .customer-row-card > .customer-actions-cell {
+  border:0 !important; margin-left:auto !important; padding-block:0 !important;
+}
+#trosa #page-customers #customerTableBody .customer-row-card > [data-customer-column="website"]:has(.customer-no-website) { display:none !important }
+#trosa #page-customers #customerTableBody .customer-row-card > .customer-select-cell:empty { display:none !important }
