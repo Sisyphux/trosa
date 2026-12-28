@@ -31,11 +31,11 @@
 
 - `before/report.json`：修复前退出码 **20**，5/10 项通过。`quote-appears-on-selection`、
   `reply-carries-quote`、`stored-quote-on-message`、`sent-message-shows-quote`、
-  `quote-can-be-cancelled` 失败。`before/01-selection-menu.png` 选区在消息上，回复框上方是空的。
+  `quote-can-be-cancelled` 失败。`before/01-selection.png` 选区在消息上，回复框上方是空的。
 - `after/report.json`：修复后退出码 **0**，10/10 项通过。请求体带
   `{"text":"…","author":"助手","message_id":"…"}`，存下来的这条人消息带 `hints.quote`，
   界面显示被引用的原话，发出后引用收起，点「×」能取消。
-  `after/01-selection-menu.png` 是选中文字后回复框上方已经挂上的引用，
+  `after/01-selection.png` 是选中文字后回复框上方已经挂上的引用，
   `after/02-quoted-composer.png` 是填好回复时引用仍挂在输入框上方，
   `after/03-sent-with-quote.png` 是发出去的消息里保留的原话。
 - 脚本：`tools/repro_inbox_quote_reply.cjs`（隔离开发服务 + 临时库 + 虚构对话

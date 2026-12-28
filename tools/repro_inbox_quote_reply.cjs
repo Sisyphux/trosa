@@ -182,7 +182,7 @@ async function main() {
     });
     check('quote-appears-on-selection', '选中消息里的文字后，这段话直接挂到回复框上方', !!quoteBlock && quoteBlock.text.length > 4,
       quoteBlock ? `${quoteBlock.who}｜${quoteBlock.text.slice(0, 30)}` : 'no block');
-    await shot('01-selection-menu.png');
+    await shot('01-selection.png');
 
     // 2) 引用一直挂在回复框上方，写回复时也看得到答的是哪句。
     await page.fill('#dialogueReplyInput', REPLY_TEXT);

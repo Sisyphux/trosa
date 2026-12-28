@@ -1,13 +1,13 @@
 {
   "label": "before",
   "url": "http://127.0.0.1:18195",
-  "generatedAt": "2026-12-28T02:30:50.930Z",
+  "generatedAt": "2026-12-28T02:52:00.938Z",
   "checks": [
     {
       "id": "thread-created",
       "title": "建好一条测试对话（虚构公司，只写隔离开发库）",
       "pass": true,
-      "detail": "thread=3301bdcc-cfa3-46dc-b16b-1bc9dc590556"
+      "detail": "thread=8ef57993-2005-4a8e-abd2-daafe5444a62"
     },
     {
       "id": "assistant-paragraph-present",
@@ -65,7 +65,7 @@
     }
   ],
   "screenshots": [
-    "01-selection-menu.png",
+    "01-selection.png",
     "02-quoted-composer.png",
     "03-sent-with-quote.png"
   ],
