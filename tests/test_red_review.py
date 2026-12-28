@@ -10,8 +10,9 @@ from unittest.mock import patch
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "deploy" / "cloud"))
+sys.path.insert(0, str(ROOT / "deploy/cloud"))
 import red_review as rr  # noqa: E402
+
 
 
 class ReviewTests(unittest.TestCase):
@@ -153,7 +154,7 @@ class ReviewTests(unittest.TestCase):
                 rr.run(self.args)
             self.assertEqual(call.call_count, 0)
 
-    def test_tree_head_with_blocked_record_refused(self):
+    def test_tree_head_refused(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report["important"] = ["app.py:1 bad"]
         with patch.object(rr, "invoke", return_value=self.report):
@@ -162,9 +163,27 @@ class ReviewTests(unittest.TestCase):
         self.commit("next")
         self.args.head = self.git("rev-parse", "HEAD^{tree}")
         with patch.object(rr, "invoke", return_value=self.report) as call:
-            with self.assertRaisesRegex(ValueError, "无法确认提交关系"):
+            with self.assertRaisesRegex(ValueError, "请用提交作为 --head"):
                 rr.run(self.args)
             self.assertEqual(call.call_count, 0)
+
+    def test_legacy_blocked_record_without_commit_ignored(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        folder = next(rr.STORE.iterdir())
+        old_path = folder / (rr.tree(self.root, "HEAD") + ".json")
+        old = json.loads(old_path.read_text())
+        old.pop("head_commit")
+        old["tool_sha"] = "0" * 64
+        old_path.write_text(json.dumps(old))
+        self.commit("fixed")
+        self.report.update(important=[], resolved=[])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(call.call_count, 1)
 
     def test_important_with_gaps_carries_prior(self):
         self.args.base = self.git("rev-parse", "HEAD^")

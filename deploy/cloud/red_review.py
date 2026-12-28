@@ -216,6 +216,7 @@ def run(args):
     path = folder / (head + ".json")
     if args.action == "check":
         return check(path, base, head, repo)
+    require(head_commit, "请用提交作为 --head")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -243,10 +244,11 @@ def run(args):
                     continue
                 old_report = old.get("report")
                 old_head = old.get("head_commit")
+                # 旧工具版本的记录已失效且无法二轮核实，只约束当前工具版本
                 if not (old.get("status") == "blocked" and isinstance(old_report, dict)
-                        and old_report.get("important")):
+                        and old_report.get("important") and old.get("tool_sha") == tool_sha()):
                     continue
-                if not head_commit or not isinstance(old_head, str) or not old_head:
+                if not isinstance(old_head, str) or not old_head:
                     raise ValueError("同一基线已有 Important 阻断记录，无法确认提交关系；请用提交作为 --head")
                 if is_ancestor(repo, old_head, head_commit):
                     if not old_report.get("gaps"):
@@ -273,7 +275,8 @@ def run(args):
                     old = json.loads(other.read_text())
                 except ValueError:
                     continue
-                if old.get("round") == 2 and old.get("start") == start:
+                if (old.get("round") == 2 and old.get("start") == start
+                        and old.get("tool_sha") == tool_sha()):
                     raise ValueError("该首轮已有二轮记录，最多两轮，请重新考虑方案")
         paths, payload = material(repo, base, head, start, args.evidence, prior)
         stamp = str(time.time_ns())
