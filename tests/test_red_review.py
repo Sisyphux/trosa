@@ -119,6 +119,35 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rr.run(self.args)
 
+    def test_blocked_ancestor_requires_round2(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("unrelated")
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            with self.assertRaisesRegex(ValueError, "Important 阻断记录"):
+                rr.run(self.args)
+            self.assertEqual(call.call_count, 0)
+        self.args.previous, self.args.round = "HEAD^", 2
+        self.report.update(important=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+
+    def test_evidence_safety(self):
+        secret = self.root / "secret.txt"
+        secret.write_text("ANTHROPIC_AUTH_TOKEN=abc")
+        link = self.root / "link.txt"
+        link.symlink_to(secret)
+        for bad in (link, self.root / ".env", self.root / "id_rsa"):
+            if not bad.exists() and not bad.is_symlink():
+                bad.write_text("x" * 20)
+            with self.assertRaises(ValueError):
+                rr.safe_evidence(bad)
+        with self.assertRaises(ValueError):
+            rr.safe_evidence(secret)
+
     def test_coverage(self):
         for invalid in (dict(covered=[]), dict(risks=[]), dict(evidence=""), dict(resolved=["x"])):
             with self.assertRaises(ValueError):

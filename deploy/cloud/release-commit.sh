@@ -240,6 +240,9 @@ fi
 cleanup() {
   local status=$?
   trap - EXIT
+  if [[ -n "${REVIEW_TOOL_TMP:-}" ]]; then
+    rm -f -- "$REVIEW_TOOL_TMP"
+  fi
   if [[ -n "$REL_DIR" && -d "$REL_DIR" ]]; then
     cd "$SOURCE_DIR" 2>/dev/null || true
     git -C "$SOURCE_DIR" worktree remove --force -- "$REL_DIR" >/dev/null 2>&1 \
@@ -510,8 +513,14 @@ if [[ "$DRIVER_TIER" == T2 || "$CANDIDATE_TIER" == T2 ]]; then
 fi
 
 # 红区审查必须覆盖实际发布候选；缺少工具或证据均拒绝正式发布。
+# 校验优先用线上基线里的审查工具，基线还没有工具（首次上线）才用候选自带的版本。
 if [[ "$DRY_RUN" != 1 && ( "$DRIVER_TIER" == T2 || "$CANDIDATE_TIER" == T2 ) ]]; then
   REVIEW_TOOL="$REL_DIR/deploy/cloud/red_review.py"
+  if git -C "$REL_DIR" cat-file -e "$BASE_SHA:deploy/cloud/red_review.py" 2>/dev/null; then
+    REVIEW_TOOL_TMP="$(mktemp "${TMPDIR:-/tmp}/trosa-red-review.XXXXXX")"
+    git -C "$REL_DIR" show "$BASE_SHA:deploy/cloud/red_review.py" > "$REVIEW_TOOL_TMP" || fail "无法读取基线审查工具"
+    REVIEW_TOOL="$REVIEW_TOOL_TMP"
+  fi
   [[ -r "$REVIEW_TOOL" ]] || fail "红区审查工具不存在：$REVIEW_TOOL"
   run_step '校验红区独立审查证据' python3 "$REVIEW_TOOL" check \
     --repo "$REL_DIR" --base "$BASE_SHA" --head "$RELEASE_SHA"
