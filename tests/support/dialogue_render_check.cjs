@@ -427,6 +427,7 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   win.setDialogueQuote({ text: '要不要排除 Northwind？', author: '助手', messageId: quotedMessageId }, { keepFocus: true });
   const quoteBlock = composer().querySelector('.dialogue-composer-quote');
   assert.ok(quoteBlock, '挂上引用后回复框上方应有引用块');
+  assert.equal(quoteBlock.querySelector('.dialogue-composer-quote-label').textContent, '引用');
   assert.equal(quoteBlock.querySelector('.dialogue-composer-quote-who').textContent, '助手');
   assert.equal(quoteBlock.querySelector('.dialogue-composer-quote-text').textContent, '要不要排除 Northwind？');
   // 重复挂同一句不重复；再选一段就多一条。
@@ -786,8 +787,8 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.equal(bMsgs.length, 3);
   assert.equal(win.dialogueThread.awaiting, 'human');
   assert.deepEqual(actionTexts(bMsgs[0]), [], '第一条 sela 没有可执行操作');
-  assert.deepEqual(actionTexts(bMsgs[1]), ['编辑', '回退']);
-  assert.deepEqual(actionTexts(bMsgs[2]), ['重试', '回退']);
+  assert.deepEqual(actionTexts(bMsgs[1]), ['编辑消息', '回退到这条']);
+  assert.deepEqual(actionTexts(bMsgs[2]), ['重试回复', '回退到这条']);
   assert.equal(rewriteCalls.length, 0);
 
   // 编辑：内联输入框带原话和「后面会撤回」提示，其他消息的操作先藏起来；Escape 取消。
@@ -846,8 +847,8 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   counts.awaiting_human += 1;
   counts.open += 1;
   await win.selectDialogueThread(G, { keepList: true });
-  assert.deepEqual(actionTexts(paneMessages()[1]), ['编辑', '回退']);
-  assert.deepEqual(actionTexts(paneMessages()[2]), ['重试', '回退']);
+  assert.deepEqual(actionTexts(paneMessages()[1]), ['编辑消息', '回退到这条']);
+  assert.deepEqual(actionTexts(paneMessages()[2]), ['重试回复', '回退到这条']);
 
   win.askDialogueRollback('g3');
   assert.ok(threadPaneActions.querySelector('.dialogue-rollback').textContent.includes('回退会撤回这条消息'));
@@ -898,7 +899,7 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   counts.awaiting_human += 1;
   counts.open += 1;
   await win.selectDialogueThread(H, { keepList: true });
-  assert.deepEqual(actionTexts(paneMessages()[2]), ['重试', '回退']);
+  assert.deepEqual(actionTexts(paneMessages()[2]), ['重试回复', '回退到这条']);
   const retryPromise = win.retryDialogueMessage('h3');
   assert.ok(threadPaneActions.textContent.includes('重试中…'), '重试进行中应显示状态');
   await retryPromise;

@@ -3293,15 +3293,16 @@ html.motion-lite #trosa .ld-lens, html.motion-reduced #trosa .ld-lens { transiti
 #trosa .dialogue-msg.is-focus .dialogue-pt-n { color: var(--dl-gold-ink); }
 #trosa .dialogue-msg--writing .dialogue-msg-body { color: var(--dl-ink-3); font-size: var(--dl-fs-body-s); }
 #trosa .dialogue-msg-edited { display: inline; margin-left: 6px; font-size: var(--dl-fs-caption); color: var(--dl-ink-3); }
-#trosa .dialogue-msg-actions { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; }
+#trosa .dialogue-msg-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 #trosa .dialogue-msg-action {
-  padding: 0; border: 0; background: none; font: inherit; font-size: var(--dl-fs-caption);
-  color: var(--dl-ink-3); cursor: pointer; text-decoration: underline; text-decoration-color: transparent;
-  text-underline-offset: 3px;
+  display: inline-flex; align-items: center; min-height: 26px; padding: 0 9px;
+  border: 1px solid var(--dl-hair-strong); border-radius: 2px; background: var(--dl-paper);
+  font: inherit; font-size: var(--dl-fs-caption); font-weight: 600; color: var(--dl-ink-2);
+  cursor: pointer; text-decoration: none;
 }
-#trosa .dialogue-msg-action:hover { color: var(--dl-ink); text-decoration-color: currentColor; }
+#trosa .dialogue-msg-action:hover { color: var(--dl-ink); border-color: var(--dl-ink); background: var(--dl-paper-2); }
 #trosa .dialogue-msg-action:focus-visible { outline: 2px solid var(--dl-focus); outline-offset: 3px; border-radius: 2px; }
-#trosa .dialogue-msg-action.is-busy { cursor: default; text-decoration: none; }
+#trosa .dialogue-msg-action.is-busy { cursor: default; border-color: transparent; background: none; color: var(--dl-ink-3); }
 #trosa .dialogue-edit { max-width: 660px; margin-top: 2px; }
 #trosa .dialogue-edit-input {
   display: block; width: 100%; box-sizing: border-box; min-height: 76px; margin: 0;
@@ -3405,7 +3406,12 @@ html.motion-lite #trosa .ld-lens, html.motion-reduced #trosa .ld-lens { transiti
 #trosa .dialogue-composer-quote:last-of-type { margin-bottom: 4px; }
 #trosa .dialogue-composer-quote-bar { align-self: stretch; background: var(--dl-ink); }
 /* 出处和摘录排在同一行：出处固定宽度靠左，摘录在右边自己折行，不会各占一行。 */
-#trosa .dialogue-composer-quote-body { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; column-gap: 8px; row-gap: 2px; min-width: 0; }
+#trosa .dialogue-composer-quote-body { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: baseline; column-gap: 8px; row-gap: 2px; min-width: 0; }
+#trosa .dialogue-composer-quote-label {
+  align-self: center; padding: 1px 5px; border: 1px solid var(--dl-ink); border-radius: 2px;
+  font-size: 11px; font-weight: 700; line-height: 1.4; letter-spacing: .08em; color: var(--dl-ink);
+  white-space: nowrap;
+}
 #trosa .dialogue-composer-quote-who { font-size: var(--dl-fs-caption); font-weight: 600; color: var(--dl-ink-3); white-space: nowrap; }
 #trosa .dialogue-composer-quote-text { font-size: var(--dl-fs-body-s); line-height: 1.6; color: var(--dl-ink-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 #trosa .dialogue-composer-quote-close {

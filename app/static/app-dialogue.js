@@ -1845,9 +1845,11 @@ function dialogueComposerQuoteHtml() {
   if (!quotes.length) return '';
   return quotes.map(function(quote, index) {
     var who = quote.author || '';
-    return '<div class="dialogue-composer-quote" role="group" aria-label="正在引用第 ' + (index + 1) + ' 段">' +
+    return '<div class="dialogue-composer-quote" role="group" aria-label="正在引用第 ' + (index + 1) + ' 段"' +
+        ' title="这是你选中消息里的原话，会随下一条回复一起发给助手；点 × 取消">' +
       '<span class="dialogue-composer-quote-bar" aria-hidden="true"></span>' +
       '<span class="dialogue-composer-quote-body">' +
+        '<span class="dialogue-composer-quote-label">引用</span>' +
         (who ? '<span class="dialogue-composer-quote-who">' + escapeHtml(who) + '</span>' : '') +
         '<span class="dialogue-composer-quote-text">' + escapeHtml(quote.text) + '</span>' +
       '</span>' +
@@ -2263,16 +2265,20 @@ function dialogueMessageActionsHtml(message, index, messages) {
   if (dialogueEditState || dialogueRollbackState || dialogueRetryBusyId) return '';
   var buttons = [];
   if (role === 'human') {
-    buttons.push('<button type="button" class="dialogue-msg-action" onclick="startDialogueEdit(\'' + id + '\')">编辑</button>');
-    if (index > 0) buttons.push('<button type="button" class="dialogue-msg-action" onclick="askDialogueRollback(\'' + id + '\')">回退</button>');
+    buttons.push('<button type="button" class="dialogue-msg-action" title="修改这条消息，后面的消息会撤回，助手重新回答"' +
+      ' onclick="startDialogueEdit(\'' + id + '\')">编辑消息</button>');
+    if (index > 0) buttons.push('<button type="button" class="dialogue-msg-action" title="撤回这条和它后面的消息"' +
+      ' onclick="askDialogueRollback(\'' + id + '\')">回退到这条</button>');
   } else {
     var isLast = index === messages.length - 1;
     var hasHumanBefore = false;
     for (var i = 0; i < index; i++) {
       if (messages[i] && messages[i].role === 'human') { hasHumanBefore = true; break; }
     }
-    if (isLast && hasHumanBefore) buttons.push('<button type="button" class="dialogue-msg-action" onclick="retryDialogueMessage(\'' + id + '\')">重试</button>');
-    if (index > 0) buttons.push('<button type="button" class="dialogue-msg-action" onclick="askDialogueRollback(\'' + id + '\')">回退</button>');
+    if (isLast && hasHumanBefore) buttons.push('<button type="button" class="dialogue-msg-action" title="撤回这条助手回复，让助手重新回答"' +
+      ' onclick="retryDialogueMessage(\'' + id + '\')">重试回复</button>');
+    if (index > 0) buttons.push('<button type="button" class="dialogue-msg-action" title="撤回这条和它后面的消息"' +
+      ' onclick="askDialogueRollback(\'' + id + '\')">回退到这条</button>');
   }
   return buttons.length ? '<div class="dialogue-msg-actions">' + buttons.join('') + '</div>' : '';
 }
