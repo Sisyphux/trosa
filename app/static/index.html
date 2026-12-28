@@ -1147,8 +1147,8 @@
       </div>
       <section class="draft-contacts-section">
         <div class="draft-contacts-header"><div><strong>联系人</strong></div></div>
-        <details class="draft-email-import" open><summary>粘贴邮箱</summary><div><textarea class="form-control" id="existDraftEmailImport" aria-label="粘贴邮箱" rows="2" onpaste="scheduleEmailImport('exist')" placeholder="直接粘贴一个或多个邮箱；每行一个，也支持逗号或分号"></textarea><div class="email-validation-result" id="existEmailValidation" hidden></div><button type="button" class="text-action" onclick="importDraftEmails('exist')">添加到联系人</button></div></details>
-        <details class="manual-contact-entry"><summary>手动填写联系人（可选）</summary><div id="existDraftContacts"></div><button type="button" class="text-action" onclick="addDraftContact('exist')">＋ 再添加一位联系人</button></details>
+        <details class="draft-email-import" open><summary>粘贴邮箱</summary><div><textarea class="form-control" id="existDraftEmailImport" aria-label="粘贴邮箱" rows="2" onpaste="scheduleEmailImport('exist')" placeholder="多个邮箱用换行、逗号或分号分隔"></textarea><div class="email-validation-result" id="existEmailValidation" hidden></div><button type="button" class="text-action" onclick="importDraftEmails('exist')">添加到联系人</button></div></details>
+        <details class="manual-contact-entry"><summary>手动填写联系人</summary><div id="existDraftContacts"></div><button type="button" class="text-action" onclick="addDraftContact('exist')">＋ 添加联系人</button></details>
       </section>
       <button type="button" class="text-action add-more-toggle" onclick="toggleAddCustomerAdvanced('exist')">更多公司资料</button>
       <div class="form-group add-customer-advanced exist-customer-advanced"><label class="form-label" for="addExistNextFollow">下次跟进</label><input type="date" class="form-control" id="addExistNextFollow"></div>
@@ -1175,8 +1175,7 @@
 <!-- Unsaved customer form confirmation -->
 <div class="modal-overlay" id="unsavedChangesModal">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="unsavedChangesModalTitle" style="max-width:440px;">
-    <div class="modal-header"><div><h3 id="unsavedChangesModalTitle">还有未保存的修改</h3><p class="modal-subtitle" id="unsavedChangesSubtitle">你刚才填写的内容还没有保存。</p></div></div>
-    <div class="modal-body"><p class="unsaved-message">要先保存这些修改，还是放弃后退出？</p></div>
+    <div class="modal-header"><h3 id="unsavedChangesModalTitle">有未保存的修改</h3></div>
     <div class="modal-footer"><button class="btn cw-act" onclick="continueEditingCustomerForm()">继续编辑</button><button class="btn btn-danger cw-act" onclick="discardCustomerFormChanges()">放弃修改</button><button class="btn btn-primary cw-act cw-primary" id="unsavedSaveButton" onclick="savePendingCustomerForm()">保存并退出</button></div>
   </div>
 </div>

@@ -307,9 +307,10 @@ function closeModal(id, force) {
   }
   if (!force && !customerLoading && modalNeedsUnsavedGuard(id) && customerModalIsDirty(id) && !(id === 'completeModal' && _completeSubmitting)) {
     _pendingCustomerModalClose = id;
-    var subtitle = document.getElementById('unsavedChangesSubtitle');
     var title = document.querySelector('#' + id + ' .modal-header h3, #' + id + ' .cw-ident h1');
-    if (subtitle) subtitle.textContent = (title ? '“' + title.textContent.trim() + '”中的' : '你刚才填写的') + '内容还没有保存。';
+    var name = title && title.textContent.trim();
+    document.getElementById('unsavedChangesModalTitle').textContent =
+      name ? '「' + name + '」有未保存的修改' : '有未保存的修改';
     var saveButton = document.getElementById('unsavedSaveButton');
     if (saveButton) saveButton.style.display = _modalSaveHandlers[id] ? '' : 'none';
     // Show the prompt through openModal so it is raised above the modal it
