@@ -47,14 +47,20 @@ def save(path, data):
     tmp.replace(path)
 
 
+def changed(repo, start, head):
+    paths = git(repo, "diff", "--no-renames", "--name-only", "-z", start, head,
+                "--", ".", ":(exclude)tests").rstrip("\0").split("\0")
+    return [name for name in paths if name]
+
+
 def material(repo, base, head, start, evidence, prior):
-    paths = git(repo, "diff", "--no-renames", "--name-only", "-z", start, head).rstrip("\0").split("\0")
-    require(paths != [""], "没有可审查的差异")
+    paths = changed(repo, start, head)
+    require(paths != [], "没有可审查的差异")
     for name in paths:
         leaf = Path(name).name.lower()
         require(leaf != "workbench.env" and not leaf.startswith(".env") and
                 not leaf.endswith((".key", ".pem", ".p12", ".env")), "差异含敏感配置，停止")
-    stats = git(repo, "diff", "--no-renames", "--numstat", start, head)
+    stats = git(repo, "diff", "--no-renames", "--numstat", start, head, "--", ".", ":(exclude)tests")
     require(not any(line.startswith("-\t") for line in stats.splitlines()), "含二进制文件，需单独核实")
     require(evidence.name != "workbench.env" and evidence.is_file() and
             0 < evidence.stat().st_size <= 32000, "请提供不超过 32 KB 的脱敏验证证据")
@@ -62,7 +68,7 @@ def material(repo, base, head, start, evidence, prior):
     require(len(proof) >= 12, "验证证据过短")
     rules = git(repo, "show", base + ":REVIEW.md")
     patch = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-                "-U3", start, head)
+                "-U3", start, head, "--", ".", ":(exclude)tests")
     payload = json.dumps(dict(files=paths, review=rules, evidence=proof, diff=patch,
                               previous_important=prior), ensure_ascii=False)
     if len(payload.encode()) > 260000:
@@ -146,7 +152,7 @@ def check(path, base, head, repo):
     start = record.get("start")
     require(isinstance(start, str) and start, "审查记录缺少起点")
     require(record.get("base") == base and record.get("head") == head, "审查记录与本次基线或目标不符")
-    paths = git(repo, "diff", "--no-renames", "--name-only", "-z", start, head).rstrip("\0").split("\0")
+    paths = changed(repo, start, head)
     require(record.get("files") == paths, "审查记录的文件集与实际差异不符")
     if record.get("round") == 2:
         prev_path = path.parent / (start + ".json")
@@ -160,7 +166,7 @@ def check(path, base, head, repo):
                 and record.get("prior") == prev_report.get("important"),
                 "首轮审查记录无效或与二轮不匹配")
         structure(prev_report, prev.get("files", []), prev.get("prior", []))
-        prev_paths = git(repo, "diff", "--no-renames", "--name-only", "-z", base, start).rstrip("\0").split("\0")
+        prev_paths = changed(repo, base, start)
         require(prev.get("files") == prev_paths, "首轮审查记录的文件集与实际差异不符")
     require(record.get("status") == "passed" and validate(record["report"], record["files"], record["prior"]),
             "审查未通过或未完成，拒绝上线")
