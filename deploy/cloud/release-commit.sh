@@ -522,7 +522,7 @@ if [[ "$DRY_RUN" != 1 && ( "$DRIVER_TIER" == T2 || "$CANDIDATE_TIER" == T2 ) ]];
     REVIEW_TOOL="$REVIEW_TOOL_TMP"
   fi
   [[ -r "$REVIEW_TOOL" ]] || fail "红区审查工具不存在：$REVIEW_TOOL"
-  run_step '校验红区独立审查证据' python3 "$REVIEW_TOOL" check \
+  run_step '校验红区独立审查证据' python3 -I "$REVIEW_TOOL" check \
     --repo "$REL_DIR" --base "$BASE_SHA" --head "$RELEASE_SHA"
 fi
 

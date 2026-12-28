@@ -53,23 +53,26 @@ def is_ancestor(repo, older, newer):
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12).returncode == 0
 
 
-def safe_evidence(evidence):
+def safe_evidence(evidence, repo):
     require(not evidence.is_symlink(), "验证证据不能是符号链接")
     name = evidence.name.lower()
-    require(name != "workbench.env" and not name.startswith(".env") and
-            not name.endswith((".key", ".pem", ".p12", ".p8", ".pfx", ".env")) and
-            not name.startswith(("id_rsa", "id_ed25519", "id_ecdsa")),
+    require(name != "workbench.env" and not name.startswith((".env", "id_rsa", "id_ed25519", "id_ecdsa")) and
+            not name.endswith((".key", ".pem", ".p12", ".p8", ".pfx", ".env")),
             "验证证据文件名像敏感配置，停止")
     resolved = evidence.resolve()
-    require(not any(part in (".ssh", ".aws", ".gnupg", ".kube") for part in resolved.parts),
-            "验证证据不能来自私有配置目录")
+    roots = [Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve(), repo.resolve()]
+    require(any(root == resolved or root in resolved.parents for root in roots),
+            "验证证据只能放在仓库或临时目录")
     require(evidence.is_file() and 0 < evidence.stat().st_size <= 32000,
             "请提供不超过 32 KB 的脱敏验证证据")
     proof = evidence.read_text().strip()
     require(len(proof) >= 12, "验证证据过短")
     require(not any(marker in proof for marker in (
-        "BEGIN PRIVATE KEY", "ANTHROPIC_AUTH_TOKEN=", "AWS_SECRET_ACCESS_KEY=",
-        "GITHUB_TOKEN=", "OPENAI_API_KEY=")), "验证证据疑似包含凭据，停止")
+        "BEGIN PRIVATE KEY", "BEGIN OPENSSH PRIVATE KEY", "BEGIN RSA PRIVATE KEY",
+        "BEGIN EC PRIVATE KEY", "BEGIN DSA PRIVATE KEY", "BEGIN PGP PRIVATE KEY",
+        "ANTHROPIC_AUTH_TOKEN=", "ANTHROPIC_API_KEY=", "AWS_SECRET_ACCESS_KEY=",
+        "GITHUB_TOKEN=", "OPENAI_API_KEY=", "oauth_token", "ghp_", "github_pat_",
+        "xoxb-", "xoxp-")), "验证证据疑似包含凭据，停止")
     return proof
 
 
@@ -90,11 +93,11 @@ def material(repo, base, head, start, evidence, prior):
     require(paths != [], "没有可审查的差异")
     for name in paths:
         leaf = Path(name).name.lower()
-        require(leaf != "workbench.env" and not leaf.startswith(".env") and
-                not leaf.endswith((".key", ".pem", ".p12", ".env")), "差异含敏感配置，停止")
+        require(leaf != "workbench.env" and not leaf.startswith((".env", "id_rsa", "id_ed25519", "id_ecdsa")) and
+                not leaf.endswith((".key", ".pem", ".p12", ".p8", ".pfx", ".env")), "差异含敏感配置，停止")
     stats = git(repo, "diff", "--no-renames", "--numstat", start, head, "--", ".", ":(exclude)tests")
     require(not any(line.startswith("-\t") for line in stats.splitlines()), "含二进制文件，需单独核实")
-    proof = safe_evidence(evidence)
+    proof = safe_evidence(evidence, repo)
     rules = git(repo, "show", base + ":REVIEW.md")
     patch = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                 "-U3", start, head, "--", ".", ":(exclude)tests")
@@ -226,16 +229,17 @@ def run(args):
         if path.exists():
             old = json.loads(path.read_text())
             print("已有记录", path)
-            if old["status"] == "passed":
+            if old["status"] == "passed" and old.get("tool_sha") == tool_sha():
                 return check(path, base, head, repo)
-            report = old.get("report") or {}
-            important = report.get("important") if isinstance(report, dict) else None
-            gaps = report.get("gaps") if isinstance(report, dict) else None
-            restartable = not important and (
-                old["status"] == "incomplete" or (old["status"] == "blocked" and gaps))
-            if args.round != 1 or not restartable:
-                raise ValueError("已有未通过的审查记录，不能原样重跑；修复后提交并重新审查")
-            require(args.restart_reason and args.restart_reason.strip(), "禁止自动重跑，请先核实阻断原因")
+            if old["status"] != "passed":
+                report = old.get("report") or {}
+                important = report.get("important") if isinstance(report, dict) else None
+                gaps = report.get("gaps") if isinstance(report, dict) else None
+                restartable = not important and (
+                    old["status"] == "incomplete" or (old["status"] == "blocked" and gaps))
+                if args.round != 1 or not restartable:
+                    raise ValueError("已有未通过的审查记录，不能原样重跑；修复后提交并重新审查")
+                require(args.restart_reason and args.restart_reason.strip(), "禁止自动重跑，请先核实阻断原因")
         start, prior = base, []
         if args.round == 1:
             for other in folder.glob("*.json"):
