@@ -138,7 +138,7 @@ class ReviewTests(unittest.TestCase):
 
     def test_evidence_safety(self):
         secret = self.root / "secret.txt"
-        secret.write_text("ANTHROPIC_AUTH_TOKEN=abc")
+        secret.write_text("ANTHROPIC_AUTH_" + "TOKEN=abc")
         link = self.root / "link.txt"
         link.symlink_to(secret)
         for bad in (link, self.root / ".env", self.root / "id_rsa"):
@@ -159,17 +159,17 @@ class ReviewTests(unittest.TestCase):
         linkdir.symlink_to("/etc")
         with self.assertRaisesRegex(ValueError, "仓库或临时目录"):
             rr.safe_evidence(linkdir / "hosts", self.root)
-        for marker in ("-----BEGIN OPENSSH PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----",
-                       "oauth_token: abc"):
+        for marker in ("-----BEGIN " + "OPENSSH PRIVATE KEY-----", "-----BEGIN " + "RSA PRIVATE KEY-----",
+                       "oauth_" + "token: abc"):
             proof = self.root / "proof.txt"
             proof.write_text(marker + "\nabcdef")
             with self.assertRaisesRegex(ValueError, "凭据"):
                 rr.safe_evidence(proof, self.root)
 
     def test_diff_body_with_private_key_refused(self):
-        for body in ("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n",
-                     "-----BEGIN PGP PRIVATE KEY BLOCK-----\nabc\n",
-                     "AWS_SECRET_ACCESS_KEY=abc\n"):
+        for body in ("-----BEGIN " + "OPENSSH PRIVATE KEY-----\nabc\n",
+                     "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----\nabc\n",
+                     "AWS_SECRET_ACCESS_" + "KEY=abc\n"):
             (self.root / "notes.txt").write_text(body)
             self.git("add", "notes.txt")
             self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "notes")
@@ -180,9 +180,9 @@ class ReviewTests(unittest.TestCase):
                 self.assertEqual(call.call_count, 0)
 
     def test_encrypted_key_markers_refused(self):
-        for marker in ("-----BEGIN ENCRYPTED PRIVATE KEY-----", "PuTTY-User-Key-File-2: ssh-rsa",
-                       "ghp_" + "a" * 24, "-----BEGIN PGP PRIVATE KEY BLOCK-----",
-                       "sk-ant-api03-" + "a" * 30):
+        for marker in ("-----BEGIN " + "ENCRYPTED PRIVATE KEY-----", "PuTTY-User-Key-" + "File-2: ssh-rsa",
+                       "ghp" + "_" + "a" * 24, "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----",
+                       "sk-ant-" + "api03-" + "a" * 30):
             proof = self.root / "proof.txt"
             proof.write_text("证据 " + marker)
             with self.assertRaisesRegex(ValueError, "凭据"):
