@@ -184,3 +184,10 @@ html[data-desktop] #trosa .customer-clear-filters {
 }
 #trosa #page-customers #customerTableBody .customer-row-card > [data-customer-column="website"]:has(.customer-no-website) { display:none !important }
 #trosa #page-customers #customerTableBody .customer-row-card > .customer-select-cell:empty { display:none !important }
+
+/* At tablet widths the page has no inset, unlike the toolbar above it. */
+@media (min-width:821px) and (max-width:960px) {
+  #trosa #ledgerRoom { padding-inline:20px }
+  #trosa #ledgerRoom :is(.ld-head,.ld-ent,.ld-grp) { padding-left:0 }
+  #trosa #ledgerRoom .ld-grp::after { left:0 }
+}
