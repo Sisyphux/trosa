@@ -1,0 +1,49 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18197",
+  "generatedAt": "2026-12-28T02:58:37.435Z",
+  "checks": [
+    {
+      "id": "thread-ready",
+      "title": "客户对话已建立",
+      "pass": true,
+      "detail": "thread=d39fb736-1c0c-4483-b10c-784df7ca365a"
+    },
+    {
+      "id": "ai-message-posted",
+      "title": "AI 回复已写入",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "cards-created",
+      "title": "卡片已在服务端建立",
+      "pass": true,
+      "detail": "status=200 n=2"
+    },
+    {
+      "id": "cards-appear-without-manual-refresh",
+      "title": "AI 回复出现后，稍后建的确认卡自己出现（不需要切走或刷新）",
+      "pass": true,
+      "detail": "{\"aiVisible\":true,\"cards\":1,\"memory\":1,\"task\":1}"
+    },
+    {
+      "id": "typed-reply-kept",
+      "title": "卡片自己出现时，正在写的回信还在框里",
+      "pass": true,
+      "detail": "\"先写一半的话\""
+    },
+    {
+      "id": "cards-visible-after-manual-reload",
+      "title": "手动刷新后卡片可见（数据本身没问题）",
+      "pass": true,
+      "detail": "{\"cards\":1,\"memory\":1}"
+    }
+  ],
+  "screenshots": [
+    "01-after-ai-reply.png",
+    "02-after-manual-reload.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12"
+}

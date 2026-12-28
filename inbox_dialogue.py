@@ -49,6 +49,8 @@ MAX_SUMMARY = 2000
 MAX_REFS = 50
 MAX_ATTACHMENTS = 5
 MAX_SUGGESTED = 3
+MAX_QUOTE_TEXT = 500
+MAX_QUOTE_AUTHOR = 40
 REF_TYPES = ('prospect', 'customer', 'message', 'action_receipt', 'file', 'thread')
 MAX_DRAFT_ATTACHMENTS = 10
 DRAFT_CHANGE_FIELDS = ('to', 'subject', 'body', 'attachments')
@@ -330,6 +332,57 @@ def _draft_hints(value, *, customer_thread=False):
     clean = dict(hints)
     clean['draft'] = draft
     return clean
+
+
+MAX_QUOTES = 8
+
+
+def _quote_item(value):
+    if not isinstance(value, dict):
+        raise DialogueError('invalid_request', 'quote 必须是对象')
+    text = _hint_text(value.get('text'), field='quote.text', minimum=1, maximum=MAX_QUOTE_TEXT)
+    author = value.get('author')
+    if author is not None:
+        author = _hint_text(author, field='quote.author', minimum=1, maximum=MAX_QUOTE_AUTHOR)
+    # 落库前先确认能按 UTF-8 编码：客户端按 UTF-16 切出来的半个代理存不进去，
+    # 放到这里报 invalid_request，别让整条回复在写库时炸成 500。
+    for field_name, field_value in (('quote.text', text), ('quote.author', author)):
+        if field_value is None:
+            continue
+        try:
+            field_value.encode('utf-8')
+        except UnicodeEncodeError:
+            raise DialogueError('invalid_request', f'hints.{field_name} 无效') from None
+    message_id = value.get('message_id')
+    if message_id is not None and not _is_uuid(message_id):
+        raise DialogueError('invalid_request', 'quote.message_id 无效')
+    out = {'text': text}
+    if author:
+        out['author'] = author
+    if message_id:
+        out['message_id'] = str(message_id)
+    return out
+
+
+def _quote(value):
+    """The excerpt(s) of earlier messages the human replied to (stored in hints.quote).
+
+    Only short passages travel with the reply: the UI attaches them so sela knows
+    which sentences the answer is about, and the thread keeps them for the human.
+    One passage is stored as a single object (clients that predate multi-quote
+    still read it); several are stored as a list.
+    ``message_id`` names the quoted message when the client knows it; it is not
+    required because the excerpt alone is what the assistant reads.
+    """
+    if value is None:
+        return None
+    if isinstance(value, list):
+        if not value:
+            raise DialogueError('invalid_request', 'quote 不能是空列表')
+        if len(value) > MAX_QUOTES:
+            raise DialogueError('invalid_request', f'quote 最多 {MAX_QUOTES} 段')
+        return [_quote_item(item) for item in value]
+    return _quote_item(value)
 
 
 def _draft_confirmation(value):
@@ -1096,10 +1149,13 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
     seen = _seen_revision(payload.get('seen_revision'), required=True)
     attachment_ids = _attachment_ids(payload.get('attachment_ids'))
     draft = _draft_confirmation(payload.get('draft'))
+    quote = _quote(payload.get('quote'))
     hash_payload = {'op': 'reply', 'thread_id': thread_id, 'text': text,
                     'seen_revision': seen, 'attachment_ids': attachment_ids}
     if draft is not None:
         hash_payload['draft'] = draft
+    if quote is not None:
+        hash_payload['quote'] = quote
     request_hash = _hash(hash_payload)
     # PostgreSQL row locks at this point: two draft confirmations on the same
     # (or same-subject) archived thread must serialize so revision, seq and the
@@ -1149,6 +1205,8 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
             'draft_id': draft['draft_id'], **fields,
             'changed': draft_changes(card['fields'], fields),
         }}
+    if quote is not None:
+        hints = {**(hints or {}), 'quote': quote}
     seq = _next_seq(conn, thread_id)
     now = _now()
     if reopen_after_confirm:
@@ -1199,8 +1257,10 @@ def resume_thread(conn, *, thread_id, payload, idempotency_key=None, actor='',
     text = _text(payload.get('text'), field='text')
     seen = _seen_revision(payload.get('seen_revision'), required=True)
     attachment_ids = _attachment_ids(payload.get('attachment_ids'))
+    quote = _quote(payload.get('quote'))
     request_hash = _hash({'op': 'resume', 'thread_id': thread_id, 'text': text,
-                          'seen_revision': seen, 'attachment_ids': attachment_ids})
+                          'seen_revision': seen, 'attachment_ids': attachment_ids,
+                          **({'quote': quote} if quote is not None else {})})
     row = _thread_row(conn, thread_id, for_update=is_postgres())
     replay = _receipt_replay(conn, 'resume', idempotency_key, request_hash)
     if replay is not None:
@@ -1244,7 +1304,8 @@ def resume_thread(conn, *, thread_id, payload, idempotency_key=None, actor='',
         attachments = attachment_lookup(conn, attachment_ids) or []
     message_id = _insert_message(
         conn, thread_id=thread_id, seq=seq, role='human', text=text,
-        actor=actor or None, attachments=attachments, awaiting_after='sela',
+        actor=actor or None, hints=({'quote': quote} if quote is not None else None),
+        attachments=attachments, awaiting_after='sela',
         idempotency_key=idempotency_key, created_at=now,
     )
     _touch_thread(conn, thread_id, revision=seq, awaiting='sela', updated_at=now)
@@ -2235,10 +2296,18 @@ def _suggestion_dict(row):
     data = _row_dict(row)
     if not data:
         return None
+    payload = _load(data.get('payload'), {})
+    if not isinstance(payload, dict):
+        payload = {}
+    # 确认时人改过的内容另存在 ``_confirmed`` 里：payload 始终是助手原来提的那份，
+    # confirmed_payload 是当初实际存下来的那份，处理过的卡片读后者。
+    confirmed_payload = payload.get('_confirmed') if isinstance(payload.get('_confirmed'), dict) else None
+    proposal = {key: value for key, value in payload.items() if key != '_confirmed'}
     return {
         'id': str(data['id']), 'thread_id': str(data['thread_id']),
         'customer_id': int(data['customer_id']), 'source_message_id': str(data['source_message_id']),
-        'type': data['type'], 'payload': _load(data.get('payload'), {}),
+        'type': data['type'], 'payload': proposal,
+        'confirmed_payload': confirmed_payload,
         'status': data['status'], 'created_at': _ts_val(data.get('created_at')),
         'confirmed_at': _ts_val(data.get('confirmed_at')),
     }
@@ -2270,6 +2339,27 @@ def get_customer_suggestion(conn, *, thread_id, suggestion_id, customer_id=None,
     return _suggestion_dict(row)
 
 
+_CARD_PROPOSAL_FIELDS = {
+    'contact': ('name', 'title', 'email', 'phone', 'whatsapp', 'linkedin',
+                'preferred_channel', 'contact_type', 'note', 'contact_id'),
+    'profile': ('company', 'country', 'website', 'field', 'industry',
+                'company_size', 'annual_revenue', 'profile'),
+}
+
+
+def _proposal_payload(payload, kind):
+    """只比助手提的那几个字段，忽略确认时另存的改后值（``_confirmed``）。
+
+    确认时人改过的内容另存一份，幂等重放同一份建议不该因此判成冲突。
+    """
+    payload = payload if isinstance(payload, dict) else {}
+    proposal = {key: value for key, value in payload.items() if key != '_confirmed'}
+    fields = _CARD_PROPOSAL_FIELDS.get(kind)
+    if not fields:
+        return proposal
+    return {key: proposal.get(key) for key in fields}
+
+
 def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_id, suggestions):
     require_customer_thread(conn, thread_id, customer_id=customer_id, for_update=True)
     source = _message_row(conn, source_message_id)
@@ -2296,7 +2386,8 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
         ).fetchone()
         existing = _suggestion_dict(existing)
         if existing:
-            if (existing['type'] != kind or existing['payload'] != payload
+            if (existing['type'] != kind
+                    or _proposal_payload(existing['payload'], kind) != _proposal_payload(payload, kind)
                     or existing['source_message_id'] != str(source_message_id)):
                 raise DialogueError('idempotency_conflict', '幂等键已用于另一份建议', 409)
             audit_hash = _hash({'op': 'suggest', 'thread_id': thread_id,
@@ -2344,7 +2435,8 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
         suggestion = _suggestion_dict(row)
         if not suggestion:
             raise DialogueError('invalid_request', '建议保存失败')
-        if (suggestion['type'] != kind or suggestion['payload'] != payload
+        if (suggestion['type'] != kind
+                or _proposal_payload(suggestion['payload'], kind) != _proposal_payload(payload, kind)
                 or suggestion['source_message_id'] != str(source_message_id)):
             raise DialogueError('idempotency_conflict', '幂等键已用于另一份建议', 409)
         write_customer_audit(
@@ -2362,7 +2454,7 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
 
 def mark_customer_suggestion(conn, *, thread_id, customer_id, suggestion_id,
                              status, actor, idempotency_key, request_hash,
-                             before=None, after=None, undo_token=None):
+                             before=None, after=None, undo_token=None, payload=None):
     suggestion = get_customer_suggestion(
         conn, thread_id=thread_id, suggestion_id=suggestion_id,
         customer_id=customer_id, for_update=True,
@@ -2373,6 +2465,16 @@ def mark_customer_suggestion(conn, *, thread_id, customer_id, suggestion_id,
         raise DialogueError('suggestion_already_consumed', '建议已经被处理', 409)
     now = _now()
     where, params = _scope()
+    # 确认时人可能改过内容。把改后的那份另存一份，这样处理过的卡片显示的是当初实际
+    # 存下来的内容；助手原来提的那份留着不动，幂等重放仍按原样比对。
+    if payload is not None and payload != suggestion['payload']:
+        stored = dict(suggestion['payload'])
+        stored['_confirmed'] = payload
+        conn.execute(
+            f'UPDATE {_t("inbox_customer_suggestions")} SET payload=? '
+            f'WHERE id=? AND thread_id=? AND customer_id=? AND status=\'pending\' AND {where}',
+            (_dump(stored), suggestion_id, thread_id, customer_id, *params),
+        )
     changed = conn.execute(
         f'UPDATE {_t("inbox_customer_suggestions")} '
         'SET status=?, confirmed_at=?, confirmed_by=? '

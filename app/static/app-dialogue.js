@@ -39,6 +39,10 @@ var dialogueMobileView = 'list';
 var dialogueDesktopListScroll = null;
 // 每条对话各自留一份没发出去的草稿（文字 + 附件）；「和 sela 说」用 'note' 这个键。
 var dialogueDrafts = {};
+// 回复框上方挂着的引用：每条 {text, author, messageId}。一次可以引好几段，
+// 发送时随回复一起交给助手。按对话键归属，切走不串。
+var dialogueQuotes = [];
+var dialogueQuotesScope = null;
 var dialogueSearchQuery = '';
 var dialogueSearchTimer = null;
 var dialogueFilter = 'all';
@@ -83,14 +87,19 @@ function dialogueCurrentDraftKey() {
 function dialogueStoreDraft() {
   var key = dialogueCurrentDraftKey();
   if (!key) return;
-  if (!dialogueDraft && !dialogueAttachments.length) { delete dialogueDrafts[key]; return; }
-  dialogueDrafts[key] = { text: String(dialogueDraft || ''), attachments: dialogueAttachments.slice() };
+  var quotes = dialogueQuotesScope === key ? dialogueQuotes.slice() : [];
+  if (!dialogueDraft && !dialogueAttachments.length && !quotes.length) { delete dialogueDrafts[key]; return; }
+  dialogueDrafts[key] = { text: String(dialogueDraft || ''), attachments: dialogueAttachments.slice(), quotes: quotes };
 }
 
 function dialogueLoadDraft(key) {
   var entry = key ? dialogueDrafts[key] : null;
   dialogueDraft = entry ? String(entry.text || '') : '';
   dialogueAttachments = entry && Array.isArray(entry.attachments) ? entry.attachments.slice() : [];
+  // 老草稿存的是单个 quote，读进来也当成一条。
+  var stored = entry ? (Array.isArray(entry.quotes) ? entry.quotes : (entry.quote ? [entry.quote] : [])) : [];
+  dialogueQuotes = stored.slice();
+  dialogueQuotesScope = key && dialogueQuotes.length ? key : null;
 }
 
 function dialogueReleaseAttachments(list) {
@@ -108,6 +117,8 @@ function dialogueClearDraft(key) {
   if (dialogueCurrentDraftKey() === key) {
     dialogueDraft = '';
     dialogueAttachments = [];
+    dialogueQuotes = [];
+    dialogueQuotesScope = null;
     // 文本框本身也要清掉：否则刷新对话/切换时 captureDialogueDraftFromInput 又会把旧字读回来。
     var input = document.getElementById('dialogueReplyInput');
     if (input) input.value = '';
@@ -1014,13 +1025,67 @@ function dialogueFocusIndex(messages, group) {
 // 进度是临时状态：只在这条对话等着助手回话时，每 ~1.8 秒取一次很小的状态；
 // 只改状态行和标记那一小块，不重绘整页。助手回话出现后整体淡出，再正常刷新对话。
 var DIALOGUE_PROGRESS_POLL_MS = 1800;
+// sela writes the AI reply and its confirmation cards as two calls; the cards
+// can land a second or two after the reply.  Keep checking briefly after the
+// reply appears so they show up without the reader switching threads.
+var DIALOGUE_ARRIVAL_POLL_MS = 1000;
+var DIALOGUE_ARRIVAL_WINDOW_MS = 20000;
 var dialogueProgressTimer = null;
 var dialogueProgressBusy = false;
 var dialogueProgressSeen = false;
+var dialogueArrivalTimer = null;
+var dialogueArrivalUntil = 0;
 
 function dialogueProgressStop() {
   if (dialogueProgressTimer) { clearTimeout(dialogueProgressTimer); dialogueProgressTimer = null; }
   dialogueProgressSeen = false;
+  dialogueArrivalStop();
+}
+
+// 回复刚到、卡片可能还在路上：这时线程已经回到「等你」，进度轮询停了，但卡片
+// 是另一条请求建的。留一段时间每秒重取一次卡片，拿到就不再查。
+function dialogueArrivalStop() {
+  if (dialogueArrivalTimer) { clearTimeout(dialogueArrivalTimer); dialogueArrivalTimer = null; }
+  dialogueArrivalUntil = 0;
+}
+
+function dialogueArrivalStart() {
+  dialogueArrivalStop();
+  if (!dialogueThread || dialogueThread.status !== 'open') return;
+  dialogueArrivalUntil = Date.now() + DIALOGUE_ARRIVAL_WINDOW_MS;
+  dialogueArrivalTimer = setTimeout(dialogueArrivalTick, DIALOGUE_ARRIVAL_POLL_MS);
+}
+
+async function dialogueArrivalTick() {
+  dialogueArrivalTimer = null;
+  var thread = dialogueThread;
+  if (!thread || thread.status !== 'open' || thread.id !== dialogueSelectedId) return;
+  if (Date.now() > dialogueArrivalUntil) return;
+  if (!isCustomerDialogueThread(thread)) return;
+  var page = document.getElementById('page-dialogue');
+  if (document.hidden || !page || !page.classList.contains('active')) {
+    // 页面看不见时不查，但窗口不算过，回来看时还能补上。
+    dialogueArrivalUntil += DIALOGUE_ARRIVAL_POLL_MS;
+    dialogueArrivalTimer = setTimeout(dialogueArrivalTick, DIALOGUE_ARRIVAL_POLL_MS);
+    return;
+  }
+  var token = dialogueThreadToken;
+  var data = null;
+  try { data = await api('/api/inbox/customer-threads/' + encodeURIComponent(thread.id) + '/suggestions'); }
+  catch (error) { data = null; }
+  if (token !== dialogueThreadToken || dialogueThread !== thread) return;
+  if (data) {
+    // 只看新出现的待确认卡片：对话里原来就有别的待确认卡片时不能误以为已经到了。
+    var fresh = (data.suggestions || []).filter(function(item) { return item.status === 'pending'; });
+    var known = {};
+    dialogueCustomerSuggestions.forEach(function(item) { known[item.id] = true; });
+    if (fresh.some(function(item) { return !known[item.id]; })) {
+      dialogueCustomerSuggestions = data.suggestions || [];
+      if (dialogueThreadError === null) renderDialogueThread();
+      return;
+    }
+  }
+  dialogueArrivalTimer = setTimeout(dialogueArrivalTick, DIALOGUE_ARRIVAL_POLL_MS);
 }
 
 function dialogueProgressStart() {
@@ -1060,7 +1125,14 @@ function dialogueProgressLeave() {
   paintDialogueMarks([]);
   var reduced = _motionReduced || document.documentElement.classList.contains('motion-reduced');
   var id = dialogueSelectedId;
-  setTimeout(function() { if (dialogueSelectedId === id) reloadDialogueThread(); }, reduced ? 0 : 300);
+  setTimeout(async function() {
+    if (dialogueSelectedId !== id) return;
+    await reloadDialogueThread();
+    if (dialogueSelectedId !== id) return;
+    // 这次刷新看到的是刚写的回复；同一轮的确认卡可能晚一两秒才建好。
+    // （重绘会停掉进度轮询，所以要在刷新完成之后再开始补查。）
+    dialogueArrivalStart();
+  }, reduced ? 0 : 300);
 }
 
 function dialogueProgressLineHtml(text, marks) {
@@ -1719,7 +1791,7 @@ function dialogueWorkbuddyComposerHtml() {
 }
 
 function dialogueComposerHtml(placeholder) {
-  return dialogueComposerFormHtml({ label: '回复', rows: 1, submitLabel: '发送', placeholder: placeholder || '' });
+  return dialogueComposerFormHtml({ label: '回复', rows: 1, submitLabel: '发送', placeholder: placeholder || '', quote: true });
 }
 
 // 回复框与新开对话共用一个输入框：文字、附件、发送在同一个框里。
@@ -1727,6 +1799,7 @@ function dialogueComposerFormHtml(opts) {
   return '<form class="dialogue-composer" id="dialogueComposer" onsubmit="return submitDialogueReply(event)">' +
     '<span class="dialogue-composer-who" aria-hidden="true">答</span>' +
     '<div class="dialogue-field">' +
+      (opts.quote ? dialogueComposerQuoteHtml() : '') +
       dialogueComposerAttachmentsHtml() +
       '<label class="sr-only" for="dialogueReplyInput">' + escapeHtml(opts.label) + '</label>' +
       '<textarea id="dialogueReplyInput" class="dialogue-reply-input" rows="' + opts.rows + '"' +
@@ -1795,6 +1868,158 @@ async function dropDialogueAttachment(event) {
   for (var i = 0; i < files.length; i++) await sendDialogueAttachment(files[i], null);
   return false;
 }
+
+// 引用只属于挂上它的那条对话：换了身份或对话键，旧引用既不显示也不会发出去。
+function dialogueActiveQuotes() {
+  if (!dialogueQuotes.length) return [];
+  return dialogueQuotesScope === dialogueCurrentDraftKey() ? dialogueQuotes : [];
+}
+
+// 按字符（码点）截断。不能按 UTF-16 切：切在 emoji 中间会留下半个代理，
+// 后端存不进去，整条回复都会失败。孤立代理本身也一并丢掉。
+function dialogueClipText(text, limit) {
+  var chars = Array.from(String(text || ''));
+  var out = [];
+  for (var i = 0; i < chars.length && out.length < limit; i++) {
+    var code = chars[i].charCodeAt(0);
+    if (chars[i].length === 1 && code >= 0xD800 && code <= 0xDFFF) continue;
+    out.push(chars[i]);
+  }
+  return out.join('');
+}
+
+var DIALOGUE_MAX_QUOTES = 8;
+
+// 引用：在消息里选中一段话，它就直接挂到回复框上方，答的就是这一句。
+// 可以连着选好几段，一段一条，各自带「×」；发送时一起交给助手，存进 hints.quote，
+// 不改消息本身，发完就收起。
+function dialogueComposerQuoteHtml() {
+  var quotes = dialogueActiveQuotes();
+  if (!quotes.length) return '';
+  return quotes.map(function(quote, index) {
+    var who = quote.author || '';
+    return '<div class="dialogue-composer-quote" role="group" aria-label="正在引用第 ' + (index + 1) + ' 段">' +
+      '<span class="dialogue-composer-quote-bar" aria-hidden="true"></span>' +
+      '<span class="dialogue-composer-quote-body">' +
+        (who ? '<span class="dialogue-composer-quote-who">' + escapeHtml(who) + '</span>' : '') +
+        '<span class="dialogue-composer-quote-text">' + escapeHtml(quote.text) + '</span>' +
+      '</span>' +
+      '<button type="button" class="dialogue-composer-quote-close" aria-label="取消第 ' + (index + 1) + ' 段引用"' +
+        ' title="取消这段引用" onclick="clearDialogueQuote(' + index + ')">' + uiIcon('close') + '</button>' +
+    '</div>';
+  }).join('');
+}
+
+// 发给后端的引用：只带摘录、出处和（知道的话）被引用那条消息的 id。
+function dialogueQuotePayload() {
+  return dialogueActiveQuotes().map(function(quote) {
+    var payload = { text: quote.text };
+    if (quote.author) payload.author = quote.author;
+    // 后端只收 UUID；id 不对就当没有，别为了一个出处让整条回复发不出去。
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(quote.messageId || '')) {
+      payload.message_id = quote.messageId;
+    }
+    return payload;
+  });
+}
+
+// 往回复框上方再加一条引用（同一句已经挂着就不重复）。
+function setDialogueQuote(quote, opts) {
+  if (!quote) return;
+  var text = dialogueClipText(String(quote.text || '').replace(/\s+/g, ' ').trim(), 500);
+  if (!text) return;
+  var messageId = String(quote.messageId || '');
+  var scope = dialogueCurrentDraftKey();
+  if (dialogueQuotesScope !== scope) { dialogueQuotes = []; dialogueQuotesScope = scope; }
+  var exists = dialogueQuotes.some(function(item) {
+    return item.text === text && item.messageId === messageId;
+  });
+  if (!exists && dialogueQuotes.length >= DIALOGUE_MAX_QUOTES) {
+    // 挂满了就明说，别让人以为这一段没选上。
+    showToast('一次最多引用 ' + DIALOGUE_MAX_QUOTES + ' 段，先取消一段再选', 'warning');
+    return;
+  }
+  if (!exists) {
+    dialogueQuotes.push({
+      text: text,
+      author: dialogueClipText(quote.author, 40),
+      messageId: messageId
+    });
+  }
+  renderDialogueComposerQuote();
+  dialogueStoreDraft();
+  // 拖选时自动挂上的引用不抢焦点，免得选到一半光标跳进输入框。
+  if (opts && opts.keepFocus) return;
+  var input = document.getElementById('dialogueReplyInput');
+  if (input) input.focus();
+}
+
+// clearDialogueQuote() 清掉全部；clearDialogueQuote(i) 只清第 i 条。
+function clearDialogueQuote(index) {
+  if (typeof index === 'number' && index >= 0) {
+    if (dialogueQuotesScope !== dialogueCurrentDraftKey()) { dialogueQuotes = []; dialogueQuotesScope = null; }
+    else dialogueQuotes = dialogueQuotes.filter(function(item, i) { return i !== index; });
+  } else {
+    dialogueQuotes = [];
+    dialogueQuotesScope = null;
+  }
+  renderDialogueComposerQuote();
+  dialogueStoreDraft();
+  var input = document.getElementById('dialogueReplyInput');
+  if (input) input.focus();
+}
+
+// 只换引用块这一块，不重绘整条对话：输入框里的字和光标都留在原处。
+function renderDialogueComposerQuote() {
+  var field = document.querySelector('#dialogueComposer .dialogue-field');
+  if (!field) return;
+  Array.prototype.forEach.call(field.querySelectorAll('.dialogue-composer-quote'), function(node) { node.remove(); });
+  var html = dialogueComposerQuoteHtml();
+  if (html) field.insertAdjacentHTML('afterbegin', html);
+}
+
+// 从当前选中的文字拼出一句引用；只在真的消息正文里选字才算数。
+// 草稿卡片的输入框、AI 建议区、归档摘要也长在 .dialogue-msg-body 里，
+// 所以必须落在 .dialogue-msg-text 内、且有明确身份的消息上。
+function dialogueQuoteFromSelection() {
+  var selection = window.getSelection && window.getSelection();
+  if (!selection || !selection.rangeCount || selection.isCollapsed) return null;
+  var text = String(selection.toString() || '').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+  var node = selection.getRangeAt(0).commonAncestorContainer;
+  var el = node && (node.nodeType === 1 ? node : node.parentNode);
+  var textEl = el && el.closest ? el.closest('.dialogue-msg-text') : null;
+  var msg = textEl && textEl.closest ? textEl.closest('.dialogue-msg[data-role]') : null;
+  if (!msg) return null;
+  var role = msg.getAttribute('data-role');
+  var author = role === 'human' ? '你说' : (role === 'system' ? '系统' : '助手');
+  return { text: text, author: author, messageId: msg.getAttribute('data-message-id') || '' };
+}
+
+// 选中消息里的一段话，就直接挂到回复框上方；不用再点一个按钮。
+// 松手或松开键盘时才取选区：拖选、双击、键盘选字都会走到这里。
+function dialogueQuotePick(event) {
+  if (dialogueNoteMode || !dialogueThread) return;
+  // 点在回复框里（比如点「×」取消）不是在选字，别把刚取消的引用又挂回来。
+  var target = event && event.target;
+  if (target && target.closest && target.closest('#dialogueComposer')) return;
+  if (!document.querySelector('#dialogueComposer .dialogue-field')) return;
+  var quote = dialogueQuoteFromSelection();
+  if (!quote) return;
+  // 同一句已经挂着就不重复加；选中别的句子就再往上加一条。
+  setDialogueQuote(quote, { keepFocus: true });
+}
+
+document.addEventListener('mouseup', function(event) {
+  window.setTimeout(function() { dialogueQuotePick(event); }, 0);
+});
+document.addEventListener('keyup', function(event) {
+  if (event.shiftKey || (event.ctrlKey && /^Arrow/.test(event.key))) dialogueQuotePick(event);
+});
+// 手机上长按选字不经过 mouseup：松手后等选区落定再取一次（拖动两个选字手柄也走这里）。
+document.addEventListener('touchend', function(event) {
+  window.setTimeout(function() { dialogueQuotePick(event); }, 350);
+});
 
 function dialogueComposerAttachmentsHtml() {
   return dialogueAttachments.length
@@ -2067,17 +2292,27 @@ function renderDialogueMessageHtml(message, index, messages, focus) {
   var refs = renderDialogueRefsHtml(message.refs);
   var attachments = renderDialogueAttachmentsHtml(message.attachments);
   var draftHtml = isCustomerDialogueThread(dialogueThread) ? dialogueDraftCardHtml(message) : '';
+  // 处理过的建议也留在原话下面：卡片灰掉、原文照旧，一眼能看出这一步做没做。
   var suggestions = isCustomerDialogueThread(dialogueThread)
-    ? dialogueCustomerSuggestions.filter(function(item) { return item.status === 'pending' && item.source_message_id === message.id; })
+    ? dialogueCustomerSuggestions.filter(function(item) { return item.source_message_id === message.id; })
     : [];
   var previous = Array.isArray(messages) && index > 0 ? messages[index - 1] : null;
   var continued = previous && String(previous.role || 'system') === role && role !== 'system';
   var messageText = draftHtml ? dialogueDraftIntroText(message.text || '') : (message.text || '');
-  return '<div class="dialogue-msg dialogue-msg--' + escapeHtml(role) + (continued ? ' is-cont' : '') + (focus ? ' is-focus' : '') + '" data-role="' + escapeHtml(role) + '">' +
+  // 这条回复引用了哪几句（人选中一段话再回复时才有）。兼容旧的单条 quote。
+  var quoteHint = message.hints && typeof message.hints === 'object' ? message.hints.quote : null;
+  var quoteList = Array.isArray(quoteHint) ? quoteHint : (quoteHint ? [quoteHint] : []);
+  var quoteHtml = quoteList.filter(function(item) { return item && typeof item === 'object' && item.text; })
+    .map(function(item) {
+      return '<div class="dialogue-msg-quote" title="引用的原话"><span>' + escapeHtml(item.author ? String(item.author) : '') +
+        '</span>' + escapeHtml(String(item.text)) + '</div>';
+    }).join('');
+  return '<div class="dialogue-msg dialogue-msg--' + escapeHtml(role) + (continued ? ' is-cont' : '') + (focus ? ' is-focus' : '') + '" data-role="' + escapeHtml(role) + '" data-message-id="' + escapeHtml(message.id || '') + '">' +
       '<div class="dialogue-msg-head"><span class="dialogue-msg-who">' + escapeHtml(who) + '</span>' +
         dialogueClockHtml(message.created_at) +
         (focus ? '<span class="dialogue-msg-ask">等你回答</span>' : '') + '</div>' +
       '<div class="dialogue-msg-body">' +
+        quoteHtml +
         (messageText ? '<div class="dialogue-msg-text">' + dialogueTextHtml(messageText, focus) + '</div>' : '') +
         (draftHtml ? '<div class="dialogue-draft">' + draftHtml + '</div>' : '') +
         (attachments ? '<div class="dialogue-msg-attachments">' + attachments + '</div>' : '') +
@@ -2119,6 +2354,8 @@ async function confirmDialogueDraftCard(draftId) {
       })
     });
     dialogueDraftSending = false;
+    // 引用是给人下一句回复用的：确认发送这封草稿不算回复它，别让旧引用留到之后的回复里。
+    if (dialogueActiveQuotes().length) clearDialogueQuote();
     await reloadDialogueThread();
   } catch (error) {
     dialogueDraftSending = false;
@@ -2185,45 +2422,92 @@ function customerAiAttemptKey(suggestionId, action, payload) {
 }
 
 function renderDialogueSuggestionsHtml(suggestions) {
-  var memories = suggestions.filter(function(item) { return item.type === 'memory'; });
-  var others = suggestions.filter(function(item) { return item.type !== 'memory'; });
-  var html = '<div class="dialogue-ai-label">AI 建议</div>';
-  if (memories.length) {
-    html += '<div class="dialogue-suggest-group dialogue-suggest-group--memory">' + memories.map(function(item) {
+  var pending = suggestions.filter(function(item) { return item.status === 'pending'; });
+  var done = suggestions.filter(function(item) { return item.status !== 'pending'; });
+  var memories = pending.filter(function(item) { return item.type === 'memory'; });
+  var others = pending.filter(function(item) { return item.type !== 'memory'; });
+  var html = '';
+  if (pending.length) {
+    html += '<div class="dialogue-ai-label">AI 建议</div>';
+    if (memories.length) {
+      html += '<div class="dialogue-suggest-group dialogue-suggest-group--memory">' + memories.map(function(item) {
+        var payload = item.payload || {};
+        return '<label class="dialogue-memory-suggestion">' +
+          '<input type="checkbox" data-memory-suggestion="' + escapeHtml(item.id) + '">' +
+          '<span><b>长期记忆</b><textarea rows="2" data-memory-content="' + escapeHtml(item.id) + '" aria-label="编辑记忆">' + escapeHtml(payload.content || '') + '</textarea></span>' +
+        '</label>';
+      }).join('') + '<button type="button" class="btn btn-sm" onclick="confirmDialogueMemoryBatch()">保存所选记忆</button></div>';
+    }
+    html += others.map(function(item) {
       var payload = item.payload || {};
-      return '<label class="dialogue-memory-suggestion">' +
-        '<input type="checkbox" data-memory-suggestion="' + escapeHtml(item.id) + '">' +
-        '<span><b>长期记忆</b><textarea rows="2" data-memory-content="' + escapeHtml(item.id) + '" aria-label="编辑记忆">' + escapeHtml(payload.content || '') + '</textarea></span>' +
-      '</label>';
-    }).join('') + '<button type="button" class="btn btn-sm" onclick="confirmDialogueMemoryBatch()">保存所选记忆</button></div>';
-  }
-  html += others.map(function(item) {
-    var payload = item.payload || {};
-    if (item.type === 'communication') {
+      if (item.type === 'communication') {
+        return '<div class="dialogue-suggest-card" data-suggestion-id="' + escapeHtml(item.id) + '">' +
+          '<b>记录已发送沟通</b>' +
+          '<textarea rows="3" data-communication-content="' + escapeHtml(item.id) + '" aria-label="沟通内容">' + escapeHtml(payload.content || '') + '</textarea>' +
+          '<div class="dialogue-suggest-fields">' +
+            '<label>渠道<input data-communication-channel="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.channel || '邮件') + '"></label>' +
+            '<label>发出日期<input type="date" data-communication-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(String(payload.sent_at || '').slice(0, 10)) + '"></label>' +
+          '</div>' +
+          '<label class="dialogue-suggest-check"><input type="checkbox" data-communication-sent="' + escapeHtml(item.id) + '"> 已经实际发出</label>' +
+          '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'communication\')">保存记录</button>' +
+            '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(item.id) + '\')">忽略</button></div>' +
+        '</div>';
+      }
+      if (item.type === 'contact' || item.type === 'profile') {
+        return renderDialogueRecordCardHtml(item, payload);
+      }
       return '<div class="dialogue-suggest-card" data-suggestion-id="' + escapeHtml(item.id) + '">' +
-        '<b>记录已发送沟通</b>' +
-        '<textarea rows="3" data-communication-content="' + escapeHtml(item.id) + '" aria-label="沟通内容">' + escapeHtml(payload.content || '') + '</textarea>' +
-        '<div class="dialogue-suggest-fields">' +
-          '<label>渠道<input data-communication-channel="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.channel || '邮件') + '"></label>' +
-          '<label>发出日期<input type="date" data-communication-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(String(payload.sent_at || '').slice(0, 10)) + '"></label>' +
-        '</div>' +
-        '<label class="dialogue-suggest-check"><input type="checkbox" data-communication-sent="' + escapeHtml(item.id) + '"> 已经实际发出</label>' +
-        '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'communication\')">保存记录</button>' +
+        '<b>创建待办</b>' +
+        '<label>动作<input data-task-title="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.title || '') + '"></label>' +
+        '<label>日期<input type="date" data-task-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.due_date || '') + '"></label>' +
+        '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'task\')">创建待办</button>' +
           '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(item.id) + '\')">忽略</button></div>' +
       '</div>';
-    }
-    if (item.type === 'contact' || item.type === 'profile') {
-      return renderDialogueRecordCardHtml(item, payload);
-    }
-    return '<div class="dialogue-suggest-card" data-suggestion-id="' + escapeHtml(item.id) + '">' +
-      '<b>创建待办</b>' +
-      '<label>动作<input data-task-title="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.title || '') + '"></label>' +
-      '<label>日期<input type="date" data-task-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.due_date || '') + '"></label>' +
-      '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'task\')">创建待办</button>' +
-        '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(item.id) + '\')">忽略</button></div>' +
-    '</div>';
-  }).join('');
+    }).join('');
+  }
+  if (done.length) html += done.map(dialogueSuggestionDoneHtml).join('');
   return html;
+}
+
+// 处理过的建议留在原话下面，只读、灰掉：卡片还在，就能看出这一步做没做、做的是什么。
+var DIALOGUE_SUGGESTION_DONE_FIELDS = {
+  memory: [['content', '记忆']],
+  communication: [['content', '内容'], ['channel', '渠道'], ['sent_at', '发出日期']],
+  task: [['title', '动作'], ['due_date', '日期']],
+  contact: [['name', '姓名'], ['title', '职位'], ['email', '邮箱'], ['phone', '电话'], ['whatsapp', 'WhatsApp'], ['linkedin', 'LinkedIn']],
+  profile: [['company', '公司'], ['country', '国家'], ['website', '网站'], ['field', '领域'], ['industry', '行业'], ['company_size', '规模'], ['profile', '简介']]
+};
+
+function dialogueSuggestionCardTitle(item) {
+  var payload = item.payload || {};
+  if (item.type === 'contact') return payload.contact_id != null && payload.contact_id !== '' ? '更新联系人' : '新联系人';
+  if (item.type === 'profile') return '客户资料';
+  if (item.type === 'communication') return '记录已发送沟通';
+  if (item.type === 'task') return '创建待办';
+  return '长期记忆';
+}
+
+// 确认时改过内容的话，服务端另给一份 confirmed_payload；处理过的卡片显示那一份。
+function dialogueSuggestionStoredPayload(item) {
+  var saved = item.confirmed_payload;
+  return saved && typeof saved === 'object' ? saved : (item.payload || {});
+}
+
+function dialogueSuggestionDoneHtml(item) {
+  var payload = dialogueSuggestionStoredPayload(item);
+  var ignored = item.status === 'ignored';
+  var rows = (DIALOGUE_SUGGESTION_DONE_FIELDS[item.type] || []).map(function(pair) {
+    var value = payload[pair[0]] == null ? '' : String(payload[pair[0]]).trim();
+    if (!value) return '';
+    return '<div class="dialogue-suggest-done-row"><span>' + escapeHtml(pair[1]) + '</span><p>' + escapeHtml(value) + '</p></div>';
+  }).join('');
+  if (!rows) rows = '<p class="dialogue-suggest-done-empty">没有留下内容</p>';
+  return '<div class="dialogue-suggest-card dialogue-suggest-card--done' + (ignored ? ' is-ignored' : '') + '"' +
+      ' data-suggestion-id="' + escapeHtml(item.id) + '" data-suggestion-status="' + escapeHtml(item.status) + '">' +
+      '<div class="dialogue-suggest-done-head"><b>' + escapeHtml(dialogueSuggestionCardTitle(item)) + '</b>' +
+        '<span class="dialogue-suggest-done-state">' + (ignored ? '已忽略' : '已保存 ' + dialogueClockHtml(item.confirmed_at)) + '</span></div>' +
+      rows +
+    '</div>';
 }
 
 // 联系人 / 客户资料卡片：字段直接摆出来可改，确认后才写进客户档案，撤销入口在提示条上。
@@ -2598,6 +2882,9 @@ async function submitDialogueReply(event) {
   var body = { text: text, seen_revision: dialogueThread.revision };
   var attachmentIds = dialogueAttachments.map(function(a) { return a.file_object_id; }).filter(Boolean);
   if (attachmentIds.length) body.attachment_ids = attachmentIds;
+  // 引用随这一条回复一起交给助手：它看得到人答的是哪几句。
+  var quotePayload = dialogueQuotePayload();
+  if (quotePayload.length) body.quote = quotePayload.length === 1 ? quotePayload[0] : quotePayload;
   var sent;
   try {
     // 已归档的对话：这一句就是重新打开它，历史留在原处，不当成新对话。

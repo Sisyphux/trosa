@@ -454,6 +454,10 @@ function resetUserScopedState() {
   dialogueThreadToken++;
   if (dialogueSearchTimer) { clearTimeout(dialogueSearchTimer); dialogueSearchTimer = null; }
   dialogueDrafts = {};
+  // 换身份不继承上一身份挂在回复框上的引用，连那块 DOM 一起清掉。
+  dialogueQuotes = [];
+  dialogueQuotesScope = null;
+  renderDialogueComposerQuote();
   dialogueSearchQuery = '';
   dialogueFilter = 'all';
   dialogueNextCursor = null;

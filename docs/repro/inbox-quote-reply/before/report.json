@@ -1,0 +1,86 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18195",
+  "generatedAt": "2026-12-28T03:03:58.314Z",
+  "checks": [
+    {
+      "id": "thread-created",
+      "title": "建好一条测试对话（虚构公司，只写隔离开发库）",
+      "pass": true,
+      "detail": "thread=402715ab-1d7f-4d12-8b20-61e651cceacd"
+    },
+    {
+      "id": "assistant-paragraph-present",
+      "title": "助手消息里有可选的正文",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "quote-appears-on-selection",
+      "title": "选中消息里的文字后，这段话直接挂到回复框上方",
+      "pass": false,
+      "detail": "no block"
+    },
+    {
+      "id": "reply-carries-quote",
+      "title": "发出的回复带着 quote",
+      "pass": false,
+      "detail": "null"
+    },
+    {
+      "id": "reply-status-ok",
+      "title": "回复接口返回成功",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "stored-quote-on-message",
+      "title": "存下来的这条人消息带 hints.quote",
+      "pass": false,
+      "detail": "null"
+    },
+    {
+      "id": "sent-message-shows-quote",
+      "title": "回复里显示出被引用的原话",
+      "pass": false,
+      "detail": ""
+    },
+    {
+      "id": "quote-cleared-after-send",
+      "title": "发出后回复框上方的引用收起",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "quote-can-be-cancelled",
+      "title": "引用能取消：「×」之后回复框上方不再挂着它",
+      "pass": false,
+      "detail": "attached=false close=false cleared=true"
+    },
+    {
+      "id": "quote-appears-on-touch-selection",
+      "title": "手机上长按选字松手后也挂上引用，窄屏不横向溢出",
+      "pass": false,
+      "detail": "no block"
+    },
+    {
+      "id": "no-page-errors",
+      "title": "页面没有脚本错误",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "screenshots": [
+    "01-selection.png",
+    "02-quoted-composer.png",
+    "03-sent-with-quote.png",
+    "04-touch-selection.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "summary": {
+    "total": 11,
+    "passed": 5,
+    "failed": 6
+  }
+}

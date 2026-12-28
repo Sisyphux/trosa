@@ -1,0 +1,92 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18196",
+  "generatedAt": "2026-12-28T07:06:03.182Z",
+  "checks": [
+    {
+      "id": "thread-created",
+      "title": "建好一条测试对话（虚构公司，只写隔离开发库）",
+      "pass": true,
+      "detail": "thread=e098707f-bd0d-44e9-9034-498fd140c7bc"
+    },
+    {
+      "id": "assistant-paragraph-present",
+      "title": "助手消息里有可选的正文",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "quote-appears-on-selection",
+      "title": "选中消息里的文字后，这段话直接挂到回复框上方",
+      "pass": true,
+      "detail": "助手｜的。公开的提单数据里能查到加拿大这家"
+    },
+    {
+      "id": "second-selection-adds-another-quote",
+      "title": "再选一段话，引用叠加成两段（不是替换）",
+      "pass": true,
+      "detail": "[\"的。公开的提单数据里能查到加拿大这家\",\"外他们官网挂着假期通知，12 月 25-\"]"
+    },
+    {
+      "id": "reply-carries-several-quotes",
+      "title": "发出的回复把两段引用一起带给后端",
+      "pass": true,
+      "detail": "[\"的。公开的提单数据里能查到加拿大\",\"外他们官网挂着假期通知，12 月\"]"
+    },
+    {
+      "id": "reply-status-ok",
+      "title": "回复接口返回成功",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "stored-quotes-on-message",
+      "title": "存下来的这条人消息带两条 hints.quote",
+      "pass": true,
+      "detail": "[\"的。公开的提单数据里能查到加拿大\",\"外他们官网挂着假期通知，12 月\"]"
+    },
+    {
+      "id": "sent-message-shows-quotes",
+      "title": "回复里两段被引用的原话都显示出来",
+      "pass": true,
+      "detail": "[\"助手的。公开的提单数据里能查到加拿大这家\",\"助手外他们官网挂着假期通知，12 月 25-27\"]"
+    },
+    {
+      "id": "quote-cleared-after-send",
+      "title": "发出后回复框上方的引用收起",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "single-quote-can-be-cancelled",
+      "title": "点一段的「×」只取消那一段，再取消就全清",
+      "pass": true,
+      "detail": "before=2 afterOne=1 cleared=true"
+    },
+    {
+      "id": "quote-appears-on-touch-selection",
+      "title": "手机上长按选字松手后也挂上引用，窄屏不横向溢出",
+      "pass": true,
+      "detail": "有的。公开的提单数据里能 overflow=false"
+    },
+    {
+      "id": "no-page-errors",
+      "title": "页面没有脚本错误",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "screenshots": [
+    "01-selection.png",
+    "02-quoted-composer.png",
+    "03-sent-with-quote.png",
+    "04-touch-selection.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "summary": {
+    "total": 12,
+    "passed": 12,
+    "failed": 0
+  }
+}

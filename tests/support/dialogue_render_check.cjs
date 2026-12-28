@@ -120,6 +120,7 @@ let listMode = 'ok';       // 'ok' | 'empty' | 'error'
 let listNextCursor = null;
 let replyMode = 'success'; // 'success' | 'conflict'
 let replyPosts = 0;
+const replyBodies = [];
 let closePosts = 0;
 let resumePosts = 0;
 
@@ -158,12 +159,22 @@ win.fetch = async (url, options) => {
     }
     if (method === 'POST' && /\/reply$/.test(target)) {
       replyPosts += 1;
+      let replyPayload = {};
+      try { replyPayload = JSON.parse((options && options.body) || '{}'); } catch (error) { replyPayload = {}; }
+      replyBodies.push(replyPayload);
       if (replyMode === 'conflict') {
         return errorResponse({ error: { code: 'thread_changed', message: '对话已被更新',
           details: { current_revision: 3, current_awaiting: 'human' } } }, 409);
       }
       const repliedId = decodeURIComponent(target.split('/api/inbox/threads/')[1].split('/')[0]);
       const replied = Object.assign({}, threads[repliedId], { awaiting: 'sela', revision: 3 });
+      if (replyPayload.quote) {
+        replied.messages = (replied.messages || []).concat([{
+          id: 'm-quote-' + replyPosts, thread_id: repliedId, seq: (replied.messages || []).length + 1,
+          role: 'human', text: replyPayload.text || '', suggested_replies: [], refs: [],
+          hints: { quote: replyPayload.quote }, attachments: [], created_at: now(),
+        }]);
+      }
       threads[repliedId] = replied;
       const summary = summaries.find((item) => item.id === repliedId);
       if (summary) Object.assign(summary, { awaiting: 'sela', revision: 3 });
@@ -342,6 +353,87 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.equal(win.dialogueSelectedId, B, '点下一条等你应切到 B');
   assert.equal(threadPane.querySelectorAll('.dialogue-dossier').length, 0, '没有公司资料时不出卷宗栏');
   await win.selectDialogueThread(A);
+
+  // 引用回复：选中消息里一句话就挂到回复框上方（不用再点按钮），可以连着选几段，
+  // 发送请求带 quote，发出去的消息显示原话，发出后收起。
+  const composer = () => doc.getElementById('dialogueComposer');
+  assert.equal(composer().querySelector('.dialogue-composer-quote'), null, '没选字时回复框上方不挂块');
+  const quotedMessageId = '11111111-2222-4333-8444-555555555555';
+  win.setDialogueQuote({ text: '要不要排除 Northwind？', author: '助手', messageId: quotedMessageId }, { keepFocus: true });
+  const quoteBlock = composer().querySelector('.dialogue-composer-quote');
+  assert.ok(quoteBlock, '挂上引用后回复框上方应有引用块');
+  assert.equal(quoteBlock.querySelector('.dialogue-composer-quote-who').textContent, '助手');
+  assert.equal(quoteBlock.querySelector('.dialogue-composer-quote-text').textContent, '要不要排除 Northwind？');
+  // 重复挂同一句不重复；再选一段就多一条。
+  win.setDialogueQuote({ text: '要不要排除 Northwind？', author: '助手', messageId: quotedMessageId }, { keepFocus: true });
+  assert.equal(composer().querySelectorAll('.dialogue-composer-quote').length, 1, '同一句不应重复挂');
+  win.setDialogueQuote({ text: '北美的先不用管。', author: '你说', messageId: '22222222-3333-4444-8555-666666666666' }, { keepFocus: true });
+  const quoteBlocks = composer().querySelectorAll('.dialogue-composer-quote');
+  assert.equal(quoteBlocks.length, 2, '可以同时挂两段引用');
+  assert.equal(quoteBlocks[1].querySelector('.dialogue-composer-quote-text').textContent, '北美的先不用管。');
+  assert.equal(quoteBlocks[1].querySelector('.dialogue-composer-quote-who').textContent, '你说');
+  // 单条「×」只取消那一条（jsdom 不跑内联 onclick，直接调同一函数）。
+  win.clearDialogueQuote(0);
+  const afterOneCancel = composer().querySelectorAll('.dialogue-composer-quote');
+  assert.equal(afterOneCancel.length, 1, '取消一条后还剩一条');
+  assert.ok(afterOneCancel[0].textContent.includes('北美的先不用管。'), afterOneCancel[0].textContent);
+  win.setDialogueQuote({ text: '要不要排除 Northwind？', author: '助手', messageId: quotedMessageId }, { keepFocus: true });
+  doc.getElementById('dialogueReplyInput').value = '排除，它不是我们的客户';
+  const quoteBefore = replyBodies.length;
+  await win.submitDialogueReply({ preventDefault() {} });
+  const quotedBody = replyBodies[quoteBefore] || {};
+  assert.deepEqual(quotedBody.quote, [
+    { text: '北美的先不用管。', author: '你说', message_id: '22222222-3333-4444-8555-666666666666' },
+    { text: '要不要排除 Northwind？', author: '助手', message_id: quotedMessageId },
+  ], '多段引用应作为数组发给后端');
+  assert.equal(composer().querySelector('.dialogue-composer-quote'), null, '发送后引用块应收起');
+  const sentQuotes = threadPane.querySelectorAll('.dialogue-msg--human .dialogue-msg-quote');
+  assert.equal(sentQuotes.length, 2, '发出去的消息里应显示两条被引用的原话');
+  assert.ok(sentQuotes[0].textContent.includes('北美的先不用管。'), sentQuotes[0].textContent);
+  assert.ok(sentQuotes[1].textContent.includes('要不要排除 Northwind？'), sentQuotes[1].textContent);
+  win.clearDialogueQuote();
+
+  // 取消引用：挂上再取消，下一条回复的请求里就没有 quote。
+  win.setDialogueQuote({ text: '请再确认一下。', author: '助手' }, { keepFocus: true });
+  assert.ok(composer().querySelector('.dialogue-composer-quote'), '应能再次挂上引用');
+  assert.ok(composer().querySelector('.dialogue-composer-quote-close'), '引用块应有取消按钮');
+  win.clearDialogueQuote();
+  assert.equal(composer().querySelector('.dialogue-composer-quote'), null, '取消后引用块应消失');
+  doc.getElementById('dialogueReplyInput').value = '确认过了';
+  const plainBefore = replyBodies.length;
+  await win.submitDialogueReply({ preventDefault() {} });
+  assert.equal(replyBodies[plainBefore].quote, undefined, '取消后发送的请求不带 quote');
+
+  // 引用跟着草稿保存：切走再切回来，引用还在；别的对话不显示这条的引用。
+  win.setDialogueQuote({ text: 'Northwind 是不是已经排除了？', author: '助手' }, { keepFocus: true });
+  await win.selectDialogueThread(B);
+  assert.equal(composer().querySelector('.dialogue-composer-quote'), null, '另一条对话不该显示这条的引用');
+  await win.selectDialogueThread(A);
+  assert.ok(composer().querySelector('.dialogue-composer-quote'), '切回来草稿里的引用应还在');
+  assert.ok(composer().querySelector('.dialogue-composer-quote').textContent.includes('Northwind'));
+  win.clearDialogueQuote();
+
+  // 长摘录在 emoji 处截断：不能留下半个代理字符（后端存不进去，整条回复会失败）。
+  const emojiQuote = 'a'.repeat(499) + '😀' + 'b'.repeat(10);
+  win.setDialogueQuote({ text: emojiQuote, author: '助手' }, { keepFocus: true });
+  const clippedText = win.dialogueQuotes[0].text;
+  assert.ok(Array.from(clippedText).length <= 500, '截断后不能超过 500 个字符');
+  assert.ok(!/[\uD800-\uDFFF]/.test(clippedText.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')),
+    '截断后不能留下孤立的代理字符');
+  assert.ok(clippedText.startsWith('a'.repeat(499)), clippedText.slice(-6));
+  win.clearDialogueQuote();
+
+  // 最多 8 段：挂满后再选第 9 段不加进去，并给出提示。
+  for (let i = 0; i < 8; i += 1) win.setDialogueQuote({ text: '第 ' + i + ' 段', author: '助手' }, { keepFocus: true });
+  assert.equal(composer().querySelectorAll('.dialogue-composer-quote').length, 8, '应能挂满 8 段');
+  win.setDialogueQuote({ text: '第 9 段', author: '助手' }, { keepFocus: true });
+  assert.equal(composer().querySelectorAll('.dialogue-composer-quote').length, 8, '挂满后第 9 段不再加入');
+  const toasts = Array.from(doc.querySelectorAll('.toast')).map((node) => node.textContent).join(' | ');
+  assert.ok(toasts.includes('最多引用 8 段'), '挂满后应提示最多 8 段，实际：' + toasts);
+  win.clearDialogueQuote();
+
+  doc.getElementById('dialogueReplyInput').value = '';
+  win.dialogueDraftChanged('');
 
   // 归档的对话：这一句走 /resume，发出去提示已重新打开，而不是另开一条。
   await win.selectDialogueThread(D);
@@ -566,6 +658,32 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.ok(profileCard.textContent.includes('客户资料'));
   assert.equal(profileCard.querySelector('[data-record-industry="sg-profile"]').value, '卫浴分销');
   assert.equal(profileCard.querySelector('[data-record-profile="sg-profile"]').value, '洛杉矶的浴室柜分销商');
+
+  // 处理过的卡片留在原处：灰掉只读，写的是当初确认时保存的那一份；已忽略的标记出来。
+  const doneCards = win.renderDialogueSuggestionsHtml([
+    { id: 'sg-done-task', type: 'task', status: 'confirmed', source_message_id: 'm7',
+      confirmed_at: now(), payload: { title: '确认样品规格并回复客户', due_date: '2027-01-05' } },
+    { id: 'sg-done-memory', type: 'memory', status: 'confirmed', source_message_id: 'm7',
+      confirmed_at: now(), payload: { content: '从中国进口 PMMA 板材' } },
+    { id: 'sg-ignored', type: 'task', status: 'ignored', source_message_id: 'm7',
+      payload: { title: '寄样品目录' } }]);
+  const doneHost = doc.createElement('div');
+  doneHost.innerHTML = doneCards;
+  const doneTask = doneHost.querySelector('[data-suggestion-id="sg-done-task"]');
+  const doneMemory = doneHost.querySelector('[data-suggestion-id="sg-done-memory"]');
+  const ignored = doneHost.querySelector('[data-suggestion-id="sg-ignored"]');
+  assert.ok(doneTask && doneMemory && ignored, doneCards);
+  assert.ok(doneTask.classList.contains('dialogue-suggest-card--done'));
+  assert.equal(doneTask.getAttribute('data-suggestion-status'), 'confirmed');
+  assert.equal(doneTask.querySelectorAll('button,input,textarea').length, 0, '已确认的卡片必须是只读的');
+  assert.ok(doneTask.textContent.includes('确认样品规格并回复客户'), doneTask.textContent);
+  assert.ok(doneTask.textContent.includes('2027-01-05'), doneTask.textContent);
+  assert.ok(doneTask.textContent.includes('已保存'), doneTask.textContent);
+  assert.ok(doneMemory.textContent.includes('从中国进口 PMMA 板材'), doneMemory.textContent);
+  assert.ok(ignored.classList.contains('is-ignored'));
+  assert.ok(ignored.textContent.includes('已忽略'), ignored.textContent);
+  assert.ok(doneHost.querySelectorAll('.dialogue-ai-label').length === 0, '只剩处理过的卡片时不再显示 AI 建议标题');
+  assert.ok(doneHost.querySelectorAll('.dialogue-suggest-group--memory').length === 0, '已处理的记忆不再进勾选组');
 
   // 错误体是 {"error": {"code","message"}} 时提示里要出现那句话，不能是 [object Object]。
   assert.equal(win.apiErrorText({ error: { code: 'suggestion_already_consumed', message: '建议已经被处理' } }),

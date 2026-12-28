@@ -665,6 +665,18 @@ html.motion-reduced #trosa .dialogue-msg--writing{transition:none}
 #trosa .dialogue-record-note{font-size:12px;line-height:1.6;color:var(--dl-ink-3);margin:0 0 4px}
 #trosa .dialogue-suggest-check{display:flex !important;align-items:center;gap:7px;min-height:36px}
 #trosa .dialogue-suggest-actions,#trosa .dialogue-memory-actions{display:flex;align-items:center;gap:12px;margin-top:10px}
+/* 处理过的建议：灰在原来的位置，只读，原文还在。 */
+#trosa .dialogue-suggest-card--done{margin-top:8px;border-style:dashed;border-color:var(--dl-hair);background:transparent;color:var(--dl-ink-3)}
+#trosa .dialogue-suggest-card--done .dialogue-suggest-done-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:6px}
+#trosa .dialogue-suggest-card--done b{display:block;font-size:13px;font-weight:600;color:var(--dl-ink-2)}
+#trosa .dialogue-suggest-done-state{font-size:12px;color:var(--dl-mut);white-space:nowrap}
+#trosa .dialogue-suggest-done-state .dialogue-msg-time{color:inherit}
+#trosa .dialogue-suggest-done-row{display:grid;grid-template-columns:56px minmax(0,1fr);gap:10px;padding:4px 0;border-top:1px solid var(--dl-hair-2)}
+#trosa .dialogue-suggest-done-row:first-of-type{border-top:0}
+#trosa .dialogue-suggest-done-row > span{font-size:12px;color:var(--dl-mut)}
+#trosa .dialogue-suggest-done-row > p{margin:0;font-size:13px;line-height:1.55;color:var(--dl-ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
+#trosa .dialogue-suggest-card--done.is-ignored .dialogue-suggest-done-row > p{text-decoration:line-through;text-decoration-color:var(--dl-hair-strong);color:var(--dl-mut)}
+#trosa .dialogue-suggest-done-empty{margin:0;font-size:13px;color:var(--dl-mut)}
 #trosa .dialogue-link-btn{min-height:36px;padding:0 4px;border:0;background:none;color:var(--dl-ink-3);font:inherit;text-decoration:underline;text-decoration-color:var(--dl-hair-strong);text-underline-offset:.25em;cursor:pointer}
 #trosa .dialogue-link-btn:hover{color:var(--dl-ink)}
 #trosa .dialogue-memory-panel{border-top:1px solid var(--dl-hair-2);border-bottom:1px solid var(--dl-hair-2);padding:14px 0;margin:0 0 14px}
