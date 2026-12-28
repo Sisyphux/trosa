@@ -337,6 +337,69 @@ function parseAppTitle(title) {
   return text.replace(/\s*-\s*操作台\s*$/, '');
 }
 
+/**
+ * 在工作区正中放一个新窗口（独立客户窗用）。默认尺寸不超过工作区，
+ * 四周留出边距，避免贴住屏幕边缘。
+ */
+function centeredWindowBounds(workArea, desired) {
+  const area = workArea || { x: 0, y: 0, width: 1280, height: 820 };
+  const want = desired || {};
+  const margin = 24;
+  const maxWidth = Math.max(320, Number(area.width) - margin * 2);
+  const maxHeight = Math.max(320, Number(area.height) - margin * 2);
+  const width = Math.min(Math.max(600, Math.round(Number(want.width) || 1180)), maxWidth);
+  const height = Math.min(Math.max(620, Math.round(Number(want.height) || 860)), maxHeight);
+  return {
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + (area.height - height) / 2),
+    width,
+    height,
+  };
+}
+
+/** 半屏：把窗口放进当前显示器工作区的左半或右半；工作区太窄返回 null。 */
+function halfWindowBounds(workArea, side) {
+  if (!workArea || (side !== 'left' && side !== 'right')) return null;
+  const width = Math.floor(Number(workArea.width) / 2);
+  const height = Math.floor(Number(workArea.height));
+  if (!(width >= 480) || !(height >= 480)) return null;
+  return {
+    x: Math.round(workArea.x + (side === 'right' ? workArea.width - width : 0)),
+    y: Math.round(workArea.y),
+    width,
+    height,
+  };
+}
+
+/** Electron cookie.sameSite 只认 no_restriction/lax/strict；Set-Cookie 写的是 None/Lax/Strict。 */
+function normalizeSameSite(value) {
+  const raw = String(value || '').trim().toLowerCase();
+  if (raw === 'strict') return 'strict';
+  if (raw === 'none' || raw === 'no_restriction') return 'no_restriction';
+  return 'lax';
+}
+
+/**
+ * 开机自启。Electron 45 的登录项设置已经没有 openAsHidden：
+ * Windows 把 --hidden 写进启动参数；mac 用系统的 wasOpenedAtLogin 判断。
+ */
+function loginItemSetOptions(platform, enabled) {
+  const openAtLogin = Boolean(enabled);
+  if (platform === 'win32') return { openAtLogin, args: ['--hidden'] };
+  return { openAtLogin };
+}
+
+function loginItemQueryOptions(platform, execPath) {
+  if (platform === 'win32') return { path: String(execPath || ''), args: ['--hidden'] };
+  return {};
+}
+
+function shouldStartHidden({ platform, argv, loginSettings }) {
+  if ((argv || []).includes('--hidden')) return true;
+  if (platform === 'darwin' && loginSettings && loginSettings.wasOpenedAtLogin === true) return true;
+  return false;
+}
+
 module.exports = {
   DEFAULT_BASE_URL,
   PAGE_PATHS,
@@ -362,4 +425,10 @@ module.exports = {
   fileNameFromDisposition,
   nextAvailableName,
   parseAppTitle,
+  centeredWindowBounds,
+  halfWindowBounds,
+  normalizeSameSite,
+  loginItemSetOptions,
+  loginItemQueryOptions,
+  shouldStartHidden,
 };

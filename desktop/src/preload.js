@@ -69,9 +69,11 @@ const captureApi = {
   },
 };
 
+// 快速记录窗只认本地文件页；站内页面就算带了 ?view=quick-capture 也拿不到精简 API。
 const isCaptureWindow = (() => {
   try {
-    return new URL(window.location.href).searchParams.get('view') === 'quick-capture';
+    const url = new URL(window.location.href);
+    return url.protocol === 'file:' && /\/quick-capture\/index\.html$/.test(url.pathname);
   } catch (error) {
     return false;
   }

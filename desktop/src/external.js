@@ -36,14 +36,19 @@ class ExternalFlows {
     } catch (error) {
       // 第一次用没有记录。
     }
-    this._apply();
+    // 不在这里把罐里的 cookie 写回桌面会话：登录会话本身由 Electron 持久化，
+    // 罐只是临时交给系统浏览器的副本；重启时回写反而可能用旧 cookie 盖掉新的。
   }
 
   _persist() {
     try {
-      fs.mkdirSync(this.authDir, { recursive: true });
-      fs.writeFileSync(this.file, JSON.stringify({ cookies: Array.from(this.jar.values()) }, null, 2), 'utf8');
-      fs.chmodSync(this.file, 0o600);
+      fs.mkdirSync(this.authDir, { recursive: true, mode: 0o700 });
+      const temp = `${this.file}.tmp`;
+      fs.writeFileSync(temp, JSON.stringify({ cookies: Array.from(this.jar.values()) }, null, 2), {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+      fs.renameSync(temp, this.file);
     } catch (error) {
       // 写不进磁盘时本次仍可用，只是重启后要重新登录一次。
     }
@@ -51,18 +56,33 @@ class ExternalFlows {
 
   _apply() {
     const host = new URL(this.baseUrl).hostname;
-    const entries = Array.from(this.jar.values()).filter((cookie) => cookie.key && cookie.key.length < 200);
-    Promise.all(entries.map((cookie) => this.session.cookies.set({
-      url: this.baseUrl,
-      name: cookie.key,
-      value: cookie.value,
-      path: cookie.path || '/',
-      domain: cookie.domain || host,
-      secure: cookie.secure !== false,
-      httpOnly: cookie.httpOnly === true,
-      sameSite: cookie.sameSite || 'lax',
-      expirationDate: cookie.expirationDate,
-    }).catch(() => false))).then(() => this.log('external cookies applied'));
+    const entries = Array.from(this.jar.values()).filter((cookie) => cookie.key && cookie.key.length < 200 && cookie.value !== undefined);
+    return Promise.all(entries.map((cookie) => {
+      const sameSite = core.normalizeSameSite(cookie.sameSite);
+      const secure = sameSite === 'no_restriction' ? true : cookie.secure !== false;
+      return this.session.cookies.set({
+        url: this.baseUrl,
+        name: cookie.key,
+        value: cookie.value,
+        path: cookie.path || '/',
+        domain: cookie.domain || host,
+        secure,
+        httpOnly: cookie.httpOnly === true,
+        sameSite,
+        expirationDate: cookie.expirationDate,
+      }).catch(() => false);
+    })).then(() => this.log('external cookies applied'));
+  }
+
+  /** 退出登录时清掉 cookie 罐，别把上一个账号的会话留给系统浏览器。 */
+  clear() {
+    this.stopWatching();
+    this.jar.clear();
+    try {
+      fs.rmSync(this.file, { force: true });
+    } catch (error) {
+      // 删不掉也不影响退出登录。
+    }
   }
 
   _capture(response) {
@@ -87,6 +107,9 @@ class ExternalFlows {
         this.jar.delete(name);
         continue;
       }
+      const expirationDate = attrs['max-age'] && Number.isFinite(maxAge)
+        ? Math.floor(Date.now() / 1000) + maxAge
+        : (Number.isFinite(expires) ? Math.floor(expires / 1000) : undefined);
       this.jar.set(name, {
         key: name,
         value,
@@ -95,13 +118,14 @@ class ExternalFlows {
         secure: attrs.secure !== undefined,
         httpOnly: attrs.httponly !== undefined,
         sameSite: attrs.samesite || 'lax',
-        expirationDate: attrs['max-age'] ? Math.floor(Date.now() / 1000) + Number(attrs['max-age']) : undefined,
+        expirationDate,
       });
     }
     if (cookies.length) {
       this._persist();
-      this._apply();
+      return this._apply().catch(() => {});
     }
+    return Promise.resolve();
   }
 
   browserApp() {

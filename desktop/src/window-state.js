@@ -64,6 +64,39 @@ class WindowState {
     };
     ['resize', 'move', 'maximize', 'unmaximize', 'close'].forEach((event) => win.on(event, remember));
   }
+
+  /** 退出前立即落盘，别让防抖还没到的那一次移动丢掉。 */
+  flush() {
+    if (this._timer) {
+      clearTimeout(this._timer);
+      this._timer = null;
+    }
+    this._write();
+  }
+
+  customerBounds(id) {
+    const map = this.data.customers && typeof this.data.customers === 'object' ? this.data.customers : {};
+    return map[String(id)] || null;
+  }
+
+  /** 记住每个独立客户窗上次的位置和大小。 */
+  trackCustomer(id, win) {
+    const key = String(id);
+    let timer = null;
+    const remember = () => {
+      if (win.isDestroyed()) return;
+      if (win.isMaximized() || win.isFullScreen() || win.isMinimized()) return;
+      if (!this.data.customers || typeof this.data.customers !== 'object') this.data.customers = {};
+      this.data.customers[key] = win.getBounds();
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        this._write();
+      }, 400);
+      if (timer.unref) timer.unref();
+    };
+    ['resize', 'move'].forEach((event) => win.on(event, remember));
+  }
 }
 
 module.exports = { WindowState };

@@ -169,3 +169,34 @@ test('同时到期的待办合并提醒，下一轮只提醒新增项', () => {
   assert.equal(shown.length, 2);
   assert.equal(shown[1].options.body, '待办 4');
 });
+
+test('通知对象在点击前一直被持有，关闭或点击后释放', () => {
+  shown.length = 0;
+  const { notifier, getVisibleUrl } = makeNotifier('');
+  notifier.apply({ loggedIn: true, today: '2026-12-27', reminders: [reminder(5, '2026-12-27')], counts: {} }, getVisibleUrl);
+  assert.equal(notifier.live.size, 1);
+  shown[0].notification.handlers.close();
+  assert.equal(notifier.live.size, 0);
+  shown.length = 0;
+  notifier.apply({ loggedIn: true, today: '2026-12-27', reminders: [], counts: { actionable: 1 } }, getVisibleUrl);
+  assert.equal(notifier.live.size, 1);
+  shown[0].notification.handlers.failed();
+  assert.equal(notifier.live.size, 0);
+});
+
+test('系统不支持通知时不吞掉待办提醒记录', () => {
+  shown.length = 0;
+  const { notifier, getVisibleUrl } = makeNotifier('');
+  const original = FakeNotification.isSupported;
+  FakeNotification.isSupported = () => false;
+  try {
+    const poll = { loggedIn: true, today: '2026-12-27', reminders: [reminder(6, '2026-12-27')], counts: {} };
+    notifier.apply(poll, getVisibleUrl);
+    assert.equal(shown.length, 0);
+    FakeNotification.isSupported = () => true;
+    notifier.apply(poll, getVisibleUrl);
+    assert.equal(shown.length, 1, '支持通知后应补提醒一次');
+  } finally {
+    FakeNotification.isSupported = original;
+  }
+});

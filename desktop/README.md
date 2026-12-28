@@ -26,7 +26,7 @@ CRM_INTERNAL_VIEWER_CIDRS=10.255.255.255/32 \
 TROSA_E2E_BASE=http://127.0.0.1:18191 npm run test:e2e
 ```
 
-两个脚本共 27 项：`test/e2e.js` 覆盖登录持久化、站外链接、Gmail 授权接管与会话复用、轮询与角标、客户独立窗、下载落本地、断网重试页、记录写入时间线、单实例；`test/e2e-desktop.js` 覆盖拖拽上传、托盘、关窗隐藏、窗口位置记忆、开机自启。截图和 JSON 结果落在临时目录（可用 `TROSA_E2E_DIR` 指定）。没有 Playwright 或没装 Electron 时脚本会跳过，不报错。
+`test/e2e.js` 覆盖登录持久化、站外链接、Gmail 授权接管与会话复用、轮询与角标、客户独立窗、下载落本地与下载历史、断网重试页、记录写入时间线、快速记录草稿识别、正常/异常退出后的页面恢复、第二实例唤出窗口、页面崩溃后自动恢复；`test/e2e-desktop.js` 覆盖拖拽上传、托盘、关窗隐藏、窗口位置记忆、开机自启、全局快捷键注册、半屏窗口、`trosa://` 深链、脏数据退出确认与干净退出标记。截图和 JSON 结果落在临时目录（可用 `TROSA_E2E_DIR` 指定）。没有 Playwright 或没装 Electron 时脚本会跳过，不报错。两个脚本共用本机全局快捷键和 Electron 进程，不要并行跑。
 
 > macOS 上 `npm install` 若卡在下载 Electron 二进制（`node_modules/electron` 一直不完整），需要让安装脚本走本机代理：
 > `ELECTRON_GET_USE_PROXY=1 npm install`（同时确保 `HTTPS_PROXY` / `HTTP_PROXY` 指向本机代理端口）。
@@ -43,7 +43,19 @@ TROSA_E2E_BASE=http://127.0.0.1:18191 npm run test:e2e
 | `TROSA_POLL_INTERVAL_MS` | 轮询间隔，默认 45000ms（最小 15000ms）。 |
 | `TROSA_EXTERNAL_AUTH_BROWSER` | 授权用哪个浏览器，默认 `system`，也可指定 `chrome` / `edge` / `firefox` / `safari` 等。 |
 
-记录小窗可通过全局快捷键 `CommandOrControl+Shift+Space` 呼出（页面在 `quick-capture/index.html`）。
+记录小窗可通过全局快捷键 `CommandOrControl+Shift+Space` 呼出（页面在 `quick-capture/index.html`）；被其他软件占用时自动改用 `CommandOrControl+Alt+Shift+Space`，两个都占用会在页面里提示，菜单和托盘显示实际生效的快捷键。
+
+## 原生能力
+
+- **启动与常驻**：单实例；关窗收进托盘/菜单栏继续提醒；`窗口 → 左半屏 / 右半屏` 把当前窗口贴到所在显示器半边；客户独立窗记住各自位置并居中打开；第二实例或 `trosa://` 深链会唤出已有窗口并跳转（冷启动时先排队，等窗口就绪后再处理）。
+- **开机自启**：托盘菜单里可勾选；Mac 通过 `wasOpenedAtLogin`、Windows 通过 `--hidden` 参数识别登录启动，登录启动时只驻留托盘不弹窗。
+- **退出**：主窗/客户窗有未保存表单或快速记录有草稿时，退出前询问；正常退出记住当前页面并标记 clean，异常退出后下次启动回到上次页面。
+- **恢复**：渲染进程崩溃自动重载（2 分钟内超过 3 次显示崩溃说明页），页面无响应弹“等待/重启”选择，断网显示重试页并自动探测恢复，系统休眠/锁屏时暂停轮询、唤醒后强制恢复并补齐刷新。
+- **通知与角标**：到期待办/逾期/新 Inbox 系统通知点击跳到对应页面；Mac Dock 角标与 Windows 任务栏角标（生成 PNG 数字角标）；下载完成后通知，点击在文件夹中定位；Windows 首次收进托盘时提示一次。
+- **资源**：窗口隐藏且空闲超过 2 个轮询周期后，后台轮询降频为每 4 个周期一次，仍保留提醒；本轮询有超时控制，不会因网络挂起。
+- **诊断**：`logs/desktop.log` 记录关键事件/错误并自动轮转（256KB），每次退出把当次日志写入 `logs/last-run.log`。
+
+尚未做/不在范围：全局截图快捷键和剪贴板监听（截图在记录窗内完成）、系统级“最近打开的文件”菜单（提供最近 10 条下载及打开/定位）、多显示器下客户窗跨屏拖拽后的归属显示（按窗口当前所在屏的可用区域还原）、Windows 实机验收。
 
 ## 打包
 
@@ -133,20 +145,31 @@ desktop/
 │   ├── pins.js             # 固定客户列表：存本地，托盘与「转到」菜单共用
 │   ├── inject.js           # 注入网页的脚本：拦授权跳转、拖拽上传、客户独立窗
 │   ├── updater.js          # 自动更新：Windows 走 electron-updater，Mac 提示并打开 Releases
-│   ├── quick-capture.js    # 记录小窗的窗口管理（定位、显示隐藏、失焦收起、忙闲）
+│   ├── quick-capture.js    # 记录小窗的窗口管理（定位、显示隐藏、失焦收起、忙闲、草稿检测）
+│   ├── last-page.js        # 记录上次页面并区分干净/异常退出
+│   ├── badge.js            # Windows 任务栏数字角标 PNG 生成
+│   ├── diagnostics.js      # 本地诊断日志（轮转、写失败不抛）
 │   └── notifier.test.js    # notifier.js 的单测（不会打进安装包）
 └── test/
     ├── core.test.js        # core.js 的纯逻辑单测
     ├── service.test.js     # 接口调用的单测（假 session，不联网）
     ├── pins.test.js        # 固定客户存储的单测
+    ├── last-page.test.js   # 上次页面恢复的单测
+    ├── badge.test.js       # 角标文字与 PNG 结构的单测
+    ├── diagnostics.test.js # 诊断日志轮转的单测
+    ├── external.test.js    # 授权 cookie 罐的单测
+    ├── downloads.test.js   # 下载并发/取消/历史/打开方式的单测
     ├── e2e.js              # 端到端：主链路（Playwright + 隔离服务）
-    └── e2e-desktop.js      # 端到端：拖拽 / 托盘 / 关窗 / 窗口位置 / 开机自启
+    └── e2e-desktop.js      # 端到端：拖拽 / 托盘 / 关窗 / 窗口位置 / 开机自启 / 快捷键 / 半屏 / 深链 / 脏退出
 ```
 
 ## 数据落在哪
 
 - **Mac**：`~/Library/Application Support/Trosa Desktop/`
-  - `window-state.json`：窗口位置 / 大小 / 最大化
+  - `window-state.json`：窗口位置 / 大小 / 最大化，以及各客户独立窗的位置（`customers`）
+  - `last-page.json`：上次所在页面及是否干净退出
+  - `downloads.json`：最近 10 条下载记录（名称、路径、时间）
+  - `logs/desktop.log`：诊断日志（超过 256KB 轮转为 `desktop.log.1`）；`logs/last-run.log` 为上次运行日志
   - `pins.json`：固定的客户（id 与名字），托盘和「转到 → 固定客户」都用它
   - `auth/`：授权 cookie 罐等
   - Electron 的 `Cookies` / `Local Storage` 等会话数据也在这个目录下
