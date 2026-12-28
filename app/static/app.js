@@ -3070,61 +3070,47 @@ async function checkVersion() {
   } catch(e) {}
 }
 
-// A new build is announced quietly.  An idle page reloads on its own (address,
-// scroll and drafts are all restored); a page with a dialog open, a focused
-// field or unsaved edits only shows the notice and waits for the person.
+// A new build is announced, never forced.  One quiet pill offers to update;
+// the page only reloads when the person clicks it, and 「稍后」 puts the pill
+// away until the next page load.  Nothing reloads behind someone mid-task.
 var _versionNoticeShown = false;
-var _versionIdleTimer = null;
-var VERSION_IDLE_DELAY = 60000;
+var _versionNoticeDismissed = false;
 
-function versionRefreshHasBlockers() {
-  if (document.querySelector('.modal-overlay.show')) return true;
-  var active = document.activeElement;
-  if (active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return true;
-  return Object.keys(_modalCleanStates).some(function(id) { return customerModalIsDirty(id); });
+function reloadForNewVersion() {
+  persistCustomerDraftNow();
+  saveAppScrollNow();
+  location.reload();
+}
+
+function hideVersionNotice() {
+  var bar = document.getElementById('versionNotice');
+  if (!bar) return;
+  bar.classList.remove('show');
+  setTimeout(function() { if (bar.parentNode) bar.parentNode.removeChild(bar); }, 200);
 }
 
 function showVersionNotice() {
-  if (_versionNoticeShown || !document.body) return;
+  if (_versionNoticeShown || _versionNoticeDismissed || !document.body) return;
   _versionNoticeShown = true;
   var bar = document.createElement('div');
   bar.id = 'versionNotice';
   bar.className = 'version-notice';
   bar.setAttribute('role', 'status');
-  bar.innerHTML = '<span>有新版本</span><button type="button">刷新</button>';
-  bar.querySelector('button').addEventListener('click', function() {
-    persistCustomerDraftNow();
-    saveAppScrollNow();
-    location.reload();
+  bar.innerHTML = '<span>有新版本</span>' +
+    '<button type="button" class="version-later">稍后</button>' +
+    '<button type="button" class="version-update">更新</button>';
+  bar.querySelector('.version-update').addEventListener('click', reloadForNewVersion);
+  bar.querySelector('.version-later').addEventListener('click', function() {
+    _versionNoticeDismissed = true;
+    hideVersionNotice();
   });
   document.body.appendChild(bar);
   requestAnimationFrame(function() { bar.classList.add('show'); });
 }
 
-function scheduleVersionIdleRefresh() {
-  clearTimeout(_versionIdleTimer);
-  if (!_pendingVersionRefresh) return;
-  _versionIdleTimer = setTimeout(function() {
-    if (!_pendingVersionRefresh || versionRefreshHasBlockers() || document.hidden) return;
-    persistCustomerDraftNow();
-    saveAppScrollNow();
-    location.reload();
-  }, VERSION_IDLE_DELAY);
-}
-
 function maybeShowVersionRefresh() {
   showVersionNotice();
-  scheduleVersionIdleRefresh();
 }
-
-['keydown', 'input', 'pointerdown', 'focusin'].forEach(function(eventName) {
-  document.addEventListener(eventName, function() {
-    if (_pendingVersionRefresh) scheduleVersionIdleRefresh();
-  }, true);
-});
-document.addEventListener('visibilitychange', function() {
-  if (!document.hidden) scheduleVersionIdleRefresh();
-});
 
 function isTransientApiStatus(status) {
   return [408, 425, 429, 500, 502, 503, 504, 521, 522, 523, 524].indexOf(Number(status)) >= 0;

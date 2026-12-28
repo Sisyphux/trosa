@@ -349,8 +349,8 @@ function closeModal(id, force) {
     if (!document.querySelector('.modal-overlay.show') && returnFocus && returnFocus.isConnected && !returnFocus.disabled) {
       returnFocus.focus({ preventScroll: true });
     }
-    // Closing the last dialog used to reload the whole page.  Now it only
-    // becomes the quiet moment where a pending new build may refresh itself.
+    // Closing the last dialog must not reload the page; it is only a quiet
+    // moment where a pending new build may offer itself.
     if (_pendingVersionRefresh) maybeShowVersionRefresh();
   };
   if (_motionReduced) finishClose();
