@@ -1,0 +1,112 @@
+/* Type and work surfaces shared by the installed desktop views. */
+html[data-desktop]::before {display:none}
+html[data-desktop] #trosa {
+ --desk-text:14.7px; --desk-note:11.7px; --desk-rule:1px solid #e5e5e5;
+ font-family:var(--sw-font); -webkit-font-smoothing:antialiased; font-variant-numeric:tabular-nums lining-nums;
+}
+html[data-desktop] #trosa #roomTop {
+ background:white; padding-inline:clamp(10px,2.6vw,40px); border-bottom:var(--desk-rule);
+ font:400 13px/1.45 var(--sw-font); gap:5px;
+}
+html[data-desktop] #trosa #roomTop :is(.desktop-nav button,.room-key,#desktopCapture,#desktopMore,[data-desktop-page="calendar"]) {
+ background:none; color:#535353; padding:7px 9px; min-height:34px; font:inherit; letter-spacing:0;
+ border:0; border-radius:2px; position:relative; white-space:nowrap;
+}
+html[data-desktop] #trosa #roomTop .desktop-nav button[aria-current],
+html[data-desktop] #trosa #roomTop button:hover {color:#111; background:none; font-weight:500}
+#trosa #roomTop .desktop-nav button[aria-current]::after {
+ content:""; position:absolute; bottom:1px; left:9px; width:28px; height:2px;
+ border-radius:70% 35% 60% 40%; background:#151515; transform:rotate(-2deg); transform-origin:left;
+}
+#trosa #roomTop #desktopInboxCount:not(:empty):not([hidden]) {color:#333;background:none;font-size:11px;padding:0;vertical-align:3px}
+#trosa #roomTop .room-key kbd {display:none}
+#trosa #desktopCapture svg {vertical-align:-4px; margin-right:5px}
+#trosa #roomTop #desktopCapture {order:1}
+#trosa #roomTop #desktopMore {order:2}
+@media(max-width:570px) {
+ html[data-desktop] #trosa #roomTop :is(.desktop-nav button,.room-key,#desktopCapture,#desktopMore,[data-desktop-page="calendar"]) {padding-inline:5px}
+ #trosa .desk-search-label,#trosa #desktopCapture svg {display:none}
+}
+@media(prefers-reduced-motion:no-preference){
+ #trosa #roomTop .desktop-nav button[aria-current]::after {animation:deskInk .28s ease-out}
+ #trosa #desktopCapture:hover path {stroke-dasharray:1;animation:deskStroke .45s ease-out}
+}
+@keyframes deskInk{from{transform:scaleX(0) rotate(-2deg)}}
+@keyframes deskStroke{from{stroke-dashoffset:1}}
+html[data-desktop] #trosa #todayRoom .day-title svg,
+#trosa #todayRoom .tide-grid-head,
+#trosa #todayRoom:not(.is-clear):not(.no-timezones) #todayTideCaption,
+#trosa #todayRoom:not(.has-batch) .tide-chart-head {display:none}
+html[data-desktop] #trosa #todayRoom #dashDate {font-size:13px;font-weight:400}
+#trosa #todayRoom {--c1:clamp(135px,31%,280px);--c3:80px}
+#trosa #todayRoom:not(.no-timezones):not(.is-clear) .tide-grid,
+#trosa #todayRoom:not(.no-timezones) .tide-row {
+ grid-template-columns:var(--c1) minmax(0,1fr) var(--c3) !important; column-gap:0!important;
+}
+#trosa #todayRoom .tide-chart-cell {grid-column:1/-1!important;display:grid; grid-template-columns:var(--c1) minmax(0,1fr) var(--c3);opacity:1; align-items:end; padding:6px 0 16px;border-bottom:1px solid #222}
+#trosa #todayRoom #todayTideChart {pointer-events:auto;height:92px;cursor:ew-resize;min-width:0;opacity:1}
+#trosa .desk-clock time {display:block;font:400 clamp(31px,6.6vw,51px)/1.12 var(--sw-font);letter-spacing:-.018em}
+#trosa .desk-clock :is(button,span),#trosa .desk-working small {font:400 11.7px var(--sw-font);color:#666}
+#trosa .desk-clock button,#trosa .desk-working {background:none;border:0;padding:0;cursor:pointer}
+#trosa .desk-working {text-align:right;color:#111}
+#trosa .desk-working span {display:block;font:400 23px var(--sw-font)}
+#trosa #todayRoom:not(.is-previewing) .desk-clock button,
+#trosa #todayRoom.is-previewing .desk-clock span,
+#trosa #todayRoom.is-previewing .tide-nowline,
+#trosa #todayRoom .tide-nowtick,#trosa #todayRoom .tide-fill {display:none}
+#trosa #todayRoom .desk-clock button {color:#cd3918}
+#trosa #todayRoom:not(.is-clear):not(.no-timezones):not(.is-previewing) .tide-nowline,
+#trosa #todayRoom.is-previewing:not(.is-clear):not(.no-timezones) .tide-previewline {display:block; border-left:1.5px solid #e74320; transition:none}
+#trosa #todayRoom :is(.tide-nowline,.tide-previewline)::before {content:"";display:block;width:6px;height:6px;border-radius:50%;background:#e74320;transform:translateX(-3.5px)}
+#trosa #todayRoom .tide-hrs span {font-size:11px;letter-spacing:0}
+#trosa #todayRoom #todayReminders {grid-column:1/-1}
+#trosa #todayRoom .tide-track {margin:0;height:100%;min-height:36px;background:linear-gradient(to right,#eee 1px,transparent 1px) 0 0/25% 100%}
+#trosa #todayRoom .tide-track::before {content:"";position:absolute;top:50%;left:0;width:100%;height:1px;background:#ddd}
+#trosa #todayRoom .tide-win {height:5px;border:0;background:#d0d0d0;opacity:1}
+#trosa #todayRoom .tide-win.is-open {background:#191919}
+#trosa #todayRoom .tide-win::after {display:none}
+#trosa #todayRoom .tide-c3 {display:block;text-align:right;min-width:0;padding:0}
+#trosa #todayRoom .desk-local {font-size:14.7px;color:#666}
+#trosa #todayRoom [data-tide-state=open] .desk-local {color:#111}
+#trosa .desk-local small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#666;font-size:11.7px}
+#trosa #todayRoom .tide-row {min-height:54px;padding:5px 0!important}
+#trosa #todayRoom .tide-c1 {padding-right:10px}
+#trosa #todayRoom .tide-row.selected {box-shadow:inset 2px 0 #111!important}
+#trosa #todayRoom .desk-filter :is(.tide-row:not([data-tide-state=open]),.today-group-label:not(.is-open)){display:none!important}
+#trosa #todayRoom .today-group-label {font-size:11.7px;letter-spacing:0;color:#666;padding:8px 0}
+@media(max-width:960px) {
+ #trosa #todayRoom .tide-body {grid-template-columns:minmax(0,1fr)}
+ #trosa #todayRoom .tide-side {display:contents}
+ #trosa #todayRoom .tide-dock {grid-column:1;order:1}
+ #trosa #todayRoom .tide-later {grid-column:1;order:2}
+ #trosa #todayRoom {--c3:68px}
+}
+@media(max-width:580px){#trosa #todayRoom .tide-hrs span:nth-child(even){display:none}}
+html[data-desktop] #trosa :is(#todayRoom .tide-name button,#ledgerRoom .ld-co,#dialogueWorkspace .dialogue-row-title,#page-customers #ledgerSearch){
+ font:400 var(--desk-text)/1.25 var(--sw-font)!important;letter-spacing:normal!important;
+}
+html[data-desktop] #trosa :is(#todayRoom .tide-action,#ledgerRoom .ld-l2,#ledgerRoom .ld-wh,#dialogueWorkspace .dialogue-row-time,#dialogueWorkspace .dialogue-row-preview,#customerEditModal .cw-k) {
+ font:400 var(--desk-note)/1.4 var(--sw-font)!important;letter-spacing:normal!important;color:#555;
+}
+html[data-desktop] #trosa :is(#customerEditModal .cw-company,#dialogueWorkspace .dialogue-thread-title,.modal-overlay>.modal .modal-header h3) {
+ font:500 19px/1.32 var(--sw-font)!important;letter-spacing:-.01em!important
+}
+html[data-desktop] #trosa #customerEditModal :is(.cw-nav button,.cw-tab,.cw-meta,.cw-clock-item,.cw-acts button),
+html[data-desktop] #trosa #page-customers :is(.ld-views-row button,.desktop-actions-trigger),
+html[data-desktop] #trosa #dialogueWorkspace :is(.dialogue-stats button,.dialogue-list-tools button,.dialogue-thread-tools button){font-size:12.5px;font-weight:400;letter-spacing:0}
+html[data-desktop] #trosa #dialogueWorkspace :is(.dialogue-msg-body,#dialogueReplyInput) {font-size:14px;line-height:1.62}
+#trosa #dialogueWorkspace .dialogue-row {border-bottom:var(--desk-rule);padding-block:13px}
+#trosa #dialogueWorkspace .dialogue-row.is-selected {background:#f4f4f4;box-shadow:inset 1.5px 0 #111}
+html[data-desktop] #trosa #todayRoom .tide-chart-title h2 {font-size:13px!important;font-weight:500;letter-spacing:0;margin:0}
+html[data-desktop] #trosa #todayRoom .tide-chart-tools button {font-size:12px;font-weight:400}
+#trosa #todayRoom .tide-chart-head {align-items:center;margin-bottom:10px}
+#trosa #todayRoom #todayReminders:not(.is-selection-mode) .today-task-index-wrap {display:none!important}
+#trosa #todayRoom .tide-c1 {padding-left:7px}
+#trosa #todayRoom .tide-c1-top {align-items:center}
+#trosa #todayRoom .tide-row .tide-track {height:100%}
+#trosa #todayRoom .tide-svg .tide-curve {stroke:#161616;opacity:1;stroke-width:1.2;vector-effect:non-scaling-stroke}
+#trosa #todayRoom .tide-svg .tide-gridv {opacity:.25}
+#trosa #todayRoom .today-group-label {margin:0;min-height:0;padding:7px 0;font-weight:400}
+#trosa #todayRoom:has(.desk-filter) .tide-chart-tools {visibility:hidden}
+#trosa #todayRoom:has(.is-selection-mode) .desk-working {pointer-events:none}
+#trosa .desk-working:disabled {cursor:default;opacity:1}

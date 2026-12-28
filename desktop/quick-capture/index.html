@@ -69,11 +69,20 @@
   @keyframes draw { from { stroke-dashoffset:32; } }
   @media(prefers-reduced-motion:reduce) { #done path { animation:none; } }
   @media(max-width:340px) { #kbdHint { display:none; } .tools { font-size:12px; } button { padding:0 5px; } }
+  @font-face {font-family:"Hanken Grotesk";src:url(./HankenGrotesk-Normal-latin.woff2);font-weight:100 900}
+  body { -webkit-font-smoothing:antialiased; font-variant-numeric:tabular-nums lining-nums; }
+  header { margin-inline:18px; padding:0; border-bottom:1px solid #1b1b1b; }
+  h1 { font-size:15px; font-weight:500; }
+  .row label, .tools button, #chipClear small, #kbdHint {font-size:12px}
+  #chipName,#customerSearch {font-size:14.7px;font-weight:400}
+  textarea {font-size:14px;line-height:1.65}
+  #saveBtn {font-size:12.5px;font-weight:400;border-radius:3px}
+  #done path {animation-duration:.42s}
 </style>
 </head>
 <body>
 <header>
-  <h1>记录</h1>
+  <h1>记录沟通</h1>
   <button type="button" id="closeBtn" aria-label="关闭" title="关闭 (Esc)">×</button>
 </header>
 <form id="form" novalidate>
