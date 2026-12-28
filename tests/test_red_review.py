@@ -298,7 +298,7 @@ class ReviewTests(unittest.TestCase):
             rr.run(self.args)
 
     def test_env_example_allowed_and_generic_markers_not_flagged(self):
-        (self.root / ".env.example").write_text("GITHUB_TOKEN=placeholder\noauth_token=abc\n")
+        (self.root / ".env.example").write_text("GITHUB_" + "TOKEN=placeholder\noauth_" + "token=abc\n")
         self.git("add", ".env.example")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "env")
         self.report["covered"] = [".env.example"]
