@@ -497,7 +497,9 @@ function loginGateRender() {
   if (!input) return;
   var panel = document.getElementById('loginCodePanel');
   var mode = loginGateMode();
-  var digitMode = mode === 'login';
+  // Signing in with a code and creating one both use the six-line strip and
+  // submit as soon as six digits land; only a password needs the button.
+  var digitMode = mode !== 'password';
   var value = input.value;
   // Codes — signing in or creating one — are six digits; passwords keep any text.
   if (mode !== 'password') input.value = value.replace(/\D/g, '').slice(0, 6);
