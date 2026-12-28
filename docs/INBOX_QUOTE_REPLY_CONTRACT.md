@@ -22,7 +22,16 @@
 - 老客户端不发这个字段，行为完全不变；不认这个字段的一侧读到多余字段也应忽略。
 - 摘录最长 500 字、出处最长 40 字、`message_id` 非法时返回 `invalid_request`，整条回复不落盘。
 
-Trosa 侧实现（`inbox_dialogue.reply_human` / `resume_thread`）、契约副本
-（`tests/fixtures/inbox_contract/schemas/threads-reply-request.schema.json`）与真实浏览器证据
+## 与冻结合同的关系
+
+- 这个字段是 Trosa 接受的**额外来字段**：只有 Trosa 的对话页会发，sela 从不发送；
+  旧客户端不发时行为完全不变。
+- 上游合同（`tests/fixtures/inbox_contract/schemas/`，sela 的逐字副本）**不为此改动**：
+  `threads-reply-request.schema.json` 的 `additionalProperties: false` 仍表示「合同内的请求
+  形状」，而 `message.schema.json` 的 `hints` 本来就允许自由注解，所以 `hints.quote`
+  存下来不违反合同，回包校验也不需要新字段。
+- 如果以后要把 `quote` 升为正式合同字段，按副本 README 的同步规则先改 sela 源再同步副本。
+
+Trosa 侧实现（`inbox_dialogue.reply_human` / `resume_thread`）与真实浏览器证据
 （`docs/repro/inbox-quote-reply/`）都已在 Trosa 仓库。Sela 侧只需确认它按整条对话读取，
 `hints.quote` 已经随 thread JSON 到达 agent；不要求 sela 做任何特殊处理。

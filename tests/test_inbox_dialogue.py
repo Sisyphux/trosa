@@ -570,10 +570,11 @@ class InboxDialogueContractConsistencyTest(DialogueTestCase):
         self.assert_valid('threads-reply-response', replied)
         self.assertIsNone(replied['undo_token'])
 
-        # 带引用的回复请求与结果都要过契约；hints.quote 是 message.hints 允许的自由注解。
+        # 带引用的回复：请求体本身要能过冻结合同（不额外带字段），结果和消息照常校验；
+        # hints.quote 是 message.hints 允许的自由注解，不要求上游 schema 先加字段。
         quote = {'text': '人回复', 'author': '助手', 'message_id': replied['message']['id']}
         self.assert_valid('threads-reply-request', {
-            'text': '接着那句回答', 'seen_revision': replied['thread']['revision'], 'quote': quote,
+            'text': '接着那句回答', 'seen_revision': replied['thread']['revision'],
         })
         quoted = dialogue.reply_human(
             self.conn, thread_id=thread_id,
