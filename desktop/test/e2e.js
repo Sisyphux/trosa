@@ -82,7 +82,10 @@ async function login(page) {
   await page.waitForTimeout(800);
   if (await page.locator('#loginPin').isVisible().catch(() => false)) {
     await page.locator('#loginPin').fill(PIN);
-    await page.locator('#loginPinSubmit').click();
+    // V3 六位码输满自动提交，进入按钮此时隐藏；密码模式才需要点击。
+    if (await page.locator('#loginPinSubmit').isVisible().catch(() => false)) {
+      await page.locator('#loginPinSubmit').click();
+    }
   }
   await page.waitForFunction(() => getComputedStyle(document.getElementById('loginOverlay')).display === 'none', null, { timeout: 20000 });
   await page.waitForTimeout(2500);
