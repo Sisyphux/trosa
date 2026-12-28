@@ -426,7 +426,8 @@ function inboxDateLabel(value) {
 
 const captureButton = document.getElementById('desktopCapture');
 if (captureButton && window.trosaDesktop?.isDesktop && window.trosaDesktop.openQuickCapture) {
-  document.querySelector('#roomTop .room-key')?.before(captureButton);
+  document.querySelector('#roomTop .room-key')?.after(captureButton);
+  captureButton.insertAdjacentHTML('afterbegin', '<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path pathLength="1" d="M3 16.8L4 13.1L14.8 2.5Q15.7 1.7 17.2 3.3Q18.6 4.6 17.7 5.5L6.9 16.1L3 16.8M13 4.5L16 7.3M10 17.2Q14 16.6 18 17.1"/></svg>');
   captureButton.title = window.trosaDesktop.platform === 'darwin' ? '记录 (⇧⌘空格)' : '记录 (Ctrl+Shift+空格)';
   captureButton.hidden = false;
   window.trosaDesktop.onCaptureSaved?.(function() {
@@ -502,7 +503,9 @@ function arrangeOverdueReminders(button) {
 var TIDE_WORK_START = 9;
 var TIDE_WORK_END = 18;
 var TIDE_WD_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-var TIDE_GROUP_LABELS = { open: '窗口已开', later: '稍后开窗', none: '今天没有窗口', unknown: '时区未知' };
+var TIDE_GROUP_LABELS = window.trosaDesktop?.isDesktop
+  ? { open: '上班中', later: '稍后上班', none: '今日已结束或休息', unknown: '时区未知' }
+  : { open: '窗口已开', later: '稍后开窗', none: '今天没有窗口', unknown: '时区未知' };
 var TIDE_GROUP_ORDER = ['open', 'later', 'none', 'unknown'];
 var _tidePreview = null;          // minutes into our day, or null for "now"
 var _tideWindowsCache = {};       // tz@dayStart -> [{start,end,rawStart,rawEnd}]
@@ -692,6 +695,12 @@ function tideTrackHtml(r, t) {
 }
 function tideC3Html(r, t) {
   var info = tideStatusInfo(r, t);
+  if (window.trosaDesktop?.isDesktop && r.timezone) {
+    var at = tideDateParts(r.timezone, tideDayStartMs() + t * 60000);
+    var place = r.country || r.timezone.split('/').pop().replace(/_/g, ' ');
+    return '<span class="desk-local" title="' + escapeHtml(info.main + ' · ' + info.sub) + '">' +
+      tideClock(at.hh * 60 + at.mm) + '<small>' + escapeHtml(place) + '</small></span>';
+  }
   var glyph = { '时区未知': 'globe', '开窗中': 'today', '今天没有窗口': 'none' }[info.main];
   var mainHtml = glyph ? statusGlyph(glyph, info.main) : (/ 开窗$/.test(info.main) ? statusGlyph('clock', info.main, info.main.replace(/ 开窗$/, '')) : escapeHtml(info.main));
   return '<b class="tide-status ' + info.cls + '">' + mainHtml + '</b>' +
@@ -757,10 +766,13 @@ function renderTideChart() {
     '<path class="tide-curve" clip-path="url(#tideFutureClip)" d="' + line + '"></path>' +
     '<path class="tide-curve tide-ebb" clip-path="url(#tidePastClip)" d="' + line + '"></path>' +
     '<line class="tide-base" x1="0" y1="92" x2="1440" y2="92"></line>';
+  if (window.trosaDesktop?.isDesktop) {
+    svg.insertAdjacentHTML('afterbegin', '<defs><pattern id="deskDots" width="12" height="5" patternUnits="userSpaceOnUse"><ellipse cx="5" cy="2" rx="2" ry=".85" fill="#777"/></pattern></defs><path d="' + area + '" fill="url(#deskDots)" opacity=".55"/>');
+  }
   var hrs = document.querySelector('#todayTideChart .tide-hrs');
   if (hrs) {
     var html = '';
-    for (var hh = 0; hh <= 24; hh += 3) html += '<span style="left:' + ((hh / 24) * 100).toFixed(2) + '%">' + (hh < 10 ? '0' : '') + hh + ':00</span>';
+    for (var hh = 0; hh <= 24; hh += 3) html += '<span style="left:' + ((hh / 24) * 100).toFixed(2) + '%">' + (hh < 10 ? '0' : '') + hh + (window.trosaDesktop?.isDesktop ? '' : ':00') + '</span>';
     hrs.innerHTML = html;
   }
   updateTideLines();
@@ -788,6 +800,13 @@ function updateTideCaption() {
     : (tideRoom && tideRoom.classList.contains('is-clear') ? (label + ' · 今天没有要跟进的客户') : (label + ' · 还没有客户设置时区'));
   var el = document.getElementById('todayTideCaption');
   if (el) el.textContent = text;
+  var deskClock = document.querySelector('#todayTideGrid .desk-clock time');
+  if (deskClock) {
+    deskClock.textContent = tideClock(t);
+    var deskWorking = document.querySelector('#todayTideGrid .desk-working');
+    deskWorking.querySelector('span').textContent = String(w.working).padStart(2, '0');
+    deskWorking.toggleAttribute('disabled', !w.working && deskWorking.getAttribute('aria-pressed') !== 'true');
+  }
   var chart = document.getElementById('todayTideChart');
   if (chart) {
     chart.setAttribute('aria-valuenow', String(Math.round(t)));
@@ -833,7 +852,7 @@ function hideTideGhost() {
 function tideSyncNarrow() {
   var chart = document.getElementById('todayTideChart');
   if (!chart) return;
-  var narrow = !!(window.matchMedia && window.matchMedia('(max-width: 820px)').matches);
+  var narrow = !window.trosaDesktop?.isDesktop && !!(window.matchMedia && window.matchMedia('(max-width: 820px)').matches);
   chart.setAttribute('tabindex', narrow ? '-1' : '0');
   chart.setAttribute('aria-hidden', narrow ? 'true' : 'false');
   if (narrow) clearTidePreview();
@@ -843,6 +862,19 @@ function initTodayTide() {
   var chart = document.getElementById('todayTideChart');
   if (!chart) return;
   _tideBound = true;
+  if (window.trosaDesktop?.isDesktop) {
+    chart.addEventListener('dblclick', clearTidePreview);
+    chart.insertAdjacentHTML('beforebegin', '<div class="desk-clock"><time></time><span>本地时间</span><button type="button">返回现在</button></div>');
+    chart.insertAdjacentHTML('afterend', '<button type="button" class="desk-working" aria-pressed="false"><span></span><small>上班中</small></button>');
+    var grid = document.getElementById('todayTideGrid');
+    grid.querySelector('.desk-clock button').addEventListener('click', clearTidePreview);
+    grid.querySelector('.desk-working').addEventListener('click', function() {
+      if (grid.querySelector('.is-selection-mode')) return;
+      var limited = grid.classList.toggle('desk-filter');
+      this.setAttribute('aria-pressed', String(limited));
+      this.querySelector('small').textContent = limited ? '显示全部' : '上班中';
+    });
+  }
   var dragging = false;
   chart.addEventListener('pointerdown', function(e) {
     dragging = true;
@@ -1100,6 +1132,10 @@ function renderTodayTasks(reminders) {
   // (a brand-new member has no customers at all), so the room drops them.
   var tideRoom = document.getElementById('todayRoom');
   if (tideRoom) tideRoom.classList.toggle('is-clear', isEmpty);
+  if (window.trosaDesktop?.isDesktop && tideRoom) {
+    var filtered = tideRoom.querySelector('.desk-filter .desk-working');
+    if (filtered) filtered.click();
+  }
   if (window.trosaDesktop?.isDesktop && tideRoom) {
     var recent = tideRoom.querySelector('.today-more');
     if (recent && !recent.dataset.initialized) {

@@ -186,7 +186,13 @@ function applyNavOrder(saved) {
   if (!container) return;
   var items = {};
   container.querySelectorAll('[data-nav-page]').forEach(function(el) { items[el.dataset.navPage] = el; });
-  if (!_defaultNavOrder) _defaultNavOrder = Object.keys(items);
+  if (!_defaultNavOrder) {
+    _defaultNavOrder = Object.keys(items);
+    if (window.trosaDesktop?.isDesktop && items.customers && items.inbox) {
+      _defaultNavOrder.splice(_defaultNavOrder.indexOf('customers'), 1);
+      _defaultNavOrder.splice(_defaultNavOrder.indexOf('inbox'), 0, 'customers');
+    }
+  }
   var order = (saved || []).filter(function(page, i, all) { return items[page] && all.indexOf(page) === i; });
   _defaultNavOrder.forEach(function(page, index) {
     if (order.indexOf(page) >= 0) return;

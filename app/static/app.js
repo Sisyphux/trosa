@@ -2,7 +2,7 @@
 // ========== 客户跟进提醒系统 - 应用逻辑 ==========
 if (window.trosaDesktop?.isDesktop) {
   document.documentElement.dataset.desktop = window.trosaDesktop.platform || 'desktop';
-  ['desktop', 'desktop-customers', 'desktop-inbox', 'desktop-secondary'].forEach(function(name) {
+  ['desktop', 'desktop-customers', 'desktop-inbox', 'desktop-secondary', 'desktop-refined'].forEach(function(name) {
     var style = document.createElement('link');
     style.rel = 'stylesheet';
     style.href = '/' + name + '.css' + new URL(document.currentScript.getAttribute('src'), document.baseURI).search;
@@ -3648,6 +3648,8 @@ function desktopActionMenu(parent, buttons, id, label) {
 
 // Keep the desktop toolbar aligned with the page chosen through any route.
 if (window.trosaDesktop?.isDesktop) {
+  document.querySelector('.desktop-nav [data-desktop-page="dashboard"]').textContent = '今日';
+  document.querySelector('.desktop-nav [data-desktop-page="dialogue"]').textContent = '收件箱';
   var noteButton = document.querySelector('.dialogue-note-btn[onclick="startDialogueNote()"]');
   noteButton.append('问助手');
   noteButton.setAttribute('aria-label', '问助手');
@@ -3679,6 +3681,8 @@ if (window.trosaDesktop?.isDesktop) {
   calendarKey.setAttribute('aria-label', '日历');
   calendarKey.removeAttribute('title');
   document.querySelector('.desktop-nav').after(calendarKey);
+  var primaryNav = document.querySelector('.desktop-nav');
+  primaryNav.insertBefore(primaryNav.querySelector('[data-desktop-page="customers"]'), primaryNav.querySelector('[data-desktop-page="dialogue"]'));
   var inboxBadge = document.createElement('span');
   inboxBadge.id = 'desktopInboxCount';
   document.querySelector('.desktop-nav [data-desktop-page="dialogue"]').append(inboxBadge);
@@ -3690,6 +3694,7 @@ if (window.trosaDesktop?.isDesktop) {
     if (event.target.closest('button')) toolsMenu.hidePopover();
   });
   document.getElementById('globalPageSearch').setAttribute('placeholder', '搜索客户、沟通或待办');
+  searchKey.insertAdjacentHTML('beforeend', '<span class="desk-search-label">搜索</span>');
   searchKey.title = window.trosaDesktop.platform === 'darwin' ? '搜索 (⌘K)' : '搜索 (Ctrl+K)';
   searchKey.setAttribute('aria-label', '搜索');
   document.getElementById('roomIndexTitle').textContent = '搜索';
