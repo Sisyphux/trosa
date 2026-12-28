@@ -75,6 +75,30 @@
           }
         }
       }
+    },
+    "quote": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ],
+      "description": "The excerpt of an earlier message the human replied to. The server validates it and stores it on the human message as hints.quote so the assistant knows which sentence the answer is about.",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "message_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
     }
   }
 }

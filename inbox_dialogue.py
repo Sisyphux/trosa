@@ -49,6 +49,8 @@ MAX_SUMMARY = 2000
 MAX_REFS = 50
 MAX_ATTACHMENTS = 5
 MAX_SUGGESTED = 3
+MAX_QUOTE_TEXT = 500
+MAX_QUOTE_AUTHOR = 40
 REF_TYPES = ('prospect', 'customer', 'message', 'action_receipt', 'file', 'thread')
 MAX_DRAFT_ATTACHMENTS = 10
 DRAFT_CHANGE_FIELDS = ('to', 'subject', 'body', 'attachments')
@@ -330,6 +332,33 @@ def _draft_hints(value, *, customer_thread=False):
     clean = dict(hints)
     clean['draft'] = draft
     return clean
+
+
+def _quote(value):
+    """The excerpt of an earlier message the human replied to (stored in hints.quote).
+
+    Only a short passage travels with the reply: the UI attaches it so sela knows
+    which sentence the answer is about, and the thread keeps it for the human.
+    ``message_id`` names the quoted message when the client knows it; it is not
+    required because the excerpt alone is what the assistant reads.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise DialogueError('invalid_request', 'quote 必须是对象')
+    text = _hint_text(value.get('text'), field='quote.text', minimum=1, maximum=MAX_QUOTE_TEXT)
+    author = value.get('author')
+    if author is not None:
+        author = _hint_text(author, field='quote.author', minimum=1, maximum=MAX_QUOTE_AUTHOR)
+    message_id = value.get('message_id')
+    if message_id is not None and not _is_uuid(message_id):
+        raise DialogueError('invalid_request', 'quote.message_id 无效')
+    out = {'text': text}
+    if author:
+        out['author'] = author
+    if message_id:
+        out['message_id'] = str(message_id)
+    return out
 
 
 def _draft_confirmation(value):
@@ -1096,10 +1125,13 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
     seen = _seen_revision(payload.get('seen_revision'), required=True)
     attachment_ids = _attachment_ids(payload.get('attachment_ids'))
     draft = _draft_confirmation(payload.get('draft'))
+    quote = _quote(payload.get('quote'))
     hash_payload = {'op': 'reply', 'thread_id': thread_id, 'text': text,
                     'seen_revision': seen, 'attachment_ids': attachment_ids}
     if draft is not None:
         hash_payload['draft'] = draft
+    if quote is not None:
+        hash_payload['quote'] = quote
     request_hash = _hash(hash_payload)
     # PostgreSQL row locks at this point: two draft confirmations on the same
     # (or same-subject) archived thread must serialize so revision, seq and the
@@ -1149,6 +1181,8 @@ def reply_human(conn, *, thread_id, payload, idempotency_key=None, actor='',
             'draft_id': draft['draft_id'], **fields,
             'changed': draft_changes(card['fields'], fields),
         }}
+    if quote is not None:
+        hints = {**(hints or {}), 'quote': quote}
     seq = _next_seq(conn, thread_id)
     now = _now()
     if reopen_after_confirm:
@@ -1199,8 +1233,10 @@ def resume_thread(conn, *, thread_id, payload, idempotency_key=None, actor='',
     text = _text(payload.get('text'), field='text')
     seen = _seen_revision(payload.get('seen_revision'), required=True)
     attachment_ids = _attachment_ids(payload.get('attachment_ids'))
+    quote = _quote(payload.get('quote'))
     request_hash = _hash({'op': 'resume', 'thread_id': thread_id, 'text': text,
-                          'seen_revision': seen, 'attachment_ids': attachment_ids})
+                          'seen_revision': seen, 'attachment_ids': attachment_ids,
+                          **({'quote': quote} if quote is not None else {})})
     row = _thread_row(conn, thread_id, for_update=is_postgres())
     replay = _receipt_replay(conn, 'resume', idempotency_key, request_hash)
     if replay is not None:
@@ -1244,7 +1280,8 @@ def resume_thread(conn, *, thread_id, payload, idempotency_key=None, actor='',
         attachments = attachment_lookup(conn, attachment_ids) or []
     message_id = _insert_message(
         conn, thread_id=thread_id, seq=seq, role='human', text=text,
-        actor=actor or None, attachments=attachments, awaiting_after='sela',
+        actor=actor or None, hints=({'quote': quote} if quote is not None else None),
+        attachments=attachments, awaiting_after='sela',
         idempotency_key=idempotency_key, created_at=now,
     )
     _touch_thread(conn, thread_id, revision=seq, awaiting='sela', updated_at=now)

@@ -1,0 +1,79 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18196",
+  "generatedAt": "2026-12-28T02:19:54.352Z",
+  "checks": [
+    {
+      "id": "thread-created",
+      "title": "建好一条测试对话（虚构公司，只写隔离开发库）",
+      "pass": true,
+      "detail": "thread=cf959ae6-adad-44af-863f-6c0b214c542c"
+    },
+    {
+      "id": "assistant-paragraph-present",
+      "title": "助手消息里有可选的正文",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "quote-appears-on-selection",
+      "title": "选中消息里的文字后，这段话直接挂到回复框上方",
+      "pass": true,
+      "detail": "助手｜的。公开的提单数据里能查到加拿大这家"
+    },
+    {
+      "id": "reply-carries-quote",
+      "title": "发出的回复带着 quote",
+      "pass": true,
+      "detail": "{\"text\":\"的。公开的提单数据里能查到加拿大这家\",\"author\":\"助手\",\"message_id\":\"53efd2c3-ee58-46ac-82e0-c95ff94915d6\"}"
+    },
+    {
+      "id": "reply-status-ok",
+      "title": "回复接口返回成功",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "stored-quote-on-message",
+      "title": "存下来的这条人消息带 hints.quote",
+      "pass": true,
+      "detail": "{\"author\":\"助手\",\"message_id\":\"53efd2c3-ee58-46ac-82e0-c95ff94915d6\",\"text\":\"的。公开的提单数据里能查到加拿大这家\"}"
+    },
+    {
+      "id": "sent-message-shows-quote",
+      "title": "回复里显示出被引用的原话",
+      "pass": true,
+      "detail": "助手的。公开的提单数据里能查到加拿大这家"
+    },
+    {
+      "id": "quote-cleared-after-send",
+      "title": "发出后回复框上方的引用收起",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "quote-can-be-cancelled",
+      "title": "引用能取消：「×」之后回复框上方不再挂着它",
+      "pass": true,
+      "detail": "attached=true close=true cleared=true"
+    },
+    {
+      "id": "no-page-errors",
+      "title": "页面没有脚本错误",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "screenshots": [
+    "01-selection-menu.png",
+    "02-quoted-composer.png",
+    "03-sent-with-quote.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "summary": {
+    "total": 10,
+    "passed": 10,
+    "failed": 0
+  }
+}

@@ -120,6 +120,7 @@ let listMode = 'ok';       // 'ok' | 'empty' | 'error'
 let listNextCursor = null;
 let replyMode = 'success'; // 'success' | 'conflict'
 let replyPosts = 0;
+const replyBodies = [];
 let closePosts = 0;
 let resumePosts = 0;
 
@@ -158,12 +159,22 @@ win.fetch = async (url, options) => {
     }
     if (method === 'POST' && /\/reply$/.test(target)) {
       replyPosts += 1;
+      let replyPayload = {};
+      try { replyPayload = JSON.parse((options && options.body) || '{}'); } catch (error) { replyPayload = {}; }
+      replyBodies.push(replyPayload);
       if (replyMode === 'conflict') {
         return errorResponse({ error: { code: 'thread_changed', message: '对话已被更新',
           details: { current_revision: 3, current_awaiting: 'human' } } }, 409);
       }
       const repliedId = decodeURIComponent(target.split('/api/inbox/threads/')[1].split('/')[0]);
       const replied = Object.assign({}, threads[repliedId], { awaiting: 'sela', revision: 3 });
+      if (replyPayload.quote) {
+        replied.messages = (replied.messages || []).concat([{
+          id: 'm-quote-' + replyPosts, thread_id: repliedId, seq: (replied.messages || []).length + 1,
+          role: 'human', text: replyPayload.text || '', suggested_replies: [], refs: [],
+          hints: { quote: replyPayload.quote }, attachments: [], created_at: now(),
+        }]);
+      }
       threads[repliedId] = replied;
       const summary = summaries.find((item) => item.id === repliedId);
       if (summary) Object.assign(summary, { awaiting: 'sela', revision: 3 });
@@ -342,6 +353,50 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.equal(win.dialogueSelectedId, B, '点下一条等你应切到 B');
   assert.equal(threadPane.querySelectorAll('.dialogue-dossier').length, 0, '没有公司资料时不出卷宗栏');
   await win.selectDialogueThread(A);
+
+  // 引用回复：选中消息里一句话就挂到回复框上方（不用再点按钮），发送请求带 quote，
+  // 发出去的消息显示原话，发出后收起。
+  const composer = () => doc.getElementById('dialogueComposer');
+  assert.equal(composer().querySelector('.dialogue-composer-quote'), null, '没选字时回复框上方不挂块');
+  const quotedMessageId = '11111111-2222-4333-8444-555555555555';
+  win.setDialogueQuote({ text: '要不要排除 Northwind？', author: '助手', messageId: quotedMessageId }, { keepFocus: true });
+  const quoteBlock = composer().querySelector('.dialogue-composer-quote');
+  assert.ok(quoteBlock, '挂上引用后回复框上方应有引用块');
+  assert.equal(quoteBlock.querySelector('.dialogue-composer-quote-who').textContent, '助手');
+  assert.equal(quoteBlock.querySelector('.dialogue-composer-quote-text').textContent, '要不要排除 Northwind？');
+  doc.getElementById('dialogueReplyInput').value = '排除，它不是我们的客户';
+  const quoteBefore = replyBodies.length;
+  await win.submitDialogueReply({ preventDefault() {} });
+  const quotedBody = replyBodies[quoteBefore] || {};
+  assert.deepEqual(quotedBody.quote, { text: '要不要排除 Northwind？', author: '助手', message_id: quotedMessageId },
+    '发送的请求应带上 quote');
+  assert.equal(composer().querySelector('.dialogue-composer-quote'), null, '发送后引用块应收起');
+  const sentQuote = threadPane.querySelector('.dialogue-msg--human .dialogue-msg-quote');
+  assert.ok(sentQuote, '发出去的消息里应显示被引用的原话');
+  assert.ok(sentQuote.textContent.includes('要不要排除 Northwind？'), sentQuote.textContent);
+  win.clearDialogueQuote();
+
+  // 取消引用：挂上再取消，下一条回复的请求里就没有 quote。
+  win.setDialogueQuote({ text: '请再确认一下。', author: '助手' }, { keepFocus: true });
+  assert.ok(composer().querySelector('.dialogue-composer-quote'), '应能再次挂上引用');
+  assert.ok(composer().querySelector('.dialogue-composer-quote-close'), '引用块应有取消按钮');
+  win.clearDialogueQuote();
+  assert.equal(composer().querySelector('.dialogue-composer-quote'), null, '取消后引用块应消失');
+  doc.getElementById('dialogueReplyInput').value = '确认过了';
+  const plainBefore = replyBodies.length;
+  await win.submitDialogueReply({ preventDefault() {} });
+  assert.equal(replyBodies[plainBefore].quote, undefined, '取消后发送的请求不带 quote');
+
+  // 引用跟着草稿保存：切走再切回来，引用还在；别的对话不显示这条的引用。
+  win.setDialogueQuote({ text: 'Northwind 是不是已经排除了？', author: '助手' }, { keepFocus: true });
+  await win.selectDialogueThread(B);
+  assert.equal(composer().querySelector('.dialogue-composer-quote'), null, '另一条对话不该显示这条的引用');
+  await win.selectDialogueThread(A);
+  assert.ok(composer().querySelector('.dialogue-composer-quote'), '切回来草稿里的引用应还在');
+  assert.ok(composer().querySelector('.dialogue-composer-quote').textContent.includes('Northwind'));
+  win.clearDialogueQuote();
+  doc.getElementById('dialogueReplyInput').value = '';
+  win.dialogueDraftChanged('');
 
   // 归档的对话：这一句走 /resume，发出去提示已重新打开，而不是另开一条。
   await win.selectDialogueThread(D);

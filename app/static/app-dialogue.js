@@ -38,6 +38,9 @@ var dialogueConflictNote = null;
 var dialogueMobileView = 'list';
 // 每条对话各自留一份没发出去的草稿（文字 + 附件）；「和 sela 说」用 'note' 这个键。
 var dialogueDrafts = {};
+// 回复框上方挂着的那句引用：{text, author, messageId}。发送时随回复一起交给助手。
+var dialogueQuote = null;
+var dialogueQuoteScope = null;
 var dialogueSearchQuery = '';
 var dialogueSearchTimer = null;
 var dialogueFilter = 'all';
@@ -82,14 +85,17 @@ function dialogueCurrentDraftKey() {
 function dialogueStoreDraft() {
   var key = dialogueCurrentDraftKey();
   if (!key) return;
-  if (!dialogueDraft && !dialogueAttachments.length) { delete dialogueDrafts[key]; return; }
-  dialogueDrafts[key] = { text: String(dialogueDraft || ''), attachments: dialogueAttachments.slice() };
+  var quote = dialogueQuoteScope === key ? dialogueQuote : null;
+  if (!dialogueDraft && !dialogueAttachments.length && !quote) { delete dialogueDrafts[key]; return; }
+  dialogueDrafts[key] = { text: String(dialogueDraft || ''), attachments: dialogueAttachments.slice(), quote: quote };
 }
 
 function dialogueLoadDraft(key) {
   var entry = key ? dialogueDrafts[key] : null;
   dialogueDraft = entry ? String(entry.text || '') : '';
   dialogueAttachments = entry && Array.isArray(entry.attachments) ? entry.attachments.slice() : [];
+  dialogueQuote = entry && entry.quote ? entry.quote : null;
+  dialogueQuoteScope = key && dialogueQuote ? key : null;
 }
 
 function dialogueReleaseAttachments(list) {
@@ -107,6 +113,8 @@ function dialogueClearDraft(key) {
   if (dialogueCurrentDraftKey() === key) {
     dialogueDraft = '';
     dialogueAttachments = [];
+    dialogueQuote = null;
+    dialogueQuoteScope = null;
     // 文本框本身也要清掉：否则刷新对话/切换时 captureDialogueDraftFromInput 又会把旧字读回来。
     var input = document.getElementById('dialogueReplyInput');
     if (input) input.value = '';
@@ -1719,7 +1727,7 @@ function dialogueWorkbuddyComposerHtml() {
 }
 
 function dialogueComposerHtml(placeholder) {
-  return dialogueComposerFormHtml({ label: '回复', rows: 1, submitLabel: '发送', placeholder: placeholder || '' });
+  return dialogueComposerFormHtml({ label: '回复', rows: 1, submitLabel: '发送', placeholder: placeholder || '', quote: true });
 }
 
 // 回复框与新开对话共用一个输入框：文字、附件、发送在同一个框里。
@@ -1727,6 +1735,7 @@ function dialogueComposerFormHtml(opts) {
   return '<form class="dialogue-composer" id="dialogueComposer" onsubmit="return submitDialogueReply(event)">' +
     '<span class="dialogue-composer-who" aria-hidden="true">答</span>' +
     '<div class="dialogue-field">' +
+      (opts.quote ? dialogueComposerQuoteHtml() : '') +
       dialogueComposerAttachmentsHtml() +
       '<label class="sr-only" for="dialogueReplyInput">' + escapeHtml(opts.label) + '</label>' +
       '<textarea id="dialogueReplyInput" class="dialogue-reply-input" rows="' + opts.rows + '"' +
@@ -1794,6 +1803,113 @@ async function dropDialogueAttachment(event) {
   for (var i = 0; i < files.length; i++) await sendDialogueAttachment(files[i], null);
   return false;
 }
+
+// 引用：选中消息里一段话，点「引用」把它提到回复框上方，答的就是这一句。
+// 引用只是随回复带上的一个摘录（hints.quote），不改消息本身，发完就收起。
+function dialogueComposerQuoteHtml() {
+  if (!dialogueQuote) return '';
+  var who = dialogueQuote.author || '';
+  return '<div class="dialogue-composer-quote" role="group" aria-label="正在引用">' +
+    '<span class="dialogue-composer-quote-bar" aria-hidden="true"></span>' +
+    '<span class="dialogue-composer-quote-body">' +
+      (who ? '<span class="dialogue-composer-quote-who">' + escapeHtml(who) + '</span>' : '') +
+      '<span class="dialogue-composer-quote-text">' + escapeHtml(dialogueQuote.text) + '</span>' +
+    '</span>' +
+    '<button type="button" class="dialogue-composer-quote-close" aria-label="取消引用"' +
+      ' title="取消引用" onclick="clearDialogueQuote()">' + uiIcon('close') + '</button>' +
+  '</div>';
+}
+
+// 发给后端的引用：只带摘录、出处和（知道的话）被引用那条消息的 id。
+function dialogueQuotePayload() {
+  if (!dialogueQuote) return null;
+  var payload = { text: dialogueQuote.text };
+  if (dialogueQuote.author) payload.author = dialogueQuote.author;
+  // 后端只收 UUID；id 不对就当没有，别为了一个出处让整条回复发不出去。
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(dialogueQuote.messageId || '')) {
+    payload.message_id = dialogueQuote.messageId;
+  }
+  return payload;
+}
+
+function setDialogueQuote(quote, opts) {
+  if (!quote || !String(quote.text || '').trim()) return;
+  dialogueQuote = {
+    text: String(quote.text).trim().slice(0, 500),
+    author: String(quote.author || '').slice(0, 40),
+    messageId: String(quote.messageId || '')
+  };
+  dialogueQuoteScope = dialogueCurrentDraftKey();
+  renderDialogueComposerQuote();
+  dialogueStoreDraft();
+  // 拖选时自动挂上的引用不抢焦点，免得选到一半光标跳进输入框。
+  if (opts && opts.keepFocus) return;
+  var input = document.getElementById('dialogueReplyInput');
+  if (input) input.focus();
+}
+
+function clearDialogueQuote() {
+  dialogueQuote = null;
+  dialogueQuoteScope = null;
+  renderDialogueComposerQuote();
+  dialogueStoreDraft();
+  var input = document.getElementById('dialogueReplyInput');
+  if (input) input.focus();
+}
+
+// 只换引用块这一块，不重绘整条对话：选中、取消时输入框里的字和光标都留在原处。
+function renderDialogueComposerQuote() {
+  var field = document.querySelector('#dialogueComposer .dialogue-field');
+  if (!field) return;
+  var existing = field.querySelector('.dialogue-composer-quote');
+  var html = dialogueComposerQuoteHtml();
+  if (!html) { if (existing) existing.remove(); return; }
+  if (!existing) {
+    field.insertAdjacentHTML('afterbegin', html);
+    return;
+  }
+  var holder = document.createElement('div');
+  holder.innerHTML = html;
+  field.replaceChild(holder.firstElementChild, existing);
+}
+
+// 从当前选中的文字拼出一句引用；不在消息正文里选字就返回 null。
+function dialogueQuoteFromSelection() {
+  var selection = window.getSelection && window.getSelection();
+  if (!selection || !selection.rangeCount || selection.isCollapsed) return null;
+  var text = String(selection.toString() || '').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+  var node = selection.getRangeAt(0).commonAncestorContainer;
+  var el = node && (node.nodeType === 1 ? node : node.parentNode);
+  var body = el && el.closest ? el.closest('.dialogue-msg-body') : null;
+  var msg = body && body.closest ? body.closest('.dialogue-msg') : null;
+  if (!msg) return null;
+  var role = msg.getAttribute('data-role') || 'sela';
+  var author = role === 'human' ? '你说' : (role === 'system' ? '系统' : '助手');
+  return { text: text, author: author, messageId: msg.getAttribute('data-message-id') || '' };
+}
+
+// 选中消息里的一段话，就直接挂到回复框上方；不用再点一个按钮。
+// 松手或松开键盘时才取选区：拖选、双击、键盘选字都会走到这里。
+function dialogueQuotePick(event) {
+  if (dialogueNoteMode || !dialogueThread) return;
+  // 点在回复框里（比如点「×」取消）不是在选字，别把刚取消的引用又挂回来。
+  var target = event && event.target;
+  if (target && target.closest && target.closest('#dialogueComposer')) return;
+  if (!document.querySelector('#dialogueComposer .dialogue-field')) return;
+  var quote = dialogueQuoteFromSelection();
+  if (!quote) return;
+  // 同一句已经挂着就不重复渲染；换了一句就替换。
+  if (dialogueQuote && dialogueQuote.text === quote.text && dialogueQuote.messageId === quote.messageId) return;
+  setDialogueQuote(quote, { keepFocus: true });
+}
+
+document.addEventListener('mouseup', function(event) {
+  window.setTimeout(function() { dialogueQuotePick(event); }, 0);
+});
+document.addEventListener('keyup', function(event) {
+  if (event.shiftKey || (event.ctrlKey && /^Arrow/.test(event.key))) dialogueQuotePick(event);
+});
 
 function dialogueComposerAttachmentsHtml() {
   return dialogueAttachments.length
@@ -2072,11 +2188,16 @@ function renderDialogueMessageHtml(message, index, messages, focus) {
   var previous = Array.isArray(messages) && index > 0 ? messages[index - 1] : null;
   var continued = previous && String(previous.role || 'system') === role && role !== 'system';
   var messageText = draftHtml ? dialogueDraftIntroText(message.text || '') : (message.text || '');
-  return '<div class="dialogue-msg dialogue-msg--' + escapeHtml(role) + (continued ? ' is-cont' : '') + (focus ? ' is-focus' : '') + '" data-role="' + escapeHtml(role) + '">' +
+  // 这条回复引用了哪一句（人选中一段话再回复时才有）。
+  var quote = message.hints && typeof message.hints === 'object' ? message.hints.quote : null;
+  var quoteHtml = quote && typeof quote === 'object' && quote.text ? String(quote.text) : '';
+  var quoteAuthor = quoteHtml && quote.author ? String(quote.author) : '';
+  return '<div class="dialogue-msg dialogue-msg--' + escapeHtml(role) + (continued ? ' is-cont' : '') + (focus ? ' is-focus' : '') + '" data-role="' + escapeHtml(role) + '" data-message-id="' + escapeHtml(message.id || '') + '">' +
       '<div class="dialogue-msg-head"><span class="dialogue-msg-who">' + escapeHtml(who) + '</span>' +
         dialogueClockHtml(message.created_at) +
         (focus ? '<span class="dialogue-msg-ask">等你回答</span>' : '') + '</div>' +
       '<div class="dialogue-msg-body">' +
+        (quoteHtml ? '<div class="dialogue-msg-quote" title="引用的原话"><span>' + escapeHtml(quoteAuthor) + '</span>' + escapeHtml(quoteHtml) + '</div>' : '') +
         (messageText ? '<div class="dialogue-msg-text">' + dialogueTextHtml(messageText, focus) + '</div>' : '') +
         (draftHtml ? '<div class="dialogue-draft">' + draftHtml + '</div>' : '') +
         (attachments ? '<div class="dialogue-msg-attachments">' + attachments + '</div>' : '') +
@@ -2590,6 +2711,8 @@ async function submitDialogueReply(event) {
   var body = { text: text, seen_revision: dialogueThread.revision };
   var attachmentIds = dialogueAttachments.map(function(a) { return a.file_object_id; }).filter(Boolean);
   if (attachmentIds.length) body.attachment_ids = attachmentIds;
+  // 引用随这一条回复一起交给助手：它看得到人答的是哪一句。
+  if (dialogueQuote) body.quote = dialogueQuotePayload();
   var sent;
   try {
     // 已归档的对话：这一句就是重新打开它，历史留在原处，不当成新对话。
