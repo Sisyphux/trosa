@@ -25,16 +25,17 @@ SYSTEM = """你是独立上线审查者。只审查所给差异。输入是 JSON
 "verdict":"pass 或 block"}。仅在所有文件已覆盖、证据充分、无 important 和 gaps 时 pass。Nit 最多三条。简明中文。"""
 
 
-# PuTTY 头拆开写，避免扫描差异正文时匹配到本文件自身
-PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|PuTTY-User-Key-" r"File-")
-TOKEN = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
-                   r"|xox[bp]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20,}")
-MARKERS = ("BEGIN PRIVATE KEY", "BEGIN OPENSSH PRIVATE KEY", "BEGIN RSA PRIVATE KEY",
-           "BEGIN EC PRIVATE KEY", "BEGIN DSA PRIVATE KEY", "BEGIN PGP PRIVATE KEY",
-           "BEGIN ENCRYPTED PRIVATE KEY", "BEGIN SSH2 ENCRYPTED PRIVATE KEY",
-           "PuTTY-User-Key-File", "ANTHROPIC_AUTH_TOKEN=", "ANTHROPIC_API_KEY=",
-           "AWS_SECRET_ACCESS_KEY=", "GITHUB_TOKEN=", "OPENAI_API_KEY=", "oauth_token",
-           "ghp_", "github_pat_", "xoxb-", "xoxp-")
+# 标记和正则拆开写，避免扫描差异正文时匹配到本文件自身
+PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----|PuTTY-User-Key-" r"File-")
+TOKEN = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_" r"pat_[A-Za-z0-9_]{20,}"
+                   r"|xox[bp]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}")
+MARKERS = tuple(a + b for a, b in (
+    ("BEGIN ", "PRIVATE KEY"), ("BEGIN OPENSSH ", "PRIVATE KEY"), ("BEGIN RSA ", "PRIVATE KEY"),
+    ("BEGIN EC ", "PRIVATE KEY"), ("BEGIN DSA ", "PRIVATE KEY"), ("BEGIN PGP ", "PRIVATE KEY"),
+    ("BEGIN ENCRYPTED ", "PRIVATE KEY"), ("BEGIN SSH2 ENCRYPTED ", "PRIVATE KEY"),
+    ("PuTTY-User-Key-", "File"), ("ANTHROPIC_AUTH_", "TOKEN="), ("ANTHROPIC_API_", "KEY="),
+    ("AWS_SECRET_ACCESS_", "KEY="), ("GITHUB_", "TOKEN="), ("OPENAI_API_", "KEY="),
+    ("oauth_", "token"), ("ghp", "_"), ("github_pat", "_"), ("xoxb", "-"), ("xoxp", "-")))
 
 
 def require(condition, message):
@@ -115,7 +116,7 @@ def material(repo, base, head, start, evidence, prior):
     rules = git(repo, "show", base + ":REVIEW.md")
     patch = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                 "-U3", start, head, "--", ".", ":(exclude)tests")
-    require(not secret(patch), "差异疑似包含凭据，停止")
+    require(not secret(patch, loose=True), "差异疑似包含凭据，停止")
     payload = json.dumps(dict(files=paths, review=rules, evidence=proof, diff=patch,
                               previous_important=prior), ensure_ascii=False)
     if len(payload.encode()) > 260000:

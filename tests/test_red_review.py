@@ -167,17 +167,22 @@ class ReviewTests(unittest.TestCase):
                 rr.safe_evidence(proof, self.root)
 
     def test_diff_body_with_private_key_refused(self):
-        (self.root / "notes.txt").write_text("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n")
-        self.git("add", "notes.txt")
-        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "notes")
-        with patch.object(rr, "invoke", return_value=self.report) as call:
-            with self.assertRaisesRegex(ValueError, "差异疑似包含凭据"):
-                rr.run(self.args)
-            self.assertEqual(call.call_count, 0)
+        for body in ("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n",
+                     "-----BEGIN PGP PRIVATE KEY BLOCK-----\nabc\n",
+                     "AWS_SECRET_ACCESS_KEY=abc\n"):
+            (self.root / "notes.txt").write_text(body)
+            self.git("add", "notes.txt")
+            self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "notes")
+            self.args.base = self.git("rev-parse", "HEAD^")
+            with patch.object(rr, "invoke", return_value=self.report) as call:
+                with self.assertRaisesRegex(ValueError, "差异疑似包含凭据"):
+                    rr.run(self.args)
+                self.assertEqual(call.call_count, 0)
 
     def test_encrypted_key_markers_refused(self):
         for marker in ("-----BEGIN ENCRYPTED PRIVATE KEY-----", "PuTTY-User-Key-File-2: ssh-rsa",
-                       "ghp_" + "a" * 24):
+                       "ghp_" + "a" * 24, "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+                       "sk-ant-api03-" + "a" * 30):
             proof = self.root / "proof.txt"
             proof.write_text("证据 " + marker)
             with self.assertRaisesRegex(ValueError, "凭据"):
