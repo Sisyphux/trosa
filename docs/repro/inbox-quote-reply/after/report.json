@@ -1,0 +1,86 @@
+{
+  "label": "after",
+  "url": "http://127.0.0.1:18196",
+  "generatedAt": "2026-12-28T03:15:28.510Z",
+  "checks": [
+    {
+      "id": "thread-created",
+      "title": "建好一条测试对话（虚构公司，只写隔离开发库）",
+      "pass": true,
+      "detail": "thread=48c963f1-50fc-40c5-9088-8b758ee3639c"
+    },
+    {
+      "id": "assistant-paragraph-present",
+      "title": "助手消息里有可选的正文",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "quote-appears-on-selection",
+      "title": "选中消息里的文字后，这段话直接挂到回复框上方",
+      "pass": true,
+      "detail": "助手｜的。公开的提单数据里能查到加拿大这家"
+    },
+    {
+      "id": "reply-carries-quote",
+      "title": "发出的回复带着 quote",
+      "pass": true,
+      "detail": "{\"text\":\"的。公开的提单数据里能查到加拿大这家\",\"author\":\"助手\",\"message_id\":\"55553cf4-ecfe-42e0-85fe-4356af880ab9\"}"
+    },
+    {
+      "id": "reply-status-ok",
+      "title": "回复接口返回成功",
+      "pass": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "stored-quote-on-message",
+      "title": "存下来的这条人消息带 hints.quote",
+      "pass": true,
+      "detail": "{\"author\":\"助手\",\"message_id\":\"55553cf4-ecfe-42e0-85fe-4356af880ab9\",\"text\":\"的。公开的提单数据里能查到加拿大这家\"}"
+    },
+    {
+      "id": "sent-message-shows-quote",
+      "title": "回复里显示出被引用的原话",
+      "pass": true,
+      "detail": "助手的。公开的提单数据里能查到加拿大这家"
+    },
+    {
+      "id": "quote-cleared-after-send",
+      "title": "发出后回复框上方的引用收起",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "quote-can-be-cancelled",
+      "title": "引用能取消：「×」之后回复框上方不再挂着它",
+      "pass": true,
+      "detail": "attached=true close=true cleared=true"
+    },
+    {
+      "id": "quote-appears-on-touch-selection",
+      "title": "手机上长按选字松手后也挂上引用，窄屏不横向溢出",
+      "pass": true,
+      "detail": "有的。公开的提单数据里能 overflow=false"
+    },
+    {
+      "id": "no-page-errors",
+      "title": "页面没有脚本错误",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "screenshots": [
+    "01-selection.png",
+    "02-quoted-composer.png",
+    "03-sent-with-quote.png",
+    "04-touch-selection.png"
+  ],
+  "pageErrors": [],
+  "browser": "chromium 153.0.8010.12",
+  "summary": {
+    "total": 11,
+    "passed": 11,
+    "failed": 0
+  }
+}
