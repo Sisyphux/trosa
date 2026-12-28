@@ -1,13 +1,13 @@
 {
   "label": "before",
   "url": "http://127.0.0.1:18195",
-  "generatedAt": "2026-12-28T02:52:00.938Z",
+  "generatedAt": "2026-12-28T03:03:58.314Z",
   "checks": [
     {
       "id": "thread-created",
       "title": "建好一条测试对话（虚构公司，只写隔离开发库）",
       "pass": true,
-      "detail": "thread=8ef57993-2005-4a8e-abd2-daafe5444a62"
+      "detail": "thread=402715ab-1d7f-4d12-8b20-61e651cceacd"
     },
     {
       "id": "assistant-paragraph-present",
@@ -58,6 +58,12 @@
       "detail": "attached=false close=false cleared=true"
     },
     {
+      "id": "quote-appears-on-touch-selection",
+      "title": "手机上长按选字松手后也挂上引用，窄屏不横向溢出",
+      "pass": false,
+      "detail": "no block"
+    },
+    {
       "id": "no-page-errors",
       "title": "页面没有脚本错误",
       "pass": true,
@@ -67,13 +73,14 @@
   "screenshots": [
     "01-selection.png",
     "02-quoted-composer.png",
-    "03-sent-with-quote.png"
+    "03-sent-with-quote.png",
+    "04-touch-selection.png"
   ],
   "pageErrors": [],
   "browser": "chromium 153.0.8010.12",
   "summary": {
-    "total": 10,
+    "total": 11,
     "passed": 5,
-    "failed": 5
+    "failed": 6
   }
 }

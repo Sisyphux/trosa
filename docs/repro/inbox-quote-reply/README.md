@@ -29,15 +29,17 @@
 
 ## 证据
 
-- `before/report.json`：修复前退出码 **20**，5/10 项通过。`quote-appears-on-selection`、
+- `before/report.json`：修复前退出码 **20**，5/11 项通过。`quote-appears-on-selection`、
   `reply-carries-quote`、`stored-quote-on-message`、`sent-message-shows-quote`、
-  `quote-can-be-cancelled` 失败。`before/01-selection.png` 选区在消息上，回复框上方是空的。
-- `after/report.json`：修复后退出码 **0**，10/10 项通过。请求体带
+  `quote-can-be-cancelled`、`quote-appears-on-touch-selection` 失败。`before/01-selection.png`
+  选区在消息上，回复框上方是空的。
+- `after/report.json`：修复后退出码 **0**，11/11 项通过。请求体带
   `{"text":"…","author":"助手","message_id":"…"}`，存下来的这条人消息带 `hints.quote`，
   界面显示被引用的原话，发出后引用收起，点「×」能取消。
   `after/01-selection.png` 是选中文字后回复框上方已经挂上的引用，
   `after/02-quoted-composer.png` 是填好回复时引用仍挂在输入框上方，
-  `after/03-sent-with-quote.png` 是发出去的消息里保留的原话。
+  `after/03-sent-with-quote.png` 是发出去的消息里保留的原话，
+  `after/04-touch-selection.png` 是 390 宽手机视口下松手后挂上的引用（不横向溢出）。
 - 脚本：`tools/repro_inbox_quote_reply.cjs`（隔离开发服务 + 临时库 + 虚构对话
   `Sawers：等你回复`，不碰正式数据）。
 
@@ -54,5 +56,6 @@
 
 - jsdom 没有真实选区，挂引用的入口（松手后取选区）只在真实浏览器脚本里覆盖；jsdom 直接调
   `setDialogueQuote()` 断言引用块、请求体、草稿和清空，点「×」的完整点击路径也在真实浏览器脚本里。
-- 窄屏（390×844）用真实浏览器看过：引用块和输入框都能放下；未做专门的触屏拖选手势测试。
+- 手机上长按选字由 `touchend` 触发，脚本里用「选区 + 合成 touchend 事件」在 390×844 视口验证
+  挂上引用且不横向溢出；真机上的长按手势、拖两个选字手柄没有实测。
 - 只连本机隔离服务与临时 SQLite 库，未连正式服务器、未动正式数据。

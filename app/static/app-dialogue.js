@@ -1910,6 +1910,10 @@ document.addEventListener('mouseup', function(event) {
 document.addEventListener('keyup', function(event) {
   if (event.shiftKey || (event.ctrlKey && /^Arrow/.test(event.key))) dialogueQuotePick(event);
 });
+// 手机上长按选字不经过 mouseup：松手后等选区落定再取一次（拖动两个选字手柄也走这里）。
+document.addEventListener('touchend', function(event) {
+  window.setTimeout(function() { dialogueQuotePick(event); }, 350);
+});
 
 function dialogueComposerAttachmentsHtml() {
   return dialogueAttachments.length

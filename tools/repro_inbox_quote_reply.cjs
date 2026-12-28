@@ -244,6 +244,37 @@ async function main() {
       attachedAgain && closeVisible && clearedByClose,
       `attached=${attachedAgain} close=${closeVisible} cleared=${clearedByClose}`);
 
+    // 6) 手机上长按选字不经过 mouseup：松手（touchend）也要挂上引用。
+    await page.setViewportSize({ width: 390, height: 844 });
+    await settle(page);
+    const touchComposer = await page.evaluate(() => !!document.querySelector('#dialogueComposer .dialogue-field'));
+    if (touchComposer) {
+      await page.evaluate(() => {
+        const body = document.querySelector('#dialogueMessages .dialogue-msg--sela .dialogue-msg-text');
+        const textNode = body.querySelector('.dialogue-p') ? body.querySelector('.dialogue-p').firstChild : body.firstChild;
+        const range = document.createRange();
+        range.setStart(textNode, 0);
+        range.setEnd(textNode, Math.min(12, textNode.textContent.length));
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        const touch = new Touch({ identifier: 1, target: body, clientX: 10, clientY: 10 });
+        body.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], changedTouches: [touch] }));
+      });
+      await page.waitForTimeout(700);
+    }
+    const touchQuote = await page.evaluate(() => {
+      const block = document.querySelector('#dialogueComposer .dialogue-composer-quote');
+      return block ? { text: (block.querySelector('.dialogue-composer-quote-text') || {}).textContent || '',
+        overflow: document.documentElement.scrollWidth > window.innerWidth } : null;
+    });
+    check('quote-appears-on-touch-selection', '手机上长按选字松手后也挂上引用，窄屏不横向溢出',
+      !!touchQuote && touchQuote.text.length > 4 && !touchQuote.overflow,
+      touchQuote ? `${touchQuote.text.slice(0, 24)} overflow=${touchQuote.overflow}` : 'no block');
+    await shot('04-touch-selection.png');
+    await page.evaluate(() => { if (window.clearDialogueQuote) window.clearDialogueQuote(); });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     check('no-page-errors', '页面没有脚本错误', report.pageErrors.length === 0, report.pageErrors.join(' | '));
   } catch (error) {
     report.error = String((error && error.message) || error);

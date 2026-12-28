@@ -1,13 +1,13 @@
 {
   "label": "after",
   "url": "http://127.0.0.1:18196",
-  "generatedAt": "2026-12-28T02:51:42.196Z",
+  "generatedAt": "2026-12-28T03:03:38.955Z",
   "checks": [
     {
       "id": "thread-created",
       "title": "建好一条测试对话（虚构公司，只写隔离开发库）",
       "pass": true,
-      "detail": "thread=5466a93d-dc27-4bb6-946d-de3ae5388bd3"
+      "detail": "thread=a8a36393-ccb0-495d-b256-b0257fac3f73"
     },
     {
       "id": "assistant-paragraph-present",
@@ -25,7 +25,7 @@
       "id": "reply-carries-quote",
       "title": "发出的回复带着 quote",
       "pass": true,
-      "detail": "{\"text\":\"的。公开的提单数据里能查到加拿大这家\",\"author\":\"助手\",\"message_id\":\"8515a151-5735-45d6-a975-607a8b1cee4c\"}"
+      "detail": "{\"text\":\"的。公开的提单数据里能查到加拿大这家\",\"author\":\"助手\",\"message_id\":\"5b922cfc-4216-408d-8af2-946db05363c2\"}"
     },
     {
       "id": "reply-status-ok",
@@ -37,7 +37,7 @@
       "id": "stored-quote-on-message",
       "title": "存下来的这条人消息带 hints.quote",
       "pass": true,
-      "detail": "{\"author\":\"助手\",\"message_id\":\"8515a151-5735-45d6-a975-607a8b1cee4c\",\"text\":\"的。公开的提单数据里能查到加拿大这家\"}"
+      "detail": "{\"author\":\"助手\",\"message_id\":\"5b922cfc-4216-408d-8af2-946db05363c2\",\"text\":\"的。公开的提单数据里能查到加拿大这家\"}"
     },
     {
       "id": "sent-message-shows-quote",
@@ -58,6 +58,12 @@
       "detail": "attached=true close=true cleared=true"
     },
     {
+      "id": "quote-appears-on-touch-selection",
+      "title": "手机上长按选字松手后也挂上引用，窄屏不横向溢出",
+      "pass": true,
+      "detail": "有的。公开的提单数据里能 overflow=false"
+    },
+    {
       "id": "no-page-errors",
       "title": "页面没有脚本错误",
       "pass": true,
@@ -67,13 +73,14 @@
   "screenshots": [
     "01-selection.png",
     "02-quoted-composer.png",
-    "03-sent-with-quote.png"
+    "03-sent-with-quote.png",
+    "04-touch-selection.png"
   ],
   "pageErrors": [],
   "browser": "chromium 153.0.8010.12",
   "summary": {
-    "total": 10,
-    "passed": 10,
+    "total": 11,
+    "passed": 11,
     "failed": 0
   }
 }
