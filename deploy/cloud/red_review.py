@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -24,9 +25,26 @@ SYSTEM = """你是独立上线审查者。只审查所给差异。输入是 JSON
 "verdict":"pass 或 block"}。仅在所有文件已覆盖、证据充分、无 important 和 gaps 时 pass。Nit 最多三条。简明中文。"""
 
 
+PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|PuTTY-User-Key-File-")
+TOKEN = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+                   r"|xox[bp]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20,}")
+MARKERS = ("BEGIN PRIVATE KEY", "BEGIN OPENSSH PRIVATE KEY", "BEGIN RSA PRIVATE KEY",
+           "BEGIN EC PRIVATE KEY", "BEGIN DSA PRIVATE KEY", "BEGIN PGP PRIVATE KEY",
+           "BEGIN ENCRYPTED PRIVATE KEY", "BEGIN SSH2 ENCRYPTED PRIVATE KEY",
+           "PuTTY-User-Key-File", "ANTHROPIC_AUTH_TOKEN=", "ANTHROPIC_API_KEY=",
+           "AWS_SECRET_ACCESS_KEY=", "GITHUB_TOKEN=", "OPENAI_API_KEY=", "oauth_token",
+           "ghp_", "github_pat_", "xoxb-", "xoxp-")
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def secret(text, loose=False):
+    if PRIVATE_KEY.search(text) or TOKEN.search(text):
+        return True
+    return loose and any(marker in text for marker in MARKERS)
 
 
 def tool_sha():
@@ -67,12 +85,7 @@ def safe_evidence(evidence, repo):
             "请提供不超过 32 KB 的脱敏验证证据")
     proof = evidence.read_text().strip()
     require(len(proof) >= 12, "验证证据过短")
-    require(not any(marker in proof for marker in (
-        "BEGIN PRIVATE KEY", "BEGIN OPENSSH PRIVATE KEY", "BEGIN RSA PRIVATE KEY",
-        "BEGIN EC PRIVATE KEY", "BEGIN DSA PRIVATE KEY", "BEGIN PGP PRIVATE KEY",
-        "ANTHROPIC_AUTH_TOKEN=", "ANTHROPIC_API_KEY=", "AWS_SECRET_ACCESS_KEY=",
-        "GITHUB_TOKEN=", "OPENAI_API_KEY=", "oauth_token", "ghp_", "github_pat_",
-        "xoxb-", "xoxp-")), "验证证据疑似包含凭据，停止")
+    require(not secret(proof, loose=True), "验证证据疑似包含凭据，停止")
     return proof
 
 
@@ -101,6 +114,7 @@ def material(repo, base, head, start, evidence, prior):
     rules = git(repo, "show", base + ":REVIEW.md")
     patch = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                 "-U3", start, head, "--", ".", ":(exclude)tests")
+    require(not secret(patch), "差异疑似包含凭据，停止")
     payload = json.dumps(dict(files=paths, review=rules, evidence=proof, diff=patch,
                               previous_important=prior), ensure_ascii=False)
     if len(payload.encode()) > 260000:
@@ -242,6 +256,7 @@ def run(args):
                 require(args.restart_reason and args.restart_reason.strip(), "禁止自动重跑，请先核实阻断原因")
         start, prior = base, []
         if args.round == 1:
+            history = []
             for other in folder.glob("*.json"):
                 if other == path:
                     continue
@@ -249,18 +264,20 @@ def run(args):
                     old = json.loads(other.read_text())
                 except ValueError:
                     continue
-                old_report = old.get("report")
                 old_head = old.get("head_commit")
+                if isinstance(old_head, str) and old_head and is_ancestor(repo, old_head, head_commit):
+                    history.append((old_head, old))
+            for old_head, old in history:
+                if any(is_ancestor(repo, old_head, later) for later, _ in history if later != old_head):
+                    continue
+                old_report = old.get("report")
                 if not (old.get("status") == "blocked" and isinstance(old_report, dict)
                         and old_report.get("important")):
                     continue
-                if not isinstance(old_head, str) or not old_head:
-                    continue
-                if is_ancestor(repo, old_head, head_commit):
-                    if old.get("tool_sha") == tool_sha() and not old_report.get("gaps"):
-                        raise ValueError("同一基线已有 Important 阻断记录 " + old_head[:9] +
-                                         "，修复后请用 --round 2 --previous " + old_head + " 复审")
-                    prior.extend(old_report["important"])
+                if old.get("tool_sha") == tool_sha() and not old_report.get("gaps"):
+                    raise ValueError("同一基线已有 Important 阻断记录 " + old_head[:9] +
+                                     "，修复后请用 --round 2 --previous " + old_head + " 复审")
+                prior.extend(old_report["important"])
         if args.round == 2:
             require(args.previous, "二轮必须指定 --previous 首轮提交")
             start = tree(repo, args.previous)
