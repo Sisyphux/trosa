@@ -1829,7 +1829,7 @@ function dialogueClipText(text, limit) {
 var DIALOGUE_MAX_QUOTES = 8;
 
 // 引用：在消息里选中一段话，它就直接挂到回复框上方，答的就是这一句。
-// 可以连着选好几段，一段一条，各自带「×」；发送时随回复一起交给助手（hints.quotes），
+// 可以连着选好几段，一段一条，各自带「×」；发送时一起交给助手，存进 hints.quote，
 // 不改消息本身，发完就收起。
 function dialogueComposerQuoteHtml() {
   var quotes = dialogueActiveQuotes();
