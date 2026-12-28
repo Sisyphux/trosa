@@ -15902,6 +15902,7 @@ def upload_customer_files(customer_id):
     if total_size > max_bytes * CUSTOMER_FILE_MAX_FILES:
         conn.close()
         return jsonify({'error': f'本次上传总量不能超过 {CUSTOMER_FILE_MAX_FILES * CUSTOMER_FILE_MAX_MB}MB'}), 413
+    committed = False
     try:
         for index, upload in enumerate(uploaded):
             original_name = (upload.filename or '').strip()
@@ -15928,9 +15929,20 @@ def upload_customer_files(customer_id):
             saved_paths.append(save_path)
             upload.save(save_path)
             checksum = _customer_file_sha256(save_path)
+            # Serialize concurrent identical uploads so the check-then-insert
+            # below cannot create two records for the same content.
+            if postgres_mode():
+                conn.execute(
+                    'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))',
+                    ('trosa:customer-file-sha', f'{customer_id}:{category}:{checksum}'),
+                )
             # Retried uploads reuse the stored binary instead of growing the
             # customer's attachment list (and disk) with identical copies.
             existing = _find_customer_file_by_sha(conn, customer_id, checksum, category)
+            # A broken existing row (file missing on disk) must not swallow the
+            # fresh upload or delete its binary; fall through and store a new one.
+            if existing and not _customer_file_row_usable(existing):
+                existing = None
             if existing:
                 existing_record = _customer_file_record(existing)
                 try:
@@ -15968,6 +15980,7 @@ def upload_customer_files(customer_id):
             created.append({'id': file_id, 'name': original_name, 'size': size,
                             'category': category, 'sha256': checksum})
         conn.commit()
+        committed = True
         records_by_id = {}
         if created_ids:
             unique_ids = list(dict.fromkeys(int(file_id) for file_id in created_ids))
@@ -16007,11 +16020,14 @@ def upload_customer_files(customer_id):
             conn.close()
         except Exception:
             pass
-        for saved_path in saved_paths:
-            try:
-                os.remove(saved_path)
-            except OSError:
-                pass
+        # Only clean up binaries when the transaction rolled back; after a
+        # successful commit the rows already reference these files.
+        if not committed:
+            for saved_path in saved_paths:
+                try:
+                    os.remove(saved_path)
+                except OSError:
+                    pass
         return jsonify({'error': f'保存文件失败: {str(e)}'}), 500
     conn.close()
     if not created:
@@ -22446,6 +22462,12 @@ def record_customer_communication(customer_id, data, before_commit=None):
             duplicate_id = _find_external_interaction(
                 conn, customer_id=customer_id, source=source, source_reference=source_reference)
         elif source == 'desktop_quick_capture':
+            if postgres_mode():
+                c.execute(
+                    'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))',
+                    ('trosa:desktop-quick-capture',
+                     f'{customer_id}:{follow_date}:{hashlib.sha256(stored_content.encode("utf-8")).hexdigest()}'),
+                )
             duplicate_id = _find_recent_duplicate_interaction(
                 conn, customer_id=customer_id, source=source, content=stored_content,
                 result=stored_result, next_plan=stored_next_plan, direction=direction,
@@ -25351,6 +25373,19 @@ def _customer_file_record(row):
     record.pop('file_path', None)
     record.pop('stored_name', None)
     return record
+
+
+def _customer_file_row_usable(row):
+    """True only when a dedupe candidate points at a real, listed file on disk."""
+    if not row:
+        return False
+    if row.get('id') is None:
+        return False
+    file_path = str(row.get('file_path') or '').strip()
+    if not file_path:
+        return False
+    full_path = os.path.join(DB_DIR, file_path)
+    return os.path.isfile(full_path)
 
 
 def _upload_source_file(user=None):
