@@ -515,15 +515,20 @@ fi
 # 红区审查必须覆盖实际发布候选；缺少工具或证据均拒绝正式发布。
 # 校验优先用线上基线里的审查工具，基线还没有工具（首次上线）才用候选自带的版本。
 if [[ "$DRY_RUN" != 1 && ( "$DRIVER_TIER" == T2 || "$CANDIDATE_TIER" == T2 ) ]]; then
-  REVIEW_TOOL="$REL_DIR/deploy/cloud/red_review.py"
-  if git -C "$REL_DIR" cat-file -e "$BASE_SHA:deploy/cloud/red_review.py" 2>/dev/null; then
-    REVIEW_TOOL_TMP="$(mktemp "${TMPDIR:-/tmp}/trosa-red-review.XXXXXX")"
-    git -C "$REL_DIR" show "$BASE_SHA:deploy/cloud/red_review.py" > "$REVIEW_TOOL_TMP" || fail "无法读取基线审查工具"
-    REVIEW_TOOL="$REVIEW_TOOL_TMP"
+  [[ -n "$BASE_SHA" && -n "$RELEASE_SHA" ]] || fail '无法确定发布基线或候选提交，不能验证红区审查'
+  if [[ "$(git -C "$REL_DIR" rev-parse "$BASE_SHA^{tree}")" == "$(git -C "$REL_DIR" rev-parse "$RELEASE_SHA^{tree}")" ]]; then
+    printf '线上已是同一份代码，无需重复审查\n'
+  else
+    REVIEW_TOOL="$REL_DIR/deploy/cloud/red_review.py"
+    if git -C "$REL_DIR" cat-file -e "$BASE_SHA:deploy/cloud/red_review.py" 2>/dev/null; then
+      REVIEW_TOOL_TMP="$(mktemp "${TMPDIR:-/tmp}/trosa-red-review.XXXXXX")"
+      git -C "$REL_DIR" show "$BASE_SHA:deploy/cloud/red_review.py" > "$REVIEW_TOOL_TMP" || fail "无法读取基线审查工具"
+      REVIEW_TOOL="$REVIEW_TOOL_TMP"
+    fi
+    [[ -r "$REVIEW_TOOL" ]] || fail "红区审查工具不存在：$REVIEW_TOOL"
+    run_step '校验红区独立审查证据' python3 -I "$REVIEW_TOOL" check \
+      --repo "$REL_DIR" --base "$BASE_SHA" --head "$RELEASE_SHA"
   fi
-  [[ -r "$REVIEW_TOOL" ]] || fail "红区审查工具不存在：$REVIEW_TOOL"
-  run_step '校验红区独立审查证据' python3 -I "$REVIEW_TOOL" check \
-    --repo "$REL_DIR" --base "$BASE_SHA" --head "$RELEASE_SHA"
 fi
 
 DB_SENSITIVE=0

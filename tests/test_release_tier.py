@@ -328,6 +328,8 @@ class ReleaseCommitConsentTests(unittest.TestCase):
         self.assertIn('cat-file -e "$BASE_SHA:deploy/cloud/red_review.py"', self.text)
         self.assertIn('git -C "$REL_DIR" show "$BASE_SHA:deploy/cloud/red_review.py"', self.text)
         self.assertIn('--repo "$REL_DIR" --base "$BASE_SHA" --head "$RELEASE_SHA"', self.text)
+        self.assertIn('"$(git -C "$REL_DIR" rev-parse "$BASE_SHA^{tree}")" == "$(git -C "$REL_DIR" rev-parse "$RELEASE_SHA^{tree}")"', self.text)
+        self.assertIn('线上已是同一份代码，无需重复审查', self.text)
 
 
 if __name__ == "__main__":

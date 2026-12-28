@@ -205,6 +205,23 @@ class ReviewTests(unittest.TestCase):
             rr.run(self.args)
             self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:2 second"])
 
+    def test_incomplete_record_does_not_hide_blocked_prior(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report.update(important=["app.py:1 first"], gaps=["缺上下文"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fix1")
+        self.report.update(important=[], gaps=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", side_effect=subprocess.TimeoutExpired("claude", 900)):
+            with self.assertRaisesRegex(ValueError, "超时"):
+                rr.run(self.args)
+        self.commit("fix2")
+        self.report.update(important=[], gaps=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 first"])
+
     def test_diff_with_private_key_name_refused(self):
         (self.root / "id_ed25519").write_text("x")
         self.git("add", "id_ed25519")

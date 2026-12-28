@@ -270,11 +270,15 @@ def run(args):
                 if isinstance(old_head, str) and old_head and is_ancestor(repo, old_head, head_commit):
                     history.append((old_head, old))
             for old_head, old in history:
-                if any(is_ancestor(repo, old_head, later) for later, _ in history if later != old_head):
-                    continue
                 old_report = old.get("report")
                 if not (old.get("status") == "blocked" and isinstance(old_report, dict)
                         and old_report.get("important")):
+                    continue
+                if any(later_head != old_head and later.get("status") in ("blocked", "passed")
+                       and isinstance(later.get("report"), dict)
+                       and is_ancestor(repo, old_head, later_head)
+                       and all(item in (later.get("prior") or []) for item in old_report["important"])
+                       for later_head, later in history):
                     continue
                 if old.get("tool_sha") == tool_sha() and not old_report.get("gaps"):
                     raise ValueError("同一基线已有 Important 阻断记录 " + old_head[:9] +
