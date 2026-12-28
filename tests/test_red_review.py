@@ -70,6 +70,24 @@ class ReviewTests(unittest.TestCase):
             self.assertNotIn("-old", json.loads(payload)["diff"])
             self.assertEqual(json.loads(payload)["previous_important"], ["app.py:1 bad"])
 
+    def test_round2_subset_of_files(self):
+        (self.root / "other.py").write_text("one")
+        self.commit("two")
+        self.git("add", "other.py")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "other")
+        self.args.base = self.git("rev-parse", "HEAD^^")
+        self.report.update(important=["app.py:1 bad"], covered=["app.py", "other.py"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fixed")
+        self.args.previous, self.args.round = "HEAD^", 2
+        self.report.update(important=[], resolved=["已修复"], covered=["app.py"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+        self.args.action = "check"
+        rr.run(self.args)
+
     def test_coverage(self):
         for invalid in (dict(covered=[]), dict(risks=[]), dict(evidence=""), dict(resolved=["x"])):
             with self.assertRaises(ValueError):
