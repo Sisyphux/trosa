@@ -986,13 +986,67 @@ function dialogueFocusIndex(messages, group) {
 // 进度是临时状态：只在这条对话等着助手回话时，每 ~1.8 秒取一次很小的状态；
 // 只改状态行和标记那一小块，不重绘整页。助手回话出现后整体淡出，再正常刷新对话。
 var DIALOGUE_PROGRESS_POLL_MS = 1800;
+// sela writes the AI reply and its confirmation cards as two calls; the cards
+// can land a second or two after the reply.  Keep checking briefly after the
+// reply appears so they show up without the reader switching threads.
+var DIALOGUE_ARRIVAL_POLL_MS = 1000;
+var DIALOGUE_ARRIVAL_WINDOW_MS = 20000;
 var dialogueProgressTimer = null;
 var dialogueProgressBusy = false;
 var dialogueProgressSeen = false;
+var dialogueArrivalTimer = null;
+var dialogueArrivalUntil = 0;
 
 function dialogueProgressStop() {
   if (dialogueProgressTimer) { clearTimeout(dialogueProgressTimer); dialogueProgressTimer = null; }
   dialogueProgressSeen = false;
+  dialogueArrivalStop();
+}
+
+// 回复刚到、卡片可能还在路上：这时线程已经回到「等你」，进度轮询停了，但卡片
+// 是另一条请求建的。留一段时间每秒重取一次卡片，拿到就不再查。
+function dialogueArrivalStop() {
+  if (dialogueArrivalTimer) { clearTimeout(dialogueArrivalTimer); dialogueArrivalTimer = null; }
+  dialogueArrivalUntil = 0;
+}
+
+function dialogueArrivalStart() {
+  dialogueArrivalStop();
+  if (!dialogueThread || dialogueThread.status !== 'open') return;
+  dialogueArrivalUntil = Date.now() + DIALOGUE_ARRIVAL_WINDOW_MS;
+  dialogueArrivalTimer = setTimeout(dialogueArrivalTick, DIALOGUE_ARRIVAL_POLL_MS);
+}
+
+async function dialogueArrivalTick() {
+  dialogueArrivalTimer = null;
+  var thread = dialogueThread;
+  if (!thread || thread.status !== 'open' || thread.id !== dialogueSelectedId) return;
+  if (Date.now() > dialogueArrivalUntil) return;
+  if (!isCustomerDialogueThread(thread)) return;
+  var page = document.getElementById('page-dialogue');
+  if (document.hidden || !page || !page.classList.contains('active')) {
+    // 页面看不见时不查，但窗口不算过，回来看时还能补上。
+    dialogueArrivalUntil += DIALOGUE_ARRIVAL_POLL_MS;
+    dialogueArrivalTimer = setTimeout(dialogueArrivalTick, DIALOGUE_ARRIVAL_POLL_MS);
+    return;
+  }
+  var token = dialogueThreadToken;
+  var data = null;
+  try { data = await api('/api/inbox/customer-threads/' + encodeURIComponent(thread.id) + '/suggestions'); }
+  catch (error) { data = null; }
+  if (token !== dialogueThreadToken || dialogueThread !== thread) return;
+  if (data) {
+    // 只看新出现的待确认卡片：对话里原来就有别的待确认卡片时不能误以为已经到了。
+    var fresh = (data.suggestions || []).filter(function(item) { return item.status === 'pending'; });
+    var known = {};
+    dialogueCustomerSuggestions.forEach(function(item) { known[item.id] = true; });
+    if (fresh.some(function(item) { return !known[item.id]; })) {
+      dialogueCustomerSuggestions = data.suggestions || [];
+      if (dialogueThreadError === null) renderDialogueThread();
+      return;
+    }
+  }
+  dialogueArrivalTimer = setTimeout(dialogueArrivalTick, DIALOGUE_ARRIVAL_POLL_MS);
 }
 
 function dialogueProgressStart() {
@@ -1032,7 +1086,14 @@ function dialogueProgressLeave() {
   paintDialogueMarks([]);
   var reduced = _motionReduced || document.documentElement.classList.contains('motion-reduced');
   var id = dialogueSelectedId;
-  setTimeout(function() { if (dialogueSelectedId === id) reloadDialogueThread(); }, reduced ? 0 : 300);
+  setTimeout(async function() {
+    if (dialogueSelectedId !== id) return;
+    await reloadDialogueThread();
+    if (dialogueSelectedId !== id) return;
+    // 这次刷新看到的是刚写的回复；同一轮的确认卡可能晚一两秒才建好。
+    // （重绘会停掉进度轮询，所以要在刷新完成之后再开始补查。）
+    dialogueArrivalStart();
+  }, reduced ? 0 : 300);
 }
 
 function dialogueProgressLineHtml(text, marks) {
