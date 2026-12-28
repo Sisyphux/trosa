@@ -1,0 +1,163 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "deploy" / "cloud"))
+import red_review as rr  # noqa: E402
+
+
+class ReviewTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        store = patch.object(rr, "STORE", self.root / "records")
+        store.start()
+        self.addCleanup(store.stop)
+        self.git("init", "-q")
+        (self.root / "REVIEW.md").write_text("四类风险")
+        self.commit("old")
+        self.commit("new")
+        proof = self.root / "proof"
+        proof.write_text("unittest 3 tests succeeded")
+        self.args = SimpleNamespace(action="run", repo=self.root, base="HEAD^", head="HEAD",
+                                    round=1, evidence=proof, previous=None, restart_reason=None)
+        self.report = dict(covered=["app.py"], risks=list("甲乙丙丁"), evidence="测试通过",
+                           important=[], nit=[], preexisting=[], gaps=[], resolved=[], verdict="pass")
+
+    def git(self, *args):
+        return rr.git(self.root, *args).strip()
+
+    def commit(self, value):
+        (self.root / "app.py").write_text(value)
+        self.git("add", "REVIEW.md", "app.py")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "commit", "-qm", "test")
+
+    def test_gate_and_reuse(self):
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            rr.run(self.args)
+            self.assertEqual(call.call_count, 1)
+            self.assertEqual(call.call_args.args[1], 300)
+        self.args.action = "check"
+        rr.run(self.args)
+        self.args.base = "HEAD"
+        with self.assertRaises(ValueError):
+            rr.run(self.args)
+
+    def test_incremental(self):
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fixed")
+        self.args.base, self.args.previous, self.args.round = "HEAD^^", "HEAD^", 2
+        self.report.update(important=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            payload, seconds, _ = call.call_args.args
+            self.assertEqual(seconds, 120)
+            self.assertIn("-new", json.loads(payload)["diff"])
+            self.assertNotIn("-old", json.loads(payload)["diff"])
+            self.assertEqual(json.loads(payload)["previous_important"], ["app.py:1 bad"])
+
+    def test_coverage(self):
+        for invalid in (dict(covered=[]), dict(risks=[]), dict(evidence=""), dict(resolved=["x"])):
+            with self.assertRaises(ValueError):
+                rr.validate(dict(self.report, **invalid), ["app.py"], [])
+        for invalid in (dict(important=["x"]), dict(gaps=["x"]), dict(verdict="block")):
+            self.assertFalse(rr.validate(dict(self.report, **invalid), ["app.py"], []))
+
+    def test_timeout(self):
+        fake = self.root / "claude"
+        fake.write_text("""#!/bin/sh
+echo '{"type":"stream_event","event":"keepalive"}'
+echo '{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"partial finding"}}}'
+sleep 60
+""")
+        fake.chmod(0o700)
+        before = time.monotonic()
+        with patch.dict(os.environ, PATH=str(self.root) + ":" + os.environ["PATH"]), patch.dict(rr.LIMIT, {1: 1.0}):
+            with self.assertRaisesRegex(ValueError, "超时"):
+                rr.run(self.args)
+            with self.assertRaisesRegex(ValueError, "禁止自动重跑"):
+                rr.run(self.args)
+        self.assertLess(time.monotonic() - before, 5)
+        self.assertEqual(next(rr.STORE.rglob("*.txt")).read_text(), "partial finding")
+        self.args.action = "check"
+        with self.assertRaises(ValueError):
+            rr.run(self.args)
+
+    def test_no_restart_after_important(self):
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.args.restart_reason = "想重跑"
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            with self.assertRaisesRegex(ValueError, "不能原样重跑"):
+                rr.run(self.args)
+            self.assertEqual(call.call_count, 0)
+
+    def test_restart_after_timeout(self):
+        fake = self.root / "claude"
+        fake.write_text("""#!/bin/sh
+echo '{"type":"stream_event","event":"keepalive"}'
+sleep 60
+""")
+        fake.chmod(0o700)
+        with patch.dict(os.environ, PATH=str(self.root) + ":" + os.environ["PATH"]), patch.dict(rr.LIMIT, {1: 1.0}):
+            with self.assertRaisesRegex(ValueError, "超时"):
+                rr.run(self.args)
+        self.args.restart_reason = "确认调整范围"
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(call.call_count, 1)
+
+    def test_tool_change_invalidates_record(self):
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+        self.args.action = "check"
+        with patch.object(rr, "tool_sha", return_value="0" * 64):
+            with self.assertRaisesRegex(ValueError, "工具已变更"):
+                rr.run(self.args)
+
+    def test_forged_record_rejected(self):
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+        self.args.action = "check"
+        path = next(rr.STORE.rglob("*.json"))
+        original = path.read_text()
+        for mutate in (lambda r: r["report"].__setitem__("covered", []),
+                       lambda r: r.__setitem__("files", ["other.py"])):
+            record = json.loads(original)
+            mutate(record)
+            path.write_text(json.dumps(record))
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+
+    def test_stream_events(self):
+        fake = self.root / "claude"
+        fake.write_text("""#!/bin/sh
+echo '{"type":"stream_event","event":"keepalive"}'
+echo '{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"{\\"verdict\\":\\"pass\\"}"}}}'
+echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"{\\"verdict\\":\\"pass\\"}"}'
+""")
+        fake.chmod(0o700)
+        with patch.dict(os.environ, PATH=str(self.root) + ":" + os.environ["PATH"]):
+            report = rr.invoke("{}", 5, self.root / "partial.txt")
+        self.assertEqual(report, {"verdict": "pass"})
+        self.assertEqual((self.root / "partial.txt").read_text(), '{"verdict":"pass"}')
+
+
+if __name__ == "__main__":
+    unittest.main()
