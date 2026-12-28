@@ -145,14 +145,48 @@ class ReviewTests(unittest.TestCase):
             if not bad.exists() and not bad.is_symlink():
                 bad.write_text("x" * 20)
             with self.assertRaises(ValueError):
-                rr.safe_evidence(bad)
+                rr.safe_evidence(bad, self.root)
         with self.assertRaises(ValueError):
-            rr.safe_evidence(secret)
+            rr.safe_evidence(secret, self.root)
         self.args.evidence = link
         with patch.object(rr, "invoke", return_value=self.report) as call:
             with self.assertRaisesRegex(ValueError, "符号链接"):
                 rr.run(self.args)
             self.assertEqual(call.call_count, 0)
+
+    def test_evidence_parent_symlink_and_keys(self):
+        linkdir = self.root / "linkdir"
+        linkdir.symlink_to("/etc")
+        with self.assertRaisesRegex(ValueError, "仓库或临时目录"):
+            rr.safe_evidence(linkdir / "hosts", self.root)
+        for marker in ("-----BEGIN OPENSSH PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----",
+                       "oauth_token: abc"):
+            proof = self.root / "proof.txt"
+            proof.write_text(marker + "\nabcdef")
+            with self.assertRaisesRegex(ValueError, "凭据"):
+                rr.safe_evidence(proof, self.root)
+
+    def test_diff_with_private_key_name_refused(self):
+        (self.root / "id_ed25519").write_text("x")
+        self.git("add", "id_ed25519")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "key")
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            with self.assertRaisesRegex(ValueError, "敏感配置"):
+                rr.run(self.args)
+            self.assertEqual(call.call_count, 0)
+
+    def test_passed_record_rerun_after_tool_change(self):
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+        folder = next(rr.STORE.iterdir())
+        path = folder / (rr.tree(self.root, "HEAD") + ".json")
+        old = json.loads(path.read_text())
+        old["tool_sha"] = "0" * 64
+        path.write_text(json.dumps(old))
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(call.call_count, 1)
+        self.assertEqual(json.loads(path.read_text())["tool_sha"], rr.tool_sha())
 
     def test_tree_head_refused(self):
         self.args.base = self.git("rev-parse", "HEAD^")

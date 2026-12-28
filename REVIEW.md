@@ -48,8 +48,8 @@ tools/*backup*
 1. `publish` 自己按上面的清单判定。命中 T2 且没带 `--user-consent "<用户原话>"` 时直接拒绝，
    不跑门禁、不推送。带上之后，原话、时间、命中的文件一起写进发布证据。
 2. 上线前给用户一段白话摘要：会影响哪些客户或哪类数据、怎么发现出问题、怎么撤销。不要贴代码。
-3. 对发布基线及待发布提交执行独立限时审查，附真实运行验证证据。审查工具优先用线上基线里的版本（`git show <基线提交>:deploy/cloud/red_review.py > /tmp/red_review.py`），基线还没有工具时用工作区的 `deploy/cloud/red_review.py`；正式发布脚本用同一版本校验：
-   `python3 /tmp/red_review.py run --repo <仓库路径> --base <基线提交> --head <待发布提交> --evidence <验证证据文件>`。
+3. 对发布基线及待发布提交执行独立限时审查，附真实运行验证证据。审查工具优先用线上基线里的版本，基线还没有工具时用待发布提交里的版本；正式发布脚本用同一版本校验。先把工具写进私有临时目录，再用 `python3 -I` 执行：
+   `T="$(mktemp -d)"; git show <基线提交>:deploy/cloud/red_review.py > "$T/red_review.py"; python3 -I "$T/red_review.py" run --repo <仓库路径> --base <基线提交> --head <待发布提交> --evidence <验证证据文件>`。
    首轮限时 900 秒；最多两轮，第二轮加 `--round 2 --previous <首轮目标提交>`，限时 120 秒，只审首轮后的新增改动。
    证据文件包含脱敏后的测试命令、结果和必要的调用方片段。超时、覆盖不足或 Important 未解决均阻断发布；
    不得另开普通 Agent 代替，也不得自动重跑。只有首轮超时、调用失败或覆盖缺口（且没有 Important）才可在人工确认

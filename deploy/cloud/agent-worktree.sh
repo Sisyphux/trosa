@@ -1512,7 +1512,7 @@ cmd_publish() {
       review_tool="$(mktemp "${TMPDIR:-/tmp}/trosa-red-review.XXXXXX")"
       git -C "$wt" show "$publish_base:deploy/cloud/red_review.py" > "$review_tool" || fail "无法读取基线审查工具"
     fi
-    python3 "$review_tool" check --repo "$wt" --base "$publish_base" --head "$head" \
+    python3 -I "$review_tool" check --repo "$wt" --base "$publish_base" --head "$head" \
       || fail "任务 $task 缺少匹配当前基线和提交的红区审查通过记录"
     printf '已带用户放行原话，继续发布；原话与时间会写进发布证据。\n' >&2
   fi
