@@ -334,16 +334,10 @@ def _draft_hints(value, *, customer_thread=False):
     return clean
 
 
-def _quote(value):
-    """The excerpt of an earlier message the human replied to (stored in hints.quote).
+MAX_QUOTES = 8
 
-    Only a short passage travels with the reply: the UI attaches it so sela knows
-    which sentence the answer is about, and the thread keeps it for the human.
-    ``message_id`` names the quoted message when the client knows it; it is not
-    required because the excerpt alone is what the assistant reads.
-    """
-    if value is None:
-        return None
+
+def _quote_item(value):
     if not isinstance(value, dict):
         raise DialogueError('invalid_request', 'quote 必须是对象')
     text = _hint_text(value.get('text'), field='quote.text', minimum=1, maximum=MAX_QUOTE_TEXT)
@@ -368,6 +362,27 @@ def _quote(value):
     if message_id:
         out['message_id'] = str(message_id)
     return out
+
+
+def _quote(value):
+    """The excerpt(s) of earlier messages the human replied to (stored in hints.quote).
+
+    Only short passages travel with the reply: the UI attaches them so sela knows
+    which sentences the answer is about, and the thread keeps them for the human.
+    One passage is stored as a single object (clients that predate multi-quote
+    still read it); several are stored as a list.
+    ``message_id`` names the quoted message when the client knows it; it is not
+    required because the excerpt alone is what the assistant reads.
+    """
+    if value is None:
+        return None
+    if isinstance(value, list):
+        if not value:
+            raise DialogueError('invalid_request', 'quote 不能是空列表')
+        if len(value) > MAX_QUOTES:
+            raise DialogueError('invalid_request', f'quote 最多 {MAX_QUOTES} 段')
+        return [_quote_item(item) for item in value]
+    return _quote_item(value)
 
 
 def _draft_confirmation(value):

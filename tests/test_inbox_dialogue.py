@@ -235,6 +235,50 @@ class InboxDialogueMatrixTest(DialogueTestCase):
                                     payload={'text': '回复', 'seen_revision': 1})
         self.assertIsNone(body['message'].get('hints') or None)
 
+    def test_reply_keeps_several_quoted_passages(self):
+        thread_id = self.create()['thread']['id']
+        quotes = [
+            {'text': '这几句报价先压着', 'author': '助手', 'message_id': thread_id},
+            {'text': '北美的先不用管。', 'author': '你说'},
+        ]
+        body = dialogue.reply_human(
+            self.conn, thread_id=thread_id,
+            payload={'text': '两天前回的那段照这个说', 'seen_revision': 1, 'quote': quotes},
+            idempotency_key='quote-many', actor='hamid')
+        self.assertEqual(body['message']['hints']['quote'], quotes)
+        stored = dialogue.get_thread(self.conn, thread_id=thread_id)
+        human = [m for m in stored['thread']['messages'] if m['role'] == 'human'][-1]
+        self.assertEqual(human['hints']['quote'], quotes)
+        # 重放不重复写；只带第一段的同一个 key 算冲突，不会悄悄改写。
+        again = dialogue.reply_human(
+            self.conn, thread_id=thread_id,
+            payload={'text': '两天前回的那段照这个说', 'seen_revision': 1, 'quote': quotes},
+            idempotency_key='quote-many', actor='hamid')
+        self.assertEqual(again['message']['id'], body['message']['id'])
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.reply_human(
+                self.conn, thread_id=thread_id,
+                payload={'text': '两天前回的那段照这个说', 'seen_revision': 1, 'quote': quotes[:1]},
+                idempotency_key='quote-many', actor='hamid')
+        self.assert_error(ctx, 'idempotency_conflict')
+
+    def test_reply_rejects_bad_quote_lists(self):
+        thread_id = self.create()['thread']['id']
+        one = {'text': '摘录', 'author': '助手'}
+        cases = [
+            [],
+            [one] * (dialogue.MAX_QUOTES + 1),
+            [one, {'text': ''}],
+            [one, {'text': '摘录', 'message_id': 'not-a-uuid'}],
+            '不是对象',
+        ]
+        for quote in cases:
+            with self.assertRaises(dialogue.DialogueError) as ctx:
+                dialogue.reply_human(
+                    self.conn, thread_id=thread_id,
+                    payload={'text': '回复', 'seen_revision': 1, 'quote': quote})
+            self.assert_error(ctx, 'invalid_request')
+
     def test_resume_keeps_the_quoted_passage(self):
         thread_id = self.create()['thread']['id']
         dialogue.close_thread(self.conn, thread_id=thread_id, payload={'summary': '关闭'})

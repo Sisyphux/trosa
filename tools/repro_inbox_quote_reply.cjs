@@ -64,6 +64,13 @@ async function signIn(page, baseUrl) {
     { timeout: 20000 },
   );
   if (await page.evaluate(() => !!document.querySelector('#page-overview.active'))) {
+    // 全新库第一次登录会弹「最近更新」公告，盖住导航；先关掉再点。
+    await page.evaluate(() => {
+      const modal = document.getElementById('whatsNewModal');
+      const dismiss = document.getElementById('whatsNewDismissButton');
+      if (modal && modal.classList.contains('show') && dismiss) dismiss.click();
+    });
+    await settle(page);
     await page.click('#roomBrand');
     await page.waitForFunction(() => !document.getElementById('roomIndex').hidden, null, { timeout: 8000 });
     await settle(page);
@@ -184,11 +191,32 @@ async function main() {
       quoteBlock ? `${quoteBlock.who}｜${quoteBlock.text.slice(0, 30)}` : 'no block');
     await shot('01-selection.png');
 
-    // 2) 引用一直挂在回复框上方，写回复时也看得到答的是哪句。
+    // 2) 再选第二段：引用会叠加上去，而不是替换掉第一段。
+    const para2 = await page.evaluate(() => {
+      const el = document.querySelector('#dialogueMessages .dialogue-msg--sela .dialogue-msg-text .dialogue-p:last-of-type')
+        || document.querySelector('#dialogueMessages .dialogue-msg--sela .dialogue-msg-text .dialogue-p');
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height, text: el.textContent };
+    });
+    if (para2) {
+      await page.mouse.move(para2.x + 8, para2.y + 8);
+      await page.mouse.down();
+      await page.mouse.move(para2.x + Math.min(para2.w * 0.6, 260), para2.y + 9, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(400);
+    }
+    const twoBlocks = await page.evaluate(() => {
+      const blocks = Array.from(document.querySelectorAll('#dialogueComposer .dialogue-composer-quote'));
+      return { count: blocks.length, texts: blocks.map((b) => ((b.querySelector('.dialogue-composer-quote-text') || {}).textContent || '').slice(0, 20)) };
+    });
+    check('second-selection-adds-another-quote', '再选一段话，引用叠加成两段（不是替换）',
+      twoBlocks.count === 2 && twoBlocks.texts.every((t) => t.length > 4), JSON.stringify(twoBlocks.texts));
+
+    // 3) 引用一直挂在回复框上方，写回复时也看得到答的是哪几句。
     await page.fill('#dialogueReplyInput', REPLY_TEXT);
     await shot('02-quoted-composer.png');
 
-    // 3) 写一句回复发出去：请求带 quote，回复里保留被引用的原话。
+    // 4) 写一句回复发出去：请求把两段引用一起交给后端，回复里两段原话都保留。
     const [request, response] = await Promise.all([
       page.waitForRequest((req) => req.url().includes(`/api/inbox/threads/${threadId}/reply`), { timeout: 15000 }),
       page.waitForResponse((res) => res.url().includes(`/api/inbox/threads/${threadId}/reply`), { timeout: 15000 }),
@@ -196,8 +224,10 @@ async function main() {
     ]);
     let sentBody = {};
     try { sentBody = JSON.parse(request.postData() || '{}'); } catch (error) { sentBody = {}; }
-    check('reply-carries-quote', '发出的回复带着 quote', !!(sentBody.quote && sentBody.quote.text),
-      JSON.stringify(sentBody.quote || null));
+    const sentQuotes = Array.isArray(sentBody.quote) ? sentBody.quote : (sentBody.quote ? [sentBody.quote] : []);
+    check('reply-carries-several-quotes', '发出的回复把两段引用一起带给后端',
+      sentQuotes.length === 2 && sentQuotes.every((q) => q && q.text),
+      JSON.stringify(sentQuotes.map((q) => (q && q.text || '').slice(0, 16))));
     check('reply-status-ok', '回复接口返回成功', response.status() === 200, `status=${response.status()}`);
 
     const stored = await page.evaluate(async (id) => {
@@ -208,43 +238,67 @@ async function main() {
       return { status: res.status, human };
     }, threadId);
     const storedQuote = stored.human && stored.human.hints && stored.human.hints.quote ? stored.human.hints.quote : null;
-    check('stored-quote-on-message', '存下来的这条人消息带 hints.quote', !!storedQuote,
-      JSON.stringify(storedQuote));
+    check('stored-quotes-on-message', '存下来的这条人消息带两条 hints.quote',
+      Array.isArray(storedQuote) && storedQuote.length === 2,
+      JSON.stringify((Array.isArray(storedQuote) ? storedQuote : [storedQuote]).map((q) => (q && q.text || '').slice(0, 16))));
 
     await page.waitForTimeout(800);
     const rendered = await page.evaluate(() => {
-      const block = document.querySelector('#dialogueMessages .dialogue-msg--human .dialogue-msg-quote');
-      return block ? block.textContent : '';
+      return Array.from(document.querySelectorAll('#dialogueMessages .dialogue-msg--human .dialogue-msg-quote'))
+        .map((b) => b.textContent.slice(0, 40));
     });
-    check('sent-message-shows-quote', '回复里显示出被引用的原话', String(rendered).length > 4, rendered.slice(0, 40));
+    check('sent-message-shows-quotes', '回复里两段被引用的原话都显示出来', rendered.length === 2 && rendered.every((t) => t.length > 4),
+      JSON.stringify(rendered));
     await shot('03-sent-with-quote.png');
 
-    // 4) 引用用掉就收起，输入框也清空；取消引用也不影响已经发出的消息。
+    // 5) 引用用掉就收起。
     const gone = await page.evaluate(() => !document.querySelector('#dialogueComposer .dialogue-composer-quote'));
     check('quote-cleared-after-send', '发出后回复框上方的引用收起', gone);
 
-    // 5) 取消引用：挂上再点 ×，请求里就没有 quote。
-    const para2 = await page.evaluate(() => {
-      const el = document.querySelector('#dialogueMessages .dialogue-msg--sela .dialogue-msg-text .dialogue-p');
-      const r = el.getBoundingClientRect();
-      return { x: r.x, y: r.y, w: r.width, h: r.height };
-    });
-    await page.mouse.move(para2.x + 8, para2.y + 8);
-    await page.mouse.down();
-    await page.mouse.move(para2.x + para2.w * 0.5, para2.y + 9, { steps: 8 });
-    await page.mouse.up();
+    // 6) 取消单段引用：挂两段，点第二段的 ×，第一段还在；再点 × 全部清掉。
+    // 每次选完要等 mouseup 的延迟回调取走选区（0ms 定时器），否则后一次选区会覆盖前一次。
+    const selectParagraph = (index) => page.evaluate((i) => {
+      const paras = document.querySelectorAll('#dialogueMessages .dialogue-msg--sela .dialogue-msg-text .dialogue-p');
+      const el = paras[i] || paras[0];
+      const node = el.firstChild;
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.setStart(node, 0);
+      range.setEnd(node, Math.min(14, node.textContent.length));
+      selection.removeAllRanges();
+      selection.addRange(range);
+      el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    }, index);
+    const attachTwo = async () => {
+      await selectParagraph(0);
+      await page.waitForTimeout(250);
+      await selectParagraph(1);
+      await page.waitForTimeout(250);
+    };
+    await attachTwo();
     await page.waitForTimeout(300);
-    await page.waitForTimeout(200);
-    const attachedAgain = await page.evaluate(() => !!document.querySelector('#dialogueComposer .dialogue-composer-quote'));
-    const closeVisible = await page.evaluate(() => !!document.querySelector('#dialogueComposer .dialogue-composer-quote-close'));
-    if (closeVisible) await page.click('#dialogueComposer .dialogue-composer-quote-close');
-    await page.waitForTimeout(200);
-    const clearedByClose = await page.evaluate(() => !document.querySelector('#dialogueComposer .dialogue-composer-quote'));
-    check('quote-can-be-cancelled', '引用能取消：「×」之后回复框上方不再挂着它',
-      attachedAgain && closeVisible && clearedByClose,
-      `attached=${attachedAgain} close=${closeVisible} cleared=${clearedByClose}`);
+    const beforeCancel = await page.evaluate(() => document.querySelectorAll('#dialogueComposer .dialogue-composer-quote').length);
+    if (beforeCancel === 2) {
+      await page.evaluate(() => {
+        const blocks = document.querySelectorAll('#dialogueComposer .dialogue-composer-quote');
+        blocks[1].querySelector('.dialogue-composer-quote-close').click();
+      });
+      await page.waitForTimeout(200);
+    }
+    const afterOneCancel = await page.evaluate(() => document.querySelectorAll('#dialogueComposer .dialogue-composer-quote').length);
+    if (afterOneCancel === 1) {
+      await page.evaluate(() => {
+        const close = document.querySelector('#dialogueComposer .dialogue-composer-quote-close');
+        if (close) close.click();
+      });
+      await page.waitForTimeout(200);
+    }
+    const allCleared = await page.evaluate(() => !document.querySelector('#dialogueComposer .dialogue-composer-quote'));
+    check('single-quote-can-be-cancelled', '点一段的「×」只取消那一段，再取消就全清',
+      beforeCancel === 2 && afterOneCancel === 1 && allCleared,
+      `before=${beforeCancel} afterOne=${afterOneCancel} cleared=${allCleared}`);
 
-    // 6) 手机上长按选字不经过 mouseup：松手（touchend）也要挂上引用。
+    // 7) 手机上长按选字不经过 mouseup：松手（touchend）也要挂上引用。
     await page.setViewportSize({ width: 390, height: 844 });
     await settle(page);
     const touchComposer = await page.evaluate(() => !!document.querySelector('#dialogueComposer .dialogue-field'));

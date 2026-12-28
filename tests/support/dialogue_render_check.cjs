@@ -354,8 +354,8 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.equal(threadPane.querySelectorAll('.dialogue-dossier').length, 0, '没有公司资料时不出卷宗栏');
   await win.selectDialogueThread(A);
 
-  // 引用回复：选中消息里一句话就挂到回复框上方（不用再点按钮），发送请求带 quote，
-  // 发出去的消息显示原话，发出后收起。
+  // 引用回复：选中消息里一句话就挂到回复框上方（不用再点按钮），可以连着选几段，
+  // 发送请求带 quote，发出去的消息显示原话，发出后收起。
   const composer = () => doc.getElementById('dialogueComposer');
   assert.equal(composer().querySelector('.dialogue-composer-quote'), null, '没选字时回复框上方不挂块');
   const quotedMessageId = '11111111-2222-4333-8444-555555555555';
@@ -364,16 +364,33 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.ok(quoteBlock, '挂上引用后回复框上方应有引用块');
   assert.equal(quoteBlock.querySelector('.dialogue-composer-quote-who').textContent, '助手');
   assert.equal(quoteBlock.querySelector('.dialogue-composer-quote-text').textContent, '要不要排除 Northwind？');
+  // 重复挂同一句不重复；再选一段就多一条。
+  win.setDialogueQuote({ text: '要不要排除 Northwind？', author: '助手', messageId: quotedMessageId }, { keepFocus: true });
+  assert.equal(composer().querySelectorAll('.dialogue-composer-quote').length, 1, '同一句不应重复挂');
+  win.setDialogueQuote({ text: '北美的先不用管。', author: '你说', messageId: '22222222-3333-4444-8555-666666666666' }, { keepFocus: true });
+  const quoteBlocks = composer().querySelectorAll('.dialogue-composer-quote');
+  assert.equal(quoteBlocks.length, 2, '可以同时挂两段引用');
+  assert.equal(quoteBlocks[1].querySelector('.dialogue-composer-quote-text').textContent, '北美的先不用管。');
+  assert.equal(quoteBlocks[1].querySelector('.dialogue-composer-quote-who').textContent, '你说');
+  // 单条「×」只取消那一条（jsdom 不跑内联 onclick，直接调同一函数）。
+  win.clearDialogueQuote(0);
+  const afterOneCancel = composer().querySelectorAll('.dialogue-composer-quote');
+  assert.equal(afterOneCancel.length, 1, '取消一条后还剩一条');
+  assert.ok(afterOneCancel[0].textContent.includes('北美的先不用管。'), afterOneCancel[0].textContent);
+  win.setDialogueQuote({ text: '要不要排除 Northwind？', author: '助手', messageId: quotedMessageId }, { keepFocus: true });
   doc.getElementById('dialogueReplyInput').value = '排除，它不是我们的客户';
   const quoteBefore = replyBodies.length;
   await win.submitDialogueReply({ preventDefault() {} });
   const quotedBody = replyBodies[quoteBefore] || {};
-  assert.deepEqual(quotedBody.quote, { text: '要不要排除 Northwind？', author: '助手', message_id: quotedMessageId },
-    '发送的请求应带上 quote');
+  assert.deepEqual(quotedBody.quote, [
+    { text: '北美的先不用管。', author: '你说', message_id: '22222222-3333-4444-8555-666666666666' },
+    { text: '要不要排除 Northwind？', author: '助手', message_id: quotedMessageId },
+  ], '多段引用应作为数组发给后端');
   assert.equal(composer().querySelector('.dialogue-composer-quote'), null, '发送后引用块应收起');
-  const sentQuote = threadPane.querySelector('.dialogue-msg--human .dialogue-msg-quote');
-  assert.ok(sentQuote, '发出去的消息里应显示被引用的原话');
-  assert.ok(sentQuote.textContent.includes('要不要排除 Northwind？'), sentQuote.textContent);
+  const sentQuotes = threadPane.querySelectorAll('.dialogue-msg--human .dialogue-msg-quote');
+  assert.equal(sentQuotes.length, 2, '发出去的消息里应显示两条被引用的原话');
+  assert.ok(sentQuotes[0].textContent.includes('北美的先不用管。'), sentQuotes[0].textContent);
+  assert.ok(sentQuotes[1].textContent.includes('要不要排除 Northwind？'), sentQuotes[1].textContent);
   win.clearDialogueQuote();
 
   // 取消引用：挂上再取消，下一条回复的请求里就没有 quote。
@@ -399,7 +416,7 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   // 长摘录在 emoji 处截断：不能留下半个代理字符（后端存不进去，整条回复会失败）。
   const emojiQuote = 'a'.repeat(499) + '😀' + 'b'.repeat(10);
   win.setDialogueQuote({ text: emojiQuote, author: '助手' }, { keepFocus: true });
-  const clippedText = win.dialogueQuote.text;
+  const clippedText = win.dialogueQuotes[0].text;
   assert.ok(Array.from(clippedText).length <= 500, '截断后不能超过 500 个字符');
   assert.ok(!/[\uD800-\uDFFF]/.test(clippedText.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')),
     '截断后不能留下孤立的代理字符');
