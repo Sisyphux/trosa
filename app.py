@@ -9500,15 +9500,6 @@ def _ask_customer_clean(value):
     return re.sub(r'\s+', ' ', str(value or '')).strip()
 
 
-def _ask_customer_ref(messages):
-    """The customer the conversation was last about (a numeric customer ref on a message)."""
-    for message in reversed(messages):
-        for ref in message.get('refs') or []:
-            if ref.get('type') == 'customer' and str(ref.get('id')).isdigit():
-                return int(ref['id'])
-    return None
-
-
 def _ask_customer_reply_for(conn, thread, last):
     """The assistant's reply to the member's last message, or ``None`` to leave it to the normal assistant."""
     messages = thread['messages']
@@ -9518,17 +9509,27 @@ def _ask_customer_reply_for(conn, thread, last):
         return None
     kind, value = parsed
     today = _calendar_today()
-    after_answer = bool(previous and previous['role'] == 'sela'
-                        and (previous['text'].startswith(_ask_customer.ANSWER_MARK) or _ask_customer.CONFIRM_MARK in previous['text']))
-    known = _ask_customer_ref([previous]) if previous else None
+    # Only continue a single, immediately preceding assistant exchange.
+    # An older customer ref can belong to a completely different topic.
+    prior = previous if previous and previous['role'] == 'sela' else {}
+    refs = {int(ref['id']) for ref in prior.get('refs') or []
+            if ref.get('type') == 'customer' and str(ref.get('id')).isdigit()}
+    known = next(iter(refs)) if len(refs) == 1 else None
+    prior_text = prior.get('text', '')
+    proposal = prior_text.startswith('记下：') and prior_text.endswith(
+        f'{_ask_customer.CONFIRM_MARK}，我就加进待办。')
+    after_answer = (prior_text.startswith(_ask_customer.ANSWER_MARK)
+                    or prior_text == _ask_customer.DATE_PROMPT or proposal)
     if kind == 'confirm':
-        day = _ask_customer.parse_proposal(previous['text']) if previous and _ask_customer.CONFIRM_MARK in previous['text'] else None
+        day = _ask_customer.parse_proposal(prior_text) if proposal else None
         if not (day and known):
             return None
         customer = _ask_customer_load(conn, known)
         if not customer:
             return None
         name = _ask_customer.display_name(customer)
+        if day < today or prior_text != _ask_customer.proposal_text(name, day):
+            return None
         conn.commit()
         create_customer_follow_up_task(known, {'title': f'跟进 {name}', 'due_date': day.isoformat(),
                                                'reason': '在收件箱对话里确认的推迟'})
@@ -9541,7 +9542,7 @@ def _ask_customer_reply_for(conn, thread, last):
         if not customer:
             return None
         if not day:
-            return {'text': '推迟到哪一天？回我「11月5日」或者「下周三」这样的就行。',
+            return {'text': _ask_customer.DATE_PROMPT,
                     'refs': [{'type': 'customer', 'id': str(known)}]}
         return {'text': _ask_customer.proposal_text(_ask_customer.display_name(customer), day),
                 'refs': [{'type': 'customer', 'id': str(known)}]}
@@ -9554,14 +9555,19 @@ def _ask_customer_reply_for(conn, thread, last):
         if not 1 <= value <= len(candidates):
             return None
         customer_id = int(candidates[value - 1]['id'])
-    context = _ask_customer_ref(messages[:-1])
     if customer_id is None and not value:
-        customer_id = context
-        if customer_id is None:
-            return {'text': _ask_customer.ask_who()}
+        if not (known and after_answer):
+            return None
+        customer_id = known
     if customer_id is None:
         customer, candidates = _ask_customer.pick(_ask_customer_search(value), value)
+        if customer is not None and not _ask_customer.matches_label(customer, value):
+            return None
         if customer is None and not candidates:
+            # A sentence fragment is not proof of a customer lookup.
+            # Let the assistant interpret unresolved phrases in context.
+            if not value.endswith('公司'):
+                return None
             return {'text': _ask_customer.not_found(value)}
         if customer is None:
             return {'text': _ask_customer.choose_text(value, [_ask_customer_label(c) for c in candidates])}

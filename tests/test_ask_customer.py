@@ -123,9 +123,9 @@ class ConversationTest(unittest.TestCase):
             os.environ['CRM_SEED_DEMO_DATA'] = self.old_demo
         self.tmp.cleanup()
 
-    def ask(self, text, thread=None):
+    def ask(self, text, thread=None, key=None):
         if thread is None:
-            r = self.client.post('/api/inbox/threads', json={'text': text, 'idempotency_key': 'k-' + text})
+            r = self.client.post('/api/inbox/threads', json={'text': text, 'idempotency_key': key or 'k-' + text})
         else:
             r = self.client.post(f'/api/inbox/threads/{thread["id"]}/reply',
                                  json={'text': text, 'seen_revision': thread['revision'], 'idempotency_key': 'k-' + text})
@@ -241,6 +241,70 @@ class ConversationTest(unittest.TestCase):
         thread = self.ask('发一下我们的目录如何很简单问一下需求就行，不要超过五十次', thread)
         self.assertEqual(self.last(thread)['text'], '发一下我们的目录如何很简单问一下需求就行，不要超过五十次')
         self.assertEqual(thread['awaiting'], 'sela')
+
+    def test_general_requests_in_new_and_existing_notes_go_to_sela(self):
+        requests = (
+            '今天还有什么待办可以跟进的吗',
+            '今天还有什么待办可以跟进吗',
+            '明天要跟进谁',
+            '他最近有回复吗',
+            '帮我写封跟进邮件好吗',
+            '提醒我明天联系蓝海贸易',
+            '跟进邮件怎么写',
+            '帮我看看今天所有客户有哪些需要跟进',
+            '帮我起草一封跟进邮件，问问报价有没有进展',
+            '查一下之前的沟通历史，客户提过什么要求',
+            '换个话题，帮我整理一下今天的工作计划',
+        )
+        for index, text in enumerate(requests):
+            with self.subTest(text=text, context='new'):
+                thread = self.ask(text)
+                self.assertTrue(thread['subject'].startswith('note:'), thread)
+                self.assertEqual(len(thread['messages']), 1, thread)
+                self.assertEqual(self.last(thread)['text'], text)
+                self.assertEqual(thread['awaiting'], 'sela')
+                self.assertFalse(self.last_body.get('answered'))
+            with self.subTest(text=text, context='after_verdict'):
+                thread = self.ask('晨光板材是不是该跟进了？', key=f'verdict-{index}')
+                self.assertTrue(thread['subject'].startswith('note:'), thread)
+                self.assertTrue(self.last(thread)['text'].startswith('结论：'))
+                previous_count = len(thread['messages'])
+                thread = self._reply(thread, text)
+                self.assertEqual(len(thread['messages']), previous_count + 1, thread)
+                self.assertEqual(self.last(thread)['text'], text)
+                self.assertEqual(thread['awaiting'], 'sela')
+                self.assertFalse(self.last_body.get('answered'))
+
+    def test_shortcut_does_not_guess_from_stale_or_ambiguous_refs(self):
+        refs = [{'type': 'customer', 'id': str(self.ids[key])} for key in ('a', 'c')]
+        verdict = {'role': 'sela', 'text': '结论：可以跟。', 'refs': refs[:1]}
+        for previous in (dict(verdict, refs=refs), {'role': 'sela', 'text': '已查过所有待办'}):
+            for text in ('他该跟进吗', '推迟到下周三'):
+                last = {'role': 'human', 'text': text}
+                thread = {'messages': [verdict, previous, last]}
+                self.assertIsNone(self.module._ask_customer_reply_for(None, thread, last))
+
+    def test_partial_match_does_not_choose_a_customer(self):
+        thread = self.ask('晨光最近怎么样')
+        self.assertEqual(thread['awaiting'], 'sela')
+        self.assertFalse(self.last_body.get('answered'))
+
+    def test_postpone_with_date_followup_requires_confirmation(self):
+        thread = self.ask('晨光板材是不是该跟进了？')
+        before = self.rows('SELECT count(*) FROM reminders')[0][0]
+        thread = self._reply(thread, '晚点吧')
+        self.assertIn('哪一天', self.last(thread)['text'])
+        self.assertEqual(self.rows('SELECT count(*) FROM reminders')[0][0], before)
+        thread = self._reply(thread, '下周三')
+        self.assertIn('请回复「确认」', self.last(thread)['text'])
+        self.assertEqual(self.rows('SELECT count(*) FROM reminders')[0][0], before)
+        thread = self._reply(thread, '确认')
+        self.assertIn('已记下', self.last(thread)['text'])
+        rows = self.rows('SELECT customer_id, remind_date FROM reminders WHERE is_done=0')
+        self.assertEqual(len(rows), before + 1)
+        self.assertEqual(rows[-1][0], self.ids['c'])
+        expected = ask.parse_when('下周三', self.today)
+        self.assertEqual(str(rows[-1][1])[:10], expected.isoformat())
 
 
 if __name__ == '__main__':
