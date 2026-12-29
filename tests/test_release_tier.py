@@ -203,6 +203,7 @@ class PublishConsentTests(unittest.TestCase):
         self.assertIn('cat-file -e "$publish_base:deploy/cloud/red_review.py"', body)
         self.assertIn('git -C "$wt" show "$publish_base:deploy/cloud/red_review.py"', body)
         self.assertIn('python3 -I "$review_tool" check --repo "$wt" --base "$publish_base" --head "$head"', body)
+        self.assertIn('[[ -s "$review_tool" ]] || { rm -f "$review_tmp"; fail "红区审查工具为空：$review_tool"; }', body)
 
     def test_publish_records_consent_in_evidence(self):
         body = function_body(self.text, "cmd_publish")
