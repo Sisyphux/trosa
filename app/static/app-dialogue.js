@@ -28,7 +28,7 @@ var dialogueWorkbuddyStatusUser = '';
 var dialogueWorkbuddyStatusLoading = false;
 var dialogueWorkbuddyStatusError = null;
 var dialogueWorkbuddyStatusToken = 0;
-var dialogueWorkbuddyLogin = { realm: '', url: '', state: '', busy: false, error: '' };
+var dialogueWorkbuddyLogin = { realm: '', url: '', state: '', busy: false, error: '', popupBlocked: false };
 var dialogueWorkbuddyLoginToken = 0;
 var dialogueWorkbuddyPollTimer = null;
 var dialogueWorkbuddyPollStarted = 0;
@@ -488,6 +488,7 @@ function refreshDialogueBadge() {
 
 async function loadDialogue(options) {
   options = options || {};
+  if (currentUser && currentUser.id) ensureDialogueWorkbuddyStatus();
   var token = ++dialogueListToken;
   var listEl = document.getElementById('dialogueList');
   if (listEl && !dialogueThreads.length && !dialogueListError) listEl.innerHTML = loadLoadingHtml('正在加载对话…');
@@ -939,8 +940,20 @@ function renderDialogueWorkbuddySlot() {
   if (!slot) return;
   var onPhoneList = window.matchMedia && window.matchMedia('(max-width: 760px)').matches && dialogueMobileView !== 'thread';
   var showingNote = dialogueNoteMode;
-  var showingThread = !dialogueThreadError && dialogueSelectedId && dialogueThread;
-  var html = (!onPhoneList && (showingNote || showingThread)) ? dialogueWorkbuddyTopHtml() : '';
+  var showingThread = !dialogueThreadError && !!(dialogueSelectedId && dialogueThread);
+  var needsWb = dialogueNeedsWorkbuddy();
+  var view = dialogueWorkbuddyView();
+  var pageGate = view === 'gate' || view === 'unconfigured' || view === 'error';
+  var html = '';
+  if (onPhoneList) {
+    // 手机列表视图也留入口：未登录时在列表上方显示登录/错误提示。
+    if (pageGate) html = dialogueWorkbuddyGateHtml();
+  } else if (needsWb && (showingNote || showingThread)) {
+    html = dialogueWorkbuddyTopHtml();
+  } else if (pageGate) {
+    // 没有对话、正在看普通记录，也显示登录入口，避免「去对话页登录」后找不到按钮。
+    html = dialogueWorkbuddyGateHtml();
+  }
   slot.innerHTML = html;
   var stats = slot.closest('.dialogue-stats');
   if (stats) stats.classList.toggle('has-wb', !!html);
@@ -1510,17 +1523,20 @@ function dialogueNeedsWorkbuddy() {
 }
 
 function ensureDialogueWorkbuddyStatus(force) {
-  if (!dialogueNeedsWorkbuddy()) return;
-  if (!force && dialogueWorkbuddyStatusForCurrentUser()) return;
+  if (!currentUser || !currentUser.id) return;
+  if (!force && (dialogueWorkbuddyStatusForCurrentUser() || dialogueWorkbuddyStatusError)) return;
   if (dialogueWorkbuddyStatusLoading) return;
   loadDialogueWorkbuddyStatus();
 }
 
 function rerenderAfterWorkbuddyChange() {
-  if (!dialogueNeedsWorkbuddy()) return;
-  if (!dialogueNoteMode && (!dialogueThread || dialogueSelectedId !== dialogueThread.id)) return;
   var page = document.getElementById('page-dialogue');
   if (!page || !page.classList.contains('active')) return;
+  if (!dialogueNeedsWorkbuddy() ||
+      (!dialogueNoteMode && (!dialogueThread || dialogueSelectedId !== dialogueThread.id))) {
+    renderDialogueWorkbuddySlot();
+    return;
+  }
   if (typeof captureDialogueDraftFromInput === 'function') captureDialogueDraftFromInput();
   renderDialogueThread();
 }
@@ -1574,10 +1590,7 @@ async function pollDialogueWorkbuddyLogin(state, loginToken) {
   if (loginToken !== dialogueWorkbuddyLoginToken) return;
   if (!dialogueWorkbuddyLogin.busy || dialogueWorkbuddyLogin.state !== state) return;
   if (Date.now() - dialogueWorkbuddyPollStarted > 15 * 60 * 1000) {
-    dialogueWorkbuddyLogin.busy = false;
-    dialogueWorkbuddyLogin.url = '';
-    dialogueWorkbuddyLogin.state = '';
-    dialogueWorkbuddyLogin.error = '等待授权超时，请重新点击登录';
+    dialogueWorkbuddyLogin = { realm: '', url: '', state: '', busy: false, error: '等待授权超时，请重新点击登录', popupBlocked: false };
     rerenderAfterWorkbuddyChange();
     return;
   }
@@ -1587,7 +1600,7 @@ async function pollDialogueWorkbuddyLogin(state, loginToken) {
     if (!dialogueWorkbuddyLogin.busy || dialogueWorkbuddyLogin.state !== state) return;
     if (data && data.done) {
       stopDialogueWorkbuddyPoll();
-      dialogueWorkbuddyLogin = { realm: '', url: '', state: '', busy: false, error: '' };
+      dialogueWorkbuddyLogin = { realm: '', url: '', state: '', busy: false, error: '', popupBlocked: false };
       if (data.status && data.status.success) {
         dialogueWorkbuddyStatus = data.status;
         dialogueWorkbuddyStatusUser = currentUser && currentUser.id || '';
@@ -1608,34 +1621,70 @@ async function pollDialogueWorkbuddyLogin(state, loginToken) {
   }
 }
 
-async function startDialogueWorkbuddyLogin() {
-  if (dialogueWorkbuddyLogin.busy) return;
+function startDialogueWorkbuddyLogin() {
+  if (dialogueWorkbuddyLogin.busy) return undefined;
   stopDialogueWorkbuddyPoll();
   var loginToken = ++dialogueWorkbuddyLoginToken;
   var chosen = 'cn';
-  dialogueWorkbuddyLogin = { realm: chosen, url: '', state: '', busy: true, error: '' };
-  rerenderAfterWorkbuddyChange();
-  try {
-    var started = await api('/api/workbuddy/login/start', {
-      method: 'POST', body: JSON.stringify({ realm: chosen })
-    });
-    if (loginToken !== dialogueWorkbuddyLoginToken) return;
-    if (!started || !started.url || !started.state) throw new Error('WorkBuddy 登录地址获取失败');
-    dialogueWorkbuddyLogin.url = started.url;
-    dialogueWorkbuddyLogin.state = started.state;
-    dialogueWorkbuddyLogin.realm = started.realm || chosen;
-    dialogueWorkbuddyLogin.busy = true;
-    dialogueWorkbuddyPollStarted = Date.now();
-    rerenderAfterWorkbuddyChange();
-    var popup = window.open(started.url, '_blank');
-    if (popup) { try { popup.opener = null; } catch (ignore) {} }
-    scheduleDialogueWorkbuddyPoll(2000);
-  } catch (error) {
-    if (loginToken !== dialogueWorkbuddyLoginToken) return;
-    dialogueWorkbuddyLogin.busy = false;
-    dialogueWorkbuddyLogin.error = (error && error.message) || 'WorkBuddy 登录启动失败，请稍后重试';
-    rerenderAfterWorkbuddyChange();
+  var desktop = !!(window.__TROSA_DESKTOP__ || window.trosaDesktop);
+  var popup = null;
+  // 网页端必须在点击当下同步开窗：await 之后再 window.open 会被 Safari/严格弹窗策略拦掉。
+  // 桌面端的注入脚本只接管外部 http(s) 地址，这里留给它按原路径交给系统浏览器。
+  if (!desktop) {
+    try { popup = window.open('about:blank', '_blank'); } catch (ignore) { popup = null; }
+    if (popup) {
+      try { popup.opener = null; } catch (ignore) {}
+      try {
+        popup.document.title = '正在打开 WorkBuddy 授权页';
+        popup.document.body.textContent = '正在打开 WorkBuddy 授权页…';
+        popup.document.body.style.cssText = 'margin:24px;font:14px/1.6 sans-serif;color:#111';
+      } catch (ignore) {}
+    }
   }
+  dialogueWorkbuddyLogin = { realm: chosen, url: '', state: '', busy: true, error: '', popupBlocked: false };
+  rerenderAfterWorkbuddyChange();
+  return (async function finishStart() {
+    try {
+      var started = await api('/api/workbuddy/login/start', {
+        method: 'POST', body: JSON.stringify({ realm: chosen })
+      });
+      if (loginToken !== dialogueWorkbuddyLoginToken) {
+        if (popup && !popup.closed) { try { popup.close(); } catch (ignore) {} }
+        return;
+      }
+      if (!started || !started.url || !started.state) throw new Error('WorkBuddy 登录地址获取失败');
+      dialogueWorkbuddyLogin.url = started.url;
+      dialogueWorkbuddyLogin.state = started.state;
+      dialogueWorkbuddyLogin.realm = started.realm || chosen;
+      dialogueWorkbuddyLogin.busy = true;
+      dialogueWorkbuddyPollStarted = Date.now();
+      if (desktop) {
+        // 桌面端 inject 会把外部地址交给系统浏览器打开并返回 null，不算被拦截。
+        dialogueWorkbuddyLogin.popupBlocked = false;
+        try { window.open(started.url, '_blank'); } catch (ignore) {}
+      } else if (popup && !popup.closed) {
+        try {
+          popup.opener = null;
+          popup.location.href = started.url;
+          dialogueWorkbuddyLogin.popupBlocked = false;
+        } catch (ignore) {
+          try { popup.close(); } catch (ignoreClose) {}
+          dialogueWorkbuddyLogin.popupBlocked = true;
+        }
+      } else {
+        dialogueWorkbuddyLogin.popupBlocked = true;
+      }
+      rerenderAfterWorkbuddyChange();
+      scheduleDialogueWorkbuddyPoll(2000);
+    } catch (error) {
+      if (popup && !popup.closed) { try { popup.close(); } catch (ignore) {} }
+      if (loginToken !== dialogueWorkbuddyLoginToken) return;
+      dialogueWorkbuddyLogin.busy = false;
+      dialogueWorkbuddyLogin.popupBlocked = false;
+      dialogueWorkbuddyLogin.error = (error && error.message) || 'WorkBuddy 登录启动失败，请稍后重试';
+      rerenderAfterWorkbuddyChange();
+    }
+  })();
 }
 
 async function changeDialogueWorkbuddyModel(model) {
@@ -1661,7 +1710,7 @@ async function changeDialogueWorkbuddyModel(model) {
 }
 
 function dialogueWorkbuddyView() {
-  if (!dialogueNeedsWorkbuddy()) return 'ready';
+  if (!currentUser || !currentUser.id) return 'ready';
   var status = dialogueWorkbuddyStatusForCurrentUser();
   if (status) {
     if (!status.configured) return 'unconfigured';
@@ -1687,12 +1736,23 @@ function dialogueWorkbuddyGateHtml() {
       '<button type="button" class="btn btn-sm" onclick="loadDialogueWorkbuddyStatus()">重试</button></div>';
   }
   if (view !== 'gate') return '';
+  var status = dialogueWorkbuddyStatusForCurrentUser() || {};
+  var relogin = !!status.needs_relogin;
   var login = dialogueWorkbuddyLogin;
-  var html = '<div class="dialogue-wb-top dialogue-wb-gate">' +
-    '<button type="button" class="btn btn-sm btn-primary dialogue-wb-login" onclick="startDialogueWorkbuddyLogin()"' + (login.busy ? ' disabled' : '') + '>登录 WorkBuddy</button>';
+  var html = '<div class="dialogue-wb-top dialogue-wb-gate">';
+  if (relogin && status.message) {
+    html += '<span class="dialogue-wb-gate-note">' + escapeHtml(status.message) + '</span>';
+  }
+  html += '<button type="button" class="btn btn-sm btn-primary dialogue-wb-login" onclick="startDialogueWorkbuddyLogin()"' + (login.busy ? ' disabled' : '') + '>' +
+    (relogin ? '重新登录 WorkBuddy' : '登录 WorkBuddy') + '</button>';
   if (login.busy && login.url) {
-    html += '<div class="dialogue-wb-gate-status"><span>等待完成授权…</span>' +
-      '<a href="' + escapeHtml(login.url) + '" target="_blank" rel="noopener">重新打开授权页</a></div>';
+    if (login.popupBlocked) {
+      html += '<div class="dialogue-wb-gate-status"><span>授权窗口没有自动打开，请点按钮打开授权页；完成后会自动继续</span>' +
+        '<a class="dialogue-wb-open-auth" href="' + escapeHtml(login.url) + '" target="_blank" rel="noopener">打开 WorkBuddy 授权页</a></div>';
+    } else {
+      html += '<div class="dialogue-wb-gate-status"><span>等待完成授权…</span>' +
+        '<a href="' + escapeHtml(login.url) + '" target="_blank" rel="noopener">重新打开授权页</a></div>';
+    }
   }
   if (login.error) html += '<div class="dialogue-wb-gate-error" role="alert">' + escapeHtml(login.error) + '</div>';
   return html + '</div>';

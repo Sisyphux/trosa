@@ -980,6 +980,7 @@ html.motion-lite #trosa #customerEditModal .cw-nav .cw-nav-indicator{transition:
 #trosa #whatsNewModal .wn-chip.is-undeliverable{color:var(--dl-ink-3);text-decoration:line-through;animation-delay:.26s}
 #trosa #whatsNewModal .wn-btn{display:inline-flex;align-items:center;justify-content:center;min-height:28px;padding:3px 9px;border:1px solid var(--dl-ink);border-radius:4px;background:var(--dl-paper);color:var(--dl-ink);font:inherit;font-size:11.5px;cursor:default;pointer-events:none;transition:background .25s var(--dl-ease),color .25s var(--dl-ease),border-color .25s var(--dl-ease),box-shadow .25s var(--dl-ease)}
 #trosa #whatsNewModal .wn-btn.is-ghost{border-color:var(--dl-hair);color:var(--dl-ink-3)}
+#trosa #whatsNewModal .wn-btn.wn-wb-login{pointer-events:auto;cursor:pointer;background:var(--dl-ink);color:var(--dl-paper)}
 #trosa #whatsNewModal .wn-result{display:flex;flex-direction:column;border-top:1px solid var(--dl-hair-2)}
 #trosa #whatsNewModal .wn-rows{display:contents}
 #trosa #whatsNewModal .wn-rows .wn-row{max-height:72px;overflow:hidden}
@@ -1226,6 +1227,8 @@ html.motion-reduced #trosa :is(.dialogue-search-clear,.dialogue-filter-btn,.dial
 #trosa .dialogue-wb-login{min-height:36px}
 #trosa .dialogue-wb-gate-status{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:var(--dl-fs-caption);color:var(--dl-ink-2)}
 #trosa .dialogue-wb-gate-status a,#trosa .dialogue-wb-open{color:var(--dl-ink);text-underline-offset:3px}
+#trosa .dialogue-wb-gate-note{flex:1 1 100%;color:var(--dl-ink-2)}
+#trosa .dialogue-wb-gate-status a.dialogue-wb-open-auth{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border:1px solid var(--dl-ink);border-radius:var(--dl-r-sm,6px);background:var(--dl-ink);color:var(--dl-paper);text-decoration:none;font-size:var(--dl-fs-caption);font-weight:600}
 #trosa .dialogue-wb-gate-error{color:var(--dl-danger-ink);font-size:var(--dl-fs-caption)}
 #trosa .dialogue-wb-who{font-weight:600;color:var(--dl-ink)}
 #trosa .dialogue-wb-credits{color:var(--dl-ink-3)}
@@ -1238,6 +1241,7 @@ html.motion-reduced #trosa :is(.dialogue-search-clear,.dialogue-filter-btn,.dial
 #trosa .dialogue-wb-top :is(button,select,a):focus-visible{outline:2px solid var(--dl-ink);outline-offset:2px}
 @media (pointer:coarse){
   #trosa .dialogue-wb-login{min-height:44px}
+  #trosa .dialogue-wb-gate-status a.dialogue-wb-open-auth{min-height:44px}
   #trosa .dialogue-wb-model select{min-height:44px}
   #trosa .dialogue-wb-bar .dialogue-link-btn{min-height:44px}
 }

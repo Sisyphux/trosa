@@ -24,6 +24,8 @@ interface Window {
   _selectedLoginUser?: { id: string | number; name?: string; label?: string; color?: string } | null;
   __handTipsReady?: boolean;
   clipboardData?: { getData(type: string): string };
+  __TROSA_DESKTOP__?: boolean;
+  trosaDesktop?: unknown;
 }
 
 // ---- Legacy DOM access shim ----

@@ -148,6 +148,31 @@ class WorkBuddyModuleTests(unittest.TestCase):
         self.assertEqual(len(key_inputs[0]['groups']), 1)
         self.assertEqual(oct(self.members_path.stat().st_mode & 0o777), '0o600')
 
+    def test_disabled_gateway_account_requires_relogin_on_web_and_route(self):
+        self.bind('amy', 'uid_amy', 'Amy WB')
+        self.gateway.overview = [{
+            'uid': 'uid_amy', 'nickname': 'Amy WB', 'realm': 'cn',
+            'credits': 0, 'credits_total': 500, 'disabled': True,
+            'disabled_reason': '12153 session dead'}]
+        status = workbuddy.member_status('amy')
+        self.assertFalse(status['linked'])
+        self.assertTrue(status['needs_relogin'])
+        self.assertIn('重新登录', status['message'])
+        self.assertNotIn('api_key', status)
+        self.assertNotIn('test-admin-key', json.dumps(status, ensure_ascii=False))
+        route = workbuddy.model_route('amy')
+        self.assertFalse(route['success'])
+        self.assertEqual(route['mode'], 'workbuddy')
+        self.assertEqual(route['owner'], 'amy')
+        self.assertEqual(route['code'], 'workbuddy_not_linked')
+        self.assertIn('重新登录', route['message'])
+        # Account usable again (e.g. after re-login): status and route recover.
+        self.gateway.overview[0]['disabled'] = False
+        status = workbuddy.member_status('amy')
+        self.assertTrue(status['linked'])
+        self.assertFalse(status.get('needs_relogin'))
+        self.assertTrue(workbuddy.model_route('amy')['success'])
+
     def test_hamid_uses_own_workbuddy_route_and_keeps_send_permission(self):
         unlinked_hamid = workbuddy.model_route('hamid')
         self.assertFalse(unlinked_hamid['success'])
@@ -308,8 +333,13 @@ class WorkBuddyRouteTests(unittest.TestCase):
         self._customer('hamid', 'Hamid One', 'Hamid One Plastics')
         self._customer('hamid', 'Hamid Two', 'Hamid Two Plastics')
         self.hamid_customer = self._customer('hamid', 'Hamid Buyer', 'Hamid Plastics')
+        self.gateway = FakeGateway()
+        self.gateway_patch = mock.patch.object(
+            workbuddy, '_gateway_request', side_effect=self.gateway)
+        self.gateway_patch.start()
 
     def tearDown(self):
+        self.gateway_patch.stop()
         db.cancel_safety_backup()
         db.set_db_user(None)
         db.DB_DIR = self.original_db_dir

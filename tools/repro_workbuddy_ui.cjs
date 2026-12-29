@@ -101,10 +101,12 @@ async function signIn(page, user) {
     { timeout: 15000 },
   );
   await settle(page);
-  const whatsNewDismiss = page.locator('#whatsNewModal.show #whatsNewDismissButton');
-  if (await whatsNewDismiss.isVisible().catch(() => false)) {
+  // 新用户可能同时有不止一条未读公告，关掉一条后下一条会稍后自动弹出。
+  for (let round = 0; round < 4; round += 1) {
+    const whatsNewDismiss = page.locator('#whatsNewModal.show #whatsNewDismissButton');
+    if (!(await whatsNewDismiss.isVisible().catch(() => false))) break;
     await whatsNewDismiss.click();
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(400);
   }
 }
 
@@ -254,6 +256,7 @@ async function runScenario(browser, options, outDir, report) {
     const popupPromise = amy.context.waitForEvent('page', { timeout: 10000 });
     await amy.page.click('.dialogue-wb-login');
     const popupPage = await popupPromise;
+    await popupPage.waitForURL(/\/authorize\?realm=cn/, { timeout: 10000 }).catch(() => {});
     await popupPage.waitForLoadState('domcontentloaded', { timeout: 8000 }).catch(() => {});
     const authorizeUrl = popupPage.url();
     await popupPage.close().catch(() => {});
@@ -509,6 +512,7 @@ async function runScenario(browser, options, outDir, report) {
     const hamidPopupPromise = hamidSession.context.waitForEvent('page', { timeout: 10000 });
     await hamidSession.page.click('.dialogue-wb-login');
     const hamidPopup = await hamidPopupPromise;
+    await hamidPopup.waitForURL(/\/authorize\?realm=cn/, { timeout: 10000 }).catch(() => {});
     await hamidPopup.waitForLoadState('domcontentloaded', { timeout: 8000 }).catch(() => {});
     const hamidAuthorizeUrl = hamidPopup.url();
     await hamidPopup.close().catch(() => {});
