@@ -70,6 +70,26 @@ class ReviewTests(unittest.TestCase):
             self.assertNotIn("-old", json.loads(payload)["diff"])
             self.assertEqual(json.loads(payload)["previous_important"], ["app.py:1 bad"])
 
+    def test_malformed_important_item_is_carried_forward(self):
+        self.report.update(important=[{"finding": "must not disappear"}], verdict="block")
+        self.args.base = self.git("rev-parse", self.args.base)
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaisesRegex(ValueError, "审查字段无效 important"):
+                rr.run(self.args)
+        self.commit("follow-up")
+        seen = {}
+
+        def review(payload, *_):
+            prior = json.loads(payload)["previous_important"]
+            seen["prior"] = prior
+            return dict(self.report, important=[], resolved=["已复核异常项"] * len(prior), verdict="pass")
+
+        with patch.object(rr, "invoke", side_effect=review):
+            rr.run(self.args)
+        self.assertEqual(seen["prior"], [
+            '畸形 Important 项（JSON）：{"finding": "must not disappear"}'
+        ])
+
     def test_round2_subset_of_files(self):
         (self.root / "other.py").write_text("one")
         self.commit("two")

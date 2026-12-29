@@ -228,7 +228,14 @@ def important_items(report):
         return [values.strip()]
     if not isinstance(values, list):
         return []
-    return [item.strip() for item in values if isinstance(item, str) and item.strip()]
+    items = []
+    for item in values:
+        if isinstance(item, str) and item.strip():
+            items.append(item.strip())
+        else:
+            raw = json.dumps(item, ensure_ascii=False, sort_keys=True)
+            items.append("畸形 Important 项（JSON）：" + raw)
+    return items
 
 
 def well_formed(record):
