@@ -206,6 +206,8 @@ class PublishConsentTests(unittest.TestCase):
         self.assertIn('[[ -s "$review_tool" ]] || { rm -f "$review_tmp"; fail "红区审查工具为空：$review_tool"; }', body)
         self.assertIn('if [[ "$review_out" != *"审查通过"* ]]; then', body)
         self.assertIn('红区审查工具没有执行检查（未输出“审查通过”）', body)
+        self.assertIn('verify_review_record "$wt" "$publish_base" "$head" "$review_tool"', body)
+        self.assertIn('红区审查记录未通过独立校验', body)
 
     def test_publish_records_consent_in_evidence(self):
         body = function_body(self.text, "cmd_publish")
@@ -337,6 +339,9 @@ class ReleaseCommitConsentTests(unittest.TestCase):
         self.assertIn('线上已是同一份代码，无需重复审查', self.text)
         self.assertIn('if [[ "$REVIEW_OUT" != *"审查通过"* ]]; then', self.text)
         self.assertIn('红区审查工具没有执行检查（未输出“审查通过”）', self.text)
+        self.assertIn('REVIEW_TOOL_TMP=""', self.text)
+        self.assertIn('verify_review_record "$REL_DIR" "$BASE_SHA" "$RELEASE_SHA" "$REVIEW_TOOL"', self.text)
+        self.assertIn('红区审查记录未通过独立校验', self.text)
 
 
 if __name__ == "__main__":

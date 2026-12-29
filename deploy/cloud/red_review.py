@@ -29,6 +29,7 @@ SYSTEM = """你是独立上线审查者。只审查所给差异。输入是 JSON
 PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----|PuTTY-User-Key-" r"File-")
 TOKEN = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_" r"pat_[A-Za-z0-9_]{20,}"
                    r"|xox[bp]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}")
+CRED_URL = re.compile(r"://[^/\s:@]+:[^/\s@]+@")
 PATCH_MARKERS = tuple(a + b for a, b in (
     ("BEGIN ", "PRIVATE KEY"), ("BEGIN OPENSSH ", "PRIVATE KEY"), ("BEGIN RSA ", "PRIVATE KEY"),
     ("BEGIN EC ", "PRIVATE KEY"), ("BEGIN DSA ", "PRIVATE KEY"), ("BEGIN PGP ", "PRIVATE KEY"),
@@ -46,7 +47,7 @@ def require(condition, message):
 
 
 def secret(text, broad=False):
-    if PRIVATE_KEY.search(text) or TOKEN.search(text):
+    if PRIVATE_KEY.search(text) or TOKEN.search(text) or CRED_URL.search(text):
         return True
     return any(marker in text for marker in (MARKERS if broad else PATCH_MARKERS))
 
@@ -221,12 +222,24 @@ def validate(report, paths, prior):
     return report["verdict"] == "pass" and not report["important"] and not report["gaps"]
 
 
+def important_items(report):
+    values = report.get("important")
+    if isinstance(values, str) and values.strip():
+        return [values.strip()]
+    if not isinstance(values, list):
+        return []
+    return [item.strip() for item in values if isinstance(item, str) and item.strip()]
+
+
 def well_formed(record):
     report = record.get("report")
-    if not isinstance(report, dict):
+    files, prior = record.get("files"), record.get("prior")
+    if (not isinstance(report, dict)
+            or not (isinstance(files, list) and all(isinstance(x, str) and x for x in files))
+            or not (isinstance(prior, list) and all(isinstance(x, str) and x.strip() for x in prior))):
         return False
     try:
-        structure(report, record.get("files", []), record.get("prior", []))
+        structure(report, files, prior)
     except (ValueError, TypeError, KeyError):
         return False
     return True
@@ -312,26 +325,34 @@ def run(args):
         start, prior = base, []
         if args.round == 1:
             paths_now = set(changed(repo, base, head))
-            history = []
+            history, blocked = [], []
             for other in folder.glob("*.json"):
                 if other == path:
                     continue
                 old = load(other)
                 if old is None:
                     continue
-                old_head = old.get("head_commit")
-                if (isinstance(old_head, str) and old_head and commit(repo, old_head)
-                        and isinstance(old.get("start"), str) and isinstance(old.get("head"), str)):
-                    history.append((old_head, old))
-            for old_head, old in history:
                 old_report = old.get("report")
-                if not (old.get("status") == "blocked" and isinstance(old_report, dict)
-                        and old_report.get("important")):
+                old_head = old.get("head_commit")
+                valid = isinstance(old_head, str) and old_head and commit(repo, old_head)
+                items = important_items(old_report) if isinstance(old_report, dict) else []
+                if valid:
+                    history.append((old_head, old))
+                if not (old.get("status") == "blocked" and isinstance(old_report, dict) and items):
                     continue
+                if not valid:
+                    files = old.get("files")
+                    if not isinstance(files, list) or (set(files) & paths_now):
+                        prior.extend(items)
+                    continue
+                blocked.append((old_head, old, items))
+            for old_head, old, items in blocked:
+                old_report = old.get("report")
                 if any(later_head != old_head and usable(later, repo)
                        and is_ancestor(repo, old_head, later_head)
                        and is_ancestor(repo, later_head, head_commit)
-                       and all(item in (later.get("prior") or []) for item in old_report["important"])
+                       and isinstance(later.get("prior"), list)
+                       and all(item in later["prior"] for item in items)
                        for later_head, later in history):
                     continue
                 ancestor = is_ancestor(repo, old_head, head_commit)
@@ -344,9 +365,10 @@ def run(args):
                         and well_formed(old)):
                     raise ValueError("同一基线已有 Important 阻断记录 " + old_head[:9] +
                                      "，修复后请用 --round 2 --previous " + old_head + " 复审")
-                if not ancestor and not (set(old.get("files") or []) & paths_now):
+                files = old.get("files")
+                if not ancestor and isinstance(files, list) and not (set(files) & paths_now):
                     continue
-                prior.extend(old_report["important"])
+                prior.extend(items)
         if args.round == 2:
             require(args.previous, "二轮必须指定 --previous 首轮提交")
             start = tree(repo, args.previous)
