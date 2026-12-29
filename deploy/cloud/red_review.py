@@ -297,6 +297,7 @@ def run(args):
                     continue
                 if any(later_head != old_head and later.get("status") in ("blocked", "passed")
                        and isinstance(later.get("report"), dict) and not later["report"].get("gaps")
+                       and later.get("tool_sha") == tool_sha()
                        and is_ancestor(repo, old_head, later_head)
                        and is_ancestor(repo, later_head, head_commit)
                        and all(item in (later.get("prior") or []) for item in old_report["important"])
