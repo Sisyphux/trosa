@@ -530,8 +530,14 @@ if [[ "$DRY_RUN" != 1 && ( "$DRIVER_TIER" == T2 || "$CANDIDATE_TIER" == T2 ) ]];
     fi
     REVIEW_TOOL="$REVIEW_TOOL_TMP"
     [[ -s "$REVIEW_TOOL" ]] || fail "红区审查工具为空：$REVIEW_TOOL"
-    run_step '校验红区独立审查证据' python3 -I "$REVIEW_TOOL" check \
-      --repo "$REL_DIR" --base "$BASE_SHA" --head "$RELEASE_SHA"
+    printf '\n==> 校验红区独立审查证据\n'
+    REVIEW_OUT="$(python3 -I "$REVIEW_TOOL" check --repo "$REL_DIR" --base "$BASE_SHA" --head "$RELEASE_SHA" 2>&1)" \
+      || { printf '%s\n' "$REVIEW_OUT" >&2; fail '红区审查未通过或无法验证'; }
+    if [[ "$REVIEW_OUT" != *"审查通过"* ]]; then
+      printf '%s\n' "$REVIEW_OUT" >&2
+      fail "红区审查工具没有执行检查（未输出“审查通过”）：$REVIEW_TOOL"
+    fi
+    printf '%s\n' "$REVIEW_OUT"
   fi
 fi
 

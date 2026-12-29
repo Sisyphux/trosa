@@ -320,7 +320,7 @@ def run(args):
                 if old is None:
                     continue
                 old_head = old.get("head_commit")
-                if (isinstance(old_head, str) and old_head
+                if (isinstance(old_head, str) and old_head and commit(repo, old_head)
                         and isinstance(old.get("start"), str) and isinstance(old.get("head"), str)):
                     history.append((old_head, old))
             for old_head, old in history:
