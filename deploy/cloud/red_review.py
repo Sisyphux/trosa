@@ -126,7 +126,7 @@ def changed(repo, start, head):
 
 def material(repo, base, head, start, evidence, prior):
     paths = changed(repo, start, head)
-    require(paths != [] or prior, "没有可审查的差异")
+    require(paths != [], "没有可审查的差异")
     for name in paths:
         require(not sensitive_name(name), "差异含敏感配置，停止")
     stats = git(repo, "diff", "--no-renames", "--numstat", start, head, "--", ".", ":(exclude)tests")
@@ -320,7 +320,8 @@ def run(args):
                 if old is None:
                     continue
                 old_head = old.get("head_commit")
-                if isinstance(old_head, str) and old_head:
+                if (isinstance(old_head, str) and old_head
+                        and isinstance(old.get("start"), str) and isinstance(old.get("head"), str)):
                     history.append((old_head, old))
             for old_head, old in history:
                 old_report = old.get("report")
@@ -352,6 +353,8 @@ def run(args):
             prev = load(folder / (start + ".json"))
             require(prev is not None, "首轮审查记录格式无效")
             prev_commit = commit(repo, args.previous)
+            require(prev_commit and is_ancestor(repo, prev_commit, head_commit),
+                    "二轮的首轮提交必须是当前提交的祖先")
             require(prev.get("tool_sha") == tool_sha() and prev.get("round") == 1
                     and prev.get("base") == base and prev.get("head") == start
                     and (not prev.get("head_commit") or not prev_commit or prev.get("head_commit") == prev_commit)
