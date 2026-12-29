@@ -403,6 +403,50 @@ class ReviewTests(unittest.TestCase):
             rr.run(self.args)
             self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 first"])
 
+    def test_invalid_blocked_record_carries_prior(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report.update(important=["app.py:1 bad"], covered=[])
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fixed")
+        self.report.update(important=[], covered=["app.py"], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 bad"])
+
+    def test_round2_blocked_with_gaps_carries_prior(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fix1")
+        self.args.previous, self.args.round = "HEAD^", 2
+        self.report.update(important=[], gaps=["缺上下文"], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fix2")
+        self.args.previous, self.args.round = None, 1
+        self.report.update(important=[], gaps=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 bad"])
+
+    def test_passed_record_with_failed_check_rerun(self):
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+        folder = next(rr.STORE.iterdir())
+        path = folder / (rr.tree(self.root, "HEAD") + ".json")
+        old = json.loads(path.read_text())
+        old["files"] = ["other.py"]
+        path.write_text(json.dumps(old))
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(call.call_count, 1)
+        self.assertEqual(json.loads(path.read_text())["status"], "passed")
+
     def test_diff_with_private_key_name_refused(self):
         (self.root / "id_ed25519").write_text("x")
         self.git("add", "id_ed25519")

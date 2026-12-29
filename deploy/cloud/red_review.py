@@ -220,6 +220,31 @@ def validate(report, paths, prior):
     return report["verdict"] == "pass" and not report["important"] and not report["gaps"]
 
 
+def well_formed(record):
+    report = record.get("report")
+    if not isinstance(report, dict):
+        return False
+    try:
+        structure(report, record.get("files", []), record.get("prior", []))
+    except (ValueError, TypeError, KeyError):
+        return False
+    return True
+
+
+def usable(record, repo):
+    report = record.get("report")
+    if record.get("status") not in ("blocked", "passed") or not isinstance(report, dict):
+        return False
+    if record.get("tool_sha") != tool_sha() or report.get("gaps") or not well_formed(record):
+        return False
+    if record.get("status") == "passed" and not validate(report, record.get("files", []), record.get("prior", [])):
+        return False
+    try:
+        return record.get("files") == changed(repo, record.get("start"), record.get("head"))
+    except (ValueError, subprocess.SubprocessError):
+        return False
+
+
 def check(path, base, head, repo):
     require(path.is_file(), "没有匹配本次基线和目标的独立审查，请先 run")
     record = load(path)
@@ -267,7 +292,10 @@ def run(args):
             require(old is not None, "已有审查记录格式无效，请人工核实后删除")
             print("已有记录", path)
             if old["status"] == "passed" and old.get("tool_sha") == tool_sha():
-                return check(path, base, head, repo)
+                try:
+                    return check(path, base, head, repo)
+                except ValueError as exc:
+                    print("已有通过记录校验失败，重新审查：", exc)
             if old["status"] != "passed":
                 report = old.get("report") or {}
                 important = report.get("important") if isinstance(report, dict) else None
@@ -295,17 +323,19 @@ def run(args):
                 if not (old.get("status") == "blocked" and isinstance(old_report, dict)
                         and old_report.get("important")):
                     continue
-                if any(later_head != old_head and later.get("status") in ("blocked", "passed")
-                       and isinstance(later.get("report"), dict) and not later["report"].get("gaps")
-                       and later.get("tool_sha") == tool_sha()
+                if any(later_head != old_head and usable(later, repo)
                        and is_ancestor(repo, old_head, later_head)
                        and is_ancestor(repo, later_head, head_commit)
                        and all(item in (later.get("prior") or []) for item in old_report["important"])
                        for later_head, later in history):
                     continue
                 ancestor = is_ancestor(repo, old_head, head_commit)
+                r2_blocked = any(r2.get("round") == 2 and r2.get("start") == old.get("head")
+                                 and r2.get("tool_sha") == tool_sha() and r2.get("status") == "blocked"
+                                 for _, r2 in history)
                 if (old.get("round") == 1 and old.get("tool_sha") == tool_sha()
-                        and not old_report.get("gaps") and ancestor):
+                        and not old_report.get("gaps") and ancestor and not r2_blocked
+                        and well_formed(old)):
                     raise ValueError("同一基线已有 Important 阻断记录 " + old_head[:9] +
                                      "，修复后请用 --round 2 --previous " + old_head + " 复审")
                 if not ancestor and not (set(old.get("files") or []) & paths_now):
@@ -320,9 +350,9 @@ def run(args):
             require(prev.get("tool_sha") == tool_sha() and prev.get("round") == 1
                     and prev.get("base") == base and prev.get("head") == start
                     and (not prev.get("head_commit") or not prev_commit or prev.get("head_commit") == prev_commit)
-                    and prev.get("status") == "blocked"
+                    and prev.get("status") == "blocked" and well_formed(prev)
                     and isinstance(prev.get("report"), dict) and not prev["report"].get("gaps"),
-                    "首轮不完整、已通过或工具已变更，不能只审增量")
+                    "首轮不完整、结构无效、已通过或工具已变更，不能只审增量")
             prior = prev["report"]["important"]
             require(prior, "首轮未给出可核实问题")
             for other in folder.glob("*.json"):
