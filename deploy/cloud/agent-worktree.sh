@@ -1518,10 +1518,18 @@ cmd_publish() {
         || { rm -f "$review_tmp"; fail "无法读取待发布提交里的审查工具"; }
     fi
     [[ -s "$review_tool" ]] || { rm -f "$review_tmp"; fail "红区审查工具为空：$review_tool"; }
-    if ! python3 -I "$review_tool" check --repo "$wt" --base "$publish_base" --head "$head"; then
+    local review_out
+    if ! review_out="$(python3 -I "$review_tool" check --repo "$wt" --base "$publish_base" --head "$head" 2>&1)"; then
+      printf '%s\n' "$review_out" >&2
       rm -f "$review_tmp"
       fail "任务 $task 缺少匹配当前基线和提交的红区审查通过记录"
     fi
+    if [[ "$review_out" != *"审查通过"* ]]; then
+      printf '%s\n' "$review_out" >&2
+      rm -f "$review_tmp"
+      fail "红区审查工具没有执行检查（未输出“审查通过”）：$review_tool"
+    fi
+    printf '%s\n' "$review_out"
     rm -f "$review_tmp"
     printf '已带用户放行原话，继续发布；原话与时间会写进发布证据。\n' >&2
   fi

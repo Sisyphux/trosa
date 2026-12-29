@@ -14,7 +14,6 @@ sys.path.insert(0, str(ROOT / "deploy/cloud"))
 import red_review as rr  # noqa: E402
 
 
-
 class ReviewTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -480,6 +479,24 @@ class ReviewTests(unittest.TestCase):
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
             self.assertEqual(call.call_count, 1)
+
+    def test_missing_head_commit_record_ignored(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        folder = next(rr.STORE.iterdir())
+        for f in folder.glob("*.json"):
+            d = json.loads(f.read_text())
+            d["head_commit"] = "f" * 40
+            f.write_text(json.dumps(d))
+        self.commit("fix")
+        self.report.update(important=[], resolved=[])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(call.call_count, 1)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], [])
 
     def test_round2_only_test_changes_refused(self):
         self.args.base = self.git("rev-parse", "HEAD^")
