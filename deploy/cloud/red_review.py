@@ -84,7 +84,8 @@ def sensitive_name(name):
     if leaf.endswith((".key", ".pem", ".p12", ".p8", ".pfx")):
         return True
     if leaf.endswith(".env") or leaf.startswith(".env."):
-        return not any(word in leaf for word in ("example", "sample", "template", "dist"))
+        return leaf not in (".env.example", ".env.sample", ".env.template", ".env.dist",
+                            "example.env", "sample.env", "template.env", "dist.env")
     return False
 
 
@@ -92,7 +93,7 @@ def safe_evidence(evidence, repo):
     require(not evidence.is_symlink(), "验证证据不能是符号链接")
     require(not sensitive_name(evidence.name), "验证证据文件名像敏感配置，停止")
     resolved = evidence.resolve()
-    roots = [Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve(), repo.resolve()]
+    roots = [Path("/tmp").resolve(), Path("/var/folders").resolve(), repo.resolve()]
     require(any(root == resolved or root in resolved.parents for root in roots),
             "验证证据只能放在仓库或临时目录")
     require(evidence.is_file() and 0 < evidence.stat().st_size <= 48000,
@@ -125,7 +126,7 @@ def changed(repo, start, head):
 
 def material(repo, base, head, start, evidence, prior):
     paths = changed(repo, start, head)
-    require(paths != [], "没有可审查的差异")
+    require(paths != [] or prior, "没有可审查的差异")
     for name in paths:
         require(not sensitive_name(name), "差异含敏感配置，停止")
     stats = git(repo, "diff", "--no-renames", "--numstat", start, head, "--", ".", ":(exclude)tests")
@@ -239,9 +240,12 @@ def usable(record, repo):
         return False
     if record.get("status") == "passed" and not validate(report, record.get("files", []), record.get("prior", [])):
         return False
+    start, head = record.get("start"), record.get("head")
+    if not isinstance(start, str) or not isinstance(head, str) or not start or not head:
+        return False
     try:
-        return record.get("files") == changed(repo, record.get("start"), record.get("head"))
-    except (ValueError, subprocess.SubprocessError):
+        return record.get("files") == changed(repo, start, head)
+    except (ValueError, TypeError, subprocess.SubprocessError):
         return False
 
 
@@ -330,11 +334,12 @@ def run(args):
                        for later_head, later in history):
                     continue
                 ancestor = is_ancestor(repo, old_head, head_commit)
-                r2_blocked = any(r2.get("round") == 2 and r2.get("start") == old.get("head")
-                                 and r2.get("tool_sha") == tool_sha() and r2.get("status") == "blocked"
-                                 for _, r2 in history)
+                r2_used = any(r2.get("round") == 2 and r2.get("start") == old.get("head")
+                              and r2.get("tool_sha") == tool_sha()
+                              and r2.get("status") in ("blocked", "passed")
+                              for _, r2 in history)
                 if (old.get("round") == 1 and old.get("tool_sha") == tool_sha()
-                        and not old_report.get("gaps") and ancestor and not r2_blocked
+                        and not old_report.get("gaps") and ancestor and not r2_used
                         and well_formed(old)):
                     raise ValueError("同一基线已有 Important 阻断记录 " + old_head[:9] +
                                      "，修复后请用 --round 2 --previous " + old_head + " 复审")
