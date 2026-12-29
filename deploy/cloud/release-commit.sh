@@ -60,6 +60,7 @@ RELEASE_COMMITS=()
 REL_DIR=""
 MAIN_ROOT=""
 ENV_FILE=""
+REVIEW_TOOL_TMP=""
 
 usage() {
   cat <<'EOF'
@@ -236,6 +237,32 @@ if [[ "${TRADE_OS_RELEASE_DRIVER_MAIN:-0}" != "1" ]]; then
   printf '完成：%s（当前脚本已与 origin/%s 的发布机制一致）\n' \
     "$run_step_guard_label" "$TARGET_BRANCH"
 fi
+
+verify_review_record() {
+  local repo=$1 base=$2 head=$3 tool=$4
+  python3 -I - "$repo" "$base" "$head" "$tool" <<'PY'
+import hashlib, json, subprocess, sys
+from pathlib import Path
+repo, base, head, tool = sys.argv[1:5]
+def git(*args):
+    return subprocess.check_output(["git", "-C", repo, *args], timeout=12).decode()
+bt = git("rev-parse", "--verify", "--end-of-options", base + "^{tree}").strip()
+ht = git("rev-parse", "--verify", "--end-of-options", head + "^{tree}").strip()
+files = [p for p in git("diff", "--no-renames", "--name-only", "-z", bt, ht, "--", ".", ":(exclude)tests").rstrip("\0").split("\0") if p]
+path = Path.home() / ".local/state/red-review/v1" / bt / (ht + ".json")
+try:
+    doc = json.loads(path.read_text())
+except (OSError, ValueError):
+    sys.exit(1)
+report = doc.get("report") if isinstance(doc, dict) else None
+ok = (isinstance(doc, dict) and doc.get("status") == "passed" and doc.get("base") == bt
+      and doc.get("head") == ht and doc.get("files") == files
+      and doc.get("tool_sha") == hashlib.sha256(Path(tool).read_bytes()).hexdigest()
+      and isinstance(report, dict) and report.get("verdict") == "pass"
+      and report.get("important") == [] and report.get("gaps") == [])
+sys.exit(0 if ok else 1)
+PY
+}
 
 cleanup() {
   local status=$?
@@ -537,6 +564,8 @@ if [[ "$DRY_RUN" != 1 && ( "$DRIVER_TIER" == T2 || "$CANDIDATE_TIER" == T2 ) ]];
       printf '%s\n' "$REVIEW_OUT" >&2
       fail "红区审查工具没有执行检查（未输出“审查通过”）：$REVIEW_TOOL"
     fi
+    verify_review_record "$REL_DIR" "$BASE_SHA" "$RELEASE_SHA" "$REVIEW_TOOL" \
+      || fail '红区审查记录未通过独立校验（状态/绑定/工具哈希/结论）'
     printf '%s\n' "$REVIEW_OUT"
   fi
 fi

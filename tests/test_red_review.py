@@ -480,7 +480,7 @@ class ReviewTests(unittest.TestCase):
             rr.run(self.args)
             self.assertEqual(call.call_count, 1)
 
-    def test_missing_head_commit_record_ignored(self):
+    def test_missing_head_commit_record_still_carries_prior(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report["important"] = ["app.py:1 bad"]
         with patch.object(rr, "invoke", return_value=self.report):
@@ -492,11 +492,23 @@ class ReviewTests(unittest.TestCase):
             d["head_commit"] = "f" * 40
             f.write_text(json.dumps(d))
         self.commit("fix")
-        self.report.update(important=[], resolved=[])
+        self.report.update(important=[], resolved=["已修复"])
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
             self.assertEqual(call.call_count, 1)
-            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], [])
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 bad"])
+
+    def test_string_important_carried_as_single_item(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report["important"] = "app.py:1 bad"
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fix")
+        self.report.update(important=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 bad"])
 
     def test_round2_only_test_changes_refused(self):
         self.args.base = self.git("rev-parse", "HEAD^")
@@ -532,6 +544,10 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "祖先"):
                 rr.run(self.args)
             self.assertEqual(call.call_count, 0)
+
+    def test_credential_url_blocked(self):
+        self.assertTrue(rr.secret("https://" + "user" + ":" + "pass" + "@example.com/repo.git"))
+        self.assertFalse(rr.secret("https://github.com/example/repo.git"))
 
     def test_template_names_explicit(self):
         for bad in (".env.distribution", ".env.sample-secret", "prod.env", ".env.local"):
@@ -574,7 +590,7 @@ class ReviewTests(unittest.TestCase):
                 rr.run(self.args)
             self.assertEqual(call.call_count, 0)
 
-    def test_legacy_blocked_record_without_commit_ignored(self):
+    def test_legacy_blocked_record_without_commit_carries_prior(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report["important"] = ["app.py:1 bad"]
         with patch.object(rr, "invoke", return_value=self.report):
@@ -587,10 +603,11 @@ class ReviewTests(unittest.TestCase):
         old["tool_sha"] = "0" * 64
         old_path.write_text(json.dumps(old))
         self.commit("fixed")
-        self.report.update(important=[], resolved=[])
+        self.report.update(important=[], resolved=["已修复"])
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
             self.assertEqual(call.call_count, 1)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 bad"])
 
     def test_old_tool_blocked_record_carries_prior(self):
         self.args.base = self.git("rev-parse", "HEAD^")
