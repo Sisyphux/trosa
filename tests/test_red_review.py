@@ -481,7 +481,7 @@ class ReviewTests(unittest.TestCase):
             rr.run(self.args)
             self.assertEqual(call.call_count, 1)
 
-    def test_round2_only_test_changes(self):
+    def test_round2_only_test_changes_refused(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report["important"] = ["app.py:1 bad"]
         with patch.object(rr, "invoke", return_value=self.report):
@@ -494,8 +494,27 @@ class ReviewTests(unittest.TestCase):
         self.args.previous, self.args.round = "HEAD^", 2
         self.report.update(important=[], resolved=["已修复"], covered=[])
         with patch.object(rr, "invoke", return_value=self.report) as call:
-            rr.run(self.args)
-            self.assertEqual(json.loads(call.call_args.args[0])["files"], [])
+            with self.assertRaisesRegex(ValueError, "没有可审查的差异"):
+                rr.run(self.args)
+            self.assertEqual(call.call_count, 0)
+
+    def test_round2_previous_must_be_ancestor(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        original = self.git("rev-parse", "HEAD")
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.git("checkout", "-q", "-b", "side", self.args.base)
+        (self.root / "app.py").write_text("side")
+        self.git("add", "app.py")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "side")
+        self.args.previous, self.args.round = original, 2
+        self.report.update(important=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            with self.assertRaisesRegex(ValueError, "祖先"):
+                rr.run(self.args)
+            self.assertEqual(call.call_count, 0)
 
     def test_template_names_explicit(self):
         for bad in (".env.distribution", ".env.sample-secret", "prod.env", ".env.local"):

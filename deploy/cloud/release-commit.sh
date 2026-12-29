@@ -522,13 +522,14 @@ if [[ "$DRY_RUN" != 1 && ( "$DRIVER_TIER" == T2 || "$CANDIDATE_TIER" == T2 ) ]];
   if [[ "$BASE_TREE" == "$RELEASE_TREE" ]]; then
     printf '线上已是同一份代码，无需重复审查\n'
   else
-    REVIEW_TOOL="$REL_DIR/deploy/cloud/red_review.py"
+    REVIEW_TOOL_TMP="$(mktemp "${TMPDIR:-/tmp}/trosa-red-review.XXXXXX")"
     if git -C "$REL_DIR" cat-file -e "$BASE_SHA:deploy/cloud/red_review.py" 2>/dev/null; then
-      REVIEW_TOOL_TMP="$(mktemp "${TMPDIR:-/tmp}/trosa-red-review.XXXXXX")"
       git -C "$REL_DIR" show "$BASE_SHA:deploy/cloud/red_review.py" > "$REVIEW_TOOL_TMP" || fail "无法读取基线审查工具"
-      REVIEW_TOOL="$REVIEW_TOOL_TMP"
+    else
+      git -C "$REL_DIR" show "$RELEASE_SHA:deploy/cloud/red_review.py" > "$REVIEW_TOOL_TMP" || fail "无法读取候选提交里的审查工具"
     fi
-    [[ -r "$REVIEW_TOOL" ]] || fail "红区审查工具不存在：$REVIEW_TOOL"
+    REVIEW_TOOL="$REVIEW_TOOL_TMP"
+    [[ -s "$REVIEW_TOOL" ]] || fail "红区审查工具为空：$REVIEW_TOOL"
     run_step '校验红区独立审查证据' python3 -I "$REVIEW_TOOL" check \
       --repo "$REL_DIR" --base "$BASE_SHA" --head "$RELEASE_SHA"
   fi

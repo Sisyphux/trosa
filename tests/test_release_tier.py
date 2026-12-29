@@ -324,9 +324,9 @@ class ReleaseCommitConsentTests(unittest.TestCase):
         self.assertIn("未知参数：--pipeline", proc.stderr)
 
     def test_release_checks_review_evidence_with_baseline_tool(self):
-        self.assertIn('REVIEW_TOOL="$REL_DIR/deploy/cloud/red_review.py"', self.text)
         self.assertIn('cat-file -e "$BASE_SHA:deploy/cloud/red_review.py"', self.text)
         self.assertIn('git -C "$REL_DIR" show "$BASE_SHA:deploy/cloud/red_review.py"', self.text)
+        self.assertIn('git -C "$REL_DIR" show "$RELEASE_SHA:deploy/cloud/red_review.py"', self.text)
         self.assertIn('--repo "$REL_DIR" --base "$BASE_SHA" --head "$RELEASE_SHA"', self.text)
         self.assertIn('BASE_TREE="$(git -C "$REL_DIR" rev-parse --verify --quiet "$BASE_SHA^{tree}" || true)"', self.text)
         self.assertIn('RELEASE_TREE="$(git -C "$REL_DIR" rev-parse --verify --quiet "$RELEASE_SHA^{tree}" || true)"', self.text)
