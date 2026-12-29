@@ -1517,6 +1517,7 @@ cmd_publish() {
       git -C "$wt" show "$head:deploy/cloud/red_review.py" > "$review_tool" \
         || { rm -f "$review_tmp"; fail "无法读取待发布提交里的审查工具"; }
     fi
+    [[ -s "$review_tool" ]] || { rm -f "$review_tmp"; fail "红区审查工具为空：$review_tool"; }
     if ! python3 -I "$review_tool" check --repo "$wt" --base "$publish_base" --head "$head"; then
       rm -f "$review_tmp"
       fail "任务 $task 缺少匹配当前基线和提交的红区审查通过记录"
