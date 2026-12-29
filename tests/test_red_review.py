@@ -447,6 +447,62 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(call.call_count, 1)
         self.assertEqual(json.loads(path.read_text())["status"], "passed")
 
+    def test_round2_passed_then_amend_carries_prior(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fix1")
+        self.args.previous, self.args.round = "HEAD^", 2
+        self.report.update(important=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+        (self.root / "app.py").write_text("amended")
+        self.git("add", "app.py")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--amend", "-qm", "amended")
+        self.args.previous, self.args.round = None, 1
+        self.report.update(important=[], resolved=["已修复"])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 bad"])
+
+    def test_corrupted_record_ignored(self):
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+        folder = next(rr.STORE.iterdir())
+        for f in folder.glob("*.json"):
+            d = json.loads(f.read_text())
+            d.pop("start", None)
+            f.write_text(json.dumps(d))
+        self.commit("next")
+        self.args.base = self.git("rev-parse", "HEAD^^")
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(call.call_count, 1)
+
+    def test_round2_only_test_changes(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        (self.root / "tests").mkdir()
+        (self.root / "tests" / "test_x.py").write_text("x = 1\n")
+        self.git("add", "tests/test_x.py")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "tests")
+        self.args.previous, self.args.round = "HEAD^", 2
+        self.report.update(important=[], resolved=["已修复"], covered=[])
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            self.assertEqual(json.loads(call.call_args.args[0])["files"], [])
+
+    def test_template_names_explicit(self):
+        for bad in (".env.distribution", ".env.sample-secret", "prod.env", ".env.local"):
+            self.assertTrue(rr.sensitive_name(bad), bad)
+        for good in (".env.example", ".env.sample", ".env.template", ".env.dist", "sample.env", ".envrc"):
+            self.assertFalse(rr.sensitive_name(good), good)
+
     def test_diff_with_private_key_name_refused(self):
         (self.root / "id_ed25519").write_text("x")
         self.git("add", "id_ed25519")
