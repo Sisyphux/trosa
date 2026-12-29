@@ -1,26 +1,21 @@
 # Trosa 多 Agent 并行开发流程
 
-> 唯一正式说明。任何 Agent / 开发会话在改动代码前先读这一页。
-> 命令实现：`deploy/cloud/agent-worktree.sh`；发布实现：`deploy/cloud/release-commit.sh`。
+> 先读 `~/Workspace/资料/双项目协作.md`。服务端交付由统一入口串联，本文说明 Trosa 的隔离、门禁和发布机制。
 
-## 0. 日常流程（只记这一段）
+## 0. 日常流程
 
 ```bash
-# 1 开工：一条命令建好隔离区（有在途改动改用 adopt）
-deploy/cloud/agent-worktree.sh start --task <id> --owner claude --goal "一句话目标" --scope "改哪些文件/模块"
+deploy/cloud/agent-worktree.sh start --task <id> --fetch-base --owner <owner> --goal "一句话目标" --scope "改哪些模块"
 cd ~/Workspace/trosa-worktrees/<id>
-# 2 改代码、commit（提交说明写一句白话即可）
-# 3 验证：先同步最新 main，再跑门禁（默认按改动范围分档）
+# 在隔离区完成开发、相关测试、实际功能验证并提交
 deploy/cloud/agent-worktree.sh sync --task <id>
-deploy/cloud/agent-worktree.sh test --task <id>
-# 4 上线（推送 GitHub 并部署服务器）
-#    非红区：测试过了直接发；红区：先给用户白话摘要，拿到同意后带上他的原话
-deploy/cloud/agent-worktree.sh publish --task <id>
-deploy/cloud/agent-worktree.sh publish --task <id> --user-consent "用户当时说的原话"
-# 5 收尾
-deploy/cloud/agent-worktree.sh remove --task <id> --delete-branch   # 单个
-deploy/cloud/agent-worktree.sh prune --yes --delete-branch          # 所有已发布任务
+D="$HOME/Workspace/资料/delivery.py"
+python3 "$D" trosa plan
+# AI 审查实际差异和业务风险，确认 scope 仅含本任务。普通改动执行下一行
+python3 "$D" trosa ship --reviewed "$scope" --risk normal
 ```
+
+红区或不确定时先按协作文档执行 `check --risk red`，独立审查通过并获本次授权后再 `ship`。任务区沿用本机统一入口，新建分支从远端 main 开始，避免夹带未发布的本地提交。完成后只回收本任务的已发布隔离区。
 
 - 只改文档、规则文件的小改动，可以直接在主工作区提交，不需要建任务。
 - 红区清单只有一份：`REVIEW.md` 里的 ```redzone 代码块。`publish` 和
@@ -97,13 +92,7 @@ deploy/cloud/agent-worktree.sh test --task <id>    # 跑门禁并记录证据
 
 ## 5. 合并与发布
 
-发布只接受 commit / 分支，从不读取调用者的工作区：
-
-```bash
-deploy/cloud/agent-worktree.sh publish --task <id>            # 推荐
-deploy/cloud/auto-publish.sh --commit <sha> [--commit <sha> ...]
-deploy/cloud/auto-publish.sh --dry-run --commit <sha>         # 只构建候选 + 本地门禁，不推送不发布
-```
+统一入口调用 `deploy/cloud/agent-worktree.sh publish`，再由 `auto-publish.sh` 和 `release-commit.sh` 完成发布。下文是底层机制，日常交付按第 0 节执行。
 
 - 发布候选在临时 release worktree 中 `cherry-pick -x`，release commit 内保留原始 commit SHA。
   以已包含在 `origin/main` 的 commit 重复发布是幂等的（跳过并报告）。
@@ -120,18 +109,17 @@ deploy/cloud/auto-publish.sh --dry-run --commit <sha>         # 只构建候选 
 - **发布链路失败不等于门禁失败**：只有发布前门禁（`release-test.sh`）没过时，
   `publish` 才把任务记成 `verify_result=failed`；网络（fetch/SSH 抖动）、红区冲突、
   发布锁这类发布链路本身的失败只记 `last_publish_result=failed`，已通过的
-  `verify_result=ok` 保留，修好网络后直接重试 `publish` 即可，不用重跑全量门禁。
+  `verify_result=ok` 保留，先查远端、线上版本和发布回执，确认未生效后按统一入口续跑。
   `publish` 一次只拉一次 `origin/<main>`（有界重试 3 次、间隔 2 秒，仍失败则 fail closed），
   结果会传给 `release-commit.sh` 复用。
 - 两个任务改同一文件：各自在隔离区提交；先发布者先进 `origin/main`，后发布者 `sync`、
   解决冲突后再发布。冲突发生在发布候选里，不污染任何人的工作区。
 - 本地 `main` 是否移动不影响发布（基线始终是 `origin/main`）。发布后按需
   `git fetch origin && git merge --ff-only origin/main`。
-- **并发发布安全**：共享 git 目录里的可移植锁把发布串行化（崩溃可回收），推送用
-  `--force-with-lease` 固定基线，基线上移时后到者被拒绝；服务器侧 runner 也串行执行。
+- **并发发布安全**：共享 git 目录里的可移植锁把发布串行化（崩溃可回收），统一入口核对基线与候选代码树，只做普通快进推送。服务器端也串行执行。
 - **production 基线门**：服务器在切换流量前证明候选 commit 仍包含当前 production commit；
   若期间已有别的任务上线，发布会被明确 `refused`，production 不变。此时 `sync` 到最新
-  `main`、解决冲突、重新 `publish`。
+  `main`、解决冲突后重新核对差异并按统一入口交付。
 
 ## 6. 门禁怎么跑
 
