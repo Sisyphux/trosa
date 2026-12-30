@@ -1070,6 +1070,30 @@ class CustomerAiDialogueTest(DialogueTestCase):
                           'idempotency_key': 'legacy-task-id'}])[0]
         self.assertEqual(replayed['id'], legacy_id)
 
+        # A malformed task_id written before validation existed still replays by key.
+        bad_legacy_id = str(uuid.uuid4())
+        bad_payload = {'title': '旧坏编号', 'due_date': '2027-01-05', 'task_id': 'abc'}
+        self.conn.execute(
+            'INSERT INTO inbox_customer_suggestions '
+            '(id, organization_id, legacy_user_id, thread_id, customer_id, source_message_id, '
+            ' type, payload, status, idempotency_key, created_at) '
+            "VALUES (?, ?, ?, ?, ?, ?, 'task', ?, 'pending', ?, ?)",
+            (bad_legacy_id, dialogue.ORG_ID, dialogue.scope_user(), thread_id, 123,
+             reply['id'], dialogue._dump(bad_payload), 'legacy-bad-task-id', dialogue._now()))
+        dialogue.write_customer_audit(
+            self.conn, thread_id=thread_id, customer_id=123, operation='suggest',
+            actor='sela', source_message_id=reply['id'], idempotency_key='legacy-bad-task-id',
+            request_hash=dialogue._hash({
+                'op': 'suggest', 'thread_id': thread_id, 'source_message_id': reply['id'],
+                'type': 'task', 'payload': bad_payload,
+            }), before=None, after={'id': bad_legacy_id})
+        replayed_bad = dialogue.create_customer_suggestions(
+            self.conn, thread_id=thread_id, customer_id=123,
+            source_message_id=reply['id'],
+            suggestions=[{'type': 'task', 'payload': bad_payload,
+                          'idempotency_key': 'legacy-bad-task-id'}])[0]
+        self.assertEqual(replayed_bad['id'], bad_legacy_id)
+
     def test_memory_supersedes_edits_and_deletes_without_touching_messages(self):
         thread_id = self.open()['thread']['id']
         reply = dialogue.append_message(self.conn, thread_id=thread_id,

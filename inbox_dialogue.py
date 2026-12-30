@@ -2671,18 +2671,17 @@ def _proposal_payload(payload, kind):
     """只比助手提的那几个字段，忽略确认时另存的改后值（``_confirmed``）。
 
     确认时人改过的内容另存一份，幂等重放同一份建议不该因此判成冲突。
-    task 建议把 task_id 规范成正整数再比较，新旧数据里数字和数字字符串都算同一份。
+    task 建议沿用原来的整份 payload 比较，只把 task_id 规范成正整数，新旧数据里
+    数字和数字字符串都算同一份。
     """
     payload = payload if isinstance(payload, dict) else {}
     proposal = {key: value for key, value in payload.items() if key != '_confirmed'}
-    if kind == 'task':
-        if 'task_id' in proposal:
-            normalized = _normalize_task_id_for_comparison(proposal.get('task_id'))
-            if normalized is None:
-                proposal.pop('task_id', None)
-            else:
-                proposal['task_id'] = normalized
-        return proposal
+    if kind == 'task' and 'task_id' in proposal:
+        normalized = _normalize_task_id_for_comparison(proposal.get('task_id'))
+        if normalized is None:
+            proposal.pop('task_id', None)
+        else:
+            proposal['task_id'] = normalized
     fields = _CARD_PROPOSAL_FIELDS.get(kind)
     if not fields:
         return proposal
@@ -2697,6 +2696,9 @@ def _supersede_pending_task_suggestions(conn, *, thread_id, customer_id,
     one card can still move the task; the old card then fails with 409 instead
     of moving the task a second time.
     """
+    if (not isinstance(target_task_id, int) or isinstance(target_task_id, bool)
+            or target_task_id <= 0):
+        return []
     where, params = _scope()
     rows = conn.execute(
         f'SELECT id, payload FROM {_t("inbox_customer_suggestions")} '
@@ -2743,8 +2745,6 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
         if len(_dump(payload)) > 20000:
             raise DialogueError('invalid_request', '建议内容过长')
         raw_payload = payload
-        if kind == 'task':
-            payload = _normalize_task_suggestion_payload(payload)
         existing = conn.execute(
             f'SELECT * FROM {_t("inbox_customer_suggestions")} '
             f'WHERE thread_id=? AND customer_id=? AND idempotency_key=? AND {where}',
@@ -2773,6 +2773,8 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
             )
             out.append(existing)
             continue
+        if kind == 'task':
+            payload = _normalize_task_suggestion_payload(payload)
         suggestion_id = str(uuid.uuid4())
         now = _now()
         if is_postgres():
@@ -2814,12 +2816,15 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
                                 'type': kind, 'payload': raw_payload}),
             before=None, after=suggestion,
         )
-        if kind == 'task' and suggestion['id'] == suggestion_id:
-            _supersede_pending_task_suggestions(
+        target_task_id = suggestion['payload'].get('task_id') if kind == 'task' else None
+        if suggestion['id'] == suggestion_id and target_task_id is not None:
+            superseded_ids = set(_supersede_pending_task_suggestions(
                 conn, thread_id=thread_id, customer_id=customer_id,
-                target_task_id=suggestion['payload'].get('task_id'),
-                keep_suggestion_id=suggestion_id,
-            )
+                target_task_id=target_task_id, keep_suggestion_id=suggestion_id,
+            ))
+            for earlier in out:
+                if earlier.get('id') in superseded_ids:
+                    earlier['status'] = 'ignored'
         out.append(suggestion)
     return out
 
