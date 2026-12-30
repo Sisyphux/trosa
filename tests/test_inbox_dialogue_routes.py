@@ -1202,6 +1202,65 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
         tasks = self.human.get(f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
         self.assertTrue(any(item['title'] == '确认样品规格' for item in tasks))
 
+    def test_task_suggestion_can_reschedule_an_existing_task_and_undo(self):
+        thread_id = self.open_thread()['thread']['id']
+        created = self.human.post(f'/api/customers/{self.customer_id}/tasks', json={
+            'title': '盯 DHL 取件与派送', 'due_date': '2026-12-29',
+            'reason': '原待办', 'reminder_type': 'follow_up'})
+        self.assertIn(created.status_code, (200, 201), created.get_data(as_text=True))
+        task_id = created.get_json()['id']
+        message = self.ai_reply(thread_id, '年后再看 DHL 取件与派送')
+        suggestion = self.suggest(
+            thread_id, message['id'], 'task',
+            {'title': '年后查 DHL 取件与派送', 'due_date': '2027-01-04', 'task_id': task_id,
+             'reason': '年末放假'}, 'task-reschedule')
+        confirmed = self.decide(thread_id, suggestion['id'], key='task-reschedule-ok')
+        self.assertEqual(confirmed.status_code, 200, confirmed.get_data(as_text=True))
+        body = confirmed.get_json()
+        self.assertEqual(body['result']['id'], task_id)
+        tasks = self.human.get(f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
+        open_ids = [item['id'] for item in tasks]
+        self.assertEqual(open_ids.count(task_id), 1)
+        self.assertFalse(any(item['title'] == '盯 DHL 取件与派送' for item in tasks))
+        moved = next(item for item in tasks if item['id'] == task_id)
+        self.assertEqual(moved['title'], '年后查 DHL 取件与派送')
+        self.assertEqual(str(moved['remind_date'] or moved['due_date'])[:10], '2027-01-04')
+        stored = next(item for item in self.human.get(
+            f'/api/inbox/customer-threads/{thread_id}/suggestions').get_json()['suggestions']
+            if item['id'] == suggestion['id'])
+        self.assertEqual(stored['status'], 'confirmed')
+        undo = self.human.post(f'/api/undo/{body["undo_token"]}')
+        self.assertEqual(undo.status_code, 200, undo.get_data(as_text=True))
+        restored = next(item for item in self.human.get(
+            f'/api/customers/{self.customer_id}/tasks').get_json()['tasks'] if item['id'] == task_id)
+        self.assertEqual(restored['title'], '盯 DHL 取件与派送')
+        self.assertEqual(str(restored['remind_date'] or restored['due_date'])[:10], '2026-12-29')
+
+    def test_task_suggestion_rejects_a_task_of_another_customer(self):
+        thread_id = self.open_thread()['thread']['id']
+        other_id = self.create_customer('Other Reschedule Customer')
+        other_task = self.human.post(f'/api/customers/{other_id}/tasks', json={
+            'title': '别的客户的待办', 'due_date': '2026-12-29'})
+        self.assertIn(other_task.status_code, (200, 201), other_task.get_data(as_text=True))
+        other_task_id = other_task.get_json()['id']
+        message = self.ai_reply(thread_id, '改一下日期')
+        suggestion = self.suggest(
+            thread_id, message['id'], 'task',
+            {'title': '挪到年后', 'due_date': '2027-01-04', 'task_id': other_task_id}, 'task-cross')
+        rejected = self.decide(thread_id, suggestion['id'], key='task-cross-deny')
+        self.assertEqual(rejected.status_code, 409, rejected.get_data(as_text=True))
+        other_tasks = self.human.get(f'/api/customers/{other_id}/tasks').get_json()['tasks']
+        untouched = next(item for item in other_tasks if item['id'] == other_task_id)
+        self.assertEqual(str(untouched['remind_date'] or untouched['due_date'])[:10], '2026-12-29')
+        stored = next(item for item in self.human.get(
+            f'/api/inbox/customer-threads/{thread_id}/suggestions').get_json()['suggestions']
+            if item['id'] == suggestion['id'])
+        self.assertEqual(stored['status'], 'pending')
+        # A completed or missing task cannot be moved either; the suggestion stays pending.
+        self.human.put(f'/api/reminders/{other_task_id}', json={'activity_content': '已完成'})
+        done = self.decide(thread_id, suggestion['id'], key='task-cross-done')
+        self.assertEqual(done.status_code, 404, done.get_data(as_text=True))
+
     def contacts_of(self, customer_id=None):
         customer_id = customer_id or self.customer_id
         return self.human.get(f'/api/customers/{customer_id}/contacts').get_json()

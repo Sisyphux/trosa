@@ -10907,8 +10907,9 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
             due_date = _normalize_required_date(final_payload.get('due_date'), '待办日期')
             if not title:
                 raise CrmWriteError('待办必须填写明确动作')
-            data = {'title': title, 'due_date': due_date,
-                    'reason': str(final_payload.get('reason') or '')}
+            target_task_id = _normalize_positive_id(final_payload.get('task_id'), '待办编号')
+            reason = str(final_payload.get('reason') or '').strip()
+            data = {'title': title, 'due_date': due_date, 'reason': reason}
             def before_commit_task(db_conn, cursor, result):
                 before = _dialogue.get_customer_suggestion(
                     db_conn, thread_id=thread_id, customer_id=customer_id,
@@ -10929,7 +10930,18 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
                 _dialogue.set_customer_audit_after(
                     db_conn, thread_id=thread_id, operation=operation,
                     idempotency_key=key, after=body)
-            result = create_customer_follow_up_task(customer_id, data, before_commit=before_commit_task)
+            if target_task_id is not None:
+                # A reschedule suggestion names the open task it replaces, so
+                # confirming moves that task (and its overdue entry leaves Today)
+                # instead of leaving a stale duplicate beside a new task.
+                update = {'title': title, 'remind_date': due_date}
+                if reason:
+                    update['reason'] = reason
+                result = update_customer_follow_up_task(
+                    target_task_id, update, before_commit=before_commit_task,
+                    expected_customer_id=customer_id)
+            else:
+                result = create_customer_follow_up_task(customer_id, data, before_commit=before_commit_task)
             read_conn = get_db()
             try:
                 confirmed = _dialogue.get_customer_suggestion(
@@ -23994,7 +24006,7 @@ def create_customer_follow_up_task(customer_id, data, before_commit=None):
     return result
 
 
-def update_customer_follow_up_task(reminder_id, data, before_commit=None):
+def update_customer_follow_up_task(reminder_id, data, before_commit=None, expected_customer_id=None):
     """Update one open task using the same transaction, refresh and undo rules as the UI."""
     data = data or {}
     if not isinstance(data, dict):
@@ -24015,6 +24027,9 @@ def update_customer_follow_up_task(reminder_id, data, before_commit=None):
         if (not before or before.get('is_done')
                 or str(before.get('reminder_type') or '').startswith('outreach_')):
             raise CrmWriteError('待办不存在或已经完成', 404)
+        if (expected_customer_id is not None
+                and int(before.get('customer_id') or 0) != int(expected_customer_id)):
+            raise CrmWriteError('待办与客户不匹配', 409)
         customer_id, customer_before, now = before['customer_id'], _snapshot_entity(conn, 'customers', before['customer_id']), _calendar_now_text()
         try:
             existing_remind_date = _normalize_required_date(before.get('remind_date'), '待办日期')

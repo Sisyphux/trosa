@@ -2795,11 +2795,13 @@ function renderDialogueSuggestionsHtml(suggestions) {
       if (item.type === 'contact' || item.type === 'profile') {
         return renderDialogueRecordCardHtml(item, payload);
       }
+      var taskEditing = payload.task_id != null && payload.task_id !== '';
       return '<div class="dialogue-suggest-card" data-suggestion-id="' + escapeHtml(item.id) + '">' +
-        '<b>创建待办</b>' +
+        '<b>' + (taskEditing ? '调整待办' : '创建待办') + '</b>' +
         '<label>动作<input data-task-title="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.title || '') + '"></label>' +
         '<label>日期<input type="date" data-task-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.due_date || '') + '"></label>' +
-        '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'task\')">创建待办</button>' +
+        (taskEditing ? '<input type="hidden" data-task-id="' + escapeHtml(item.id) + '" value="' + escapeHtml(String(payload.task_id)) + '">' : '') +
+        '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'task\')">' + (taskEditing ? '保存改期' : '创建待办') + '</button>' +
           '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(item.id) + '\')">忽略</button></div>' +
       '</div>';
     }).join('');
@@ -2822,7 +2824,7 @@ function dialogueSuggestionCardTitle(item) {
   if (item.type === 'contact') return payload.contact_id != null && payload.contact_id !== '' ? '更新联系人' : '新联系人';
   if (item.type === 'profile') return '客户资料';
   if (item.type === 'communication') return '记录已发送沟通';
-  if (item.type === 'task') return '创建待办';
+  if (item.type === 'task') return payload.task_id != null && payload.task_id !== '' ? '调整待办' : '创建待办';
   return '长期记忆';
 }
 
@@ -2913,10 +2915,13 @@ function dialogueSuggestionPayload(id, type) {
     };
   }
   if (type === 'task') {
-    return {
+    var taskPayload = {
       title: (document.querySelector('[data-task-title="' + id + '"]') || {}).value || '',
       due_date: (document.querySelector('[data-task-date="' + id + '"]') || {}).value || ''
     };
+    var taskId = (document.querySelector('[data-task-id="' + id + '"]') || {}).value || '';
+    if (taskId) taskPayload.task_id = taskId;
+    return taskPayload;
   }
   if (type === 'contact' || type === 'profile') return dialogueRecordPayload(id, type);
   return { content: (document.querySelector('[data-memory-content="' + id + '"]') || {}).value || '' };
@@ -2943,6 +2948,7 @@ async function decideDialogueSuggestion(id, action, payload) {
 
 async function confirmDialogueSuggestion(id, type) {
   var payload = dialogueSuggestionPayload(id, type);
+  var editing = type === 'task' && payload.task_id != null && payload.task_id !== '';
   var button = document.querySelector('[data-suggestion-id="' + id + '"] .btn-primary');
   if (button) { button.disabled = true; button.textContent = '正在保存…'; }
   try {
@@ -2950,12 +2956,12 @@ async function confirmDialogueSuggestion(id, type) {
     await reloadDialogueThread();
   } catch (error) {
     showToast((error && error.message) || '保存失败，内容已保留', 'error');
-    if (button) { button.disabled = false; button.textContent = dialogueSuggestionButtonLabel(type); }
+    if (button) { button.disabled = false; button.textContent = dialogueSuggestionButtonLabel(type, editing); }
   }
 }
 
-function dialogueSuggestionButtonLabel(type) {
-  if (type === 'task') return '创建待办';
+function dialogueSuggestionButtonLabel(type, editing) {
+  if (type === 'task') return editing ? '保存改期' : '创建待办';
   if (type === 'contact') return '保存联系人';
   if (type === 'profile') return '保存资料';
   return '保存记录';
