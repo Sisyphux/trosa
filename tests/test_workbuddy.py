@@ -639,6 +639,27 @@ class WorkBuddyRouteTests(unittest.TestCase):
         self.assertEqual(undone.status_code, 200, undone.get_data(as_text=True))
         self.assertEqual(self.service.get('/api/gateway/whoami', headers={
             **self.service_headers, 'X-Trosa-Thread-Id': '99999999-9999-4999-8999-999999999999'}).status_code, 401)
+        hamid_followup = self._member_followup(
+            'hamid', 'followup:2026-12-29', '今天可能该联系的客户',
+            '今天这几位客户可能该联系了：\n· Hamid Plastics', self.hamid_customer)
+        hamid_followup = self._reply_as(self.hamid, hamid_followup, '今天联系了 Hamid Plastics')
+        hamid_headers = {**self.service_headers, 'X-Trosa-Thread-Id': hamid_followup['id']}
+        self.assertEqual(self.service.post(
+            f"/api/integrations/sela/threads/{hamid_followup['id']}/progress",
+            json={'text': '正在处理', 'marks': [], 'run_id': 'hamid-run', 'seq': 1},
+            headers=self.service_headers).status_code, 200)
+        hamid_written = self.service.post('/api/gateway/actions', headers={
+            **hamid_headers, 'Idempotency-Key': 'hamid-followup-comm-1'},
+            json={'action': 'record_communication', 'customer_id': self.hamid_customer,
+                  'payload': {'content': 'Hamid 跟进记录', 'type': 'whatsapp',
+                              'direction': 'outbound', 'date': '2026-12-30'}})
+        self.assertEqual(hamid_written.status_code, 201, hamid_written.get_data(as_text=True))
+        hamid_action = hamid_written.get_json()['data']['action']['id']
+        # A thread principal can only undo its own owner's action, never another member's.
+        self.assertEqual(self.service.post(
+            f'/api/gateway/actions/{hamid_action}/undo', headers=thread_headers).status_code, 404)
+        self.assertEqual(self.service.post(
+            f'/api/gateway/actions/{hamid_action}/undo', headers=hamid_headers).status_code, 200)
         # No thread header, wrong credential, a customer thread or a closed thread never gets gateway scope.
         self.assertEqual(self.service.get('/api/gateway/whoami', headers=self.service_headers).status_code, 401)
         bad_token = {**thread_headers, 'Authorization': 'Bearer wrong-token'}
@@ -691,6 +712,16 @@ class WorkBuddyRouteTests(unittest.TestCase):
             '今天这几位客户可能该联系了：\n· Amy Plastics', self.amy_customer)
         followup = self._reply_as(self.amy, followup, '今天联系了 Amy Plastics')
         headers = {**self.service_headers, 'X-Trosa-Thread-Id': followup['id']}
+        self.assertEqual(self.service.post(
+            f"/api/integrations/sela/threads/{followup['id']}/progress",
+            json={'text': '正在处理', 'marks': [], 'run_id': 'run-stale', 'seq': 1},
+            headers=self.service_headers).status_code, 200)
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=headers).status_code, 200)
+        cleared = self.service.post(
+            f"/api/integrations/sela/threads/{followup['id']}/progress",
+            json={'clear': True}, headers=self.service_headers)
+        self.assertEqual(cleared.status_code, 200, cleared.get_data(as_text=True))
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=headers).status_code, 401)
         self.assertEqual(self.service.post(
             f"/api/integrations/sela/threads/{followup['id']}/progress",
             json={'text': '正在处理', 'marks': [], 'run_id': 'run-stale', 'seq': 1},
