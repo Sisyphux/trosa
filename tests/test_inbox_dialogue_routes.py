@@ -1261,6 +1261,179 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
         done = self.decide(thread_id, suggestion['id'], key='task-cross-done')
         self.assertEqual(done.status_code, 404, done.get_data(as_text=True))
 
+    def test_task_suggestion_supersedes_older_pending_for_same_task(self):
+        thread_id = self.open_thread()['thread']['id']
+        created = self.human.post(f'/api/customers/{self.customer_id}/tasks', json={
+            'title': '跟进 A', 'due_date': '2026-12-29', 'reminder_type': 'follow_up'})
+        self.assertIn(created.status_code, (200, 201), created.get_data(as_text=True))
+        task_id = created.get_json()['id']
+        message = self.ai_reply(thread_id, '这个待办要改期')
+        first = self.suggest(thread_id, message['id'], 'task', {
+            'title': '改到 1 月 4 日', 'due_date': '2027-01-04', 'task_id': task_id},
+            'task-supersede-1')
+        second = self.suggest(thread_id, message['id'], 'task', {
+            'title': '改到 1 月 5 日', 'due_date': '2027-01-05', 'task_id': task_id},
+            'task-supersede-2')
+        stored = {item['id']: item for item in self.human.get(
+            f'/api/inbox/customer-threads/{thread_id}/suggestions').get_json()['suggestions']}
+        self.assertEqual(stored[first['id']]['status'], 'ignored')
+        self.assertEqual(stored[second['id']]['status'], 'pending')
+        rejected = self.decide(thread_id, first['id'], key='task-supersede-old')
+        self.assertEqual(rejected.status_code, 409, rejected.get_data(as_text=True))
+        self.assertEqual(rejected.get_json()['error']['code'], 'suggestion_already_consumed')
+        tasks = self.human.get(f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
+        untouched = next(item for item in tasks if item['id'] == task_id)
+        self.assertEqual(untouched['title'], '跟进 A')
+        self.assertEqual(str(untouched['remind_date'] or untouched['due_date'])[:10], '2026-12-29')
+        accepted = self.decide(thread_id, second['id'], key='task-supersede-new')
+        self.assertEqual(accepted.status_code, 200, accepted.get_data(as_text=True))
+        tasks = self.human.get(f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
+        moved = next(item for item in tasks if item['id'] == task_id)
+        self.assertEqual(moved['title'], '改到 1 月 5 日')
+        self.assertEqual(str(moved['remind_date'] or moved['due_date'])[:10], '2027-01-05')
+        again = self.decide(thread_id, first['id'], key='task-supersede-old-2')
+        self.assertEqual(again.status_code, 409, again.get_data(as_text=True))
+
+    def test_task_suggestion_validates_and_normalizes_task_id_at_creation(self):
+        thread_id = self.open_thread()['thread']['id']
+        message = self.ai_reply(thread_id, '把待办改到年后')
+        created = self.human.post(f'/api/customers/{self.customer_id}/tasks', json={
+            'title': '跟进 A', 'due_date': '2026-12-29', 'reminder_type': 'follow_up'})
+        self.assertIn(created.status_code, (200, 201), created.get_data(as_text=True))
+        task_id = created.get_json()['id']
+        normalized = self.suggest(thread_id, message['id'], 'task', {
+            'title': '改到年后', 'due_date': '2027-01-04', 'task_id': str(task_id)},
+            'task-normalize')
+        self.assertEqual(normalized['payload']['task_id'], task_id)
+        self.assertIsInstance(normalized['payload']['task_id'], int)
+        replay = self.suggest(thread_id, message['id'], 'task', {
+            'title': '改到年后', 'due_date': '2027-01-04', 'task_id': str(task_id)},
+            'task-normalize')
+        self.assertEqual(replay['id'], normalized['id'])
+        accepted = self.decide(thread_id, normalized['id'], key='task-normalize-ok')
+        self.assertEqual(accepted.status_code, 200, accepted.get_data(as_text=True))
+        moved = next(item for item in self.human.get(
+            f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
+            if item['id'] == task_id)
+        self.assertEqual(moved['title'], '改到年后')
+        self.assertEqual(str(moved['remind_date'] or moved['due_date'])[:10], '2027-01-04')
+        for index, bad in enumerate(('abc', '0', '-3', '1.5', 0, -1, 1.5, True, ['1'])):
+            response = self.service.post(
+                f'/api/integrations/sela/customer-threads/{thread_id}/suggestions',
+                json={'source_message_id': message['id'], 'suggestions': [{
+                    'type': 'task',
+                    'payload': {'title': '改期', 'due_date': '2027-01-04', 'task_id': bad},
+                    'idempotency_key': f'task-bad-{index}'}]},
+                headers=self.service_headers)
+            self.assertEqual(response.status_code, 400, (bad, response.get_data(as_text=True)))
+            error = response.get_json()['error']
+            self.assertEqual(error['code'], 'invalid_request')
+            self.assertIn('task_id', error['message'])
+        blank = self.suggest(thread_id, message['id'], 'task', {
+            'title': '新待办', 'due_date': '2027-01-04', 'task_id': '  '}, 'task-blank')
+        self.assertNotIn('task_id', blank['payload'])
+
+    def test_task_suggestion_reschedule_same_day_merge_keeps_both_actions_and_undo(self):
+        thread_id = self.open_thread()['thread']['id']
+        first_id = self.human.post(f'/api/customers/{self.customer_id}/tasks', json={
+            'title': '跟进 A', 'due_date': '2026-12-29', 'reason': 'A 原因',
+            'reminder_type': 'follow_up'}).get_json()['id']
+        second_id = self.human.post(f'/api/customers/{self.customer_id}/tasks', json={
+            'title': '跟进 B', 'due_date': '2026-12-30', 'reason': 'B 原因',
+            'reminder_type': 'follow_up'}).get_json()['id']
+        message = self.ai_reply(thread_id, '把 B 改到 12 月 29 日')
+        suggestion = self.suggest(thread_id, message['id'], 'task', {
+            'title': '跟进 B 改期', 'due_date': '2026-12-29', 'task_id': second_id,
+            'reason': '年末放假'}, 'task-merge')
+        confirmed = self.decide(thread_id, suggestion['id'], key='task-merge-ok')
+        self.assertEqual(confirmed.status_code, 200, confirmed.get_data(as_text=True))
+        body = confirmed.get_json()
+        self.assertEqual(body['result']['id'], first_id)
+        tasks = self.human.get(f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
+        self.assertEqual([item['id'] for item in tasks], [first_id])
+        merged = tasks[0]
+        self.assertIn('跟进 A', merged['title'])
+        self.assertIn('跟进 B 改期', merged['title'])
+        self.assertIn('跟进 A', merged['content'])
+        self.assertIn('跟进 B 改期', merged['content'])
+        for part in ('A 原因', 'B 原因', '年末放假'):
+            self.assertIn(part, merged['reason'])
+        self.assertEqual(str(merged['remind_date'] or merged['due_date'])[:10], '2026-12-29')
+        undo = self.human.post(f'/api/undo/{body["undo_token"]}')
+        self.assertEqual(undo.status_code, 200, undo.get_data(as_text=True))
+        tasks = self.human.get(f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
+        restored = {item['id']: item for item in tasks}
+        self.assertEqual(set(restored), {first_id, second_id})
+        self.assertEqual(restored[first_id]['title'], '跟进 A')
+        self.assertEqual(restored[first_id]['content'], '跟进 A')
+        self.assertEqual(restored[first_id]['reason'], 'A 原因')
+        self.assertEqual(str(restored[first_id]['remind_date'] or restored[first_id]['due_date'])[:10], '2026-12-29')
+        self.assertEqual(restored[second_id]['title'], '跟进 B')
+        self.assertEqual(restored[second_id]['content'], '跟进 B')
+        self.assertEqual(restored[second_id]['reason'], 'B 原因')
+        self.assertEqual(str(restored[second_id]['remind_date'] or restored[second_id]['due_date'])[:10], '2026-12-30')
+
+    def test_task_suggestion_create_same_day_merge_keeps_both_actions_and_undo(self):
+        thread_id = self.open_thread()['thread']['id']
+        first_id = self.human.post(f'/api/customers/{self.customer_id}/tasks', json={
+            'title': '跟进 A', 'due_date': '2026-12-29', 'reason': 'A 原因',
+            'reminder_type': 'follow_up'}).get_json()['id']
+        message = self.ai_reply(thread_id, '当天还要确认样品规格')
+        suggestion = self.suggest(thread_id, message['id'], 'task', {
+            'title': '确认样品规格', 'due_date': '2026-12-29', 'reason': '新原因'},
+            'task-create-merge')
+        confirmed = self.decide(thread_id, suggestion['id'], key='task-create-merge-ok')
+        self.assertEqual(confirmed.status_code, 200, confirmed.get_data(as_text=True))
+        self.assertEqual(confirmed.get_json()['result']['id'], first_id)
+        tasks = self.human.get(f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
+        self.assertEqual(len(tasks), 1)
+        merged = tasks[0]
+        self.assertIn('跟进 A', merged['title'])
+        self.assertIn('确认样品规格', merged['title'])
+        self.assertIn('跟进 A', merged['content'])
+        self.assertIn('确认样品规格', merged['content'])
+        self.assertIn('A 原因', merged['reason'])
+        self.assertIn('新原因', merged['reason'])
+        undo = self.human.post(f'/api/undo/{confirmed.get_json()["undo_token"]}')
+        self.assertEqual(undo.status_code, 200, undo.get_data(as_text=True))
+        tasks = self.human.get(f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0]['id'], first_id)
+        self.assertEqual(tasks[0]['title'], '跟进 A')
+        self.assertEqual(tasks[0]['content'], '跟进 A')
+        self.assertEqual(tasks[0]['reason'], 'A 原因')
+
+    def test_task_suggestion_reschedule_merges_supplied_reason_and_keeps_old_when_absent(self):
+        thread_id = self.open_thread()['thread']['id']
+        task_id = self.human.post(f'/api/customers/{self.customer_id}/tasks', json={
+            'title': '跟进 A', 'due_date': '2026-12-29', 'reason': '原待办原因',
+            'reminder_type': 'follow_up'}).get_json()['id']
+        message = self.ai_reply(thread_id, '年后再说')
+        with_reason = self.suggest(thread_id, message['id'], 'task', {
+            'title': '改到年后', 'due_date': '2027-01-04', 'task_id': task_id,
+            'reason': '年末放假'}, 'task-reason-1')
+        confirmed = self.decide(thread_id, with_reason['id'], key='task-reason-1-ok')
+        self.assertEqual(confirmed.status_code, 200, confirmed.get_data(as_text=True))
+        moved = next(item for item in self.human.get(
+            f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
+            if item['id'] == task_id)
+        self.assertIn('原待办原因', moved['reason'])
+        self.assertIn('年末放假', moved['reason'])
+        undo = self.human.post(f'/api/undo/{confirmed.get_json()["undo_token"]}')
+        self.assertEqual(undo.status_code, 200, undo.get_data(as_text=True))
+        restored = next(item for item in self.human.get(
+            f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
+            if item['id'] == task_id)
+        self.assertEqual(restored['reason'], '原待办原因')
+        without_reason = self.suggest(thread_id, message['id'], 'task', {
+            'title': '改到年后', 'due_date': '2027-01-04', 'task_id': task_id}, 'task-reason-2')
+        confirmed = self.decide(thread_id, without_reason['id'], key='task-reason-2-ok')
+        self.assertEqual(confirmed.status_code, 200, confirmed.get_data(as_text=True))
+        moved = next(item for item in self.human.get(
+            f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
+            if item['id'] == task_id)
+        self.assertEqual(moved['reason'], '原待办原因')
+
     def contacts_of(self, customer_id=None):
         customer_id = customer_id or self.customer_id
         return self.human.get(f'/api/customers/{customer_id}/contacts').get_json()
