@@ -1,7 +1,5 @@
-# Trosa
+# Trosa 本机试用
 
-- 可逆的事直接做，不可逆或红区的事先问人。禁止直连生产库或读 workbench.env；红区上线、直接改线上数据或服务器配置须先获用户明确同意。
-- 数据只走 `python3 tools/trosa_cli.py` 或授权 API；测试用隔离数据。
-- 先读 `docs/AGENT_MAP.md`（任务 → 文件 → 验证 → 档位速查）；不要通读 `CHANGELOG.md` 或完整 verify 日志。
-- 代码在 `deploy/cloud/agent-worktree.sh start` 隔离区改；流程见 `MULTI_AGENT_WORKFLOW.md`，红区清单在 `REVIEW.md` 的 ```redzone 块，架构见 `docs/SYSTEM_STATE.md`，数据访问见 `docs/AGENT_ACCESS.md`。
-- 测试：`.venv/bin/python -m unittest tests.test_inbox_dialogue_routes`；发布用 `deploy/cloud/agent-worktree.sh publish`。
+沿用当前 desktop-ui 工作树，先看 desktop/README.md。本次改动提交并推送 agent/desktop-ui。桌面入口只用「Trosa 本机版」。后端、跨仓与正式分发见 ~/Workspace/资料/双项目协作.md，正式交付遵守 REVIEW.md。
+
+禁止直连生产库、读取 workbench.env 或强推。红区上线、直接改线上数据或服务器配置须先获明确同意。

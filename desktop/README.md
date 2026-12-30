@@ -1,20 +1,24 @@
-# Trosa 桌面客户端
+# Trosa 桌面端 · 本机试用
 
-把 Trosa（网页版 <https://app.trosa.space>）套进一个原生窗口，给团队内部在 Mac / Windows 上用：持久登录、系统通知与角标、托盘常驻、全局快捷键记录、客户独立窗口、固定客户、附件落本地。
+使用 ~/Workspace/trosa-worktrees/desktop-ui。桌面「Trosa 本机版」调用 desktop/打开Trosa.command，同时加载本目录的 Electron 外壳和 app/static 页面。普通安装包自带页面，版本号相同也可能是旧内容。
 
-**为什么不改网页**：网页和后端是唯一事实源，业务规则、页面、接口都在那里。桌面端只负责“把网页放进一个可靠的窗口”，不改写网页，也不做本地数据库 / 离线同步；网页更新了，桌面端自然就是新的。桌面端只在网页里注入一小段脚本（`src/inject.js`），用于拦截需要走系统浏览器的授权流程和拖拽上传。
+复用现有窗口。页面改动在确认无未保存内容后刷新，外壳改动需安全退出再从上述入口打开。核对进程来源、TROSA_LOCAL_UI 和当次日志，确认目标操作。不要强退、强刷或并行启动第二份。日常试用也提交并推送到 agent/desktop-ui，不升版、不打包、不发布。
 
-## 本地开发
+页面在 app/static/，原生交互在 desktop/src/，快速记录窗口在 desktop/quick-capture/。业务写入验证用隔离环境。网页预览可从本工作树运行 ~/Workspace/资料/preview。
 
-依赖：Node.js 22+（Electron 45 要求 Node 22.12+）。
+## 界面
 
-```bash
-cd desktop
-npm install
-npm start        # 打开应用（默认连 https://app.trosa.space）
-npm run dev      # 同上，带 TROSA_DEBUG=1：输出日志并在“查看”菜单里放开开发者工具
-npm test         # 纯逻辑单测（node:test，不需要启动 Electron）
-```
+沿用 [原设计](../design/DESIGN_WORLD.md)。白底、黑字、细线，红色只作少量标记。先排内容和操作，再看样式。主导航用「今日」「Inbox」「客户」，写入入口叫「记录」。能用图标就用图标，保留悬停提示和无障碍名称。文字优先用名词、动词，能用一个词就不写句子。不要给页面补说明段落。
+
+## 窗口里运行的是什么
+
+- Electron 主进程 `src/main.js` 管窗口、托盘、通知和快捷键。`src/preload.js` 通过 `window.trosaDesktop` 给页面提供桌面能力。
+- 安装包把同一工作树的 `app/static/` 复制到 `Resources/frontend/`。`src/local-ui.js` 在应用内提供页面和静态资源，保留站点地址。安装后改源码不会改变已装的副本。无需启动旧的 Python 代理。
+- API、登录、附件默认仍走 https://app.trosa.space 。**本地界面也能写入真实业务数据**。没有离线业务库，改本地后端也不会自动生效。接口依赖见 [后端契约](../docs/DESKTOP_BACKEND_CONTRACT.md)。
+
+## 隔离开发
+
+Node.js 22.12+。依赖缺失或锁文件变化时在 desktop 目录执行 npm ci。
 
 端到端验证用真正的 Electron + 隔离开发服务（不要连正式环境）：
 
@@ -57,66 +61,25 @@ TROSA_E2E_BASE=http://127.0.0.1:18191 npm run test:e2e
 
 尚未做/不在范围：全局截图快捷键和剪贴板监听（截图在记录窗内完成）、系统级“最近打开的文件”菜单（提供最近 10 条下载及打开/定位）、多显示器下客户窗跨屏拖拽后的归属显示（按窗口当前所在屏的可用区域还原）、Windows 实机验收。
 
-## 打包
+## 需要时才打包
 
-打包配置写在 `package.json` 的 `build` 段（electron-builder 26.x）。
-
-```bash
-cd desktop
-npm run dist:mac   # macOS：dmg + zip，架构跟当前机器（arm64 机器只出 arm64），产物在 desktop/release/
-npm run dist:win   # Windows：nsis x64（本机是 macOS 时能出包但没实机验收，以 CI 为准）
-npm run dist       # mac + win 一起出（仅本机可跨平台时用；Windows 包以 CI 为准）
-npm run pack       # 只生成免安装目录（--dir），调试用
-```
-
-要在一台机器上出双架构 Mac 包，显式加 `--arm64 --x64`（CI 就是这么跑的）：
+在同一份源码的 `desktop/` 下按需选一条。产物在 `desktop/release/`，不会替换已安装的 App。当前配置还列有 Intel Mac，显式限定 arm64。
 
 ```bash
-npx electron-builder --mac dmg zip --arm64 --x64
+# Apple 芯片 Mac 本机试用
+npm run pack -- --mac --arm64 --publish never
+# Windows 10 x64 试用，NSIS 安装包
+npm run dist:win -- --publish never
 ```
 
-产物命名：`Trosa-<version>-<os>-<arch>.<ext>`，输出到 `desktop/release/`（已在 `.gitignore` 忽略）。
+Windows 包要在 Windows 10 上实际安装检查。Mac 上成功生成文件只能证明构建完成。
 
-打包要点：
+## 更新和以后上线
 
-- 图标在 `desktop/build/icons/`：`icon.png`（1024，运行时用）、`icon.icns`（Mac）、`icon.ico`（Win）、`trayTemplate.png`（Mac 状态栏模板图）。`build/**/*` 会被打进 asar，主进程运行时从 asar 内读取 `build/icons/icon.png` 和 `trayTemplate.png`。
-- Mac 不签名、不公证（没有 Apple 开发者账号）：`mac.identity: "-"`（显式要求 adhoc 签名，包内会有完整 `_CodeSignature`，否则 `codesign --verify --strict` 会报 `code has no resources but signature indicates they must be present`）、`hardenedRuntime: false`、`gatekeeperAssess: false`。CI 里必须带 `CSC_IDENTITY_AUTO_DISCOVERY=false`。
-- Windows 用 NSIS 安装包，发布到 GitHub Releases（`Sisyphux/trosa`），由 `electron-updater` 静默自动更新；Mac 由 `src/updater.js` 读 `latest-mac.json` 下载 zip、校验 sha256、解包替换 App。
-- 自定义协议 `trosa://`（例如 `trosa://customer/12`、`trosa://page/inbox`）在 `build.protocols` 注册；打包后主进程才调用 `app.setAsDefaultProtocolClient('trosa')`，开发模式不抢协议。
-- `npmRebuild: false`：没有原生模块，省 CI 时间。
-
-## 发布流程
-
-CI 工作流：`.github/workflows/desktop.yml`，两个 job 并行（`mac` / `win`）。
-
-1. 改完代码、确认版本号（`desktop/package.json` 的 `version`）。
-2. 打 tag 并推送：
-
-   ```bash
-   git tag v1.0.0
-   git push origin v1.0.0
-   ```
-
-3. 到 GitHub 仓库 `Sisyphux/trosa` 的 **Actions** 页等 `Desktop Build` 跑完（`mac` 与 `win` 同时构建）。
-4. 到 **Releases** 页下载安装包：
-   - Mac：`Trosa-1.1.0-mac-arm64.dmg` / `Trosa-1.1.0-mac-x64.dmg`（另有同名 `.zip` 与 `latest-mac.json`，自动更新用）
-   - Windows：`Trosa-1.1.0-win-x64.exe`（以及 `latest.yml` / `.blockmap`，自动更新用）
-
-也可以手动触发：Actions 页选 `Desktop Build` → `Run workflow`；勾选 `dry_run` 时只构建并上传 workflow artifact，不创建/更新 Release。发布步骤只在 `v*` tag 上执行。
-
-安装与更新说明：
-
-- **Mac 未签名、未公证**：首次打开会被 Gatekeeper 拦。右键 App → **打开** → 再点“打开”，以后就能正常双击。如果是从网上下载、连右键打开都被拦，执行：
-
-  ```bash
-  xattr -dr com.apple.quarantine /Applications/Trosa.app
-  ```
-
-  系统若提示“已损坏，无法打开”，也是未签名导致，用上面这条命令解决即可。
-- **软件内自动更新**：安装后后台按 6 小时间隔检查 GitHub Releases 的最新版本（Mac 读 `latest-mac.json`，Windows 读 `latest.yml`），有新版本静默下载并校验，下载完成后弹出“更新已就绪”提示，点“立即重启更新”马上替换并重启；不点的话，下次正常退出时自动替换、下次打开就是新版。也可以随时在菜单/托盘或设置 → 桌面端点“检查更新…”。
-  - Mac 更新流程：按当前架构下载 `Trosa-<version>-mac-<arch>.zip` → 校验大小与 sha256 → `ditto` 解包 → `plutil` 核对版本与 bundle id（`space.trosa.desktop`）→ `codesign --verify --deep --strict` → 退出后用 detached 脚本把旧 App 移到隐藏备份、新 App 移到原位置、清 quarantine、失败回滚。
-  - 如果 App 运行在只读位置（`/Volumes/`、App Translocation、父目录不可写），不能原地替换，会提示并打开 GitHub Releases 页手动下载 dmg。
-  - Windows 走 `electron-updater`，下载完成同样支持“立即重启更新”和退出时安装。
+- 页面版本提示在 `app/static/app.js`，只在网页端生效（桌面外壳跳过 `/api/version` 比对），点「稍后」收起，点「更新」才重新加载。
+- 应用更新在 `src/updater.js`。现有安装版仍会查 GitHub，Mac 读 latest-mac.json，Windows 用 electron-updater。检查与下载都在后台静默进行；下载好之后主窗口底部出现一条「新版 X 已就绪，重启后回到这一页」：「重启更新」立即重启替换，「退出时更新」收起提示，正常退出 App 时自动换上。菜单「检查更新…（当前 1.1.2）」常显版本，就绪后变成「重启并更新到 X…」。本地构建不会自动分发给其他电脑。
+- 正式上线前，确定新的更新来源。用有未保存内容的窗口验证推迟、主动更新和重开后的版本。
+- 等功能和界面定稿并明确开始上线，再统一合回 main，核对后清理多余分支，只构建 Apple 芯片 Mac 和 Windows 10 x64 两个平台，按项目要求完成发布审查和实机验收。旧 GitHub 测试发布流程不再使用。
 
 ## 已知限制
 
