@@ -4,7 +4,7 @@ var _modalCleanStates = {};
 var _pendingCustomerModalClose = '';
 var _modalCloseTimers = {};
 var _modalReturnFocus = {};
-var _unguardedModals = ['unsavedChangesModal', 'smartFillPreviewModal'];
+var _unguardedModals = ['unsavedChangesModal', 'smartFillPreviewModal', 'memberTransferModal'];
 var _modalSaveHandlers = {
   customerEditModal: saveCustomerWorkspaceAndExit,
   completeModal: submitComplete,

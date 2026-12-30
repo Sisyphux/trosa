@@ -1664,9 +1664,23 @@ html.motion-reduced #trosa :is(.ui-menu-trigger,.ld-ghost,.room-act,.customer-pi
 #trosa #aiConfigForm .ai-config-actions { padding-top: 16px; border-top: 1px solid var(--dl-hair-2); }
 #trosa #aiConfigModelStatus:empty { display: none; }
 #trosa #teamMembersList .settings-row:not(.team-invites) {
-  display: grid; grid-template-columns: minmax(0,1fr) minmax(75px,25%) 60px;
+  display: grid; grid-template-columns: minmax(0,1fr) minmax(75px,25%) auto;
   align-items: center; gap: 10px; min-height: 54px; font-size: var(--dl-fs-body);
 }
+#trosa #teamMembersList .team-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+
+/* Admin customer transfer */
+#trosa .transfer-customer-list { display: grid; gap: 2px; max-height: 46vh; overflow-y: auto; }
+#trosa .transfer-customer-row {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center;
+  gap: 10px; padding: 10px 2px; border-bottom: 1px solid var(--dl-hair-2);
+  cursor: pointer; font-size: var(--dl-fs-body);
+}
+#trosa .transfer-customer-row:last-child { border-bottom: none; }
+#trosa .transfer-customer-name { font-weight: 600; color: var(--dl-ink); overflow-wrap: anywhere; }
+#trosa .transfer-customer-meta { color: var(--dl-ink-3); font-size: var(--dl-fs-body-s); white-space: nowrap; }
+#trosa .transfer-target-field { margin-top: 18px; margin-bottom: 0; }
+#trosa .transfer-empty { color: var(--dl-ink-3); font-size: var(--dl-fs-body-s); padding: 16px 0; margin: 0; }
 #trosa #teamMembersList .settings-row .label { color: var(--dl-ink); font-weight: 600; }
 #trosa #teamMembersList .settings-row > span:last-child { text-align: right; }
 #trosa #teamMembersList .settings-row.team-heading {

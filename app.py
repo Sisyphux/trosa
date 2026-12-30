@@ -18499,44 +18499,108 @@ def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user
                  adapter['created_at'], adapter['undone_at']))
 
 
+def _registered_member_names():
+    return {str(row.get('username') or '').strip().lower()
+            for row in get_registered_users(include_inactive=True) if row.get('username')}
+
+
+@app.route('/api/admin/members/<username>/customers', methods=['GET'])
+@login_required
+def admin_member_customers(username):
+    """管理员查看某成员名下的客户，供代转客户时选择。"""
+    denied = _admin_required()
+    if denied:
+        return denied
+    if not postgres_mode():
+        return jsonify({'error': '客户转移仅在正式 PostgreSQL 模式可用'}), 400
+    from_user = str(username or '').strip().lower()
+    if from_user not in _registered_member_names():
+        return jsonify({'error': '成员不存在'}), 404
+    conn = get_db()
+    try:
+        # 以原成员身份读取其名下客户；set_config(..., true) 只在本事务内生效。
+        conn.execute("SELECT set_config('trade_os.user', ?, true)", (from_user,))
+        rows = conn.execute(
+            '''SELECT c.id, c.name, c.company, c.country, c.level, c.status,
+                      c.last_contact, c.next_follow_up,
+                      (SELECT count(*) FROM trade_os_compat.reminders r
+                        WHERE r.customer_id=c.id AND r.is_done=0) AS open_tasks
+                 FROM trade_os_compat.customers c
+                WHERE c.is_deleted=0
+                ORDER BY c.id''').fetchall()
+    except Exception as exc:
+        logger.error('admin_member_customers error: %s', exc, exc_info=True)
+        conn.close()
+        return jsonify({'error': '读取成员客户失败'}), 500
+    conn.close()
+    return jsonify({'member': from_user, 'customers': [dict(row) for row in rows]})
+
+
 @app.route('/api/customers/<int:customer_id>/transfer', methods=['POST'])
 @login_required
 def transfer_customer_owner(customer_id):
-    """Explicitly move one Customer and its history to another owner."""
+    """Explicitly move one Customer and its history to another owner.
+
+    The current owner does this for themselves; an administrator may also name
+    that owner (``from_user``) to finish a departing member's handover.
+    """
     if not postgres_mode():
         return jsonify({'error': '客户转移仅在正式 PostgreSQL 模式可用'}), 400
     payload = request.get_json(silent=True) or {}
-    to_user = str(payload.get('to_user') or '').strip()
+    to_user = str(payload.get('to_user') or '').strip().lower()
+    from_user = str(payload.get('from_user') or '').strip().lower()
     if not to_user:
         return jsonify({'error': '缺少目标负责人'}), 400
-    if to_user == g.current_user:
+    if to_user not in USERS or not USERS[to_user].get('active', True):
+        return jsonify({'error': '目标负责人不存在或已停用'}), 400
+    previous_user = get_current_user()
+    acting_as_admin = bool(from_user and from_user != g.current_user)
+    if acting_as_admin:
+        denied = _admin_required()
+        if denied:
+            return denied
+        if from_user not in _registered_member_names():
+            return jsonify({'error': '原负责人不存在'}), 404
+        if from_user == to_user:
+            return jsonify({'error': '目标负责人不能是原负责人'}), 400
+        # 转移函数以会话负责人身份执行：管理员代办时临时切到原负责人。
+        set_db_user(from_user)
+    elif to_user == g.current_user:
         return jsonify({'error': '目标负责人不能是当前负责人'}), 400
-    conn = get_db()
     try:
-        row = _customer_record(conn, customer_id)
-        if not row:
+        conn = get_db()
+        try:
+            row = _customer_record(conn, customer_id)
+            if not row:
+                conn.close()
+                return jsonify({'error': '客户不存在'}), 404
+            old_legacy_map = _capture_legacy_transfer_map(conn)
+            new_customer_id = _transfer_customer(conn, customer_id=customer_id, to_user=to_user)
+            legacy_map = _remap_legacy_transfer_map(conn, old_legacy_map, to_user)
+            _transfer_customer_ai_thread(conn, customer_id, new_customer_id, to_user, legacy_map)
+            conn.commit()
+        except CrmWriteError as error:
+            conn.rollback()
             conn.close()
-            return jsonify({'error': '客户不存在'}), 404
-        old_legacy_map = _capture_legacy_transfer_map(conn)
-        new_customer_id = _transfer_customer(conn, customer_id=customer_id, to_user=to_user)
-        legacy_map = _remap_legacy_transfer_map(conn, old_legacy_map, to_user)
-        _transfer_customer_ai_thread(conn, customer_id, new_customer_id, to_user, legacy_map)
-        conn.commit()
-    except CrmWriteError as error:
-        conn.rollback()
+            return jsonify({'error': error.message}), error.status
+        except ValueError as error:
+            conn.rollback()
+            conn.close()
+            return jsonify({'error': str(error)}), 409
+        except Exception as exc:
+            conn.rollback()
+            conn.close()
+            logger.error('transfer_customer error: %s', exc, exc_info=True)
+            return jsonify({'error': '客户转移失败'}), 500
         conn.close()
-        return jsonify({'error': error.message}), error.status
-    except ValueError as error:
-        conn.rollback()
-        conn.close()
-        return jsonify({'error': str(error)}), 409
-    except Exception as exc:
-        conn.rollback()
-        conn.close()
-        logger.error('transfer_customer error: %s', exc, exc_info=True)
-        return jsonify({'error': '客户转移失败'}), 500
-    conn.close()
-    log_operation('TRANSFER', 'customer', customer_id, f'客户转移给 {to_user}')
+    finally:
+        if acting_as_admin:
+            set_db_user(previous_user)
+    owner_label = from_user if acting_as_admin else g.current_user
+    details = f'{owner_label} 的客户转给 {to_user}'
+    if acting_as_admin:
+        details += f'（管理员 {g.current_user} 代办）'
+    log_operation('TRANSFER', 'customer', customer_id, details)
     return jsonify({'message': f'客户已转移给 {to_user}', 'customer_id': new_customer_id})
 
 

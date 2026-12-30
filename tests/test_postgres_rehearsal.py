@@ -1117,6 +1117,71 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
             amy_connection.close()
             db.set_db_user('hamid')
 
+    def test_admin_can_transfer_a_disabled_members_customer(self):
+        """管理员可为已停用成员代办转交；普通成员不能指定别人为原负责人。"""
+        import db
+        import trosa_domain
+        from tools.postgres_rehearsal import load_fixture
+
+        load_fixture()
+        module = self._app_module()
+        module.schedule_safety_backup = lambda *_args, **_kwargs: None
+        module.refresh_users_registry()
+        db.set_db_user('amy')
+        amy_connection = db.get_db()
+        try:
+            customer_id = trosa_domain.create_customer(amy_connection, values={
+                'name': 'Admin Handover Customer',
+                'company': 'Admin Handover Co ' + uuid.uuid4().hex[:8],
+                'website': 'https://admin-handover.example',
+            })
+            amy_connection.commit()
+        finally:
+            amy_connection.close()
+            db.set_db_user('hamid')
+        # 原成员已停用：管理员仍能列出并代办转交。
+        self.connection.execute(
+            "UPDATE identity.users SET active=false, status='inactive' WHERE legacy_user_id='amy'")
+        self.connection.commit()
+
+        kelley = module.app.test_client()
+        self.assertEqual(kelley.post('/api/auth/login', json={'user': 'kelley'}).status_code, 200)
+        self.assertEqual(kelley.get('/api/admin/members/amy/customers').status_code, 403)
+        self.assertEqual(
+            kelley.post(f'/api/customers/{customer_id}/transfer',
+                        json={'from_user': 'amy', 'to_user': 'kelley'}).status_code, 403)
+
+        admin = module.app.test_client()
+        self.assertEqual(admin.post('/api/auth/login', json={'user': 'hamid'}).status_code, 200)
+        listed = admin.get('/api/admin/members/amy/customers')
+        self.assertEqual(listed.status_code, 200, listed.get_data(as_text=True))
+        self.assertEqual([int(row['id']) for row in listed.get_json()['customers']], [int(customer_id)])
+        self.assertNotEqual(
+            admin.get('/api/admin/members/nobody/customers').status_code, 200)
+        self.assertEqual(
+            admin.post(f'/api/customers/{customer_id}/transfer',
+                       json={'from_user': 'amy', 'to_user': 'nobody'}).status_code, 400)
+        self.assertEqual(
+            admin.post(f'/api/customers/{customer_id}/transfer',
+                       json={'from_user': 'amy', 'to_user': 'amy'}).status_code, 400)
+
+        moved = admin.post(f'/api/customers/{customer_id}/transfer',
+                           json={'from_user': 'amy', 'to_user': 'kelley'})
+        self.assertEqual(moved.status_code, 200, moved.get_data(as_text=True))
+        new_customer_id = int(moved.get_json()['customer_id'])
+        owner = self.connection.execute(
+            '''SELECT 1 FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='kelley' AND legacy_customer_id=?''',
+            (new_customer_id,)).fetchone()
+        self.assertIsNotNone(owner)
+        gone = self.connection.execute(
+            '''SELECT 1 FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='amy' AND legacy_customer_id=?''',
+            (customer_id,)).fetchone()
+        self.assertIsNone(gone)
+
     def test_attachment_transfer_migration_repairs_prior_transfers_and_replays(self):
         """Rows orphaned by an older transfer are re-keyed; replaying is a no-op."""
         import db
