@@ -625,6 +625,24 @@ class WorkBuddyRouteTests(unittest.TestCase):
         self.assertEqual(closed.status_code, 200, closed.get_data(as_text=True))
         self.assertEqual(self.service.get('/api/gateway/whoami', headers=thread_headers).status_code, 401)
 
+    def test_hamid_followup_thread_stays_in_ordinary_list_without_member_duplicate(self):
+        thread = self._member_followup(
+            'hamid', 'followup:2026-12-29', '今天可能该联系的客户',
+            '今天这几位客户可能该联系了：\n· Hamid Plastics', self.hamid_customer)
+        thread = self._reply_as(self.hamid, thread, '今天已经联系了 Hamid Plastics')
+        ordinary = self.service.get(
+            '/api/integrations/sela/threads?status=open&awaiting=sela',
+            headers=self.service_headers).get_json()['threads']
+        self.assertIn(thread['id'], [item['id'] for item in ordinary])
+        member_list = self.service.get(
+            '/api/integrations/sela/customer-threads?status=open&awaiting=sela&member_threads=1',
+            headers=self.service_headers).get_json()['threads']
+        self.assertNotIn(thread['id'], [item['id'] for item in member_list])
+        route = self.service.get(
+            f"/api/integrations/sela/customer-threads/{thread['id']}/model-route",
+            headers=self.service_headers).get_json()
+        self.assertEqual(route['owner'], 'hamid')
+
     def test_non_hamid_member_cannot_confirm_send_draft_card(self):
         amy_thread = self._open_thread(self.amy, self.amy_customer)
         response = self.amy.post(f"/api/inbox/threads/{amy_thread['id']}/reply", json={

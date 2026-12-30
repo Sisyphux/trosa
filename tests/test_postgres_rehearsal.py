@@ -5604,5 +5604,102 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         self.assertEqual(tested, reversible)
 
 
+    def test_member_followup_thread_owner_and_gateway_scope_on_postgres(self):
+        """Member note/followup threads resolve owner and thread-scoped CRM in PG."""
+        import hashlib
+        import json
+
+        import db
+        import inbox_dialogue as dialogue
+        import trosa_domain
+
+        module = self._app_module()
+        amy = module.app.test_client()
+        self.assertEqual(amy.post('/api/auth/login', json={'user': 'amy'}).status_code, 200)
+        db.set_db_user('amy')
+        amy_connection = db.get_db()
+        try:
+            customer_id = int(trosa_domain.create_customer(amy_connection, values={
+                'name': 'Amy PG Buyer', 'company': 'Amy PG Plastics',
+            }))
+            amy_connection.commit()
+            thread = dialogue.create_thread(
+                amy_connection,
+                payload={'subject': 'followup:2026-12-29', 'title': '今天可能该联系的客户',
+                         'text': '今天这几位客户可能该联系了：\n· Amy PG Plastics'},
+                idempotency_key='pg-member-followup-2026-12-29')['thread']
+            amy_connection.commit()
+        finally:
+            amy_connection.close()
+            db.set_db_user('hamid')
+        replied = amy.post(f"/api/inbox/threads/{thread['id']}/reply", json={
+            'text': '昨天和客户确认了寄送文件地址，今天文件发出', 'seen_revision': thread['revision']})
+        self.assertEqual(replied.status_code, 200, replied.get_data(as_text=True))
+        self.assertEqual(replied.get_json()['thread']['awaiting'], 'sela')
+        token = 'trosa_sela_pg_member_test_token'
+        system = db.get_system_db()
+        try:
+            system.execute(
+                """INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+                   ON CONFLICT (key) DO UPDATE SET value=excluded.value""",
+                ('integration_token:sela:hamid', json.dumps({
+                    'token_sha256': hashlib.sha256(token.encode('utf-8')).hexdigest(),
+                    'enabled': True, 'user': 'hamid',
+                }), '2026-12-30 00:00:00'))
+            system.commit()
+        finally:
+            system.close()
+        service = module.app.test_client()
+        headers = {'Authorization': 'Bearer ' + token}
+        listed = service.get(
+            '/api/integrations/sela/customer-threads?status=open&awaiting=sela&member_threads=1',
+            headers=headers)
+        self.assertEqual(listed.status_code, 200, listed.get_data(as_text=True))
+        rows = listed.get_json()['threads']
+        self.assertEqual([item['id'] for item in rows], [thread['id']])
+        self.assertEqual(rows[0]['owner'], 'amy')
+        read = service.get(f"/api/integrations/sela/threads/{thread['id']}", headers=headers)
+        self.assertEqual(read.status_code, 200, read.get_data(as_text=True))
+        route = service.get(
+            f"/api/integrations/sela/customer-threads/{thread['id']}/model-route", headers=headers)
+        self.assertEqual(route.status_code, 200, route.get_data(as_text=True))
+        self.assertEqual(route.get_json()['owner'], 'amy')
+        thread_headers = {**headers, 'X-Trosa-Thread-Id': thread['id']}
+        who = service.get('/api/gateway/whoami', headers=thread_headers)
+        self.assertEqual(who.status_code, 200, who.get_data(as_text=True))
+        self.assertEqual(who.get_json()['data']['user'], 'amy')
+        self.assertEqual(set(who.get_json()['data']['scopes']), {'crm:read', 'crm:write'})
+        own = service.get('/api/gateway/customers?query=Amy PG', headers=thread_headers)
+        self.assertEqual(own.status_code, 200, own.get_data(as_text=True))
+        self.assertEqual([item['id'] for item in own.get_json()['data']['customers']], [customer_id])
+        other = service.get('/api/gateway/customers?query=Hamid', headers=thread_headers)
+        self.assertEqual(other.status_code, 200, other.get_data(as_text=True))
+        self.assertEqual(other.get_json()['data']['customers'], [])
+        body = {'action': 'record_communication', 'customer_id': customer_id,
+                'payload': {'content': 'PG 成员线程记录沟通', 'type': 'whatsapp',
+                            'direction': 'outbound', 'date': '2026-12-30'}}
+        action_headers = {**thread_headers, 'Idempotency-Key': 'pg-member-followup-comm-1'}
+        written = service.post('/api/gateway/actions', headers=action_headers, json=body)
+        self.assertEqual(written.status_code, 201, written.get_data(as_text=True))
+        action_id = written.get_json()['data']['action']['id']
+        replay = service.post('/api/gateway/actions', headers=action_headers, json=body)
+        self.assertEqual(replay.status_code, 200, replay.get_data(as_text=True))
+        self.assertEqual(replay.get_json()['data']['action']['id'], action_id)
+        db.set_db_user('amy')
+        amy_connection = db.get_db()
+        try:
+            self.assertEqual(amy_connection.execute(
+                'SELECT COUNT(*) FROM follow_up_logs WHERE customer_id=?', (customer_id,)).fetchone()[0], 1)
+        finally:
+            amy_connection.close()
+            db.set_db_user('hamid')
+        # No thread header, a customer thread or a closed thread never gets gateway scope.
+        self.assertEqual(service.get('/api/gateway/whoami', headers=headers).status_code, 401)
+        closed = service.post(f"/api/integrations/sela/threads/{thread['id']}/close",
+                              json={'summary': 'PG 成员线程已处理'}, headers=headers)
+        self.assertEqual(closed.status_code, 200, closed.get_data(as_text=True))
+        self.assertEqual(service.get('/api/gateway/whoami', headers=thread_headers).status_code, 401)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main(verbosity=2)
