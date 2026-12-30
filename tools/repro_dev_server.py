@@ -49,7 +49,8 @@ def main(argv=None):
     app_root = Path(args.app_root).resolve()
     db_dir = Path(args.db_dir).expanduser().resolve()
     check_paths(app_root, db_dir)
-    if not 1024 <= args.port <= 65535:
+    preview = args.port == 0 and os.environ.get('TROSA_REPRO_ISOLATED') == '1'
+    if not preview and not 1024 <= args.port <= 65535:
         raise SystemExit('port must be between 1024 and 65535')
 
     # Set the runtime contract before importing any Trosa module: db.py reads
@@ -66,6 +67,17 @@ def main(argv=None):
     os.environ.pop('TRADE_OS_DATABASE_URL', None)
     os.environ.setdefault('CRM_INTERNAL_VIEWER_CIDRS', DEFAULT_INTERNAL_VIEWER_CIDRS)
 
+    if preview:
+        # Limit application HTTP clients as well as the browser in interactive previews.
+        def local_network(event, args):
+            if event == 'socket.connect':
+                address = args[1]
+                if not isinstance(address, tuple) or address[0] not in ('127.0.0.1', '::1'):
+                    raise PermissionError('preview only permits loopback connections')
+            elif event == 'socket.getaddrinfo' and args[0] not in (None, 'localhost', '127.0.0.1', '::1'):
+                raise PermissionError('preview blocks external DNS')
+        sys.addaudithook(local_network)
+
     sys.path.insert(0, str(app_root))
     spec = importlib.util.spec_from_file_location('trosa_repro_app', app_root / 'app.py')
     module = importlib.util.module_from_spec(spec)
@@ -74,6 +86,14 @@ def main(argv=None):
     import db
     db.init_all_dbs()
     db.run_startup_maintenance()
+    if preview:
+        from werkzeug.serving import make_server
+        # Bind first, then tell the parent the assigned port on its private pipe.
+        with make_server('127.0.0.1', 0, module.app, threaded=True) as server:
+            os.write(3, str(server.server_port).encode('ascii'))
+            os.close(3)
+            server.serve_forever()
+        return
     print(f'[repro] app={app_root} db={db.DB_DIR} url=http://127.0.0.1:{args.port}', flush=True)
     module.app.run(host='127.0.0.1', port=args.port, debug=False, threaded=True, use_reloader=False)
 

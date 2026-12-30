@@ -11,6 +11,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { scenarioOptions, keepEvidence, launchBrowser, newContext, signIn, openSettings } = require('./repro_shared.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const EXIT_PASS = 0;
@@ -18,68 +19,10 @@ const EXIT_DEFECT = 20;
 const EXIT_INFRA = 21;
 const NAV_KEYS = ['personal', 'whats-new', 'memories', 'ai', 'team', 'gmail', 'excel', 'server', 'health', 'system'];
 
-function parseArgs(argv) {
-  const options = { url: process.env.TROSA_REPRO_URL || 'http://127.0.0.1:18191', label: 'run', out: '' };
-  for (let i = 0; i < argv.length; i += 1) {
-    const key = argv[i];
-    const value = argv[i + 1];
-    if (key === '--url') { options.url = value; i += 1; }
-    else if (key === '--label') { options.label = value; i += 1; }
-    else if (key === '--out') { options.out = value; i += 1; }
-    else throw new Error(`unknown argument: ${key}`);
-  }
-  if (!options.out) throw new Error('--out <directory> is required');
-  return options;
-}
-
-function loadPlaywright() {
-  try {
-    return require(path.join(ROOT, 'browser-extension', 'node_modules', 'playwright'));
-  } catch (error) {
-    console.error('Playwright 未安装：请在 browser-extension 执行 npm ci');
-    process.exit(EXIT_INFRA);
-  }
-}
-
-async function signIn(page, url, user) {
-  await page.goto(url, { waitUntil: 'networkidle' });
-  const status = await page.evaluate(async (name) => {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user: name }),
-    });
-    return res.status;
-  }, user);
-  if (status !== 200) throw new Error(`login failed for ${user}: ${status}`);
-  await page.goto(url, { waitUntil: 'networkidle' });
-  await dismissWhatsNew(page);
-}
-
-async function dismissWhatsNew(page) {
-  for (let i = 0; i < 8; i += 1) {
-    const open = await page.evaluate(() => {
-      const modal = document.getElementById('whatsNewModal');
-      return !!modal && modal.classList.contains('show');
-    });
-    if (!open) return;
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(250);
-  }
-}
-
-async function openSettings(page) {
-  await page.evaluate(() => switchPage('settings'));
-  await page.waitForSelector('#page-settings.active', { timeout: 10000 });
-  await page.waitForTimeout(900);
-  await dismissWhatsNew(page);
-}
-
 async function main() {
-  const options = parseArgs(process.argv.slice(2));
+  const options = scenarioOptions(18191);
   const outDir = path.resolve(ROOT, options.out);
   fs.mkdirSync(outDir, { recursive: true });
-  const { chromium } = loadPlaywright();
   const report = {
     label: options.label,
     url: options.url,
@@ -95,9 +38,9 @@ async function main() {
   };
   let browser;
   try {
-    browser = await chromium.launch({ headless: true });
+    browser = await launchBrowser();
     report.browser = `chromium ${browser.version()}`;
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' });
+    const context = await newContext(browser, { viewport: { width: 1440, height: 900 }, locale: 'zh-CN' });
     const page = await context.newPage();
     page.on('pageerror', (error) => report.pageErrors.push(String(error.message).slice(0, 240)));
     page.on('console', (message) => {
@@ -106,6 +49,7 @@ async function main() {
     const shot = async (name) => {
       await page.mouse.move(1, 1).catch(() => {});
       await page.waitForTimeout(120);
+      if (!keepEvidence) return;
       await page.screenshot({ path: path.join(outDir, name) });
       report.screenshots.push(name);
     };
@@ -202,7 +146,7 @@ async function main() {
     check('saved', '刷新后保留提醒设置', await draft.inputValue() === '52', await draft.inputValue());
     await draft.fill(original);
     await page.evaluate(() => savePersonalSettings());
-    const member = await browser.newPage({reducedMotion: 'reduce'});
+    const member = await (await newContext(browser, {reducedMotion: 'reduce'})).newPage();
     await signIn(member, options.url, 'amy');
     await openSettings(member);
     check('member', '普通成员没有团队入口', await member.locator('[data-settings-target="team"]:visible, #settingsPicker option[value="team"]').count() === 0);
@@ -210,13 +154,14 @@ async function main() {
     const message = String(error && error.message ? error.message : error).split('\n')[0];
     if (/ECONNREFUSED|net::ERR_|ERR_CONNECTION/.test(message)) {
       console.error(`基础设施失败：${message}`);
-      process.exit(EXIT_INFRA);
+      process.exitCode = EXIT_INFRA;
+      return;
     }
     check('scenario-completed', '场景能完整走完', false, message.slice(0, 300));
   } finally {
     if (browser) await browser.close();
   }
-  fs.writeFileSync(path.join(outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+  if (keepEvidence) fs.writeFileSync(path.join(outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
   for (const item of report.checks) {
     console.log(`${item.pass ? 'PASS' : 'FAIL'}  ${item.id}  ${item.detail}`);
   }
@@ -228,4 +173,4 @@ async function main() {
   process.exit(failed.length || report.pageErrors.length || report.consoleErrors.length ? EXIT_DEFECT : EXIT_PASS);
 }
 
-main();
+main().catch(error => { console.error(error.message); process.exitCode = EXIT_INFRA; });

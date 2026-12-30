@@ -18,55 +18,16 @@
 
 const fs = require('fs');
 const path = require('path');
+const { scenarioOptions, keepEvidence, launchBrowser, newContext, settle, openIndex } = require('./repro_shared.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const EXIT_PASS = 0;
 const EXIT_DEFECT = 20;
 const EXIT_INFRA = 21;
 
-function parseArgs(argv) {
-  const options = { url: process.env.TROSA_REPRO_URL || 'http://127.0.0.1:18190', label: 'run', out: '' };
-  for (let i = 0; i < argv.length; i += 1) {
-    const key = argv[i];
-    const value = argv[i + 1];
-    if (key === '--url') { options.url = value; i += 1; }
-    else if (key === '--label') { options.label = value; i += 1; }
-    else if (key === '--out') { options.out = value; i += 1; }
-    else throw new Error(`unknown argument: ${key}`);
-  }
-  if (!options.out) throw new Error('--out <directory> is required (evidence is saved there)');
-  return options;
-}
-
-function loadPlaywright() {
-  try {
-    return require(path.join(ROOT, 'browser-extension', 'node_modules', 'playwright'));
-  } catch (error) {
-    console.error('Playwright 未安装：请在 browser-extension 执行 npm ci');
-    process.exit(EXIT_INFRA);
-  }
-}
-
 // The account button is the last tool in the navigation index's "more" menu.
 const ACCOUNT_BUTTON = '#roomIndex .room-index-more button:last-child';
 const LOGIN_SHOWN = () => getComputedStyle(document.getElementById('loginOverlay')).display !== 'none';
-
-async function settle(page) {
-  await page.waitForFunction(
-    () => !document.documentElement.dataset.motionType && !document.activeViewTransition,
-    null,
-    { timeout: 5000 },
-  ).catch(() => {});
-  await page.waitForTimeout(500);
-}
-
-async function openIndex(page) {
-  const isOpen = await page.evaluate(() => !document.getElementById('roomIndex').hidden);
-  if (isOpen) return;
-  await page.click('#roomBrand');
-  await page.waitForFunction(() => !document.getElementById('roomIndex').hidden, null, { timeout: 8000 });
-  await settle(page);
-}
 
 async function accountButtonLabel(page) {
   return page.locator(ACCOUNT_BUTTON).evaluate((el) => ({
@@ -85,11 +46,12 @@ async function signedIn(page) {
 }
 
 async function runScenario(browser, options, outDir, report, width) {
-  const context = await browser.newContext({ viewport: { width, height: 760 }, locale: 'zh-CN' });
+  const context = await newContext(browser, { viewport: { width, height: 760 }, locale: 'zh-CN' });
   const page = await context.newPage();
   page.on('pageerror', (error) => report.pageErrors.push(String(error.message).slice(0, 200)));
   const shot = async (name) => {
     await settle(page);
+    if (!keepEvidence) return;
     await page.screenshot({ path: path.join(outDir, name) });
     report.screenshots.push(name);
   };
@@ -186,31 +148,31 @@ async function runScenario(browser, options, outDir, report, width) {
 }
 
 async function main() {
-  const options = parseArgs(process.argv.slice(2));
+  const options = scenarioOptions(18190);
   const outDir = path.resolve(ROOT, options.out);
   fs.mkdirSync(outDir, { recursive: true });
-  const { chromium } = loadPlaywright();
   const report = {
     label: options.label, url: options.url, generatedAt: new Date().toISOString(),
     checks: [], screenshots: [], pageErrors: [],
   };
   let browser;
   try {
-    browser = await chromium.launch({ headless: true });
+    browser = await launchBrowser();
     report.browser = `chromium ${browser.version()}`;
     for (const width of [1440, 375]) await runScenario(browser, options, outDir, report, width);
   } catch (error) {
     console.error(error.infra ? `基础设施失败：${error.message}（请确认服务在 ${options.url} 运行）` : `浏览器不可用或场景异常：${error.message}`);
-    process.exit(EXIT_INFRA);
+    process.exitCode = EXIT_INFRA;
+    return;
   } finally {
     if (browser) await browser.close();
   }
 
-  fs.writeFileSync(path.join(outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+  if (keepEvidence) fs.writeFileSync(path.join(outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
   const failed = report.checks.filter((c) => !c.pass);
   for (const c of report.checks) console.log(`${c.pass ? 'PASS' : 'FAIL'}  ${c.id}  —  ${c.title}\n        ${c.detail}`);
-  console.log(`\n${report.checks.length - failed.length}/${report.checks.length} 项通过；证据：${path.relative(ROOT, outDir) || outDir}`);
+  console.log(`\n${report.checks.length - failed.length}/${report.checks.length} 项通过${keepEvidence ? ' · ' + outDir : ''}`);
   process.exit(failed.length ? EXIT_DEFECT : EXIT_PASS);
 }
 
-main();
+main().catch(error => { console.error(error.message); process.exitCode = EXIT_INFRA; });
