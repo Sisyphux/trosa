@@ -737,6 +737,17 @@ class WorkBuddyRouteTests(unittest.TestCase):
             conn.close()
             db.set_db_user(None)
         self.assertEqual(self.service.get('/api/gateway/whoami', headers=headers).status_code, 401)
+        for bad_at in ('not-a-timestamp', '2999-01-01T00:00:00Z'):
+            db.set_db_user('amy')
+            conn = db.get_db()
+            try:
+                conn.execute("UPDATE inbox_thread_progress SET at=? WHERE thread_id=?",
+                             (bad_at, followup['id']))
+                conn.commit()
+            finally:
+                conn.close()
+                db.set_db_user(None)
+            self.assertEqual(self.service.get('/api/gateway/whoami', headers=headers).status_code, 401)
         self.assertEqual(self.service.post(
             f"/api/integrations/sela/threads/{followup['id']}/progress",
             json={'text': '继续处理', 'marks': [], 'run_id': 'run-stale', 'seq': 2},

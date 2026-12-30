@@ -591,13 +591,20 @@ def _member_thread_lease_active(info):
     raw = str((info or {}).get('progress_at') or '').strip()
     if not raw:
         return False
-    try:
-        moment = _dialogue._parse_ts(raw)
-    except Exception:
+    moment = None
+    for parser in (lambda value: datetime.strptime(value, '%Y-%m-%dT%H:%M:%SZ'),
+                   datetime.fromisoformat):
+        try:
+            moment = parser(raw)
+            break
+        except (TypeError, ValueError):
+            continue
+    if moment is None:
         return False
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - moment).total_seconds() <= MEMBER_THREAD_LEASE_SECONDS
+    age = (datetime.now(timezone.utc) - moment).total_seconds()
+    return 0 <= age <= MEMBER_THREAD_LEASE_SECONDS
 
 
 def _sela_thread_gateway_principal():
