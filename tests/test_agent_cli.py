@@ -89,9 +89,12 @@ class LoadTokenTest(unittest.TestCase):
         from unittest import mock
         self.assertEqual(
             trosa_cli.load_token({'TROSA_AGENT_TOKEN': 'sela-service-token',
-                                  'TROSA_THREAD_ID': '11111111-1111-4111-8111-111111111111'},
+                                  'TROSA_THREAD_ID': '11111111-1111-4111-8111-111111111111',
+                                  'TROSA_TOKEN_FILE': '/nonexistent/other-agent.token',
+                                  'TROSA_USER': 'hamid'},
                                  '/nonexistent'),
             'sela-service-token')
+        self.assertEqual(trosa_cli.THREAD_SCOPE_CAPABILITY, 'trosa-thread-scope-v1')
         captured = {}
 
         class Response:

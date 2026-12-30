@@ -44,6 +44,7 @@ TOKEN_PATTERN = re.compile(r'trosa_pat_[A-Za-z0-9]{8,32}_[A-Za-z0-9_-]{32,256}')
 PAGE_SIZE = 50  # server hard cap
 DIRECTIONS = ('outbound', 'inbound', 'two_way', 'unknown')
 SCOPES = ('crm:read', 'crm:write')
+THREAD_SCOPE_CAPABILITY = 'trosa-thread-scope-v1'
 
 
 class CliError(Exception):

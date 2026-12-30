@@ -2412,12 +2412,12 @@ def list_customer_threads_service(*, awaiting=None, status='open', limit=200, me
     customer_rows.sort(key=lambda item: str(item.get('updated_at') or ''), reverse=reverse)
     member_rows.sort(key=lambda item: str(item.get('updated_at') or ''), reverse=reverse)
     if member_only:
-        return {'success': True, 'threads': member_rows[:limit]}
+        return {'success': True, 'threads': member_rows[:limit], 'member_threads_supported': True}
     if len(customer_rows) >= limit:
         out = customer_rows[:limit]
     else:
         out = customer_rows + member_rows[:limit - len(customer_rows)]
-    return {'success': True, 'threads': out}
+    return {'success': True, 'threads': out, 'member_threads_supported': True}
 
 
 def customer_dialogue_fields(conn, row):

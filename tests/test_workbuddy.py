@@ -535,6 +535,7 @@ class WorkBuddyRouteTests(unittest.TestCase):
             '/api/integrations/sela/customer-threads?status=open&awaiting=sela&member_threads=1',
             headers=self.service_headers)
         self.assertEqual(listed.status_code, 200, listed.get_data(as_text=True))
+        self.assertTrue(listed.get_json().get('member_threads_supported'))
         rows = listed.get_json()['threads']
         self.assertEqual([item['id'] for item in rows], [thread['id']])
         self.assertEqual(rows[0]['owner'], 'amy')
