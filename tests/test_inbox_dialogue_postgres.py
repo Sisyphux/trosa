@@ -723,6 +723,40 @@ class CustomerAiStatePostgresTest(unittest.TestCase):
             conn.close()
 
 
+    def test_task_suggestions_supersede_same_task_in_postgres(self):
+        import db
+        import inbox_dialogue as dialogue
+
+        conn = db.get_db()
+        try:
+            customer_id = 940000 + int(uuid.uuid4().hex[:6], 16)
+            opened = dialogue.open_customer_thread(
+                conn, customer_id=customer_id, title='PG Supersede')
+            thread_id = opened['thread']['id']
+            reply = dialogue.append_message(
+                conn, thread_id=thread_id, payload={'text': '改期'})
+            source_id = reply['thread']['messages'][-1]['id']
+            suffix = uuid.uuid4().hex
+            first, second = dialogue.create_customer_suggestions(
+                conn, thread_id=thread_id, customer_id=customer_id,
+                source_message_id=source_id,
+                suggestions=[
+                    {'type': 'task', 'idempotency_key': 'pg-sup-1-' + suffix,
+                     'payload': {'title': '改到 1 月 4 日', 'due_date': '2027-01-04', 'task_id': 42}},
+                    {'type': 'task', 'idempotency_key': 'pg-sup-2-' + suffix,
+                     'payload': {'title': '改到 1 月 5 日', 'due_date': '2027-01-05', 'task_id': '42'}},
+                ])
+            self.assertEqual(first['status'], 'ignored')
+            self.assertEqual(second['status'], 'pending')
+            listed = {row['id']: row for row in dialogue.list_customer_suggestions(
+                conn, thread_id=thread_id, customer_id=customer_id)}
+            self.assertEqual(listed[first['id']]['status'], 'ignored')
+            self.assertEqual(listed[second['id']]['status'], 'pending')
+            conn.rollback()
+        finally:
+            conn.close()
+
+
 class CustomerAiContextRoutePostgresTest(unittest.TestCase):
     """The exact route Sela calls before answering; it 500'd on production PostgreSQL."""
 

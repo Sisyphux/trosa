@@ -1036,6 +1036,26 @@ class CustomerAiDialogueTest(DialogueTestCase):
             self.conn, thread_id=thread_id, customer_id=123,
             source_message_id=reply['id'], suggestions=[item])[0]
         self.assertEqual(replay['id'], first['id'])
+        # Same key with the canonical integer or blank/omitted task_id is the same proposal.
+        replay_int = dialogue.create_customer_suggestions(
+            self.conn, thread_id=thread_id, customer_id=123,
+            source_message_id=reply['id'],
+            suggestions=[{'type': 'task',
+                          'payload': {'title': '改到年后', 'due_date': '2027-01-04', 'task_id': 42},
+                          'idempotency_key': 'task-normalize-unit'}])[0]
+        self.assertEqual(replay_int['id'], first['id'])
+        blank = dialogue.create_customer_suggestions(
+            self.conn, thread_id=thread_id, customer_id=123, source_message_id=reply['id'],
+            suggestions=[{'type': 'task',
+                          'payload': {'title': '新建待办', 'due_date': '2027-01-06', 'task_id': ' '},
+                          'idempotency_key': 'task-blank-unit'}])[0]
+        self.assertNotIn('task_id', blank['payload'])
+        replay_blank = dialogue.create_customer_suggestions(
+            self.conn, thread_id=thread_id, customer_id=123, source_message_id=reply['id'],
+            suggestions=[{'type': 'task',
+                          'payload': {'title': '新建待办', 'due_date': '2027-01-06'},
+                          'idempotency_key': 'task-blank-unit'}])[0]
+        self.assertEqual(replay_blank['id'], blank['id'])
         with self.assertRaises(dialogue.DialogueError) as ctx:
             dialogue.create_customer_suggestions(
                 self.conn, thread_id=thread_id, customer_id=123,
@@ -1069,6 +1089,13 @@ class CustomerAiDialogueTest(DialogueTestCase):
             suggestions=[{'type': 'task', 'payload': legacy_payload,
                           'idempotency_key': 'legacy-task-id'}])[0]
         self.assertEqual(replayed['id'], legacy_id)
+        replayed_int = dialogue.create_customer_suggestions(
+            self.conn, thread_id=thread_id, customer_id=123,
+            source_message_id=reply['id'],
+            suggestions=[{'type': 'task',
+                          'payload': {'title': '旧建议', 'due_date': '2027-01-05', 'task_id': 42},
+                          'idempotency_key': 'legacy-task-id'}])[0]
+        self.assertEqual(replayed_int['id'], legacy_id)
 
         # A malformed task_id written before validation existed still replays by key.
         bad_legacy_id = str(uuid.uuid4())

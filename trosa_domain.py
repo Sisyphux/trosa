@@ -678,17 +678,23 @@ def record_external_interaction(
 
 
 def merge_task_text(*parts: Any) -> str:
-    """Join distinct non-empty task text parts with ' / ', preserving order.
+    """Join distinct non-empty ' / '-separated segments, preserving order.
 
     Same-day follow-ups merge into one open task; combining title/content/reason
     this way keeps both actions instead of silently dropping the older one.
+    Splitting on the merge separator makes repeated merges idempotent, and no
+    hard length cap is applied so a new action is never silently truncated away.
     """
     merged: list[str] = []
     for part in parts:
         text = str(part or '').strip()
-        if text and text not in merged:
-            merged.append(text)
-    return ' / '.join(merged)[:2000]
+        if not text:
+            continue
+        for segment in text.split(' / '):
+            piece = segment.strip()
+            if piece and piece not in merged:
+                merged.append(piece)
+    return ' / '.join(merged)
 
 
 def merge_open_task(

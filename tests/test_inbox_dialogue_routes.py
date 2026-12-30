@@ -1454,6 +1454,33 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
         self.assertEqual(tasks[0]['content'], '跟进 A')
         self.assertEqual(tasks[0]['reason'], 'A 原因')
 
+    def test_same_day_merge_dedups_reason_segments_and_keeps_long_content(self):
+        thread_id = self.open_thread()['thread']['id']
+        long_content = '旧正文' * 800
+        first_id = self.human.post(f'/api/customers/{self.customer_id}/tasks', json={
+            'title': '跟进 A', 'due_date': '2026-12-29', 'reason': '共同原因',
+            'reminder_type': 'follow_up'}).get_json()['id']
+        patched = self.human.patch(f'/api/reminders/{first_id}', json={'content': long_content})
+        self.assertEqual(patched.status_code, 200, patched.get_data(as_text=True))
+        second_id = self.human.post(f'/api/customers/{self.customer_id}/tasks', json={
+            'title': '跟进 B', 'due_date': '2026-12-30', 'reason': '另一原因',
+            'reminder_type': 'follow_up'}).get_json()['id']
+        message = self.ai_reply(thread_id, '把 B 改到跟 A 同一天')
+        suggestion = self.suggest(thread_id, message['id'], 'task', {
+            'title': '跟进 B 改期', 'due_date': '2026-12-29', 'task_id': second_id,
+            'reason': '共同原因'}, 'task-merge-dedup')
+        confirmed = self.decide(thread_id, suggestion['id'], key='task-merge-dedup-ok')
+        self.assertEqual(confirmed.status_code, 200, confirmed.get_data(as_text=True))
+        merged = next(item for item in self.human.get(
+            f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']
+            if item['id'] == first_id)
+        self.assertEqual(merged['reason'].count('共同原因'), 1, merged['reason'])
+        self.assertIn('另一原因', merged['reason'])
+        self.assertIn(long_content, merged['content'])
+        self.assertIn('跟进 B 改期', merged['content'])
+        self.assertIn('跟进 A', merged['title'])
+        self.assertIn('跟进 B 改期', merged['title'])
+
     def test_task_suggestion_reschedule_merges_supplied_reason_and_keeps_old_when_absent(self):
         thread_id = self.open_thread()['thread']['id']
         task_id = self.human.post(f'/api/customers/{self.customer_id}/tasks', json={
