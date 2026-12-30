@@ -553,8 +553,15 @@ def model_route(username):
         }
     try:
         account = _gateway_account(binding)
-    except WorkBuddyError:
-        account = None
+    except WorkBuddyError as error:
+        return {
+            'success': False,
+            'mode': 'workbuddy',
+            'owner': username,
+            'can_send_email': False,
+            'code': error.code,
+            'message': error.message,
+        }
     if account and account.get('disabled'):
         return {
             'success': False,

@@ -173,6 +173,27 @@ class WorkBuddyModuleTests(unittest.TestCase):
         self.assertFalse(status.get('needs_relogin'))
         self.assertTrue(workbuddy.model_route('amy')['success'])
 
+    def test_gateway_overview_failure_fails_route_closed(self):
+        self.bind('amy', 'uid_amy', 'Amy WB')
+
+        def fail_overview(method, path, payload=None, timeout=20.0):
+            if path == '/panel/api/overview':
+                raise workbuddy.WorkBuddyError('gateway_error', '网关概览查询失败', 502)
+            return self.gateway(method, path, payload, timeout)
+
+        with mock.patch.object(workbuddy, '_gateway_request', side_effect=fail_overview), \
+                mock.patch.object(workbuddy, '_sync_member_key') as sync_member_key:
+            route = workbuddy.model_route('amy')
+
+        self.assertFalse(route['success'])
+        self.assertEqual(route['mode'], 'workbuddy')
+        self.assertEqual(route['owner'], 'amy')
+        self.assertFalse(route['can_send_email'])
+        self.assertEqual(route['code'], 'gateway_error')
+        self.assertEqual(route['message'], '网关概览查询失败')
+        self.assertNotIn('api_key', route)
+        sync_member_key.assert_not_called()
+
     def test_hamid_uses_own_workbuddy_route_and_keeps_send_permission(self):
         unlinked_hamid = workbuddy.model_route('hamid')
         self.assertFalse(unlinked_hamid['success'])
