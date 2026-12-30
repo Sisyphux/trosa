@@ -19,24 +19,10 @@
 内容判断的红区（即使不在清单）：`/api/integrations/sela/*`、`/api/agent/*`、身份匹配/合并、
 跟进建议、备份恢复/导入导出、登录/会话/401/403。
 
-## 门禁与发布
+## 本地预览与交付
 
-- 隔离区：`deploy/cloud/agent-worktree.sh start --task <id> --fetch-base --owner <name> --goal "..." --scope "..."`。
-- 开发期：`deploy/cloud/agent-worktree.sh test --task <id>` 自动分档：
-  - `fast`：只改 `docs/`、`design/`、`tests/`、`tools/` 或 `*.md` → 语法检查 + 5 个秒级测试文件。
-  - `full`：改到运行时代码 → 1500+ 个 Python 用例（默认 8 路并行）+ PostgreSQL 演练 +
-    Chromium 页面验收 + 扩展回归，实测约 1.5–2 分钟。
-- 交付按 `~/Workspace/资料/双项目协作.md`。在任务区执行 `python3 ~/Workspace/资料/delivery.py trosa plan`，审查变化后执行普通 `ship` 或红区 `check`。T2 独立审查通过并获本次明确同意才发布。由入口复用门禁、调用发布器并核对健康。
-- 长命令（>60 秒）用后台执行 + `waitFor`，不要用短 bash 循环轮询。
-
-## 本地预览（改 UI 时先看效果，再跑门禁）
-
-```bash
-.venv/bin/python tools/repro_dev_server.py --app-root . --port 18190 --db-dir "$(mktemp -d)/db"
-# 打开 http://127.0.0.1:18190（开发库无 PIN，账号 hamid / amy / kelley）
-```
-
-真实浏览器重现脚本：`tools/repro_<场景>.cjs`，用法和证据约定见 `docs/REAL_BROWSER_REPRO.md`。
+- 从工作树运行 `~/Workspace/资料/preview --page inbox --user amy`。隔离账号、页面和已有场景见 [浏览器预览](REAL_BROWSER_REPRO.md)。
+- 交付按 `~/Workspace/资料/双项目协作.md`。普通开发只做相关检查，正式门禁由统一入口执行。风险判断同时看文件和实际业务。
 
 ## 关键文档（按需读）
 
