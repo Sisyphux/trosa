@@ -3925,6 +3925,48 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         ).fetchone()[0]
         self.assertEqual(count, 1)
 
+    def test_merge_open_task_keeps_both_titles_and_content_in_postgres(self):
+        import trosa_domain
+        from tools.postgres_rehearsal import load_fixture
+
+        customer_id = load_fixture()['customer_id']
+        due_on = '2031-05-02'
+        first = trosa_domain.merge_open_task(
+            self.connection, customer_id=customer_id,
+            title='跟进 A', content='跟进 A 细节', reason='原因 A',
+            due_on=due_on, now='2026-09-14 10:00:00',
+        )
+        second = trosa_domain.merge_open_task(
+            self.connection, customer_id=customer_id,
+            title='跟进 B', content='跟进 B 细节', reason='原因 B',
+            due_on=due_on, now='2026-09-14 10:05:00',
+        )
+        self.assertEqual(second, first)
+        row = self.connection.execute(
+            '''SELECT task.title, task.content, task.reason FROM trosa.tasks task
+                 JOIN trosa.legacy_row_refs ref ON ref.target_id=task.id
+                WHERE ref.organization_id=trosa.compat_org_id()
+                  AND ref.legacy_user_id='hamid' AND ref.table_name='reminders'
+                  AND ref.legacy_id=%s''',
+            (first,),
+        ).fetchone()
+        self.assertIn('跟进 A', row['title'])
+        self.assertIn('跟进 B', row['title'])
+        self.assertIn('跟进 A 细节', row['content'])
+        self.assertIn('跟进 B 细节', row['content'])
+        self.assertIn('原因 A', row['reason'])
+        self.assertIn('原因 B', row['reason'])
+        count = self.connection.execute(
+            '''SELECT count(*) FROM trosa.tasks task
+                 JOIN trosa.account_legacy_refs ref ON ref.account_id=task.account_id
+                WHERE ref.organization_id=trosa.compat_org_id()
+                  AND ref.legacy_user_id='hamid' AND ref.legacy_customer_id=%s
+                  AND task.status='open' AND task.task_type='follow_up'
+                  AND trosa.compat_local_date(task.due_at)=%s''',
+            (customer_id, due_on),
+        ).fetchone()[0]
+        self.assertEqual(count, 1)
+
     def test_today_projection_dedupes_same_task_across_customer_aliases(self):
         """One canonical task must not fan out into two Today rows."""
         import trosa_domain

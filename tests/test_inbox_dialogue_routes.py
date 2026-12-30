@@ -1294,6 +1294,57 @@ class CustomerAiInboxRoutesTest(unittest.TestCase):
         again = self.decide(thread_id, first['id'], key='task-supersede-old-2')
         self.assertEqual(again.status_code, 409, again.get_data(as_text=True))
 
+    def test_task_suggestion_supersede_only_targets_the_same_explicit_task(self):
+        thread_id = self.open_thread()['thread']['id']
+        message = self.ai_reply(thread_id, '同一天还有几件待办要新建')
+        response = self.service.post(
+            f'/api/integrations/sela/customer-threads/{thread_id}/suggestions',
+            json={'source_message_id': message['id'], 'suggestions': [
+                {'type': 'task', 'idempotency_key': 'new-task-1',
+                 'payload': {'title': '新建待办一', 'due_date': '2026-12-02'}},
+                {'type': 'task', 'idempotency_key': 'new-task-2',
+                 'payload': {'title': '新建待办二', 'due_date': '2026-12-03'}},
+            ]}, headers=self.service_headers)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        made = response.get_json()['suggestions']
+        self.assertEqual([item['status'] for item in made], ['pending', 'pending'])
+        third = self.suggest(thread_id, message['id'], 'task', {
+            'title': '新建待办三', 'due_date': '2026-12-04'}, 'new-task-3')
+        stored = {item['id']: item for item in self.human.get(
+            f'/api/inbox/customer-threads/{thread_id}/suggestions').get_json()['suggestions']}
+        for item in made + [third]:
+            self.assertEqual(stored[item['id']]['status'], 'pending')
+        for index, item in enumerate(made + [third]):
+            confirmed = self.decide(thread_id, item['id'], key=f'new-task-confirm-{index}')
+            self.assertEqual(confirmed.status_code, 200, confirmed.get_data(as_text=True))
+        titles = {item['title'] for item in self.human.get(
+            f'/api/customers/{self.customer_id}/tasks').get_json()['tasks']}
+        self.assertTrue({'新建待办一', '新建待办二', '新建待办三'} <= titles)
+
+    def test_task_suggestion_batch_supersede_reports_earlier_card_as_ignored(self):
+        thread_id = self.open_thread()['thread']['id']
+        task_id = self.human.post(f'/api/customers/{self.customer_id}/tasks', json={
+            'title': '跟进 A', 'due_date': '2026-12-29',
+            'reminder_type': 'follow_up'}).get_json()['id']
+        message = self.ai_reply(thread_id, '同一条回复里给了两次改期')
+        response = self.service.post(
+            f'/api/integrations/sela/customer-threads/{thread_id}/suggestions',
+            json={'source_message_id': message['id'], 'suggestions': [
+                {'type': 'task', 'idempotency_key': 'batch-reschedule-1',
+                 'payload': {'title': '改到 1 月 4 日', 'due_date': '2027-01-04', 'task_id': task_id}},
+                {'type': 'task', 'idempotency_key': 'batch-reschedule-2',
+                 'payload': {'title': '改到 1 月 5 日', 'due_date': '2027-01-05', 'task_id': task_id}},
+            ]}, headers=self.service_headers)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        made = response.get_json()['suggestions']
+        self.assertEqual([item['status'] for item in made], ['ignored', 'pending'])
+        stored = {item['id']: item for item in self.human.get(
+            f'/api/inbox/customer-threads/{thread_id}/suggestions').get_json()['suggestions']}
+        self.assertEqual(stored[made[0]['id']]['status'], 'ignored')
+        self.assertEqual(stored[made[1]['id']]['status'], 'pending')
+        rejected = self.decide(thread_id, made[0]['id'], key='batch-reschedule-old')
+        self.assertEqual(rejected.status_code, 409, rejected.get_data(as_text=True))
+
     def test_task_suggestion_validates_and_normalizes_task_id_at_creation(self):
         thread_id = self.open_thread()['thread']['id']
         message = self.ai_reply(thread_id, '把待办改到年后')
