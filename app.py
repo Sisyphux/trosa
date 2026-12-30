@@ -143,6 +143,7 @@ from trosa_domain import (
     update_contact as _update_contact,
     update_outreach_message as _update_outreach_message,
     merge_open_task as _merge_open_task,
+    merge_task_text as _merge_task_text,
     human_owned_customer_ids as _human_owned_customer_ids,
     customer_relationship_facts as _customer_relationship_facts,
     record_external_interaction as _record_interaction,
@@ -10939,7 +10940,7 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
                     update['reason'] = reason
                 result = update_customer_follow_up_task(
                     target_task_id, update, before_commit=before_commit_task,
-                    expected_customer_id=customer_id)
+                    expected_customer_id=customer_id, merge_reason=True)
             else:
                 result = create_customer_follow_up_task(customer_id, data, before_commit=before_commit_task)
             read_conn = get_db()
@@ -23117,8 +23118,8 @@ def edit_reminder(reminder_id):
     if survivor and int(survivor['id']) != int(reminder_id):
         survivor_before = _snapshot_entity(conn, 'reminders', survivor['id'])
         merged_reason = _merge_reason_parts(survivor.get('reason'), values['reason'])
-        merged_title = values['title'] or survivor.get('title') or ''
-        merged_content = values['content'] or survivor.get('content') or merged_title
+        merged_title = _merge_task_text(survivor.get('title'), values['title']) or survivor.get('title') or values['title'] or ''
+        merged_content = _merge_task_text(survivor.get('content'), values['content']) or merged_title
         _update_task(conn, task_id=survivor['id'], title=merged_title, content=merged_content,
                      reason=merged_reason, due_on=values['remind_date'], now=now)
         _complete_task(conn, task_id=reminder_id, completed_at=now)
@@ -23446,8 +23447,8 @@ def reschedule_reminder(reminder_id):
     if survivor and int(survivor['id']) != int(reminder_id):
         survivor_before = _snapshot_entity(conn, 'reminders', survivor['id'])
         merged_reason = _merge_reason_parts(survivor.get('reason'), before.get('reason'))
-        merged_title = (before.get('title') or survivor.get('title') or '').strip() or survivor.get('title') or ''
-        merged_content = (before.get('content') or survivor.get('content') or '').strip() or merged_title
+        merged_title = _merge_task_text(survivor.get('title'), before.get('title')) or survivor.get('title') or before.get('title') or ''
+        merged_content = _merge_task_text(survivor.get('content'), before.get('content')) or merged_title
         _update_task(conn, task_id=survivor['id'], title=merged_title, content=merged_content,
                      reason=merged_reason, due_on=remind_date, now=now)
         _complete_task(conn, task_id=reminder_id, completed_at=now)
@@ -24006,8 +24007,14 @@ def create_customer_follow_up_task(customer_id, data, before_commit=None):
     return result
 
 
-def update_customer_follow_up_task(reminder_id, data, before_commit=None, expected_customer_id=None):
-    """Update one open task using the same transaction, refresh and undo rules as the UI."""
+def update_customer_follow_up_task(reminder_id, data, before_commit=None, expected_customer_id=None,
+                                   merge_reason=False):
+    """Update one open task using the same transaction, refresh and undo rules as the UI.
+
+    ``merge_reason`` folds a supplied reason into the existing one instead of
+    replacing it (used when a dialogue suggestion reschedules a task); without
+    a supplied reason the old reason is preserved either way.
+    """
     data = data or {}
     if not isinstance(data, dict):
         data = {}
@@ -24037,6 +24044,8 @@ def update_customer_follow_up_task(reminder_id, data, before_commit=None, expect
             raise
         values = {key: str(data.get(key) if key in provided else before.get(key) or '').strip() for key in allowed}
         values['remind_date'] = provided_remind_date or existing_remind_date
+        if merge_reason and 'reason' in provided:
+            values['reason'] = _merge_reason_parts(before.get('reason'), values['reason'])
         if 'title' in provided and 'content' not in provided: values['content'] = values['title']
         moving_type = str(before.get('reminder_type') or 'follow_up')
         survivor = (_find_same_day_open_follow_up(conn, c, customer_id, values['remind_date'], exclude_id=reminder_id)
@@ -24044,8 +24053,8 @@ def update_customer_follow_up_task(reminder_id, data, before_commit=None, expect
         if survivor and int(survivor['id']) != int(reminder_id):
             survivor_before = _snapshot_entity(conn, 'reminders', survivor['id'])
             merged_reason = _merge_reason_parts(survivor.get('reason'), values['reason'])
-            merged_title = values['title'] or survivor.get('title') or ''
-            merged_content = values['content'] or survivor.get('content') or merged_title
+            merged_title = _merge_task_text(survivor.get('title'), values['title']) or survivor.get('title') or values['title'] or ''
+            merged_content = _merge_task_text(survivor.get('content'), values['content']) or merged_title
             _update_task(conn, task_id=survivor['id'], title=merged_title, content=merged_content,
                          reason=merged_reason, due_on=values['remind_date'], now=now)
             _complete_task(conn, task_id=reminder_id, completed_at=now)
@@ -25206,12 +25215,7 @@ def _recalculate_customer_dates(c, customer_id, now=None):
 
 def _merge_reason_parts(*parts):
     """Join distinct non-empty reasons with ' / ', preserving first-seen order."""
-    merged = []
-    for part in parts:
-        text = str(part or '').strip()
-        if text and text not in merged:
-            merged.append(text)
-    return ' / '.join(merged)[:2000]
+    return _merge_task_text(*parts)
 
 
 def _find_same_day_open_follow_up(conn, c, customer_id, due_date, exclude_id=None):
@@ -25266,11 +25270,12 @@ def _merge_or_create_reminder(c, customer_id, title, content, reason, remind_dat
               (customer_id, remind_date))
     existing = c.fetchone()
     if existing:
-        merged_title = title or existing['title']
-        merged_reason = ' / '.join(part for part in (existing['reason'], reason) if part)
+        merged_title = _merge_task_text(existing['title'], title) or existing['title'] or title
+        merged_content = _merge_task_text(existing['content'], content) or merged_title
+        merged_reason = _merge_reason_parts(existing['reason'], reason)
         c.execute('''UPDATE reminders SET title=?, content=?, reason=?, updated_at=?
                      WHERE id=?''',
-                  (merged_title, content or merged_title, merged_reason, now, existing['id']))
+                  (merged_title, merged_content, merged_reason, now, existing['id']))
         return existing['id']
     try:
         c.execute('''INSERT INTO reminders
@@ -25289,11 +25294,12 @@ def _merge_or_create_reminder(c, customer_id, title, content, reason, remind_dat
         existing = c.fetchone()
         if not existing:
             raise
-        merged_title = title or existing['title']
-        merged_reason = ' / '.join(part for part in (existing['reason'], reason) if part)
+        merged_title = _merge_task_text(existing['title'], title) or existing['title'] or title
+        merged_content = _merge_task_text(existing['content'], content) or merged_title
+        merged_reason = _merge_reason_parts(existing['reason'], reason)
         c.execute('''UPDATE reminders SET title=?, content=?, reason=?, updated_at=?
                      WHERE id=?''',
-                  (merged_title, content or merged_title, merged_reason, now, existing['id']))
+                  (merged_title, merged_content, merged_reason, now, existing['id']))
         return existing['id']
     return c.lastrowid
 

@@ -677,6 +677,20 @@ def record_external_interaction(
     return int(cursor.lastrowid)
 
 
+def merge_task_text(*parts: Any) -> str:
+    """Join distinct non-empty task text parts with ' / ', preserving order.
+
+    Same-day follow-ups merge into one open task; combining title/content/reason
+    this way keeps both actions instead of silently dropping the older one.
+    """
+    merged: list[str] = []
+    for part in parts:
+        text = str(part or '').strip()
+        if text and text not in merged:
+            merged.append(text)
+    return ' / '.join(merged)[:2000]
+
+
 def merge_open_task(
     conn: Any, *, customer_id: int, title: str, content: str, reason: str,
     due_on: str, task_type: str = 'follow_up', source_interaction_id: int | None = None,
@@ -700,16 +714,18 @@ def merge_open_task(
             )
             return int(cursor.lastrowid)
         existing = conn.execute(
-            '''SELECT id, title, reason FROM reminders
+            '''SELECT id, title, content, reason FROM reminders
                  WHERE customer_id=? AND is_done=0 AND COALESCE(reminder_type, 'follow_up')='follow_up'
                    AND remind_date=? ORDER BY id ASC LIMIT 1''',
             (customer_id, due_on),
         ).fetchone()
         if existing:
-            merged_reason = ' / '.join(part for part in (existing['reason'], reason) if part)
+            merged_title = merge_task_text(existing['title'], title) or existing['title'] or title
+            merged_content = merge_task_text(existing['content'], content) or merged_title
+            merged_reason = merge_task_text(existing['reason'], reason)
             conn.execute(
                 '''UPDATE reminders SET title=?, content=?, reason=?, updated_at=? WHERE id=?''',
-                (title or existing['title'], content or title or existing['title'], merged_reason, now, existing['id']),
+                (merged_title, merged_content, merged_reason, now, existing['id']),
             )
             return int(existing['id'])
         cursor = conn.execute(
@@ -742,7 +758,7 @@ def merge_open_task(
             ('trosa:merge-task', f'{account_id}:{due_on}'),
         )
         existing = conn.execute(
-            '''SELECT row_ref.legacy_id, task.id, task.title, task.reason
+            '''SELECT row_ref.legacy_id, task.id, task.title, task.content, task.reason
                  FROM trosa.tasks task
                  JOIN trosa.legacy_row_refs row_ref ON row_ref.target_id=task.id
                   AND row_ref.organization_id=trosa.compat_org_id()
@@ -755,11 +771,13 @@ def merge_open_task(
             (account_id, due_on),
         ).fetchone()
         if existing:
-            merged_reason = ' / '.join(part for part in (existing['reason'], reason) if part)
+            merged_title = merge_task_text(existing['title'], title) or existing['title'] or title
+            merged_content = merge_task_text(existing['content'], content) or merged_title
+            merged_reason = merge_task_text(existing['reason'], reason)
             conn.execute(
                 '''UPDATE trosa.tasks SET title=?, content=?, reason=?, updated_at=now()
                     WHERE id=?''',
-                (title or existing['title'], content or title or existing['title'], merged_reason, existing['id']),
+                (merged_title, merged_content, merged_reason, existing['id']),
             )
             return int(existing['legacy_id'])
     legacy_id = conn.execute(

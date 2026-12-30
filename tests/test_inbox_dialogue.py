@@ -1020,6 +1020,56 @@ class CustomerAiDialogueTest(DialogueTestCase):
                 source_message_id=reply['id'], suggestions=[changed])
         self.assertEqual(ctx.exception.code, 'idempotency_conflict')
 
+    def test_task_suggestions_normalize_task_id_and_replay_old_rows(self):
+        import uuid
+        thread_id = self.open()['thread']['id']
+        reply = dialogue.append_message(self.conn, thread_id=thread_id,
+                                        payload={'text': '改期'})['thread']['messages'][0]
+        item = {'type': 'task',
+                'payload': {'title': '改到年后', 'due_date': '2027-01-04', 'task_id': '42'},
+                'idempotency_key': 'task-normalize-unit'}
+        first = dialogue.create_customer_suggestions(
+            self.conn, thread_id=thread_id, customer_id=123,
+            source_message_id=reply['id'], suggestions=[item])[0]
+        self.assertEqual(first['payload']['task_id'], 42)
+        replay = dialogue.create_customer_suggestions(
+            self.conn, thread_id=thread_id, customer_id=123,
+            source_message_id=reply['id'], suggestions=[item])[0]
+        self.assertEqual(replay['id'], first['id'])
+        with self.assertRaises(dialogue.DialogueError) as ctx:
+            dialogue.create_customer_suggestions(
+                self.conn, thread_id=thread_id, customer_id=123,
+                source_message_id=reply['id'],
+                suggestions=[{'type': 'task',
+                              'payload': {'title': '改到年后', 'due_date': '2027-01-04', 'task_id': 'abc'},
+                              'idempotency_key': 'task-bad-unit'}])
+        self.assertEqual(ctx.exception.code, 'invalid_request')
+
+        # A row written before normalization stored the raw string id and hashed that raw payload.
+        legacy_id = str(uuid.uuid4())
+        legacy_payload = {'title': '旧建议', 'due_date': '2027-01-05', 'task_id': '42'}
+        self.conn.execute(
+            'INSERT INTO inbox_customer_suggestions '
+            '(id, organization_id, legacy_user_id, thread_id, customer_id, source_message_id, '
+            ' type, payload, status, idempotency_key, created_at) '
+            "VALUES (?, ?, ?, ?, ?, ?, 'task', ?, 'pending', ?, ?)",
+            (legacy_id, dialogue.ORG_ID, dialogue.scope_user(), thread_id, 123,
+             reply['id'], dialogue._dump(legacy_payload), 'legacy-task-id', dialogue._now()))
+        raw_hash = dialogue._hash({
+            'op': 'suggest', 'thread_id': thread_id, 'source_message_id': reply['id'],
+            'type': 'task', 'payload': legacy_payload,
+        })
+        dialogue.write_customer_audit(
+            self.conn, thread_id=thread_id, customer_id=123, operation='suggest',
+            actor='sela', source_message_id=reply['id'], idempotency_key='legacy-task-id',
+            request_hash=raw_hash, before=None, after={'id': legacy_id})
+        replayed = dialogue.create_customer_suggestions(
+            self.conn, thread_id=thread_id, customer_id=123,
+            source_message_id=reply['id'],
+            suggestions=[{'type': 'task', 'payload': legacy_payload,
+                          'idempotency_key': 'legacy-task-id'}])[0]
+        self.assertEqual(replayed['id'], legacy_id)
+
     def test_memory_supersedes_edits_and_deletes_without_touching_messages(self):
         thread_id = self.open()['thread']['id']
         reply = dialogue.append_message(self.conn, thread_id=thread_id,
