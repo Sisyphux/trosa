@@ -725,6 +725,24 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.equal(profileCard.querySelector('[data-record-industry="sg-profile"]').value, '卫浴分销');
   assert.equal(profileCard.querySelector('[data-record-profile="sg-profile"]').value, '洛杉矶的浴室柜分销商');
 
+  // 待办建议：新建显示「创建待办」；带 task_id 的是改期已有待办，显示「调整待办」并带回 task_id。
+  const taskCards = win.renderDialogueSuggestionsHtml([
+    { id: 'sg-task-new', type: 'task', status: 'pending', source_message_id: 'm7',
+      payload: { title: '确认样品规格', due_date: '2026-12-02' } },
+    { id: 'sg-task-move', type: 'task', status: 'pending', source_message_id: 'm7',
+      payload: { title: '年后查 DHL 取件', due_date: '2027-01-04', task_id: 3671 } }]);
+  const taskHost = doc.createElement('div');
+  taskHost.innerHTML = taskCards;
+  const newTask = taskHost.querySelector('[data-suggestion-id="sg-task-new"]');
+  const moveTask = taskHost.querySelector('[data-suggestion-id="sg-task-move"]');
+  assert.ok(newTask && moveTask, taskCards);
+  assert.ok(newTask.textContent.includes('创建待办'), newTask.textContent);
+  assert.equal(newTask.querySelector('.btn-primary').textContent, '创建待办');
+  assert.equal(newTask.querySelector('[data-task-id]'), null, '新建待办不带 task_id');
+  assert.ok(moveTask.textContent.includes('调整待办'), moveTask.textContent);
+  assert.equal(moveTask.querySelector('.btn-primary').textContent, '保存改期');
+  assert.equal(moveTask.querySelector('[data-task-id="sg-task-move"]').value, '3671');
+
   // 处理过的卡片留在原处：灰掉只读，写的是当初确认时保存的那一份；已忽略的标记出来。
   const doneCards = win.renderDialogueSuggestionsHtml([
     { id: 'sg-done-task', type: 'task', status: 'confirmed', source_message_id: 'm7',
