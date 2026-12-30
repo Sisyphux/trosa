@@ -2617,7 +2617,8 @@ def _normalize_task_id_for_comparison(value):
     if value is None:
         return None
     if isinstance(value, bool):
-        return value
+        # Keep booleans distinguishable from 1/0 in Python equality.
+        return ('invalid-task-id', value)
     if isinstance(value, str):
         text = value.strip()
         if not text:
@@ -2632,6 +2633,21 @@ def _normalize_task_id_for_comparison(value):
     else:
         return value
     return number if 0 < number <= _MAX_TASK_ID else value
+
+
+def _canonical_suggestion_payload(payload, kind):
+    """Canonical payload used for audit hashes: normalize valid task ids only."""
+    if kind != 'task' or not isinstance(payload, dict) or 'task_id' not in payload:
+        return payload
+    value = payload.get('task_id')
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return {key: item for key, item in payload.items() if key != 'task_id'}
+    normalized = _normalize_task_id_for_comparison(value)
+    if isinstance(normalized, int) and not isinstance(normalized, bool):
+        result = dict(payload)
+        result['task_id'] = normalized
+        return result
+    return payload
 
 
 def _normalize_task_suggestion_payload(payload):
@@ -2756,12 +2772,30 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
                     or _proposal_payload(existing['payload'], kind) != _proposal_payload(payload, kind)
                     or existing['source_message_id'] != str(source_message_id)):
                 raise DialogueError('idempotency_conflict', '幂等键已用于另一份建议', 409)
+            canonical_payload = _canonical_suggestion_payload(raw_payload, kind)
             audit_hash = _hash({'op': 'suggest', 'thread_id': thread_id,
                                 'source_message_id': source_message_id,
-                                'type': kind, 'payload': raw_payload})
-            replay = customer_audit_replay(
-                conn, thread_id=thread_id, customer_id=customer_id, operation='suggest',
-                idempotency_key=key, request_hash=audit_hash)
+                                'type': kind, 'payload': canonical_payload})
+            try:
+                replay = customer_audit_replay(
+                    conn, thread_id=thread_id, customer_id=customer_id, operation='suggest',
+                    idempotency_key=key, request_hash=audit_hash)
+            except DialogueError as error:
+                if error.code != 'idempotency_conflict':
+                    raise
+                # Rows created before task_id normalization hashed their raw payload.
+                stored_raw = {
+                    field: value for field, value in existing['payload'].items()
+                    if field != '_confirmed'
+                }
+                if stored_raw == canonical_payload:
+                    raise
+                legacy_hash = _hash({'op': 'suggest', 'thread_id': thread_id,
+                                     'source_message_id': source_message_id,
+                                     'type': kind, 'payload': stored_raw})
+                replay = customer_audit_replay(
+                    conn, thread_id=thread_id, customer_id=customer_id, operation='suggest',
+                    idempotency_key=key, request_hash=legacy_hash)
             if replay is not None:
                 out.append(replay)
                 continue
@@ -2813,7 +2847,7 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
             idempotency_key=key,
             request_hash=_hash({'op': 'suggest', 'thread_id': thread_id,
                                 'source_message_id': source_message_id,
-                                'type': kind, 'payload': raw_payload}),
+                                'type': kind, 'payload': payload}),
             before=None, after=suggestion,
         )
         target_task_id = suggestion['payload'].get('task_id') if kind == 'task' else None
