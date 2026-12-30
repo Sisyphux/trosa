@@ -562,9 +562,17 @@ def _sela_service_request_owner():
         return owner
     if not (_dialogue.is_note_subject(subject) or _dialogue.is_followup_subject(subject)):
         return ''
-    if str(info.get('status') or '') != 'open' or str(info.get('awaiting') or '') != 'sela':
-        return ''
-    return owner
+    if info.get('status') == 'open' and info.get('awaiting') == 'sela':
+        return owner
+    # A post already revoked the CRM lease. Only finish that recent reply.
+    if _recent_member_timestamp(info.get('reply_at')):
+        if request.endpoint in {'sela_integration_get_thread', 'sela_integration_close_thread'}:
+            return owner
+        if request.endpoint == 'sela_integration_thread_progress':
+            payload = request.get_json(silent=True)
+            if isinstance(payload, dict) and payload.get('clear') is True:
+                return owner
+    return ''
 
 
 def _sela_service_integration_user():
@@ -588,7 +596,11 @@ MEMBER_THREAD_LEASE_SECONDS = 600
 
 def _member_thread_lease_active(info):
     """True while Sela holds a live run lease (recent progress heartbeat) for this thread."""
-    raw = str((info or {}).get('progress_at') or '').strip()
+    return _recent_member_timestamp((info or {}).get('progress_at'))
+
+
+def _recent_member_timestamp(value):
+    raw = str(value or '').strip()
     if not raw:
         return False
     moment = None
@@ -9243,7 +9255,9 @@ def sela_integration_close_thread(thread_id):
         key = _dialogue_idempotency_key(payload)
         conn.execute('BEGIN IMMEDIATE')
         body = _dialogue.close_thread(conn, thread_id=thread_id, payload=payload,
-                                      idempotency_key=key, closed_by='sela')
+                                      idempotency_key=key, closed_by='sela',
+                                      require_member_reply=(getattr(g, 'sela_service', False)
+                                                            and g.current_user != 'hamid'))
         conn.commit()
         return jsonify(body)
     except _dialogue.DialogueError as error:

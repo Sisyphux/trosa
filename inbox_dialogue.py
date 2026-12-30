@@ -1089,7 +1089,8 @@ def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sel
     return body
 
 
-def close_thread(conn, *, thread_id, payload, idempotency_key=None, closed_by='sela'):
+def close_thread(conn, *, thread_id, payload, idempotency_key=None, closed_by='sela',
+                 require_member_reply=False):
     summary = _text(payload.get('summary'), field='summary', maximum=MAX_SUMMARY)
     seen = _seen_revision(payload.get('seen_revision'))
     request_hash = _hash({'op': 'close', 'thread_id': thread_id, 'summary': summary,
@@ -1097,7 +1098,7 @@ def close_thread(conn, *, thread_id, payload, idempotency_key=None, closed_by='s
     replay = _receipt_replay(conn, 'close', idempotency_key, request_hash)
     if replay is not None:
         return replay
-    row = _thread_row(conn, thread_id)
+    row = _thread_row(conn, thread_id, for_update=True)
     if not row:
         raise DialogueError('not_found', '对话不存在', 404)
     if is_customer_dialogue(conn, row) and closed_by != 'human':
@@ -1108,6 +1109,9 @@ def close_thread(conn, *, thread_id, payload, idempotency_key=None, closed_by='s
                 'current_revision': int(row['revision']),
                 'current_awaiting': row['awaiting'],
             })
+        if require_member_reply and (is_note_subject(row['subject']) or is_followup_subject(row['subject'])):
+            if not _member_reply_at(conn, thread_id, row):
+                raise DialogueError('reply_required', '先在本轮对话中回复成员，再关闭对话', 409)
         now = _now()
         clear_progress(conn, thread_id)
         conn.execute(
@@ -2258,6 +2262,17 @@ def is_member_dialogue_identity(subject, title):
             or is_note_subject(subject) or is_followup_subject(subject))
 
 
+def _member_reply_at(conn, thread_id, data):
+    """Readback is limited to a real reply, never the initial follow-up notice."""
+    subject = data.get('subject')
+    if data.get('awaiting') == 'sela' or not (is_note_subject(subject) or is_followup_subject(subject)):
+        return None
+    last = _last_message(conn, thread_id)
+    if last and last.get('role') == 'sela' and int(last['seq']) > 1:
+        return _ts_val(last.get('created_at'))
+    return None
+
+
 def thread_owner_info(thread_id):
     """Service-only cross-member lookup of a thread's owner and identity.
 
@@ -2280,8 +2295,9 @@ def thread_owner_info(thread_id):
                 [thread_id],
             ).fetchone()
             data = _row_dict(row)
-            progress_at = None
+            progress_at = reply_at = None
             if data:
+                reply_at = _member_reply_at(conn, thread_id, data)
                 progress = conn.execute(
                     "SELECT at FROM trosa.inbox_thread_progress WHERE thread_id=?",
                     [thread_id],
@@ -2297,7 +2313,7 @@ def thread_owner_info(thread_id):
             'title': data.get('title'),
             'status': data.get('status'),
             'awaiting': data.get('awaiting'),
-            'progress_at': progress_at,
+            'progress_at': progress_at, 'reply_at': reply_at,
         }
     matches = []
     for user in db._known_user_ids():
@@ -2313,9 +2329,10 @@ def thread_owner_info(thread_id):
                 [thread_id, ORG_ID],
             ).fetchone()
             data = _row_dict(row)
-            progress_at = None
+            progress_at = reply_at = None
             if data:
                 try:
+                    reply_at = _member_reply_at(conn, thread_id, data)
                     progress = conn.execute(
                         "SELECT at FROM inbox_thread_progress WHERE thread_id=?",
                         [thread_id],
@@ -2335,7 +2352,7 @@ def thread_owner_info(thread_id):
                 'title': data.get('title'),
                 'status': data.get('status'),
                 'awaiting': data.get('awaiting'),
-                'progress_at': progress_at,
+                'progress_at': progress_at, 'reply_at': reply_at,
             })
     return matches[0] if len(matches) == 1 else None
 

@@ -5715,6 +5715,9 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         self.assertEqual(service.get(
             '/api/gateway/whoami', headers={**headers, 'X-Trosa-Thread-Id': bad_id},
         ).status_code, 401)
+        posted = service.post(f"/api/integrations/sela/threads/{thread['id']}/messages",
+                              json={'text': '已记到客户沟通记录'}, headers=headers)
+        self.assertEqual(posted.status_code, 200, posted.get_data(as_text=True))
         closed = service.post(f"/api/integrations/sela/threads/{thread['id']}/close",
                               json={'summary': 'PG 成员线程已处理'}, headers=headers)
         self.assertEqual(closed.status_code, 200, closed.get_data(as_text=True))

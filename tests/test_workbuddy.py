@@ -565,13 +565,46 @@ class WorkBuddyRouteTests(unittest.TestCase):
             f"/api/integrations/sela/threads/{thread['id']}/messages",
             json={'text': '记下了。', 'awaiting': 'human'}, headers=self.service_headers)
         self.assertEqual(appended.status_code, 200, appended.get_data(as_text=True))
-        # After the reply waits for the human, the service token no longer gets the member scope.
-        self.assertEqual(self.service.get(
-            f"/api/integrations/sela/threads/{thread['id']}",
-            headers=self.service_headers).status_code, 404)
+        self._finish_member_reply(thread, appended.get_json()['thread'])
         self.assertEqual(self.service.get(
             f"/api/integrations/sela/customer-threads/{thread['id']}/model-route",
             headers=self.service_headers).status_code, 404)
+
+    def _finish_member_reply(self, thread, posted):
+        tid = thread['id']
+        url = f'/api/integrations/sela/threads/{tid}'
+        headers = self.service_headers
+        self.assertEqual(self.service.get(url, headers=headers).status_code, 200)
+        self.assertEqual(self.service.post(url + '/messages', headers=headers,
+                                           json={'text': '重复'}).status_code, 404)
+        self.assertEqual(self.service.post(url + '/close', headers=headers,
+                         json={'summary': '已记录', 'seen_revision': thread['revision']}).status_code, 409)
+        closed = self.service.post(url + '/close', headers=headers,
+                                   json={'summary': '已记录', 'seen_revision': posted['revision']})
+        self.assertEqual(closed.status_code, 200, closed.get_data(as_text=True))
+        self.assertEqual(self.service.post(url + '/progress', headers=headers,
+                                           json={'clear': True}).status_code, 200)
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers={
+            **headers, 'X-Trosa-Thread-Id': tid}).status_code, 401)
+        self.assertEqual(self.hamid.get(f'/api/inbox/threads/{tid}').status_code, 404)
+        for response in (self.service.get(url, headers=headers), self.amy.get(f'/api/inbox/threads/{tid}')):
+            self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+            actual = response.get_json()['thread']
+            self.assertEqual(actual['status'], 'closed')
+            self.assertEqual(actual['revision'], thread['revision'] + 1)
+            self.assertEqual(actual['messages'][-1]['role'], 'sela')
+            self.assertEqual(actual['messages'][-1]['text'], '记下了。')
+
+        with mock.patch.object(self.module, 'MEMBER_THREAD_LEASE_SECONDS', -1):
+            self.assertEqual(self.service.get(url, headers=headers).status_code, 404)
+
+    def test_member_note_completion_requires_visible_reply(self):
+        note = self.amy.post('/api/inbox/threads', json={'text': '请记录沟通'}).get_json()['thread']
+        url = f"/api/integrations/sela/threads/{note['id']}"
+        premature = self.service.post(url + '/close', json={'summary': '完成'}, headers=self.service_headers)
+        self.assertEqual(premature.status_code, 409)
+        posted = self.service.post(url + '/messages', json={'text': '记下了。'}, headers=self.service_headers)
+        self._finish_member_reply(note, posted.get_json()['thread'])
 
     def test_member_note_thread_enters_member_queue_and_owner_scoped_routes(self):
         created = self.amy.post('/api/inbox/threads', json={'text': '帮我记一下今天和客户通了电话'})
@@ -624,7 +657,12 @@ class WorkBuddyRouteTests(unittest.TestCase):
                   'payload': {'content': '和客户确认寄送文件地址，今天文件发出', 'type': 'whatsapp',
                               'direction': 'outbound', 'date': '2026-12-30'}})
         self.assertEqual(written.status_code, 201, written.get_data(as_text=True))
-        action_id = written.get_json()['data']['action']['id']
+        self.assertTrue(written.get_json()['success'])
+        action = written.get_json()['data']['action']
+        self.assertEqual((action['status'], action['type'], action['customer_id'], action['related_type']),
+                         ('completed', 'record_communication', self.amy_customer, 'follow_up_log'))
+        self.assertTrue(action['related_id'])
+        action_id = action['id']
         self.assertTrue(action_id.startswith('agact_'))
         db.set_db_user('amy')
         conn = db.get_db()
@@ -668,6 +706,9 @@ class WorkBuddyRouteTests(unittest.TestCase):
         customer_thread = self._open_thread(self.amy, self.amy_customer)
         customer_headers = {**self.service_headers, 'X-Trosa-Thread-Id': customer_thread['id']}
         self.assertEqual(self.service.get('/api/gateway/whoami', headers=customer_headers).status_code, 401)
+        posted = self.service.post(f"/api/integrations/sela/threads/{followup['id']}/messages",
+                              json={'text': '已记到客户沟通记录'}, headers=self.service_headers)
+        self.assertEqual(posted.status_code, 200, posted.get_data(as_text=True))
         closed = self.service.post(
             f"/api/integrations/sela/threads/{followup['id']}/close",
             json={'summary': '记好了'}, headers=self.service_headers)
