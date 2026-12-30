@@ -5695,6 +5695,20 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
             db.set_db_user('hamid')
         # No thread header, a customer thread or a closed thread never gets gateway scope.
         self.assertEqual(service.get('/api/gateway/whoami', headers=headers).status_code, 401)
+        self.assertEqual(service.get(
+            '/api/gateway/whoami',
+            headers={**headers, 'X-Trosa-Thread-Id': '99999999-9999-4999-8999-999999999999'},
+        ).status_code, 401)
+        bad_id = str(uuid.uuid4())
+        self.connection.execute(
+            """INSERT INTO trosa.inbox_threads
+               (id, legacy_user_id, subject, title, status, awaiting, revision)
+               VALUES (?, '', 'followup:2026-12-30', '坏归属', 'open', 'sela', 1)""",
+            (bad_id,))
+        self.connection.commit()
+        self.assertEqual(service.get(
+            '/api/gateway/whoami', headers={**headers, 'X-Trosa-Thread-Id': bad_id},
+        ).status_code, 401)
         closed = service.post(f"/api/integrations/sela/threads/{thread['id']}/close",
                               json={'summary': 'PG 成员线程已处理'}, headers=headers)
         self.assertEqual(closed.status_code, 200, closed.get_data(as_text=True))

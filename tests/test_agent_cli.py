@@ -118,6 +118,32 @@ class LoadTokenTest(unittest.TestCase):
                          '11111111-1111-4111-8111-111111111111')
         self.assertEqual(captured['headers']['authorization'], 'Bearer sela-service-token')
 
+    def test_thread_scoped_request_surfaces_401_and_network_errors(self):
+        import io
+        import urllib.error
+        from unittest import mock
+
+        error = urllib.error.HTTPError(
+            'https://example.test', 401, 'Unauthorized', {},
+            io.BytesIO('{"error":{"message":"token 无效"}}'.encode('utf-8')))
+        with mock.patch.object(trosa_cli.urllib.request, 'urlopen', side_effect=error), \
+                mock.patch.dict(os.environ, {
+                    'TROSA_BASE_URL': 'https://example.test',
+                    'TROSA_THREAD_ID': '11111111-1111-4111-8111-111111111111'}):
+            with self.assertRaises(trosa_cli.CliError) as ctx:
+                trosa_cli.request_json('POST', '/api/gateway/actions', body={'action': 'x'},
+                                       token='sela-service-token')
+        self.assertEqual(ctx.exception.code, 4)
+        self.assertIn('401', str(ctx.exception))
+        with mock.patch.object(trosa_cli.urllib.request, 'urlopen',
+                               side_effect=urllib.error.URLError('down')), \
+                mock.patch.dict(os.environ, {
+                    'TROSA_BASE_URL': 'https://example.test',
+                    'TROSA_THREAD_ID': '11111111-1111-4111-8111-111111111111'}):
+            with self.assertRaises(trosa_cli.CliError) as ctx:
+                trosa_cli.request_json('GET', '/api/gateway/whoami', token='sela-service-token')
+        self.assertEqual(ctx.exception.code, 3)
+
     def test_base_url_defaults_to_production_and_rejects_garbage(self):
         self.assertEqual(trosa_cli.base_url({}), 'https://app.trosa.space')
         self.assertEqual(trosa_cli.base_url({'TROSA_BASE_URL': 'http://127.0.0.1:5000/'}), 'http://127.0.0.1:5000')

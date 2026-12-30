@@ -538,8 +538,12 @@ class WorkBuddyRouteTests(unittest.TestCase):
         rows = listed.get_json()['threads']
         self.assertEqual([item['id'] for item in rows], [thread['id']])
         self.assertEqual(rows[0]['owner'], 'amy')
-        members = self.service.get(
+        idle_members = self.service.get(
             '/api/integrations/sela/customer-threads?status=open&members_only=1&member_threads=1',
+            headers=self.service_headers).get_json()['threads']
+        self.assertEqual(idle_members, [])
+        members = self.service.get(
+            '/api/integrations/sela/customer-threads?status=open&awaiting=sela&members_only=1&member_threads=1',
             headers=self.service_headers).get_json()['threads']
         self.assertEqual([item['id'] for item in members], [thread['id']])
         read = self.service.get(f"/api/integrations/sela/threads/{thread['id']}",
@@ -586,6 +590,8 @@ class WorkBuddyRouteTests(unittest.TestCase):
         followup = self._member_followup(
             'amy', 'followup:2026-12-29', '今天可能该联系的客户',
             '今天这几位客户可能该联系了：\n· Amy Plastics', self.amy_customer)
+        early_headers = {**self.service_headers, 'X-Trosa-Thread-Id': followup['id']}
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=early_headers).status_code, 401)
         followup = self._reply_as(self.amy, followup, '昨天和客户确认了寄送文件地址，今天文件发出')
         thread_headers = {**self.service_headers, 'X-Trosa-Thread-Id': followup['id']}
         whoami = self.service.get('/api/gateway/whoami', headers=thread_headers)
@@ -603,15 +609,22 @@ class WorkBuddyRouteTests(unittest.TestCase):
                   'payload': {'content': '和客户确认寄送文件地址，今天文件发出', 'type': 'whatsapp',
                               'direction': 'outbound', 'date': '2026-12-30'}})
         self.assertEqual(written.status_code, 201, written.get_data(as_text=True))
-        self.assertTrue(written.get_json()['data']['action']['id'].startswith('agact_'))
+        action_id = written.get_json()['data']['action']['id']
+        self.assertTrue(action_id.startswith('agact_'))
         db.set_db_user('amy')
         conn = db.get_db()
         try:
             self.assertEqual(conn.execute(
                 'SELECT COUNT(*) FROM follow_up_logs WHERE customer_id=?', (self.amy_customer,)).fetchone()[0], 1)
+            self.assertEqual(conn.execute(
+                'SELECT token_id FROM agent_actions WHERE action_id=?', (action_id,)).fetchone()[0], 'sela-thread')
         finally:
             conn.close()
             db.set_db_user(None)
+        undone = self.service.post(f'/api/gateway/actions/{action_id}/undo', headers=thread_headers)
+        self.assertEqual(undone.status_code, 200, undone.get_data(as_text=True))
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers={
+            **self.service_headers, 'X-Trosa-Thread-Id': '99999999-9999-4999-8999-999999999999'}).status_code, 401)
         # No thread header, wrong credential, a customer thread or a closed thread never gets gateway scope.
         self.assertEqual(self.service.get('/api/gateway/whoami', headers=self.service_headers).status_code, 401)
         bad_token = {**thread_headers, 'Authorization': 'Bearer wrong-token'}
@@ -624,6 +637,35 @@ class WorkBuddyRouteTests(unittest.TestCase):
             json={'summary': '记好了'}, headers=self.service_headers)
         self.assertEqual(closed.status_code, 200, closed.get_data(as_text=True))
         self.assertEqual(self.service.get('/api/gateway/whoami', headers=thread_headers).status_code, 401)
+
+    def test_disabled_or_rotated_service_token_loses_thread_gateway_scope(self):
+        followup = self._member_followup(
+            'amy', 'followup:2026-12-30', '今天可能该联系的客户',
+            '今天这几位客户可能该联系了：\n· Amy Plastics', self.amy_customer)
+        followup = self._reply_as(self.amy, followup, '今天联系了 Amy Plastics')
+        headers = {**self.service_headers, 'X-Trosa-Thread-Id': followup['id']}
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=headers).status_code, 200)
+        conn = db.get_system_db()
+        try:
+            record = json.loads(conn.execute(
+                "SELECT value FROM app_settings WHERE key='integration_token:sela:hamid'").fetchone()[0])
+            conn.execute(
+                "UPDATE app_settings SET value=? WHERE key='integration_token:sela:hamid'",
+                (json.dumps({**record, 'enabled': False}),))
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=headers).status_code, 401)
+        conn = db.get_system_db()
+        try:
+            conn.execute(
+                "UPDATE app_settings SET value=? WHERE key='integration_token:sela:hamid'",
+                (json.dumps({**record, 'enabled': True,
+                             'token_sha256': hashlib.sha256(b'rotated-service-token').hexdigest()}),))
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=headers).status_code, 401)
 
     def test_hamid_followup_thread_stays_in_ordinary_list_without_member_duplicate(self):
         thread = self._member_followup(

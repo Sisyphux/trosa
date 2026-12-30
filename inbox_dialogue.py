@@ -2264,7 +2264,9 @@ def thread_owner_info(thread_id):
     The application normally scopes every query to the signed-in member.  Sela's
     service credential has no member header; it names a thread id, so the owner
     must come from the row itself before the request is scoped to that member.
-    Returns ``{'owner', 'subject', 'title'}`` or ``None``.
+    Returns ``{'owner', 'subject', 'title', 'status', 'awaiting'}`` or ``None``.
+    A missing row or the same id found in more than one member database fails
+    closed instead of guessing an owner.
     """
     if not _is_uuid(thread_id):
         return None
@@ -2273,7 +2275,7 @@ def thread_owner_info(thread_id):
         conn = db.get_db()
         try:
             row = conn.execute(
-                "SELECT legacy_user_id, subject, title, status FROM trosa.inbox_threads "
+                "SELECT legacy_user_id, subject, title, status, awaiting FROM trosa.inbox_threads "
                 "WHERE id=? AND organization_id=trosa.compat_org_id()",
                 [thread_id],
             ).fetchone()
@@ -2287,16 +2289,20 @@ def thread_owner_info(thread_id):
             'subject': data.get('subject'),
             'title': data.get('title'),
             'status': data.get('status'),
+            'awaiting': data.get('awaiting'),
         }
+    matches = []
+    seen_paths = set()
     for user in db._known_user_ids():
         path = db.get_user_db_path(user)
-        if not path or not os.path.exists(path):
+        if not path or path in seen_paths or not os.path.exists(path):
             continue
+        seen_paths.add(path)
         conn = sqlite3.connect(path, timeout=5.0)
         conn.row_factory = sqlite3.Row
         try:
             row = conn.execute(
-                "SELECT legacy_user_id, subject, title, status FROM inbox_threads "
+                "SELECT legacy_user_id, subject, title, status, awaiting FROM inbox_threads "
                 "WHERE id=? AND organization_id=?",
                 [thread_id, ORG_ID],
             ).fetchone()
@@ -2306,13 +2312,14 @@ def thread_owner_info(thread_id):
             conn.close()
         data = _row_dict(row)
         if data:
-            return {
+            matches.append({
                 'owner': str(data.get('legacy_user_id') or user),
                 'subject': data.get('subject'),
                 'title': data.get('title'),
                 'status': data.get('status'),
-            }
-    return None
+                'awaiting': data.get('awaiting'),
+            })
+    return matches[0] if len(matches) == 1 else None
 
 
 def service_member_ids():
@@ -2349,7 +2356,8 @@ def list_customer_threads_service(*, awaiting=None, status='open', limit=200, me
     if status not in ('open', 'closed', 'all'):
         raise DialogueError('invalid_request', 'status 无效')
     original = db.get_current_user()
-    out = []
+    customer_rows = []
+    member_rows = []
     try:
         for user in service_member_ids():
             if members_only and user == 'hamid':
@@ -2368,17 +2376,23 @@ def list_customer_threads_service(*, awaiting=None, status='open', limit=200, me
                 subject = item.get('subject')
                 customer = (is_customer_subject(subject)
                             or item.get('customer_dialogue') is True)
-                member_extra = (member_threads and user != 'hamid'
+                member_extra = (member_threads and awaiting == 'sela' and user != 'hamid'
                                 and (is_note_subject(subject) or is_followup_subject(subject)))
                 if not (customer or member_extra):
                     continue
                 enriched = dict(item)
                 enriched['owner'] = user
-                out.append(enriched)
+                (customer_rows if customer else member_rows).append(enriched)
     finally:
         db.set_db_user(original)
-    out.sort(key=lambda item: str(item.get('updated_at') or ''), reverse=(awaiting != 'sela'))
-    return {'success': True, 'threads': out[:limit]}
+    reverse = awaiting != 'sela'
+    customer_rows.sort(key=lambda item: str(item.get('updated_at') or ''), reverse=reverse)
+    member_rows.sort(key=lambda item: str(item.get('updated_at') or ''), reverse=reverse)
+    if len(customer_rows) >= limit:
+        out = customer_rows[:limit]
+    else:
+        out = customer_rows + member_rows[:limit - len(customer_rows)]
+    return {'success': True, 'threads': out}
 
 
 def customer_dialogue_fields(conn, row):

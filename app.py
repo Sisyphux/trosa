@@ -581,10 +581,10 @@ def _sela_service_integration_user():
 def _sela_thread_gateway_principal():
     """Gateway scope for one member's own assistant thread (note: / followup:).
 
-    Sela's service credential may read and write the member's CRM records on
-    behalf of the owner of an open member dialogue thread.  The thread id comes
-    from ``X-Trosa-Thread-Id``; customer threads stay excluded because their
-    restricted scope never allows direct CRM writes.
+    Sela's service credential may read and write the member's CRM records only
+    while that member's open thread is waiting for Sela (``awaiting=sela``).
+    The thread id comes from ``X-Trosa-Thread-Id``; customer threads, idle
+    threads and closed threads never get this scope.
     """
     if not request.path.startswith('/api/gateway/'):
         return None
@@ -599,6 +599,8 @@ def _sela_thread_gateway_principal():
     owner = str(info.get('owner') or '')
     subject = info.get('subject')
     if owner not in USERS or str(info.get('status') or '') != 'open':
+        return None
+    if str(info.get('awaiting') or '') != 'sela':
         return None
     if not (_dialogue.is_note_subject(subject) or _dialogue.is_followup_subject(subject)):
         return None
