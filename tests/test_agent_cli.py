@@ -85,6 +85,39 @@ class LoadTokenTest(unittest.TestCase):
             os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
             self.assertEqual(trosa_cli.load_token({}, path), TOKEN)
 
+    def test_thread_scoped_service_credential_sends_thread_header(self):
+        from unittest import mock
+        self.assertEqual(
+            trosa_cli.load_token({'TROSA_AGENT_TOKEN': 'sela-service-token',
+                                  'TROSA_THREAD_ID': '11111111-1111-4111-8111-111111111111'},
+                                 '/nonexistent'),
+            'sela-service-token')
+        captured = {}
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b'{"success": true}'
+
+        def fake_urlopen(request, timeout=30):
+            captured['headers'] = {key.lower(): value for key, value in request.header_items()}
+            return Response()
+
+        with mock.patch.object(trosa_cli.urllib.request, 'urlopen', side_effect=fake_urlopen), \
+                mock.patch.dict(os.environ, {
+                    'TROSA_BASE_URL': 'https://example.test',
+                    'TROSA_THREAD_ID': '11111111-1111-4111-8111-111111111111',
+                    'TROSA_AGENT_TOKEN': 'sela-service-token'}):
+            trosa_cli.request_json('GET', '/api/gateway/whoami', token='sela-service-token')
+        self.assertEqual(captured['headers']['x-trosa-thread-id'],
+                         '11111111-1111-4111-8111-111111111111')
+        self.assertEqual(captured['headers']['authorization'], 'Bearer sela-service-token')
+
     def test_base_url_defaults_to_production_and_rejects_garbage(self):
         self.assertEqual(trosa_cli.base_url({}), 'https://app.trosa.space')
         self.assertEqual(trosa_cli.base_url({'TROSA_BASE_URL': 'http://127.0.0.1:5000/'}), 'http://127.0.0.1:5000')

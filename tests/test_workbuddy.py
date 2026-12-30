@@ -501,6 +501,130 @@ class WorkBuddyRouteTests(unittest.TestCase):
         self.assertEqual(linked['model'], 'cn:deepseek-v4.1-flash')
         self.assertTrue(linked['can_send_email'])
 
+    def _member_followup(self, user, subject, title, text, customer_id):
+        db.set_db_user(user)
+        conn = db.get_db()
+        try:
+            body = dialogue.create_thread(
+                conn,
+                payload={'subject': subject, 'title': title, 'text': text,
+                         'refs': [{'type': 'customer', 'id': str(customer_id)}]},
+                idempotency_key=f'followup:{user}:{subject}')
+            conn.commit()
+            return body['thread']
+        finally:
+            conn.close()
+            db.set_db_user(None)
+
+    def _reply_as(self, client, thread, text):
+        response = client.post(f"/api/inbox/threads/{thread['id']}/reply", json={
+            'text': text, 'seen_revision': thread['revision']})
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        return response.get_json()['thread']
+
+    def test_member_followup_thread_enters_member_queue_and_owner_scoped_routes(self):
+        thread = self._member_followup(
+            'amy', 'followup:2026-12-29', '今天可能该联系的客户',
+            '今天这几位客户可能该联系了：\n· Amy Plastics', self.amy_customer)
+        thread = self._reply_as(self.amy, thread, '昨天和客户确认了寄送文件地址，今天文件发出')
+        self.assertEqual((thread['awaiting'], thread['revision']), ('sela', 2))
+        plain = self.service.get('/api/integrations/sela/customer-threads?status=open',
+                                 headers=self.service_headers).get_json()['threads']
+        self.assertEqual(plain, [])
+        listed = self.service.get(
+            '/api/integrations/sela/customer-threads?status=open&awaiting=sela&member_threads=1',
+            headers=self.service_headers)
+        self.assertEqual(listed.status_code, 200, listed.get_data(as_text=True))
+        rows = listed.get_json()['threads']
+        self.assertEqual([item['id'] for item in rows], [thread['id']])
+        self.assertEqual(rows[0]['owner'], 'amy')
+        members = self.service.get(
+            '/api/integrations/sela/customer-threads?status=open&members_only=1&member_threads=1',
+            headers=self.service_headers).get_json()['threads']
+        self.assertEqual([item['id'] for item in members], [thread['id']])
+        read = self.service.get(f"/api/integrations/sela/threads/{thread['id']}",
+                                headers=self.service_headers)
+        self.assertEqual(read.status_code, 200, read.get_data(as_text=True))
+        self.assertTrue(any(item.get('text', '').startswith('昨天和客户确认') for item in read.get_json()['thread']['messages']))
+        appended = self.service.post(
+            f"/api/integrations/sela/threads/{thread['id']}/messages",
+            json={'text': '记下了。', 'awaiting': 'human'}, headers=self.service_headers)
+        self.assertEqual(appended.status_code, 200, appended.get_data(as_text=True))
+        workbuddy._save_members({
+            'amy': {'username': 'amy', 'uid': 'uid_amy', 'nickname': 'Amy WB', 'realm': 'cn',
+                    'group_id': 'g1', 'key_id': 'k1', 'api_key': 'test-member-key',
+                    'selected_model': 'hy4.1-flash'},
+        })
+        route = self.service.get(
+            f"/api/integrations/sela/customer-threads/{thread['id']}/model-route",
+            headers=self.service_headers).get_json()
+        self.assertTrue(route['success'])
+        self.assertEqual((route['owner'], route['mode'], route['can_send_email']), ('amy', 'workbuddy', False))
+
+    def test_member_note_thread_enters_member_queue_and_owner_scoped_routes(self):
+        created = self.amy.post('/api/inbox/threads', json={'text': '帮我记一下今天和客户通了电话'})
+        self.assertEqual(created.status_code, 200, created.get_data(as_text=True))
+        note = created.get_json()['thread']
+        self.assertTrue(note['subject'].startswith('note:'))
+        plain = self.service.get('/api/integrations/sela/customer-threads?status=open&awaiting=sela',
+                                 headers=self.service_headers).get_json()['threads']
+        self.assertEqual(plain, [])
+        listed = self.service.get(
+            '/api/integrations/sela/customer-threads?status=open&awaiting=sela&member_threads=1',
+            headers=self.service_headers).get_json()['threads']
+        self.assertEqual([item['id'] for item in listed], [note['id']])
+        self.assertEqual(listed[0]['owner'], 'amy')
+        read = self.service.get(f"/api/integrations/sela/threads/{note['id']}",
+                                headers=self.service_headers)
+        self.assertEqual(read.status_code, 200, read.get_data(as_text=True))
+        route = self.service.get(
+            f"/api/integrations/sela/customer-threads/{note['id']}/model-route",
+            headers=self.service_headers).get_json()
+        self.assertEqual(route['owner'], 'amy')
+
+    def test_thread_gateway_principal_scopes_crm_to_thread_owner_only(self):
+        followup = self._member_followup(
+            'amy', 'followup:2026-12-29', '今天可能该联系的客户',
+            '今天这几位客户可能该联系了：\n· Amy Plastics', self.amy_customer)
+        followup = self._reply_as(self.amy, followup, '昨天和客户确认了寄送文件地址，今天文件发出')
+        thread_headers = {**self.service_headers, 'X-Trosa-Thread-Id': followup['id']}
+        whoami = self.service.get('/api/gateway/whoami', headers=thread_headers)
+        self.assertEqual(whoami.status_code, 200, whoami.get_data(as_text=True))
+        self.assertEqual(whoami.get_json()['data']['user'], 'amy')
+        self.assertEqual(set(whoami.get_json()['data']['scopes']), {'crm:read', 'crm:write'})
+        own = self.service.get('/api/gateway/customers?query=Amy', headers=thread_headers).get_json()
+        self.assertEqual({item['company'] for item in own['data']['customers']},
+                         {'Amy Plastics', 'Amy Two Plastics'})
+        other = self.service.get('/api/gateway/customers?query=Hamid', headers=thread_headers).get_json()
+        self.assertEqual(other['data']['customers'], [])
+        written = self.service.post('/api/gateway/actions', headers={
+            **thread_headers, 'Idempotency-Key': 'followup-comm-1'},
+            json={'action': 'record_communication', 'customer_id': self.amy_customer,
+                  'payload': {'content': '和客户确认寄送文件地址，今天文件发出', 'type': 'whatsapp',
+                              'direction': 'outbound', 'date': '2026-12-30'}})
+        self.assertEqual(written.status_code, 201, written.get_data(as_text=True))
+        self.assertTrue(written.get_json()['data']['action']['id'].startswith('agact_'))
+        db.set_db_user('amy')
+        conn = db.get_db()
+        try:
+            self.assertEqual(conn.execute(
+                'SELECT COUNT(*) FROM follow_up_logs WHERE customer_id=?', (self.amy_customer,)).fetchone()[0], 1)
+        finally:
+            conn.close()
+            db.set_db_user(None)
+        # No thread header, wrong credential, a customer thread or a closed thread never gets gateway scope.
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=self.service_headers).status_code, 401)
+        bad_token = {**thread_headers, 'Authorization': 'Bearer wrong-token'}
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=bad_token).status_code, 401)
+        customer_thread = self._open_thread(self.amy, self.amy_customer)
+        customer_headers = {**self.service_headers, 'X-Trosa-Thread-Id': customer_thread['id']}
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=customer_headers).status_code, 401)
+        closed = self.service.post(
+            f"/api/integrations/sela/threads/{followup['id']}/close",
+            json={'summary': '记好了'}, headers=self.service_headers)
+        self.assertEqual(closed.status_code, 200, closed.get_data(as_text=True))
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=thread_headers).status_code, 401)
+
     def test_non_hamid_member_cannot_confirm_send_draft_card(self):
         amy_thread = self._open_thread(self.amy, self.amy_customer)
         response = self.amy.post(f"/api/inbox/threads/{amy_thread['id']}/reply", json={

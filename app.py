@@ -540,12 +540,13 @@ def _sela_path_thread_id(path):
 
 
 def _sela_service_request_owner():
-    """Owner of the customer thread named by this Sela service request.
+    """Owner of the member dialogue thread named by this Sela service request.
 
-    Ordinary Sela automation routes remain Hamid-only.  Only customer-dialogue
-    routes and the generic thread read/message/progress routes for a customer
-    thread switch the request to the thread's own member; the caller cannot
-    supply a username.  Anything unknown stays on the Hamid default.
+    Ordinary Sela automation routes remain Hamid-only.  Only member dialogue
+    routes (customer dialogue, human-opened note or daily follow-up thread)
+    and the generic thread routes for one switch the request to the thread's
+    own member; the caller cannot supply a username.  Anything unknown stays on
+    the Hamid default.
     """
     thread_id = _sela_path_thread_id(request.path)
     if not thread_id:
@@ -556,7 +557,7 @@ def _sela_service_request_owner():
     owner = str(info.get('owner') or '')
     if owner not in USERS:
         return ''
-    if not _dialogue.is_customer_thread_identity(info.get('subject'), info.get('title')):
+    if not _dialogue.is_member_dialogue_identity(info.get('subject'), info.get('title')):
         return ''
     return owner
 
@@ -565,7 +566,7 @@ def _sela_service_integration_user():
     """Authenticate the non-interactive Sela service credential.
 
     It can access only the allowlisted, ordinary customer-operation routes.
-    Ordinary automation is mapped to Hamid server-side; customer-dialogue
+    Ordinary automation is mapped to Hamid server-side; member dialogue
     routes are mapped to the owner stored on that thread (never a request
     header).  It cannot reach users, roles, tokens, system configuration,
     backup, or destructive administration.
@@ -575,6 +576,34 @@ def _sela_service_integration_user():
     if not _integration_token_matches(_sela_service_integration_record()):
         return ''
     return _sela_service_request_owner() or 'hamid'
+
+
+def _sela_thread_gateway_principal():
+    """Gateway scope for one member's own assistant thread (note: / followup:).
+
+    Sela's service credential may read and write the member's CRM records on
+    behalf of the owner of an open member dialogue thread.  The thread id comes
+    from ``X-Trosa-Thread-Id``; customer threads stay excluded because their
+    restricted scope never allows direct CRM writes.
+    """
+    if not request.path.startswith('/api/gateway/'):
+        return None
+    thread_id = str(request.headers.get('X-Trosa-Thread-Id') or '').strip()
+    if not thread_id:
+        return None
+    if not _integration_token_matches(_sela_service_integration_record()):
+        return None
+    info = _dialogue.thread_owner_info(thread_id)
+    if not info:
+        return None
+    owner = str(info.get('owner') or '')
+    subject = info.get('subject')
+    if owner not in USERS or str(info.get('status') or '') != 'open':
+        return None
+    if not (_dialogue.is_note_subject(subject) or _dialogue.is_followup_subject(subject)):
+        return None
+    return {'id': 'sela-thread', 'user': owner, 'scopes': frozenset({'crm:read', 'crm:write'}),
+            'expires_at': '', 'created_at': '', 'label': 'sela-thread'}
 
 
 def _agent_gateway_token_expiry(days):
@@ -1019,6 +1048,8 @@ def before_request():
         session.clear()
         user = ''
     gateway_principal = _agent_gateway_principal() if not user else None
+    if not gateway_principal and not user:
+        gateway_principal = _sela_thread_gateway_principal()
     integration_user = _sela_service_integration_user() if not user and not gateway_principal else ''
     if gateway_principal:
         set_db_user(gateway_principal['user'])
@@ -10215,7 +10246,7 @@ def inbox_customer_thread_memory(thread_id):
 @app.route('/api/integrations/sela/customer-threads', methods=['GET'])
 @login_required
 def sela_customer_threads_list():
-    """Sela-only queue of customer threads across active members, with owner."""
+    """Sela-only queue of member dialogue threads across active members, with owner."""
     if not getattr(g, 'sela_service', False):
         return jsonify({'error': {'code': 'not_found', 'message': '接口不存在'}}), 404
     try:
@@ -10224,6 +10255,7 @@ def sela_customer_threads_list():
             status=request.args.get('status') or 'open',
             limit=request.args.get('limit') or 200,
             members_only=str(request.args.get('members_only') or '').lower() in ('1', 'true', 'yes'),
+            member_threads=str(request.args.get('member_threads') or '').lower() in ('1', 'true', 'yes'),
         )
         return jsonify(body)
     except _dialogue.DialogueError as error:
@@ -10235,12 +10267,11 @@ def sela_customer_threads_list():
 @app.route('/api/integrations/sela/customer-threads/<thread_id>/model-route', methods=['GET'])
 @login_required
 def sela_customer_thread_model_route(thread_id):
-    """Sela-only model route for one customer or human-opened note thread.
+    """Sela-only model route for one customer, note or follow-up thread.
 
-    Customer threads are owner-resolved by before_request; a human-opened
-    ``note:`` thread stays on the caller's (Hamid's) scope, like ordinary
-    Inbox notes.  Every such conversation runs on the member's own WorkBuddy
-    model, so the runner asks for the route before replying.
+    Member dialogue threads are owner-resolved by before_request; every such
+    conversation runs on the member's own WorkBuddy model, so the runner asks
+    for the route before replying.
     """
     if not getattr(g, 'sela_service', False):
         return jsonify({'error': {'code': 'not_found', 'message': '接口不存在'}}), 404
@@ -10249,7 +10280,8 @@ def sela_customer_thread_model_route(thread_id):
         row = _dialogue._thread_row(conn, thread_id)
         if not row:
             raise _dialogue.DialogueError('not_found', '对话不存在', 404)
-        if not _dialogue.is_note_subject(row['subject']):
+        if not (_dialogue.is_note_subject(row['subject'])
+                or _dialogue.is_followup_subject(row['subject'])):
             _customer_ai_thread(conn, thread_id)
         owner = _dialogue.scope_user()
     except _dialogue.DialogueError as error:

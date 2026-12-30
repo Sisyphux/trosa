@@ -68,6 +68,9 @@ def load_token(environ=None, token_file=None):
     if not token:
         raise CliError('没有找到 Agent token：设置 TROSA_AGENT_TOKEN，或把令牌写入 '
                        f'{TOKEN_FILE}（权限 600）。领取方式见 docs/AGENT_ACCESS.md。', 2)
+    if str(environ.get('TROSA_THREAD_ID') or '').strip():
+        # Sela's service credential acting for the owner of one member thread.
+        return token
     if not TOKEN_PATTERN.fullmatch(token):
         raise CliError('Agent token 格式不正确（应以 trosa_pat_ 开头）。', 2)
     return token
@@ -92,6 +95,9 @@ def request_json(method, path, params=None, body=None, headers=None, token=None,
     final_headers = {'Accept': 'application/json', 'User-Agent': 'trosa-cli/1'}
     if token:
         final_headers['Authorization'] = 'Bearer ' + token
+    thread_id = str(os.environ.get('TROSA_THREAD_ID') or '').strip()
+    if thread_id:
+        final_headers['X-Trosa-Thread-Id'] = thread_id
     if body is not None:
         data = json.dumps(body, ensure_ascii=False).encode('utf-8')
         final_headers['Content-Type'] = 'application/json'

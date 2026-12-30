@@ -2163,6 +2163,10 @@ def is_note_subject(subject):
     return str(subject or '').startswith(NOTE_SUBJECT_PREFIX)
 
 
+def is_followup_subject(subject):
+    return str(subject or '').startswith('followup:')
+
+
 def customer_id_from_subject(subject):
     match = CUSTOMER_SUBJECT_RE.fullmatch(str(subject or ''))
     return int(match.group(1)) if match else None
@@ -2248,6 +2252,12 @@ def is_customer_thread_identity(subject, title):
     return is_customer_subject(subject) or is_customer_reply_thread(subject, title)
 
 
+def is_member_dialogue_identity(subject, title):
+    """Customer dialogue, human-opened note or daily follow-up thread."""
+    return (is_customer_thread_identity(subject, title)
+            or is_note_subject(subject) or is_followup_subject(subject))
+
+
 def thread_owner_info(thread_id):
     """Service-only cross-member lookup of a thread's owner and identity.
 
@@ -2263,7 +2273,7 @@ def thread_owner_info(thread_id):
         conn = db.get_db()
         try:
             row = conn.execute(
-                "SELECT legacy_user_id, subject, title FROM trosa.inbox_threads "
+                "SELECT legacy_user_id, subject, title, status FROM trosa.inbox_threads "
                 "WHERE id=? AND organization_id=trosa.compat_org_id()",
                 [thread_id],
             ).fetchone()
@@ -2276,6 +2286,7 @@ def thread_owner_info(thread_id):
             'owner': str(data.get('legacy_user_id') or ''),
             'subject': data.get('subject'),
             'title': data.get('title'),
+            'status': data.get('status'),
         }
     for user in db._known_user_ids():
         path = db.get_user_db_path(user)
@@ -2285,7 +2296,7 @@ def thread_owner_info(thread_id):
         conn.row_factory = sqlite3.Row
         try:
             row = conn.execute(
-                "SELECT legacy_user_id, subject, title FROM inbox_threads "
+                "SELECT legacy_user_id, subject, title, status FROM inbox_threads "
                 "WHERE id=? AND organization_id=?",
                 [thread_id, ORG_ID],
             ).fetchone()
@@ -2299,6 +2310,7 @@ def thread_owner_info(thread_id):
                 'owner': str(data.get('legacy_user_id') or user),
                 'subject': data.get('subject'),
                 'title': data.get('title'),
+                'status': data.get('status'),
             }
     return None
 
@@ -2315,14 +2327,17 @@ def service_member_ids():
     return [user for user in ids if user in db.USERS]
 
 
-def list_customer_threads_service(*, awaiting=None, status='open', limit=200, members_only=False):
-    """List customer-dialogue threads across all active members for Sela.
+def list_customer_threads_service(*, awaiting=None, status='open', limit=200, members_only=False,
+                                  member_threads=False):
+    """List member dialogue threads across all active members for Sela.
 
     Ordinary automation threads stay Hamid-only; each customer thread is read
     under its owner's own scope and tagged with ``owner`` so Sela can route the
-    run without inventing a member identity.  ``members_only`` filters out Hamid
-    before the limit is applied, so a paused default line's backlog can never
-    hide a colleague's thread beyond the limit.
+    run without inventing a member identity.  ``member_threads`` also returns
+    colleagues' ``note:`` and ``followup:`` threads (their own assistant
+    conversations), which otherwise never reach Sela's queue.  ``members_only``
+    filters out Hamid before the limit is applied, so a paused default line's
+    backlog can never hide a colleague's thread beyond the limit.
     """
     try:
         limit = int(limit)
@@ -2350,7 +2365,12 @@ def list_customer_threads_service(*, awaiting=None, status='open', limit=200, me
                 # One member's bad DB row/path must not stop Sela's queue for everyone else.
                 continue
             for item in body.get('threads') or []:
-                if not (is_customer_subject(item.get('subject')) or item.get('customer_dialogue') is True):
+                subject = item.get('subject')
+                customer = (is_customer_subject(subject)
+                            or item.get('customer_dialogue') is True)
+                member_extra = (member_threads and user != 'hamid'
+                                and (is_note_subject(subject) or is_followup_subject(subject)))
+                if not (customer or member_extra):
                     continue
                 enriched = dict(item)
                 enriched['owner'] = user
