@@ -5665,6 +5665,12 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         self.assertEqual(route.status_code, 200, route.get_data(as_text=True))
         self.assertEqual(route.get_json()['owner'], 'amy')
         thread_headers = {**headers, 'X-Trosa-Thread-Id': thread['id']}
+        self.assertEqual(service.get('/api/gateway/whoami', headers=thread_headers).status_code, 401)
+        progress = service.post(
+            f"/api/integrations/sela/threads/{thread['id']}/progress",
+            json={'text': '正在处理', 'marks': [], 'run_id': 'pg-run-1', 'seq': 1},
+            headers=headers)
+        self.assertEqual(progress.status_code, 200, progress.get_data(as_text=True))
         who = service.get('/api/gateway/whoami', headers=thread_headers)
         self.assertEqual(who.status_code, 200, who.get_data(as_text=True))
         self.assertEqual(who.get_json()['data']['user'], 'amy')

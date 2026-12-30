@@ -550,10 +550,6 @@ class WorkBuddyRouteTests(unittest.TestCase):
                                 headers=self.service_headers)
         self.assertEqual(read.status_code, 200, read.get_data(as_text=True))
         self.assertTrue(any(item.get('text', '').startswith('昨天和客户确认') for item in read.get_json()['thread']['messages']))
-        appended = self.service.post(
-            f"/api/integrations/sela/threads/{thread['id']}/messages",
-            json={'text': '记下了。', 'awaiting': 'human'}, headers=self.service_headers)
-        self.assertEqual(appended.status_code, 200, appended.get_data(as_text=True))
         workbuddy._save_members({
             'amy': {'username': 'amy', 'uid': 'uid_amy', 'nickname': 'Amy WB', 'realm': 'cn',
                     'group_id': 'g1', 'key_id': 'k1', 'api_key': 'test-member-key',
@@ -564,6 +560,17 @@ class WorkBuddyRouteTests(unittest.TestCase):
             headers=self.service_headers).get_json()
         self.assertTrue(route['success'])
         self.assertEqual((route['owner'], route['mode'], route['can_send_email']), ('amy', 'workbuddy', False))
+        appended = self.service.post(
+            f"/api/integrations/sela/threads/{thread['id']}/messages",
+            json={'text': '记下了。', 'awaiting': 'human'}, headers=self.service_headers)
+        self.assertEqual(appended.status_code, 200, appended.get_data(as_text=True))
+        # After the reply waits for the human, the service token no longer gets the member scope.
+        self.assertEqual(self.service.get(
+            f"/api/integrations/sela/threads/{thread['id']}",
+            headers=self.service_headers).status_code, 404)
+        self.assertEqual(self.service.get(
+            f"/api/integrations/sela/customer-threads/{thread['id']}/model-route",
+            headers=self.service_headers).status_code, 404)
 
     def test_member_note_thread_enters_member_queue_and_owner_scoped_routes(self):
         created = self.amy.post('/api/inbox/threads', json={'text': '帮我记一下今天和客户通了电话'})
@@ -594,6 +601,13 @@ class WorkBuddyRouteTests(unittest.TestCase):
         self.assertEqual(self.service.get('/api/gateway/whoami', headers=early_headers).status_code, 401)
         followup = self._reply_as(self.amy, followup, '昨天和客户确认了寄送文件地址，今天文件发出')
         thread_headers = {**self.service_headers, 'X-Trosa-Thread-Id': followup['id']}
+        # Waiting for Sela is not enough: without a live Sela run lease the gateway is refused.
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=thread_headers).status_code, 401)
+        progress = self.service.post(
+            f"/api/integrations/sela/threads/{followup['id']}/progress",
+            json={'text': '正在处理', 'marks': [], 'run_id': 'run-1', 'seq': 1},
+            headers=self.service_headers)
+        self.assertEqual(progress.status_code, 200, progress.get_data(as_text=True))
         whoami = self.service.get('/api/gateway/whoami', headers=thread_headers)
         self.assertEqual(whoami.status_code, 200, whoami.get_data(as_text=True))
         self.assertEqual(whoami.get_json()['data']['user'], 'amy')
@@ -644,6 +658,10 @@ class WorkBuddyRouteTests(unittest.TestCase):
             '今天这几位客户可能该联系了：\n· Amy Plastics', self.amy_customer)
         followup = self._reply_as(self.amy, followup, '今天联系了 Amy Plastics')
         headers = {**self.service_headers, 'X-Trosa-Thread-Id': followup['id']}
+        self.assertEqual(self.service.post(
+            f"/api/integrations/sela/threads/{followup['id']}/progress",
+            json={'text': '正在处理', 'marks': [], 'run_id': 'run-2', 'seq': 1},
+            headers=self.service_headers).status_code, 200)
         self.assertEqual(self.service.get('/api/gateway/whoami', headers=headers).status_code, 200)
         conn = db.get_system_db()
         try:
@@ -666,6 +684,45 @@ class WorkBuddyRouteTests(unittest.TestCase):
         finally:
             conn.close()
         self.assertEqual(self.service.get('/api/gateway/whoami', headers=headers).status_code, 401)
+
+    def test_stale_member_run_lease_and_empty_owner_are_refused(self):
+        followup = self._member_followup(
+            'amy', 'followup:2026-12-31', '今天可能该联系的客户',
+            '今天这几位客户可能该联系了：\n· Amy Plastics', self.amy_customer)
+        followup = self._reply_as(self.amy, followup, '今天联系了 Amy Plastics')
+        headers = {**self.service_headers, 'X-Trosa-Thread-Id': followup['id']}
+        self.assertEqual(self.service.post(
+            f"/api/integrations/sela/threads/{followup['id']}/progress",
+            json={'text': '正在处理', 'marks': [], 'run_id': 'run-stale', 'seq': 1},
+            headers=self.service_headers).status_code, 200)
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=headers).status_code, 200)
+        db.set_db_user('amy')
+        conn = db.get_db()
+        try:
+            conn.execute("UPDATE inbox_thread_progress SET at='2020-01-01T00:00:00Z' WHERE thread_id=?",
+                         (followup['id'],))
+            conn.commit()
+        finally:
+            conn.close()
+            db.set_db_user(None)
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=headers).status_code, 401)
+        self.assertEqual(self.service.post(
+            f"/api/integrations/sela/threads/{followup['id']}/progress",
+            json={'text': '继续处理', 'marks': [], 'run_id': 'run-stale', 'seq': 2},
+            headers=self.service_headers).status_code, 200)
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=headers).status_code, 200)
+        db.set_db_user('amy')
+        conn = db.get_db()
+        try:
+            conn.execute("UPDATE inbox_threads SET legacy_user_id='' WHERE id=?", (followup['id'],))
+            conn.commit()
+        finally:
+            conn.close()
+            db.set_db_user(None)
+        self.assertEqual(self.service.get('/api/gateway/whoami', headers=headers).status_code, 401)
+        self.assertEqual(self.service.get(
+            f"/api/integrations/sela/threads/{followup['id']}",
+            headers=self.service_headers).status_code, 404)
 
     def test_hamid_followup_thread_stays_in_ordinary_list_without_member_duplicate(self):
         thread = self._member_followup(

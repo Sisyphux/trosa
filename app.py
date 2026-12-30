@@ -557,7 +557,12 @@ def _sela_service_request_owner():
     owner = str(info.get('owner') or '')
     if owner not in USERS:
         return ''
-    if not _dialogue.is_member_dialogue_identity(info.get('subject'), info.get('title')):
+    subject, title = info.get('subject'), info.get('title')
+    if _dialogue.is_customer_thread_identity(subject, title):
+        return owner
+    if not (_dialogue.is_note_subject(subject) or _dialogue.is_followup_subject(subject)):
+        return ''
+    if str(info.get('status') or '') != 'open' or str(info.get('awaiting') or '') != 'sela':
         return ''
     return owner
 
@@ -578,13 +583,31 @@ def _sela_service_integration_user():
     return _sela_service_request_owner() or 'hamid'
 
 
+MEMBER_THREAD_LEASE_SECONDS = 600
+
+
+def _member_thread_lease_active(info):
+    """True while Sela holds a live run lease (recent progress heartbeat) for this thread."""
+    raw = str((info or {}).get('progress_at') or '').strip()
+    if not raw:
+        return False
+    try:
+        moment = _dialogue._parse_ts(raw)
+    except Exception:
+        return False
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - moment).total_seconds() <= MEMBER_THREAD_LEASE_SECONDS
+
+
 def _sela_thread_gateway_principal():
     """Gateway scope for one member's own assistant thread (note: / followup:).
 
     Sela's service credential may read and write the member's CRM records only
-    while that member's open thread is waiting for Sela (``awaiting=sela``).
+    while that member's open thread is waiting for Sela (``awaiting=sela``) and
+    Sela holds a live run lease (progress heartbeat within the lease window).
     The thread id comes from ``X-Trosa-Thread-Id``; customer threads, idle
-    threads and closed threads never get this scope.
+    threads, stale/crashed runs and closed threads never get this scope.
     """
     if not request.path.startswith('/api/gateway/'):
         return None
@@ -603,6 +626,8 @@ def _sela_thread_gateway_principal():
     if str(info.get('awaiting') or '') != 'sela':
         return None
     if not (_dialogue.is_note_subject(subject) or _dialogue.is_followup_subject(subject)):
+        return None
+    if not _member_thread_lease_active(info):
         return None
     return {'id': 'sela-thread', 'user': owner, 'scopes': frozenset({'crm:read', 'crm:write'}),
             'expires_at': '', 'created_at': '', 'label': 'sela-thread'}
@@ -10258,6 +10283,7 @@ def sela_customer_threads_list():
             limit=request.args.get('limit') or 200,
             members_only=str(request.args.get('members_only') or '').lower() in ('1', 'true', 'yes'),
             member_threads=str(request.args.get('member_threads') or '').lower() in ('1', 'true', 'yes'),
+            member_only=str(request.args.get('member_only') or '').lower() in ('1', 'true', 'yes'),
         )
         return jsonify(body)
     except _dialogue.DialogueError as error:

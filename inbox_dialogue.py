@@ -2279,9 +2279,16 @@ def thread_owner_info(thread_id):
                 "WHERE id=? AND organization_id=trosa.compat_org_id()",
                 [thread_id],
             ).fetchone()
+            data = _row_dict(row)
+            progress_at = None
+            if data:
+                progress = conn.execute(
+                    "SELECT at FROM trosa.inbox_thread_progress WHERE thread_id=?",
+                    [thread_id],
+                ).fetchone()
+                progress_at = _row_dict(progress).get('at') if progress else None
         finally:
             conn.close()
-        data = _row_dict(row)
         if not data:
             return None
         return {
@@ -2290,14 +2297,13 @@ def thread_owner_info(thread_id):
             'title': data.get('title'),
             'status': data.get('status'),
             'awaiting': data.get('awaiting'),
+            'progress_at': progress_at,
         }
     matches = []
-    seen_paths = set()
     for user in db._known_user_ids():
         path = db.get_user_db_path(user)
-        if not path or path in seen_paths or not os.path.exists(path):
+        if not path or not os.path.exists(path):
             continue
-        seen_paths.add(path)
         conn = sqlite3.connect(path, timeout=5.0)
         conn.row_factory = sqlite3.Row
         try:
@@ -2306,18 +2312,30 @@ def thread_owner_info(thread_id):
                 "WHERE id=? AND organization_id=?",
                 [thread_id, ORG_ID],
             ).fetchone()
+            data = _row_dict(row)
+            progress_at = None
+            if data:
+                try:
+                    progress = conn.execute(
+                        "SELECT at FROM inbox_thread_progress WHERE thread_id=?",
+                        [thread_id],
+                    ).fetchone()
+                    progress_at = _row_dict(progress).get('at') if progress else None
+                except sqlite3.DatabaseError:
+                    progress_at = None
         except sqlite3.DatabaseError:
-            row = None
+            data = None
+            progress_at = None
         finally:
             conn.close()
-        data = _row_dict(row)
         if data:
             matches.append({
-                'owner': str(data.get('legacy_user_id') or user),
+                'owner': str(data.get('legacy_user_id') or ''),
                 'subject': data.get('subject'),
                 'title': data.get('title'),
                 'status': data.get('status'),
                 'awaiting': data.get('awaiting'),
+                'progress_at': progress_at,
             })
     return matches[0] if len(matches) == 1 else None
 
@@ -2335,16 +2353,17 @@ def service_member_ids():
 
 
 def list_customer_threads_service(*, awaiting=None, status='open', limit=200, members_only=False,
-                                  member_threads=False):
+                                  member_threads=False, member_only=False):
     """List member dialogue threads across all active members for Sela.
 
     Ordinary automation threads stay Hamid-only; each customer thread is read
     under its owner's own scope and tagged with ``owner`` so Sela can route the
     run without inventing a member identity.  ``member_threads`` also returns
     colleagues' ``note:`` and ``followup:`` threads (their own assistant
-    conversations), which otherwise never reach Sela's queue.  ``members_only``
-    filters out Hamid before the limit is applied, so a paused default line's
-    backlog can never hide a colleague's thread beyond the limit.
+    conversations), which otherwise never reach Sela's queue; ``member_only``
+    returns only those assistant threads so Sela can poll them separately
+    without a large customer backlog hiding them.  ``members_only`` filters out
+    Hamid before the limit is applied.
     """
     try:
         limit = int(limit)
@@ -2376,18 +2395,24 @@ def list_customer_threads_service(*, awaiting=None, status='open', limit=200, me
                 subject = item.get('subject')
                 customer = (is_customer_subject(subject)
                             or item.get('customer_dialogue') is True)
-                member_extra = (member_threads and awaiting == 'sela' and user != 'hamid'
+                member_extra = ((member_threads or member_only) and awaiting == 'sela'
+                                and user != 'hamid'
                                 and (is_note_subject(subject) or is_followup_subject(subject)))
-                if not (customer or member_extra):
+                if member_only:
+                    if not member_extra:
+                        continue
+                elif not (customer or member_extra):
                     continue
                 enriched = dict(item)
                 enriched['owner'] = user
-                (customer_rows if customer else member_rows).append(enriched)
+                (customer_rows if customer and not member_only else member_rows).append(enriched)
     finally:
         db.set_db_user(original)
     reverse = awaiting != 'sela'
     customer_rows.sort(key=lambda item: str(item.get('updated_at') or ''), reverse=reverse)
     member_rows.sort(key=lambda item: str(item.get('updated_at') or ''), reverse=reverse)
+    if member_only:
+        return {'success': True, 'threads': member_rows[:limit]}
     if len(customer_rows) >= limit:
         out = customer_rows[:limit]
     else:
