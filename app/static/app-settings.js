@@ -1310,10 +1310,14 @@ async function disableTeamMember(username) {
 }
 
 // 管理员代成员把名下客户转交给另一位同事。只调用既有转交接口，附带原负责人。
-var _memberTransfer = { fromUser: '', customers: [] };
+// seq 标记当前这一份列表，busy 标记正在逐个提交（期间禁止关闭/重开弹窗，避免两批并发）。
+var _memberTransfer = { fromUser: '', customers: [], seq: 0, busy: false };
 
 async function openMemberTransfer(username) {
-  _memberTransfer = { fromUser: username, customers: [] };
+  if (_memberTransfer.busy) return;
+  var seq = ++_memberTransfer.seq;
+  _memberTransfer.fromUser = username;
+  _memberTransfer.customers = [];
   var title = document.getElementById('memberTransferTitle');
   var list = document.getElementById('memberTransferList');
   var target = document.getElementById('memberTransferTarget');
@@ -1329,7 +1333,7 @@ async function openMemberTransfer(username) {
       api('/api/admin/members/' + encodeURIComponent(username) + '/customers'),
       api('/api/auth/users')
     ]);
-    if (_memberTransfer.fromUser !== username) return;
+    if (_memberTransfer.seq !== seq) return;
     var customers = (results[0] && results[0].customers) || [];
     var members = ((results[1] && results[1].users) || []).filter(function(user) {
       return user && user.id && user.id !== username;
@@ -1357,14 +1361,16 @@ async function openMemberTransfer(username) {
     }).join('');
     submit.disabled = !members.length;
   } catch (error) {
-    if (_memberTransfer.fromUser !== username) return;
+    if (_memberTransfer.seq !== seq) return;
     list.innerHTML = '<p role="alert">' + escapeHtml(error.message || '读取失败') + '</p>';
     target.innerHTML = '';
   }
 }
 
 async function submitMemberTransfer() {
+  if (_memberTransfer.busy) return;
   var fromUser = _memberTransfer.fromUser;
+  var seq = _memberTransfer.seq;
   /** @type {HTMLSelectElement | null} */
   var target = /** @type {HTMLSelectElement | null} */ (document.getElementById('memberTransferTarget'));
   var toUser = target ? target.value : '';
@@ -1381,21 +1387,27 @@ async function submitMemberTransfer() {
     message: '把 ' + fromUser + ' 的 ' + ids.length + ' 个客户转交给 ' + targetName + '？客户、联系人、沟通、待办和附件会一起转移，原编号不再有效。',
     submitLabel: '转交'
   });
-  if (!confirmed) return;
+  // 确认期间弹窗可能被重开：只执行仍在屏幕上的这一份列表。
+  if (!confirmed || _memberTransfer.seq !== seq || _memberTransfer.busy) return;
+  _memberTransfer.busy = true;
   var submit = document.getElementById('memberTransferSubmit');
   if (submit) submit.disabled = true;
   var done = 0;
   var failed = [];
-  for (var i = 0; i < ids.length; i++) {
-    try {
-      await api('/api/customers/' + ids[i] + '/transfer', {
-        method: 'POST',
-        body: JSON.stringify({ from_user: fromUser, to_user: toUser })
-      });
-      done++;
-    } catch (error) {
-      failed.push('#' + ids[i] + '：' + (error.message || '失败'));
+  try {
+    for (var i = 0; i < ids.length; i++) {
+      try {
+        await api('/api/customers/' + ids[i] + '/transfer', {
+          method: 'POST',
+          body: JSON.stringify({ from_user: fromUser, to_user: toUser })
+        });
+        done++;
+      } catch (error) {
+        failed.push('#' + ids[i] + '：' + (error.message || '失败'));
+      }
     }
+  } finally {
+    _memberTransfer.busy = false;
   }
   closeModal('memberTransferModal', true);
   if (failed.length) {

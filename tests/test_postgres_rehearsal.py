@@ -1139,6 +1139,18 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         finally:
             amy_connection.close()
             db.set_db_user('hamid')
+        db.set_db_user('kelley')
+        kelley_connection = db.get_db()
+        try:
+            kelley_customer_id = trosa_domain.create_customer(kelley_connection, values={
+                'name': 'Kelley Owned Customer',
+                'company': 'Kelley Owned Co ' + uuid.uuid4().hex[:8],
+                'website': 'https://kelley-owned.example',
+            })
+            kelley_connection.commit()
+        finally:
+            kelley_connection.close()
+            db.set_db_user('hamid')
         # 原成员已停用：管理员仍能列出并代办转交。
         self.connection.execute(
             "UPDATE identity.users SET active=false, status='inactive' WHERE legacy_user_id='amy'")
@@ -1155,7 +1167,11 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         self.assertEqual(admin.post('/api/auth/login', json={'user': 'hamid'}).status_code, 200)
         listed = admin.get('/api/admin/members/amy/customers')
         self.assertEqual(listed.status_code, 200, listed.get_data(as_text=True))
-        self.assertEqual([int(row['id']) for row in listed.get_json()['customers']], [int(customer_id)])
+        listed_names = [row['name'] for row in listed.get_json()['customers']]
+        self.assertEqual(listed_names, ['Admin Handover Customer'])
+        self.assertNotIn('Kelley Owned Customer', listed_names,
+                         '管理员看某成员客户时只应看到该成员自己的客户')
+        self.assertGreater(int(kelley_customer_id), 0)
         self.assertNotEqual(
             admin.get('/api/admin/members/nobody/customers').status_code, 200)
         self.assertEqual(
@@ -1164,6 +1180,14 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         self.assertEqual(
             admin.post(f'/api/customers/{customer_id}/transfer',
                        json={'from_user': 'amy', 'to_user': 'amy'}).status_code, 400)
+        module.USERS['kelley']['active'] = False
+        try:
+            self.assertEqual(
+                admin.post(f'/api/customers/{customer_id}/transfer',
+                           json={'from_user': 'amy', 'to_user': 'kelley'}).status_code, 400,
+                '目标成员停用后不能再把客户转给他')
+        finally:
+            module.USERS['kelley']['active'] = True
 
         moved = admin.post(f'/api/customers/{customer_id}/transfer',
                            json={'from_user': 'amy', 'to_user': 'kelley'})
