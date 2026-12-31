@@ -2416,6 +2416,8 @@ function applyRouteQuery(route) {
     var input = document.getElementById('globalPageSearch');
     if (input) input.value = params.get('search') || '';
     customerView = params.get('view') || 'all';
+    customerSort = isLedgerSort(params.get('sort')) ? params.get('sort') : 'recent';
+    syncLedgerSortControl();
     customerPage = Math.max(1, Number(params.get('page')) || 1);
     customerFilters = {};
     CUSTOMER_FILTER_KEYS.forEach(function(key) {
@@ -2442,6 +2444,7 @@ function customersRouteUrl() {
   var search = getCustomerSearchQuery();
   if (search) params.set('search', search);
   if (customerView && customerView !== 'all') params.set('view', customerView);
+  if (customerSort && customerSort !== 'recent') params.set('sort', customerSort);
   if (customerPage > 1) params.set('page', String(customerPage));
   Object.keys(customerFilters || {}).forEach(function(key) {
     if (customerFilters[key] !== '' && customerFilters[key] != null) params.set(key, customerFilters[key]);

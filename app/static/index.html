@@ -346,6 +346,13 @@
             </label>
             <div class="ld-views-row">
               <nav class="ld-views" id="ledgerViews" role="group" aria-label="动态视图"></nav>
+              <label class="ld-sort" for="ledgerSort">
+                <span class="ld-sort-label">排序</span>
+                <span class="ld-sort-field">
+                  <select id="ledgerSort" aria-label="客户排序"></select>
+                  <i class="ld-sort-caret" aria-hidden="true"></i>
+                </span>
+              </label>
               <div class="ld-tools">
                 <button class="ld-ghost" type="button" onclick="toggleCustomerFilters()" aria-label="更多筛选" data-tip="更多筛选"><span class="ui-icon ui-icon-filter" aria-hidden="true"></span><span class="sr-only">更多筛选</span></button>
                 <button class="ld-ghost" type="button" onclick="saveCurrentCustomerView()" aria-label="保存当前视图" data-tip="保存当前视图"><span class="ui-icon ui-icon-bookmark" aria-hidden="true"></span><span class="sr-only">保存当前视图</span></button>

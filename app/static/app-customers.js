@@ -1,6 +1,7 @@
 // @ts-check
 // ========== CUSTOMERS LIST ==========
 var customerView = 'all';
+var customerSort = 'recent';
 var customerPage = 1;
 var _customerSearchTimer = null;
 var _customerLoadToken = 0;
@@ -18,6 +19,13 @@ function setCustomerView(view) {
     chip.classList.toggle('active', chip.dataset.view === customerView);
   });
   updateFilterIndicator(document.querySelector('.customer-view-chips'));
+  loadCustomers();
+}
+
+function setCustomerSort(sort) {
+  customerSort = isLedgerSort(sort) ? sort : 'recent';
+  customerPage = 1;
+  syncLedgerSortControl();
   loadCustomers();
 }
 
@@ -40,7 +48,7 @@ async function saveCurrentCustomerView() {
   var name = await showAppPrompt({ title: '保存客户视图', message: '为这组筛选条件起一个方便回看的名字。', label: '视图名称', value: suggested, submitLabel: '保存' });
   if (!name) return;
   var views = getSavedCustomerViews();
-  views.push({ name: name.trim(), view: customerView, search: search, filters: getCustomerFilterValues() });
+  views.push({ name: name.trim(), view: customerView, sort: customerSort, search: search, filters: getCustomerFilterValues() });
   userPreferences.saved_customer_views = views;
   persistUserPreferences(true);
   renderSavedCustomerViews();
@@ -54,6 +62,8 @@ function applySavedCustomerView(index) {
   if (globalSearch) globalSearch.value = view.search || '';
   customerFilters = view.filters || {};
   setCustomerFilterInputs(customerFilters);
+  customerSort = isLedgerSort(view.sort) ? view.sort : 'recent';
+  syncLedgerSortControl();
   setCustomerView(view.view || 'all');
 }
 
@@ -192,22 +202,28 @@ async function loadCustomers(options) {
 }
 
 // ========== CUSTOMER LEDGER (账页) ==========
-// One long scroll ordered by 最近发生 (design/rooms/customers.md).  Everything
-// here is read-only: GET /api/customers/ledger gives counts, segment subtotals
-// and a light index (id, days, flags) for the ruler; GET
-// /api/customers/ledger/rows returns the fixed-height rows currently in view.
-// The classic list is kept for the manual-order and archived views only.
+// One long scroll ordered by 最近发生, or by 添加时间 when the sort control asks
+// for it (design/rooms/customers.md).  Everything here is read-only:
+// GET /api/customers/ledger gives counts, segment subtotals and a light index
+// (id, days, flags, added_days) for the ruler; GET /api/customers/ledger/rows
+// returns the fixed-height rows currently in view.  The classic list is kept
+// for the manual-order and archived views only.
 var LEDGER_VIEWS = [
   { id: 'all', label: '全部' }, { id: 'uncontacted', label: '未获回复' }, { id: 'communicated', label: '已有联系' },
   { id: 'waiting', label: '等待回复' }, { id: 'silent', label: '长期未联系' }, { id: 'no_next', label: '尚无下一步' }
+];
+var LEDGER_SORTS = [
+  { id: 'recent', label: '最近发生' },
+  { id: 'created_desc', label: '最新添加' },
+  { id: 'created_asc', label: '最早添加' }
 ];
 var LEDGER_FLAG_OVERDUE = 1, LEDGER_FLAG_NO_NEXT = 2, LEDGER_FLAG_WAITING = 4, LEDGER_FLAG_SILENT = 8, LEDGER_FLAG_CONTACT = 16;
 var LEDGER_BLOCK = 50;
 var LEDGER_WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 var LD = {
   ready: false, state: 'loading', error: null, view: 'all', query: '', token: 0,
-  total: 0, counts: null, segments: [], today: '', hints: {},
-  order: [], flags: [], days: [], pos: {},
+  total: 0, counts: null, segments: [], today: '', hints: {}, addedSort: false,
+  order: [], flags: [], days: [], addedDays: [], pos: {},
   items: [], offs: new Float64Array(1), itemOfPos: [], segOfItem: [],
   rows: {}, blocks: {}, cur: null, nodes: {}, erow: 70, hrow: 76,
   raf: 0, fetchTimer: 0, lensTimer: 0, lensPos: -1, dragging: false, refreshing: false
@@ -215,6 +231,15 @@ var LD = {
 
 function isLedgerView(view) {
   return LEDGER_VIEWS.some(function(item) { return item.id === view; });
+}
+
+function isLedgerSort(sort) {
+  return LEDGER_SORTS.some(function(item) { return item.id === sort; });
+}
+
+function syncLedgerSortControl() {
+  var select = ledgerEl('ledgerSort');
+  if (select && select.value !== customerSort) select.value = customerSort;
 }
 
 function ledgerEl(id) { return document.getElementById(id); }
@@ -298,6 +323,14 @@ function ledgerInit() {
     var button = event.target.closest('button[data-view]');
     if (button) setCustomerView(button.dataset.view);
   });
+  var sortSelect = ledgerEl('ledgerSort');
+  if (sortSelect) {
+    sortSelect.innerHTML = LEDGER_SORTS.map(function(sort) {
+      return '<option value="' + sort.id + '">' + escapeHtml(sort.label) + '</option>';
+    }).join('');
+    syncLedgerSortControl();
+    sortSelect.addEventListener('change', function() { setCustomerSort(sortSelect.value); });
+  }
   var input = ledgerEl('ledgerSearch');
   var timer = 0;
   var composing = false;
@@ -408,6 +441,10 @@ async function loadLedger(options) {
   ledgerNotice('');
   try {
     var params = new URLSearchParams({ view: customerView });
+    if (customerSort === 'created_desc' || customerSort === 'created_asc') {
+      params.set('sort', 'created_at');
+      params.set('order', customerSort === 'created_asc' ? 'asc' : 'desc');
+    }
     if (LD.query) params.set('search', LD.query);
     Object.keys(customerFilters || {}).forEach(function(key) { if (customerFilters[key] !== '') params.set(key, customerFilters[key]); });
     if (new URLSearchParams(window.location.search).get('motion_state') === 'customer_error') throw new Error('QA simulated customer failure');
@@ -449,10 +486,12 @@ function ledgerApply(data, keep) {
   LD.today = data.today || '';
   LD.segments = data.segments || [];
   LD.hints = data.same_name_hints || {};
+  LD.addedSort = data.sort === 'created_at';
   var index = data.index || [];
   LD.order = index.map(function(entry) { return entry[0]; });
   LD.days = index.map(function(entry) { return entry[1]; });
   LD.flags = index.map(function(entry) { return entry[2]; });
+  LD.addedDays = index.map(function(entry) { return entry.length > 3 ? entry[3] : null; });
   LD.pos = {};
   LD.order.forEach(function(id, position) { LD.pos[id] = position; });
   LD.rows = {};
@@ -461,8 +500,11 @@ function ledgerApply(data, keep) {
   ledgerEl('ledgerScroll').setAttribute('aria-busy', 'false');
   renderCustomerActiveFilters(data.interpreted_filters || []);
   ledgerRenderViews();
+  syncLedgerSortControl();
   var selectedView = LEDGER_VIEWS.filter(function(item) { return item.id === LD.view; })[0];
-  ledgerEl('ledgerLive').textContent = (selectedView ? selectedView.label : '客户') + '，共 ' + LD.total + ' 位客户';
+  var sortLabel = LD.addedSort ? (data.order === 'asc' ? '最早添加' : '最新添加') : '';
+  ledgerEl('ledgerLive').textContent = (selectedView ? selectedView.label : '客户') +
+    (sortLabel ? '，按' + sortLabel : '') + '，共 ' + LD.total + ' 位客户';
   if (!LD.total) {
     LD.cur = null;
     LD.items = [];
@@ -546,14 +588,27 @@ function ledgerPaint() {
   LD.fetchTimer = setTimeout(ledgerEnsureRows, LD.dragging ? 90 : 20);
 }
 
-function ledgerRelative(days) {
-  if (days === null || days === undefined) return '尚无记录';
+function ledgerRelative(days, emptyText) {
+  if (days === null || days === undefined) return emptyText || '尚无记录';
   if (days <= 0) return '今天';
   if (days === 1) return '昨天';
   if (days < 14) return days + ' 天前';
   if (days < 60) return Math.round(days / 7) + ' 周前';
   if (days < 365) return Math.round(days / 30) + ' 个月前';
   return Math.floor(days / 365) + ' 年前';
+}
+
+function ledgerRowWhen(row) {
+  if (LD.addedSort) {
+    return {
+      text: ledgerRelative(row.added_days, '无添加时间'),
+      title: row.created_date ? '添加于 ' + row.created_date : '无添加时间'
+    };
+  }
+  return {
+    text: ledgerRelative(row.days),
+    title: row.event_date || '尚无沟通记录'
+  };
 }
 
 function ledgerDue(row) {
@@ -591,7 +646,10 @@ function ledgerRowHtml(row) {
   var due = ledgerDue(row);
   var query = LD.query;
   var company = row.company || '未命名公司';
-  var what = row.days === null ? '' : (row.waiting_reply ? statusGlyph('wait', '等待回复') : (row.has_contact ? statusGlyph('done', '已有联系') : statusGlyph('none', '未获回复')));
+  var when = ledgerRowWhen(row);
+  var what = LD.addedSort
+    ? (row.waiting_reply ? statusGlyph('wait', '等待回复') : (row.has_contact ? statusGlyph('done', '已有联系') : statusGlyph('none', '未获回复')))
+    : (row.days === null ? '' : (row.waiting_reply ? statusGlyph('wait', '等待回复') : (row.has_contact ? statusGlyph('done', '已有联系') : statusGlyph('none', '未获回复'))));
   var shownCountry = countryDisplayName(row.country);
   var cf = [shownCountry, row.field, customerSourceLabel(row.source)].filter(Boolean).join(' · ') || '—';
   var cfTitle = row.country && shownCountry !== String(row.country).trim() ? ' title="' + escapeHtml(row.country) + '"' : '';
@@ -608,7 +666,7 @@ function ledgerRowHtml(row) {
     : '<span class="ld-nx is-none">' + statusGlyph('none', '尚无下一步') + '</span>';
   return '<i class="ld-lit"></i>' +
     '<div class="ld-l1"><span class="ld-co" title="' + escapeHtml(company) + '">' + highlightSearchText(company, query) + '</span>' + dup + '<i class="ld-lead"></i>' +
-    '<span class="ld-wh" title="' + escapeHtml(row.event_date || '尚无沟通记录') + '">' + escapeHtml(ledgerRelative(row.days)) + (what ? '<i>' + what + '</i>' : '') + '</span></div>' +
+    '<span class="ld-wh" title="' + escapeHtml(when.title) + '">' + escapeHtml(when.text) + (what ? '<i>' + what + '</i>' : '') + '</span></div>' +
     '<div class="ld-l2"><span class="ld-cf"' + cfTitle + '>' + highlightSearchText(cf, query) + '</span><span class="ld-sn">' + snippet + '</span>' + next + '</div>' +
     '<div class="ld-row-acts"><button class="ld-open" type="button" tabindex="-1" data-ld-open="' + row.id + '">打开 <kbd>↵</kbd></button>' +
     '<button class="ld-quiet" type="button" tabindex="-1" aria-label="归档客户" data-tip="归档客户" data-ld-archive="' + row.id + '">' + rowGlyph('archive', '归档') + '</button></div>';
@@ -657,7 +715,7 @@ function ledgerFillRow(node, id) {
   var hint = LD.hints[row.id];
   node.setAttribute('aria-label', [row.company,
     hint && hint.count ? '另有 ' + hint.count + ' 条同名记录' : '',
-    countryDisplayName(row.country), ledgerRelative(row.days), due.text].filter(Boolean).join('，'));
+    countryDisplayName(row.country), ledgerRowWhen(row).text, due.text].filter(Boolean).join('，'));
   node.innerHTML = ledgerRowHtml(row);
 }
 
@@ -835,7 +893,7 @@ function ledgerDockUpdate() {
   if (!row || row.missing || LD.state !== 'ok') { dock.innerHTML = ''; return; }
   var due = ledgerDue(row);
   dock.innerHTML = '<div class="ld-dock-n"><b>' + escapeHtml(row.company || '未命名公司') + '</b><span>' +
-    escapeHtml([countryDisplayName(row.country), ledgerRelative(row.days), due.text].filter(Boolean).join(' · ')) + '</span></div>' +
+    escapeHtml([countryDisplayName(row.country), ledgerRowWhen(row).text, due.text].filter(Boolean).join(' · ')) + '</span></div>' +
     '<button class="ld-quiet" type="button" aria-label="归档客户" data-tip="归档客户" data-ld-act="archive" data-id="' + row.id + '">' + rowGlyph('archive', '归档') + '</button>' +
     '<button class="ld-open ld-open-dock" type="button" data-ld-act="open" data-id="' + row.id + '">打开客户</button>';
 }
@@ -916,9 +974,10 @@ function ledgerShowLens(position, offsetY) {
   if (offsetY !== null && offsetY !== undefined) lens.style.top = offsetY + 'px';
   if (row && !row.missing) {
     lens.innerHTML = '<b>' + escapeHtml((row.company || '').length > 46 ? row.company.slice(0, 44) + '…' : row.company) + '</b><i>' +
-      escapeHtml([countryDisplayName(row.country), ledgerRelative(row.days)].filter(Boolean).join(' · ')) + '</i>';
+      escapeHtml([countryDisplayName(row.country), ledgerRowWhen(row).text].filter(Boolean).join(' · ')) + '</i>';
   } else {
-    lens.innerHTML = '<i>' + escapeHtml(ledgerRelative(LD.days[position])) + ' · 第 ' + (position + 1) + ' 条</i>';
+    var fallbackText = LD.addedSort ? ledgerRelative(LD.addedDays[position], '无添加时间') : ledgerRelative(LD.days[position]);
+    lens.innerHTML = '<i>' + escapeHtml(fallbackText) + ' · 第 ' + (position + 1) + ' 条</i>';
     clearTimeout(LD.lensTimer);
     var block = Math.floor(position / LEDGER_BLOCK);
     LD.lensTimer = setTimeout(function() { ledgerLoadBlock(block); }, 120);
@@ -946,6 +1005,7 @@ function ledgerShowState(kind) {
   LD.order = [];
   LD.flags = [];
   LD.days = [];
+  LD.addedDays = [];
   LD.pos = {};
   LD.cur = null;
   Object.keys(LD.nodes).forEach(function(key) { LD.nodes[key].remove(); });

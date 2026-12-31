@@ -2133,6 +2133,22 @@ html[data-room-page="customers"][data-customer-mode="ledger"] #trosa #page-custo
 #trosa .ld-views button:hover { color: var(--dl-ink); background: var(--dl-paper-2); }
 #trosa .ld-views button[aria-pressed="true"] { color: var(--dl-ink); border-color: var(--dl-hair-strong); background: var(--dl-paper); }
 #trosa .ld-views button[aria-pressed="true"] i { color: var(--dl-gold-ink); }
+#trosa .ld-sort { display: inline-flex; align-items: center; gap: .4rem; flex: none; color: var(--dl-ink-3); font-size: .76rem; white-space: nowrap; }
+#trosa .ld-sort-field { position: relative; display: inline-flex; align-items: center; }
+#trosa .ld-sort select {
+  -webkit-appearance: none; appearance: none;
+  height: 30px; padding: 0 1.55rem 0 .7rem;
+  border: 1px solid var(--dl-hair); border-radius: 999px;
+  background: transparent; color: var(--dl-ink-2);
+  font-family: inherit; font-size: .8rem; line-height: 1; cursor: pointer;
+  transition: color var(--dl-dur-fast) var(--dl-ease), border-color var(--dl-dur-fast) var(--dl-ease), background var(--dl-dur-fast) var(--dl-ease);
+}
+#trosa .ld-sort select:hover { color: var(--dl-ink); border-color: var(--dl-hair-strong); background: var(--dl-paper); }
+#trosa .ld-sort-caret {
+  position: absolute; right: .6rem; top: 50%; width: 0; height: 0; margin-top: -2px;
+  border-left: 3.5px solid transparent; border-right: 3.5px solid transparent;
+  border-top: 4px solid currentColor; color: var(--dl-ink-3); pointer-events: none;
+}
 #trosa .ld-tools { display: flex; flex-wrap: wrap; gap: .1rem; margin-left: auto; }
 #trosa .ld-ghost {
   display: inline-flex; align-items: center; min-height: 32px; padding: 0 .8rem;
@@ -2268,7 +2284,7 @@ html.motion-lite #trosa .ld-sk-row, html.motion-reduced #trosa .ld-sk-row { anim
 html.motion-lite #trosa .ld-lens, html.motion-reduced #trosa .ld-lens { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   #trosa .ld-sk-row { animation: none; }
-  #trosa .ld-lens, #trosa .ld-open, #trosa .ld-views button { transition: none; }
+  #trosa .ld-lens, #trosa .ld-open, #trosa .ld-views button, #trosa .ld-sort select { transition: none; }
 }
 
 #trosa .ld-room.is-clamped { margin-bottom: calc(var(--room-bar) + 12px); }
@@ -2291,6 +2307,8 @@ html.motion-lite #trosa .ld-lens, html.motion-reduced #trosa .ld-lens { transiti
   #trosa .ld-views-row::-webkit-scrollbar { display: none; }
   #trosa .ld-views { flex-wrap: nowrap; white-space: nowrap; }
   #trosa .ld-tools { display: none; }
+  #trosa .ld-sort { position: sticky; right: 0; z-index: 1; align-self: stretch; margin-left: auto; padding-left: .6rem; border-left: 1px solid var(--dl-hair-2); background: var(--dl-paper); }
+  #trosa .ld-sort-label { display: none; }
   #trosa .ld-grp { padding: 0 .8rem .5rem 1rem; }
   #trosa .ld-grp::after { left: 1rem; right: .8rem; }
   #trosa .ld-ent { padding: .6rem .8rem .5rem 1rem; }

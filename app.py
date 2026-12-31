@@ -16021,6 +16021,7 @@ def _customer_list_payload(args, only_ids=None):
 # user is looking at.  Nothing here writes or adds a second definition of the
 # dynamic views.
 _LEDGER_VIEWS = ('all', 'uncontacted', 'communicated', 'waiting', 'silent', 'no_next')
+_LEDGER_SORTS = ('recent', 'created_at')
 _LEDGER_FILTER_ARGS = ('search', 'business_stage', 'level', 'country', 'business_role', 'field',
                        'has_judgment', 'next_state', 'source', 'last_from', 'last_to', 'tag',
                        'days_min', 'days_max')
@@ -16030,6 +16031,11 @@ _LEDGER_SEGMENTS = (
     ('month', '本月', 8, 30), ('quarter', '一至三个月', 31, 90), ('older', '更早', 91, None),
 )
 _LEDGER_NO_EVENT_SEGMENT = ('none', '尚无记录')
+# The same day buckets read as "when the customer was added" when sorted by created_at.
+_LEDGER_ADDED_SEGMENT_LABELS = {
+    'today': '今天添加', 'yesterday': '昨天添加', 'week': '本周添加', 'month': '本月添加',
+    'quarter': '一至三个月', 'older': '更早添加', 'none': '无添加时间',
+}
 # Bit flags carried by the ruler index: what the tick length expresses.
 LEDGER_FLAG_OVERDUE, LEDGER_FLAG_NO_NEXT, LEDGER_FLAG_WAITING, LEDGER_FLAG_SILENT, LEDGER_FLAG_CONTACT = 1, 2, 4, 8, 16
 _LEDGER_ROWS_MAX = 100
@@ -16046,6 +16052,43 @@ def _ledger_event_date(customer):
     return max(dates) if dates else ''
 
 
+def _ledger_created_moment(customer):
+    """Customer-added moment as a naive Asia/Shanghai datetime, or None.
+
+    SQLite keeps local ``YYYY-MM-DD HH:MM:SS`` text while PostgreSQL returns a
+    timestamptz (or its RFC 2822 JSON form); both collapse to the same calendar
+    day the ledger groups by.
+    """
+    value = customer.get('created_at')
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, date):
+        moment = datetime.combine(value, datetime.min.time())
+    else:
+        raw = str(value or '').strip()
+        if not raw:
+            return None
+        moment = None
+        try:
+            moment = datetime.fromisoformat(raw.replace('Z', '+00:00'))
+        except ValueError:
+            try:
+                moment = parsedate_to_datetime(raw)
+            except (TypeError, ValueError, OverflowError):
+                moment = None
+        if moment is None:
+            match = re.search(r'\d{4}-\d{2}-\d{2}', raw)
+            if not match:
+                return None
+            try:
+                moment = datetime.strptime(match.group(0), '%Y-%m-%d')
+            except ValueError:
+                return None
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(_CALENDAR_TZ).replace(tzinfo=None)
+    return moment
+
+
 _LEDGER_SEARCH_SEGMENT = ('search', '最相关')
 
 
@@ -16058,6 +16101,11 @@ def _ledger_segment_for(days):
     return _LEDGER_SEGMENTS[-1][:2]
 
 
+def _ledger_added_segment_for(days):
+    key, _label = _ledger_segment_for(days)
+    return key, _LEDGER_ADDED_SEGMENT_LABELS.get(key, _LEDGER_ADDED_SEGMENT_LABELS['none'])
+
+
 def _ledger_facts(customer, today):
     """Small read-only projection of one enriched list row."""
     event_date = _ledger_event_date(customer)
@@ -16067,6 +16115,9 @@ def _ledger_facts(customer, today):
             days = max(0, (today - datetime.strptime(event_date, '%Y-%m-%d').date()).days)
         except ValueError:
             days = None
+    created_moment = _ledger_created_moment(customer)
+    created_date = created_moment.date().isoformat() if created_moment else ''
+    added_days = max(0, (today - created_moment.date()).days) if created_moment else None
     next_date = str(customer.get('next_task_date') or '')[:10]
     silent_threshold = customer.get('silent_threshold')
     since_contact = customer.get('days_since_contact')
@@ -16082,7 +16133,8 @@ def _ledger_facts(customer, today):
         flags |= LEDGER_FLAG_SILENT
     if customer.get('has_contact'):
         flags |= LEDGER_FLAG_CONTACT
-    return {'event_date': event_date, 'days': days, 'flags': flags, 'next_date': next_date}
+    return {'event_date': event_date, 'days': days, 'flags': flags, 'next_date': next_date,
+            'created_moment': created_moment, 'created_date': created_date, 'added_days': added_days}
 
 
 def _ledger_view_matches(view, flags):
@@ -16112,16 +16164,22 @@ def get_customer_ledger():
     view = (request.args.get('view') or 'all').strip() or 'all'
     if view not in _LEDGER_VIEWS:
         return jsonify({'error': '无效的客户视图'}), 400
+    sort = (request.args.get('sort') or 'recent').strip() or 'recent'
+    if sort not in _LEDGER_SORTS:
+        sort = 'recent'
+    added_sort = sort == 'created_at'
+    order = 'asc' if (request.args.get('order') or '').strip().lower() == 'asc' else 'desc'
     payload = _customer_list_payload(_ledger_arguments(request.args, view='all', _keep_search_score=1))
     today = _calendar_today()
     # A real search ranks by relevance (recent activity only breaks ties) and is
     # shown as one flat list; browsing without a search keeps the recency segments.
     searching = any('_search_score' in customer for customer in payload['customers'])
+    ranked = searching and not added_sort
     entries = []
     for customer in payload['customers']:
         facts = _ledger_facts(customer, today)
         company = str(customer.get('company') or customer.get('name') or '').casefold()
-        score = -int(customer.get('_search_score') or 0) if searching else 0
+        score = -int(customer.get('_search_score') or 0) if ranked else 0
         entries.append((score, facts['days'] is None, facts['days'] or 0, company, int(customer['id']), facts))
 
     counts = {name: 0 for name in _LEDGER_VIEWS}
@@ -16130,13 +16188,27 @@ def get_customer_ledger():
             if _ledger_view_matches(name, entry[5]['flags']):
                 counts[name] += 1
 
-    visible = sorted((entry for entry in entries if _ledger_view_matches(view, entry[5]['flags'])),
-                     key=lambda entry: entry[:5])
+    visible = [entry for entry in entries if _ledger_view_matches(view, entry[5]['flags'])]
+    if added_sort:
+        # Chronological by the moment the customer was added; records without a
+        # usable created_at stay at the end in either direction.
+        dated = [entry for entry in visible if entry[5]['created_moment'] is not None]
+        undated = [entry for entry in visible if entry[5]['created_moment'] is None]
+        dated.sort(key=lambda entry: (entry[5]['created_moment'], entry[4]), reverse=order == 'desc')
+        undated.sort(key=lambda entry: (entry[3], entry[4]))
+        visible = dated + undated
+    else:
+        visible.sort(key=lambda entry: entry[:5])
     index, segments, current = [], [], None
     for position, entry in enumerate(visible):
         facts = entry[5]
-        index.append([entry[4], facts['days'], facts['flags']])
-        key, label = _LEDGER_SEARCH_SEGMENT if searching else _ledger_segment_for(facts['days'])
+        index.append([entry[4], facts['days'], facts['flags'], facts['added_days']])
+        if ranked:
+            key, label = _LEDGER_SEARCH_SEGMENT
+        elif added_sort:
+            key, label = _ledger_added_segment_for(facts['added_days'])
+        else:
+            key, label = _ledger_segment_for(facts['days'])
         if current is None or current['key'] != key:
             current = {'key': key, 'label': label, 'start': position, 'count': 0,
                        'overdue': 0, 'waiting': 0, 'no_next': 0, 'silent': 0}
@@ -16157,8 +16229,9 @@ def get_customer_ledger():
                 'has_activity': bool(duplicates.get('has_activity')),
             }
     return jsonify({
-        'view': view, 'today': today.isoformat(), 'total': len(index), 'counts': counts,
-        'segments': segments, 'index': index, 'ranked': searching,
+        'view': view, 'sort': sort, 'order': order if added_sort else '',
+        'today': today.isoformat(), 'total': len(index), 'counts': counts,
+        'segments': segments, 'index': index, 'ranked': ranked,
         'same_name_hints': same_name_hints,
         'interpreted_filters': payload.get('interpreted_filters', []),
     })
@@ -16213,6 +16286,7 @@ def get_customer_ledger_rows():
             'source': customer.get('source') or '',
             'website': customer.get('website') or '',
             'event_date': facts['event_date'], 'days': facts['days'], 'flags': facts['flags'],
+            'created_date': facts['created_date'], 'added_days': facts['added_days'],
             'has_contact': bool(customer.get('has_contact')),
             'waiting_reply': bool(customer.get('waiting_reply')),
             'activity_kind': _ledger_activity_kind(activity),
