@@ -48,15 +48,8 @@ tools/*backup*
 1. `publish` 自己按上面的清单判定。命中 T2 且没带 `--user-consent "<用户原话>"` 时直接拒绝，
    不跑门禁、不推送。带上之后，原话、时间、命中的文件一起写进发布证据。
 2. 上线前给用户一段白话摘要：会影响哪些客户或哪类数据、怎么发现出问题、怎么撤销。不要贴代码。
-3. 对发布基线及待发布提交执行独立限时审查，附真实运行验证证据。审查工具优先用线上基线里的版本，基线还没有工具时用待发布提交里的版本；正式发布脚本用同一版本校验。先把工具写进私有临时目录，再用 `python3 -I` 执行：
-   `T="$(mktemp -d)"; if git cat-file -e <基线提交>:deploy/cloud/red_review.py 2>/dev/null; then git show <基线提交>:deploy/cloud/red_review.py > "$T/red_review.py"; else git show <待发布提交>:deploy/cloud/red_review.py > "$T/red_review.py"; fi; [[ -s "$T/red_review.py" ]] || { echo "审查工具为空"; exit 1; }; python3 -I "$T/red_review.py" run --repo <仓库路径> --base <基线提交> --head <待发布提交> --evidence <验证证据文件>; rm -rf "$T"`。
-   审查通过时命令会输出 `审查通过 <记录路径>`；只含空白或注释的工具文件不会输出这一行。发布门禁除执行工具外，还会独立校验记录的状态、基线/候选 tree、差异文件集、工具哈希和结论。
-   首轮限时 900 秒；最多两轮，第二轮加 `--round 2 --previous <首轮目标提交>`，限时 120 秒，只审首轮后的新增改动。
-   证据文件包含脱敏后的测试命令、结果和必要的调用方片段。超时、覆盖不足或 Important 未解决均阻断发布；
-   不得另开普通 Agent 代替，也不得自动重跑。只有首轮超时、调用失败或覆盖缺口（且没有 Important）才可在人工确认
-   调整范围后以 `--restart-reason "调整说明"` 重跑首轮；Important 阻断必须修复并提交新提交后重新审查，
-   不能原样重跑。审查记录绑定基线和目标的 tree 及审查工具版本，工具变更后旧记录失效。
-   审查工具在仓库内 `deploy/cloud/red_review.py`，属于 `deploy/**` 红区，改它同样要审查和用户同意。
+3. 通过 `~/Workspace/资料/delivery.py` 按双项目协作规则执行独立审查。用线上基线的审查工具收集完整差异和脱敏证据。首轮限时 900 秒，最多两轮。修复或补证据用 `--round 2 --previous <首轮目标提交>`，限时 120 秒，逐项核验原问题和增量。有覆盖缺口须带完整上下文，仅补证据可沿用同一提交。Important 必须提交实际修复。
+   超时、覆盖不足、未解决的风险均阻断。只有首轮调用失败或超时且没有 Important，人工核实后才可用 `--restart-reason` 恢复一次。禁止自动重跑、另开普通 Agent 替代、换提交重置轮次。两轮后仍阻断则停下重评。发布必须核验基线、候选代码树、审查工具版本和通过记录，并取得本次明确上线同意。
 4. 常规任务先同步基线，在任务工作区用 `--base origin/main --head HEAD`，复用已有验证。
    仅在单独挑选提交导致发布内容与任务分支不同时，才用 `deploy/cloud/auto-publish.sh --dry-run --commit <任务提交>`
    输出的 `RELEASE_DRY_RUN_OK` 中的 `base` 和 `release_commit`。审查证据按基线和候选的 tree 匹配；正式发布重建候选后任一 tree 变化须重新审查。

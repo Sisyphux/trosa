@@ -1483,17 +1483,21 @@ try:
         if start != bt:
             sys.exit(1)
     elif round_number == 2:
-        prev_path = path.parent / (start + ".json")
+        prev_path = path.with_suffix(".first") if start == ht else path.parent / (start + ".json")
         prev = json.loads(prev_path.read_text())
         prev_report = prev.get("report") if isinstance(prev, dict) else None
         prev_important = prev_report.get("important") if isinstance(prev_report, dict) else None
+        gaps = prev_report.get("gaps") if isinstance(prev_report, dict) else None
+        if not isinstance(gaps, list) or not all(isinstance(x, str) and x.strip() for x in gaps):
+            sys.exit(1)
         prev_commit = prev.get("head_commit") if isinstance(prev, dict) else None
         if (not isinstance(prev, dict) or prev.get("round") != 1 or prev.get("status") != "blocked"
                 or prev.get("base") != bt or prev.get("head") != start or prev.get("tool_sha") != tool_sha
-                or not isinstance(prev_report, dict) or prev_report.get("gaps") != []
-                or not isinstance(prev_important, list) or not prev_important
+                or prev.get("start") != bt
+                or not isinstance(prev_important, list) or not (prev_important or gaps)
                 or not all(isinstance(x, str) and x.strip() for x in prev_important)
-                or prior != prev_important or not isinstance(prev_commit, str) or not prev_commit):
+                or prior != prev_important + ["证据缺口 " + x for x in gaps]
+                or (prev_important and not changed(start, ht)) or not isinstance(prev_commit, str) or not prev_commit):
             sys.exit(1)
         prev_tree = git("rev-parse", "--verify", "--end-of-options", prev_commit + "^{tree}").strip()
         prev_files = changed(bt, start)
@@ -1505,7 +1509,7 @@ try:
             sys.exit(1)
     else:
         sys.exit(1)
-    files = changed(start, ht)
+    files = changed(bt if round_number == 2 and gaps else start, ht)
     if not files:
         sys.exit(1)
 except (OSError, ValueError, TypeError, subprocess.SubprocessError):

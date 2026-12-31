@@ -696,16 +696,85 @@ echo '{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"parti
 sleep 60
 """)
         fake.chmod(0o700)
-        before = time.monotonic()
-        with patch.dict(os.environ, PATH=str(self.root) + ":" + os.environ["PATH"]), patch.dict(rr.LIMIT, {1: 1.0}):
+        # Trigger the deadline only once the real child has emitted the event.
+        # A separate integration test exercises a real wall-clock timeout.
+        communicate = subprocess.Popen.communicate
+        def expire_after_output(proc, *args, **kwargs):
+            if proc.args[0] != "claude":
+                return communicate(proc, *args, **kwargs)
+            until = time.monotonic() + 10
+            while b"partial finding" not in os.pread(output.fileno(), 4096, 0):
+                if time.monotonic() > until:
+                    raise AssertionError("fake process never emitted the event")
+                time.sleep(.01)
+            raise subprocess.TimeoutExpired(proc.args, kwargs["timeout"])
+
+        original = tempfile.TemporaryFile
+        def capture(*args, **kwargs):
+            nonlocal output
+            output = original(*args, **kwargs)
+            return output
+
+        output = None
+        with patch.dict(os.environ, PATH=str(self.root) + ":" + os.environ["PATH"]), \
+                patch.object(tempfile, "TemporaryFile", capture), \
+                patch.object(subprocess.Popen, "communicate", expire_after_output):
             with self.assertRaisesRegex(ValueError, "超时"):
                 rr.run(self.args)
             with self.assertRaisesRegex(ValueError, "禁止自动重跑"):
                 rr.run(self.args)
-        self.assertLess(time.monotonic() - before, 5)
         self.assertEqual(next(rr.STORE.rglob("*.txt")).read_text(), "partial finding")
         self.args.action = "check"
         with self.assertRaises(ValueError):
+            rr.run(self.args)
+
+    def test_task_cannot_reset_rounds_by_committing(self):
+        self.git("checkout", "-qb", "agent/task")
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report.update(gaps=["缺证明"], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+            self.commit("fix")
+            with self.assertRaisesRegex(ValueError, "同一任务"):
+                rr.run(self.args)
+            self.args.previous, self.args.round = "HEAD^", 2
+            self.report.update(resolved=["仍待核验"])
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+            self.commit("third")
+            self.args.round = 1
+            with self.assertRaisesRegex(ValueError, "两轮仍阻断"):
+                rr.run(self.args)
+
+    def test_supplement_without_commit(self):
+        self.report.update(gaps=["缺去重测试"], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.args.previous, self.args.round = "HEAD", 2
+        self.report.update(gaps=[], resolved=["已核验去重"], verdict="pass")
+        with patch.object(rr, "invoke", return_value=self.report) as invoke:
+            rr.run(self.args)
+            self.assertEqual(invoke.call_args.args[1], 120)
+            self.assertEqual(json.loads(invoke.call_args.args[0])["previous_important"], ["证据缺口 缺去重测试"])
+        self.args.action = "check"
+        rr.run(self.args)
+        next(rr.STORE.rglob("*.first")).unlink()
+        with self.assertRaisesRegex(ValueError, "缺少首轮"):
+            rr.run(self.args)
+
+    def test_gap_requires_followup_even_after_commit(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report.update(gaps=["缺上下文"], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+            self.commit("fix")
+            with self.assertRaisesRegex(ValueError, "待核验证据"):
+                rr.run(self.args)
+            self.args.previous, self.args.round = "HEAD^", 2
+            self.report.update(gaps=[], verdict="pass", resolved=["补充上下文"])
             rr.run(self.args)
 
     def test_no_restart_after_important(self):

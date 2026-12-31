@@ -269,17 +269,21 @@ try:
         if start != bt:
             sys.exit(1)
     elif round_number == 2:
-        prev_path = path.parent / (start + ".json")
+        prev_path = path.with_suffix(".first") if start == ht else path.parent / (start + ".json")
         prev = json.loads(prev_path.read_text())
         prev_report = prev.get("report") if isinstance(prev, dict) else None
         prev_important = prev_report.get("important") if isinstance(prev_report, dict) else None
+        gaps = prev_report.get("gaps") if isinstance(prev_report, dict) else None
+        if not isinstance(gaps, list) or not all(isinstance(x, str) and x.strip() for x in gaps):
+            sys.exit(1)
         prev_commit = prev.get("head_commit") if isinstance(prev, dict) else None
         if (not isinstance(prev, dict) or prev.get("round") != 1 or prev.get("status") != "blocked"
                 or prev.get("base") != bt or prev.get("head") != start or prev.get("tool_sha") != tool_sha
-                or not isinstance(prev_report, dict) or prev_report.get("gaps") != []
-                or not isinstance(prev_important, list) or not prev_important
+                or prev.get("start") != bt
+                or not isinstance(prev_important, list) or not (prev_important or gaps)
                 or not all(isinstance(x, str) and x.strip() for x in prev_important)
-                or prior != prev_important or not isinstance(prev_commit, str) or not prev_commit):
+                or prior != prev_important + ["证据缺口 " + x for x in gaps]
+                or (prev_important and not changed(start, ht)) or not isinstance(prev_commit, str) or not prev_commit):
             sys.exit(1)
         prev_tree = git("rev-parse", "--verify", "--end-of-options", prev_commit + "^{tree}").strip()
         prev_files = changed(bt, start)
@@ -291,7 +295,7 @@ try:
             sys.exit(1)
     else:
         sys.exit(1)
-    files = changed(start, ht)
+    files = changed(bt if round_number == 2 and gaps else start, ht)
     if not files:
         sys.exit(1)
 except (OSError, ValueError, TypeError, subprocess.SubprocessError):
@@ -534,6 +538,11 @@ printf '\n==> 应用 %s 个 commit 到 %s\n' "${#RELEASE_COMMITS[@]}" "${BASE_SH
 cd "$REL_DIR"
 for sha in "${RELEASE_COMMITS[@]}"; do
   printf '  cherry-pick %s\n' "${sha:0:9}"
+  # Keep the reviewed commit identity when the task is already based on main.
+  if [[ "$(git rev-parse "$sha^")" == "$(git rev-parse HEAD)" ]]; then
+    git merge --ff-only --quiet "$sha" || fail '无法快进到已审查提交'
+    continue
+  fi
   if git cherry-pick -x "$sha" >/dev/null 2>&1; then
     continue
   fi
@@ -746,10 +755,13 @@ if [[ "$DB_SENSITIVE" == 1 ]]; then
 fi
 
 # 推送是必须的一步：服务器按 commit SHA 从 GitHub 公开归档下载，本地存在不等于
-# 远端可达。--force-with-lease 固定期望的远端值，防止覆盖并发发布。
+# Only push a pinned fast-forward from the reviewed baseline.
+[[ "${EXPECTED_BASE:-$BASE_SHA}" == "$BASE_SHA" && "${EXPECTED_TREE:-$GATE_TREE}" == "$GATE_TREE" &&
+   -n "$GATE_TREE" && "$(git rev-parse "$RELEASE_SHA^{tree}")" == "$GATE_TREE" ]] || fail '发布内容与批准范围不同'
+git merge-base --is-ancestor "$BASE_SHA" "$RELEASE_SHA" || fail '拒绝非快进发布'
+[[ "$(git ls-remote --exit-code origin "refs/heads/$TARGET_BRANCH" | cut -f1)" == "$BASE_SHA" ]] || fail '推送前基线改变'
 run_step "推送 release commit 到 GitHub $TARGET_BRANCH" \
-  git push --quiet origin "HEAD:refs/heads/$TARGET_BRANCH" \
-  "--force-with-lease=refs/heads/$TARGET_BRANCH:$BASE_SHA"
+  git push --quiet origin "$RELEASE_SHA:refs/heads/$TARGET_BRANCH"
 remote_after="$(git ls-remote origin "refs/heads/$TARGET_BRANCH" | awk 'NR == 1 {print $1}')"
 [[ "$remote_after" == "$RELEASE_SHA" ]] \
   || fail "GitHub $TARGET_BRANCH 未确认到本次 release commit：期望 ${RELEASE_SHA}，实际 ${remote_after:-（空）}"

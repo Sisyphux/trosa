@@ -423,6 +423,15 @@ class ReleaseCommitConsentTests(unittest.TestCase):
                         script, repo, base_commit, head_commit, tool, home
                     )
                     self.assertEqual(result, 0)
+                    gaps = dict(first_record["report"], important=[], gaps=["缺证据"])
+                    first_path.write_text(json.dumps(dict(first_record, report=gaps)))
+                    supplement = dict(second_record, prior=["证据缺口 缺证据"], files=first_record["files"],
+                                      report=dict(second_record["report"], covered=first_record["files"]))
+                    second_path.write_text(json.dumps(supplement))
+                    self.assertEqual(run_review_record_checker(script, repo, base_commit, head_commit, tool, home), 0)
+                    second_path.write_text(json.dumps(second_record))
+                    self.assertNotEqual(run_review_record_checker(script, repo, base_commit, head_commit, tool, home), 0)
+                    first_path.write_text(json.dumps(first_record))
                     empty_round2 = dict(second_record)
                     empty_round2["files"] = []
                     second_path.write_text(json.dumps(empty_round2), encoding="utf-8")

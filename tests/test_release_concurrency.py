@@ -10,7 +10,7 @@ The mechanism is now two-layered and this module checks both layers:
 
 * Local (``deploy/cloud/release-commit.sh`` + ``lib-release-lock.sh``): a
   portable, crash-safe lock serializes release candidates, and the release
-  candidate is only pushed to ``origin/main`` with ``--force-with-lease`` so a
+  candidate is only pushed to ``origin/main`` by checked fast-forward so a
   stale candidate can never move the branch.
 
 * Production (``deploy/cloud/release-remote.sh`` + ``tools/release_baseline.py``):
@@ -469,8 +469,11 @@ class LocalReleaseContractTests(unittest.TestCase):
         self.assertLess(guard, lock)
 
     def test_push_still_refuses_to_overwrite_concurrent_main_moves(self):
-        self.assertIn("--force-with-lease=refs/heads/$TARGET_BRANCH:$BASE_SHA",
-                      self.commit_script)
+        self.assertNotIn("--force", self.commit_script.split("# Only push a pinned")[1].split("remote_after=")[0])
+        for check in ('git merge-base --is-ancestor "$BASE_SHA" "$RELEASE_SHA"',
+                      'git ls-remote --exit-code origin', 'EXPECTED_TREE', 'EXPECTED_BASE'):
+            self.assertLess(self.commit_script.index(check), self.commit_script.index('git push --quiet origin'))
+        self.assertIn('git push --quiet origin "$RELEASE_SHA:refs/heads/$TARGET_BRANCH"', self.commit_script)
 
     def test_task_worktree_uses_shared_lock_for_reservation(self):
         self.assertIn("lib-release-lock.sh", self.worktree_script)
