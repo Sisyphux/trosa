@@ -205,9 +205,9 @@ async function loadCustomers(options) {
 // One long scroll ordered by 最近发生, or by 添加时间 when the sort control asks
 // for it (design/rooms/customers.md).  Everything here is read-only:
 // GET /api/customers/ledger gives counts, segment subtotals and a light index
-// (id, days, flags, added_days) for the ruler; GET /api/customers/ledger/rows
-// returns the fixed-height rows currently in view.  The classic list is kept
-// for the manual-order and archived views only.
+// (id, days, flags) for the ruler; GET /api/customers/ledger/rows returns the
+// fixed-height rows currently in view.  The classic list is kept for the
+// manual-order and archived views only.
 var LEDGER_VIEWS = [
   { id: 'all', label: '全部' }, { id: 'uncontacted', label: '未获回复' }, { id: 'communicated', label: '已有联系' },
   { id: 'waiting', label: '等待回复' }, { id: 'silent', label: '长期未联系' }, { id: 'no_next', label: '尚无下一步' }
@@ -223,7 +223,7 @@ var LEDGER_WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五
 var LD = {
   ready: false, state: 'loading', error: null, view: 'all', query: '', token: 0,
   total: 0, counts: null, segments: [], today: '', hints: {}, addedSort: false,
-  order: [], flags: [], days: [], addedDays: [], pos: {},
+  order: [], flags: [], days: [], pos: {},
   items: [], offs: new Float64Array(1), itemOfPos: [], segOfItem: [],
   rows: {}, blocks: {}, cur: null, nodes: {}, erow: 70, hrow: 76,
   raf: 0, fetchTimer: 0, lensTimer: 0, lensPos: -1, dragging: false, refreshing: false
@@ -238,8 +238,9 @@ function isLedgerSort(sort) {
 }
 
 function syncLedgerSortControl() {
-  var select = ledgerEl('ledgerSort');
-  if (select && select.value !== customerSort) select.value = customerSort;
+  document.querySelectorAll('#ledgerSort button[data-sort]').forEach(function(button) {
+    button.setAttribute('aria-pressed', button.dataset.sort === customerSort ? 'true' : 'false');
+  });
 }
 
 function ledgerEl(id) { return document.getElementById(id); }
@@ -323,14 +324,7 @@ function ledgerInit() {
     var button = event.target.closest('button[data-view]');
     if (button) setCustomerView(button.dataset.view);
   });
-  var sortSelect = ledgerEl('ledgerSort');
-  if (sortSelect) {
-    sortSelect.innerHTML = LEDGER_SORTS.map(function(sort) {
-      return '<option value="' + sort.id + '">' + escapeHtml(sort.label) + '</option>';
-    }).join('');
-    syncLedgerSortControl();
-    sortSelect.addEventListener('change', function() { setCustomerSort(sortSelect.value); });
-  }
+  syncLedgerSortControl();
   var input = ledgerEl('ledgerSearch');
   var timer = 0;
   var composing = false;
@@ -491,7 +485,6 @@ function ledgerApply(data, keep) {
   LD.order = index.map(function(entry) { return entry[0]; });
   LD.days = index.map(function(entry) { return entry[1]; });
   LD.flags = index.map(function(entry) { return entry[2]; });
-  LD.addedDays = index.map(function(entry) { return entry.length > 3 ? entry[3] : null; });
   LD.pos = {};
   LD.order.forEach(function(id, position) { LD.pos[id] = position; });
   LD.rows = {};
@@ -588,8 +581,8 @@ function ledgerPaint() {
   LD.fetchTimer = setTimeout(ledgerEnsureRows, LD.dragging ? 90 : 20);
 }
 
-function ledgerRelative(days, emptyText) {
-  if (days === null || days === undefined) return emptyText || '尚无记录';
+function ledgerRelative(days) {
+  if (days === null || days === undefined) return '尚无记录';
   if (days <= 0) return '今天';
   if (days === 1) return '昨天';
   if (days < 14) return days + ' 天前';
@@ -600,10 +593,8 @@ function ledgerRelative(days, emptyText) {
 
 function ledgerRowWhen(row) {
   if (LD.addedSort) {
-    return {
-      text: ledgerRelative(row.added_days, '无添加时间'),
-      title: row.created_date ? '添加于 ' + row.created_date : '无添加时间'
-    };
+    var added = row.created_date ? '添加于 ' + row.created_date : '无添加时间';
+    return { text: added, title: added };
   }
   return {
     text: ledgerRelative(row.days),
@@ -976,7 +967,7 @@ function ledgerShowLens(position, offsetY) {
     lens.innerHTML = '<b>' + escapeHtml((row.company || '').length > 46 ? row.company.slice(0, 44) + '…' : row.company) + '</b><i>' +
       escapeHtml([countryDisplayName(row.country), ledgerRowWhen(row).text].filter(Boolean).join(' · ')) + '</i>';
   } else {
-    var fallbackText = LD.addedSort ? ledgerRelative(LD.addedDays[position], '无添加时间') : ledgerRelative(LD.days[position]);
+    var fallbackText = LD.addedSort ? '按添加时间' : ledgerRelative(LD.days[position]);
     lens.innerHTML = '<i>' + escapeHtml(fallbackText) + ' · 第 ' + (position + 1) + ' 条</i>';
     clearTimeout(LD.lensTimer);
     var block = Math.floor(position / LEDGER_BLOCK);
@@ -1005,7 +996,6 @@ function ledgerShowState(kind) {
   LD.order = [];
   LD.flags = [];
   LD.days = [];
-  LD.addedDays = [];
   LD.pos = {};
   LD.cur = null;
   Object.keys(LD.nodes).forEach(function(key) { LD.nodes[key].remove(); });

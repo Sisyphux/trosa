@@ -24,7 +24,7 @@ from tests.app_js_source import read_app_js
 
 ROW_KEYS = {
     'id', 'company', 'person', 'country', 'timezone', 'timezone_source', 'field', 'source', 'website',
-    'event_date', 'days', 'flags', 'created_date', 'added_days',
+    'event_date', 'days', 'flags', 'created_date',
     'has_contact', 'waiting_reply', 'activity_kind', 'activity_snippet', 'next_task_title',
     'next_task_date', 'next_task_days', 'match',
 }
@@ -58,6 +58,20 @@ class CustomerLedgerTest(unittest.TestCase):
     # -- fixtures ---------------------------------------------------------
     def _day(self, offset):
         return (self.today - timedelta(days=offset)).isoformat()
+
+    def _month_key(self, offset):
+        year, month = self.today.year, self.today.month - offset
+        while month <= 0:
+            year -= 1
+            month += 12
+        return f'{year:04d}-{month:02d}', f'{year:04d}.{month:02d}'
+
+    def _month_moment(self, offset, hour=10):
+        year, month = self.today.year, self.today.month - offset
+        while month <= 0:
+            year -= 1
+            month += 12
+        return f'{year:04d}-{month:02d}-15 {hour:02d}:00:00'
 
     def _add(self, user, company, *, country='德国', field='包装', reply_days=None, sent_days=None,
              reply_status='pending', next_in=None, snippet='讨论了报价', created_days=400, created_at=None):
@@ -223,36 +237,49 @@ class CustomerLedgerTest(unittest.TestCase):
         self.assertFalse(payload['ranked'])
         self.assertEqual(len(payload['segments']), 7)
 
-    def test_added_sort_orders_newest_first_with_added_time_segments(self):
-        ids = {}
-        for key, days in (('today', 0), ('yesterday', 1), ('week', 5), ('month', 20),
-                          ('quarter', 60), ('older', 200)):
-            ids[key] = self._add('hamid', f'Added {key}', reply_days=30, created_days=days)
+    def test_added_sort_orders_newest_first_with_month_segments(self):
+        this_month, this_label = self._month_key(0)
+        prev_month, prev_label = self._month_key(1)
+        old_month, old_label = self._month_key(3)
+        ids = {
+            'this_late': self._add('hamid', 'Added This Late', reply_days=30,
+                                   created_at=self.today.isoformat() + ' 12:00:00'),
+            'this_early': self._add('hamid', 'Added This Early', reply_days=30,
+                                    created_at=self.today.isoformat() + ' 09:00:00'),
+            'prev': self._add('hamid', 'Added Prev', reply_days=30, created_at=self._month_moment(1)),
+            'old': self._add('hamid', 'Added Old', reply_days=30, created_at=self._month_moment(3)),
+            'last_year': self._add('hamid', 'Added Last Year', reply_days=30,
+                                   created_at=f'{self.today.year - 1}-06-15 10:00:00'),
+        }
         ids['unknown'] = self._add('hamid', 'Added Unknown', reply_days=30, created_at='')
         payload = self._ledger('?sort=created_at&order=desc')
         self.assertEqual(payload['sort'], 'created_at')
         self.assertEqual(payload['order'], 'desc')
         self.assertFalse(payload['ranked'])
         self.assertEqual([entry[0] for entry in payload['index']],
-                         [ids[key] for key in ('today', 'yesterday', 'week', 'month', 'quarter', 'older', 'unknown')])
-        self.assertEqual([entry[3] for entry in payload['index']], [0, 1, 5, 20, 60, 200, None])
+                         [ids[key] for key in ('this_late', 'this_early', 'prev', 'old', 'last_year', 'unknown')])
         # Activity days still drive the row's second line and the ruler flags.
-        self.assertEqual([entry[1] for entry in payload['index']], [30] * 7)
+        self.assertEqual([entry[1] for entry in payload['index']], [30] * 6)
+        last_year_key = f'{self.today.year - 1}-06'
+        last_year_label = f'{self.today.year - 1}.06'
         self.assertEqual([(s['key'], s['label'], s['start'], s['count']) for s in payload['segments']],
-                         [('today', '今天添加', 0, 1), ('yesterday', '昨天添加', 1, 1),
-                          ('week', '本周添加', 2, 1), ('month', '本月添加', 3, 1),
-                          ('quarter', '一至三个月', 4, 1), ('older', '更早添加', 5, 1),
-                          ('none', '无添加时间', 6, 1)])
-        self.assertEqual(payload['counts']['all'], 7)
+                         [(this_month, this_label, 0, 2), (prev_month, prev_label, 2, 1),
+                          (old_month, old_label, 3, 1), (last_year_key, last_year_label, 4, 1),
+                          ('none', '无添加时间', 5, 1)])
+        self.assertEqual(payload['counts']['all'], 6)
 
     def test_added_sort_oldest_first_reverses_dated_order_and_keeps_unknown_last(self):
-        ids = [self._add('hamid', f'Asc {index}', created_days=days) for index, days in enumerate((200, 60, 5, 0))]
+        old = self._add('hamid', 'Asc Old', created_at=self._month_moment(3))
+        mid = self._add('hamid', 'Asc Mid', created_at=self._month_moment(1))
+        new_early = self._add('hamid', 'Asc New Early', created_at=self.today.isoformat() + ' 09:00:00')
+        new_late = self._add('hamid', 'Asc New Late', created_at=self.today.isoformat() + ' 12:00:00')
         unknown = self._add('hamid', 'Asc Unknown', created_at='')
         payload = self._ledger('?sort=created_at&order=asc')
         self.assertEqual(payload['order'], 'asc')
-        self.assertEqual([entry[0] for entry in payload['index']], ids + [unknown])
-        self.assertEqual([entry[3] for entry in payload['index']], [200, 60, 5, 0, None])
-        self.assertEqual([s['key'] for s in payload['segments']], ['older', 'quarter', 'week', 'today', 'none'])
+        self.assertEqual([entry[0] for entry in payload['index']], [old, mid, new_early, new_late, unknown])
+        self.assertEqual([(s['key'], s['count']) for s in payload['segments']],
+                         [(self._month_key(3)[0], 1), (self._month_key(1)[0], 1),
+                          (self._month_key(0)[0], 2), ('none', 1)])
 
     def test_added_sort_ties_use_customer_id_in_the_same_direction(self):
         first = self._add('hamid', 'Tie First', created_at='2026-01-02 10:00:00')
@@ -261,15 +288,16 @@ class CustomerLedgerTest(unittest.TestCase):
         self.assertEqual([entry[0] for entry in self._ledger('?sort=created_at&order=asc')['index']], [first, second])
 
     def test_search_with_added_sort_orders_matches_by_added_time(self):
-        old_best = self._add('hamid', 'Asta Graphics', created_days=200, reply_days=3)
-        new_match = self._add('hamid', 'Bright Asta Signs', created_days=2, reply_days=3)
+        old_best = self._add('hamid', 'Asta Graphics', created_at=self._month_moment(6), reply_days=3)
+        new_match = self._add('hamid', 'Bright Asta Signs', created_at=self.today.isoformat() + ' 09:00:00', reply_days=3)
         default_payload = self._ledger('?search=asta')
         self.assertTrue(default_payload['ranked'])
         self.assertEqual([entry[0] for entry in default_payload['index']], [old_best, new_match])
         added_payload = self._ledger('?search=asta&sort=created_at&order=desc')
         self.assertFalse(added_payload['ranked'])
         self.assertEqual([entry[0] for entry in added_payload['index']], [new_match, old_best])
-        self.assertEqual([s['label'] for s in added_payload['segments']], ['本周添加', '更早添加'])
+        self.assertEqual([s['label'] for s in added_payload['segments']],
+                         [self._month_key(0)[1], self._month_key(6)[1]])
         self.assertEqual(added_payload['total'], 2)
 
     def test_added_sort_respects_the_selected_view(self):
@@ -290,24 +318,21 @@ class CustomerLedgerTest(unittest.TestCase):
         self.assertEqual([entry[0] for entry in payload['index']],
                          [ids[key] for key in ('today', 'yesterday', 'week', 'month', 'quarter', 'older', 'none')])
 
-    def test_rows_carry_created_date_and_added_days_alongside_activity_facts(self):
+    def test_rows_carry_created_date_alongside_activity_facts(self):
         recent = self._add('hamid', 'Recent Add Co', reply_days=5, created_days=2)
         undated = self._add('hamid', 'Undated Co', reply_days=1, created_at='')
         rows = self.client.get(f'/api/customers/ledger/rows?ids={recent},{undated}').get_json()['rows']
         self.assertEqual(rows[0]['created_date'], self._day(2))
-        self.assertEqual(rows[0]['added_days'], 2)
         self.assertEqual(rows[0]['days'], 5)
         self.assertEqual(rows[1]['created_date'], '')
-        self.assertIsNone(rows[1]['added_days'])
 
-    def test_added_sort_groups_by_shanghai_calendar_day(self):
+    def test_added_sort_uses_shanghai_calendar_month(self):
         # 17:30 UTC on the previous Shanghai day is already 01:30 today in Shanghai.
         utc = self._add('hamid', 'Late UTC Co', created_at=self._day(1) + 'T17:30:00Z', reply_days=2)
         row = self.client.get(f'/api/customers/ledger/rows?ids={utc}').get_json()['rows'][0]
         self.assertEqual(row['created_date'], self.today.isoformat())
-        self.assertEqual(row['added_days'], 0)
         payload = self._ledger('?sort=created_at&order=desc')
-        self.assertEqual(payload['segments'][0]['label'], '今天添加')
+        self.assertEqual(payload['segments'][0]['label'], self.today.strftime('%Y.%m'))
 
     def test_search_score_never_leaks_into_rows_or_legacy_list(self):
         customer_id = self._add('hamid', 'Orbit Alpha', reply_days=3)
@@ -535,13 +560,16 @@ class CustomerLedgerContractTest(unittest.TestCase):
     def test_ledger_offers_added_time_sort_control(self):
         self.assertIn('id="ledgerSort"', self.html)
         self.assertIn('aria-label="客户排序"', self.html)
+        for sort in ('recent', 'created_desc', 'created_asc'):
+            self.assertIn(f'data-sort="{sort}"', self.html)
         self.assertIn('function setCustomerSort(sort)', self.js)
         self.assertIn("id: 'created_desc'", self.ledger_js)
         self.assertIn("id: 'created_asc'", self.ledger_js)
         self.assertIn("params.set('sort', 'created_at')", self.ledger_js)
         self.assertIn("if (customerSort && customerSort !== 'recent') params.set('sort', customerSort);", self.js)
         self.assertIn('function ledgerRowWhen(row)', self.ledger_js)
-        self.assertIn('.ld-sort select', self.ledger_css)
+        self.assertIn("'添加于 ' + row.created_date", self.ledger_js)
+        self.assertIn('.ld-sort button', self.ledger_css)
 
 
 if __name__ == '__main__':

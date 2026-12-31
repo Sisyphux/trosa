@@ -5237,7 +5237,7 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         self.assertEqual([row['id'] for row in rows], order)
         self.assertEqual(set(rows[0]), {
             'id', 'company', 'person', 'country', 'timezone', 'timezone_source', 'field', 'source', 'website',
-            'event_date', 'days', 'flags', 'created_date', 'added_days',
+            'event_date', 'days', 'flags', 'created_date',
             'has_contact', 'waiting_reply', 'activity_kind', 'activity_snippet', 'next_task_title',
             'next_task_date', 'next_task_days', 'match',
         })
@@ -5245,7 +5245,6 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         self.assertEqual(rows[0]['next_task_days'], 3)
         self.assertTrue(rows[1]['waiting_reply'])
         self.assertEqual(rows[0]['created_date'], today.isoformat())
-        self.assertEqual(rows[0]['added_days'], 0)
 
         # Added-time sorting reads the PostgreSQL timestamptz created_at.
         added_desc = client.get('/api/customers/ledger?search=Ledger+PG&sort=created_at&order=desc').get_json()
@@ -5253,7 +5252,7 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         self.assertEqual(added_desc['order'], 'desc')
         self.assertFalse(added_desc['ranked'])
         self.assertEqual([entry[0] for entry in added_desc['index']], [quiet, waiting, replied])
-        self.assertEqual([entry[3] for entry in added_desc['index']], [0, 0, 0])
+        self.assertEqual([(s['key'], s['count']) for s in added_desc['segments']], [(today.strftime('%Y-%m'), 3)])
         added_asc = client.get('/api/customers/ledger?search=Ledger+PG&sort=created_at&order=asc').get_json()
         self.assertEqual([entry[0] for entry in added_asc['index']], [replied, waiting, quiet])
 

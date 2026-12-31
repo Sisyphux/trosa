@@ -16031,11 +16031,7 @@ _LEDGER_SEGMENTS = (
     ('month', '本月', 8, 30), ('quarter', '一至三个月', 31, 90), ('older', '更早', 91, None),
 )
 _LEDGER_NO_EVENT_SEGMENT = ('none', '尚无记录')
-# The same day buckets read as "when the customer was added" when sorted by created_at.
-_LEDGER_ADDED_SEGMENT_LABELS = {
-    'today': '今天添加', 'yesterday': '昨天添加', 'week': '本周添加', 'month': '本月添加',
-    'quarter': '一至三个月', 'older': '更早添加', 'none': '无添加时间',
-}
+_LEDGER_ADDED_NO_DATE_SEGMENT = ('none', '无添加时间')
 # Bit flags carried by the ruler index: what the tick length expresses.
 LEDGER_FLAG_OVERDUE, LEDGER_FLAG_NO_NEXT, LEDGER_FLAG_WAITING, LEDGER_FLAG_SILENT, LEDGER_FLAG_CONTACT = 1, 2, 4, 8, 16
 _LEDGER_ROWS_MAX = 100
@@ -16101,9 +16097,11 @@ def _ledger_segment_for(days):
     return _LEDGER_SEGMENTS[-1][:2]
 
 
-def _ledger_added_segment_for(days):
-    key, _label = _ledger_segment_for(days)
-    return key, _LEDGER_ADDED_SEGMENT_LABELS.get(key, _LEDGER_ADDED_SEGMENT_LABELS['none'])
+def _ledger_added_segment_for(created_moment):
+    """Year-month bucket for added-time sorting (2026.12), or 无添加时间."""
+    if created_moment is None:
+        return _LEDGER_ADDED_NO_DATE_SEGMENT
+    return created_moment.strftime('%Y-%m'), created_moment.strftime('%Y.%m')
 
 
 def _ledger_facts(customer, today):
@@ -16117,7 +16115,6 @@ def _ledger_facts(customer, today):
             days = None
     created_moment = _ledger_created_moment(customer)
     created_date = created_moment.date().isoformat() if created_moment else ''
-    added_days = max(0, (today - created_moment.date()).days) if created_moment else None
     next_date = str(customer.get('next_task_date') or '')[:10]
     silent_threshold = customer.get('silent_threshold')
     since_contact = customer.get('days_since_contact')
@@ -16134,7 +16131,7 @@ def _ledger_facts(customer, today):
     if customer.get('has_contact'):
         flags |= LEDGER_FLAG_CONTACT
     return {'event_date': event_date, 'days': days, 'flags': flags, 'next_date': next_date,
-            'created_moment': created_moment, 'created_date': created_date, 'added_days': added_days}
+            'created_moment': created_moment, 'created_date': created_date}
 
 
 def _ledger_view_matches(view, flags):
@@ -16202,11 +16199,11 @@ def get_customer_ledger():
     index, segments, current = [], [], None
     for position, entry in enumerate(visible):
         facts = entry[5]
-        index.append([entry[4], facts['days'], facts['flags'], facts['added_days']])
+        index.append([entry[4], facts['days'], facts['flags']])
         if ranked:
             key, label = _LEDGER_SEARCH_SEGMENT
         elif added_sort:
-            key, label = _ledger_added_segment_for(facts['added_days'])
+            key, label = _ledger_added_segment_for(facts['created_moment'])
         else:
             key, label = _ledger_segment_for(facts['days'])
         if current is None or current['key'] != key:
@@ -16286,7 +16283,7 @@ def get_customer_ledger_rows():
             'source': customer.get('source') or '',
             'website': customer.get('website') or '',
             'event_date': facts['event_date'], 'days': facts['days'], 'flags': facts['flags'],
-            'created_date': facts['created_date'], 'added_days': facts['added_days'],
+            'created_date': facts['created_date'],
             'has_contact': bool(customer.get('has_contact')),
             'waiting_reply': bool(customer.get('waiting_reply')),
             'activity_kind': _ledger_activity_kind(activity),
