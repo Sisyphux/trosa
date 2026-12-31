@@ -332,17 +332,14 @@ def run(args):
     with (folder / ".review.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         # A new commit in this task is not a fresh first round.
-        if task:
-            for other in folder.glob("*.json"):
-                if other == path:
-                    continue
-                prior_run = load(other) or {}
-                if prior_run.get("task") != task or prior_run.get("tool_sha") != tool_sha():
-                    continue
-                if prior_run.get("status") == "blocked":
-                    require(prior_run.get("round") == 1, "两轮仍阻断，停止并重新评估方案")
-                    require(args.round == 2 and args.previous and tree(repo, args.previous) == prior_run["head"],
-                            "同一任务请复审 --previous " + prior_run["head_commit"])
+        if task and not path.exists():
+            blocked_task = [r for r in (load(f) or {} for f in folder.glob("*.json") if f != path)
+                            if r.get("task") == task and r.get("tool_sha") == tool_sha()
+                            and r.get("status") == "blocked"]
+            require(all(r.get("round") == 1 for r in blocked_task), "两轮仍阻断，停止并重新评估方案")
+            for prior_run in blocked_task:
+                require(args.round == 2 and args.previous and tree(repo, args.previous) == prior_run["head"],
+                        "同一任务请复审 --previous " + prior_run["head_commit"])
         if path.exists():
             old = load(path)
             require(old is not None, "已有审查记录格式无效，请人工核实后删除")
