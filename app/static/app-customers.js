@@ -593,8 +593,9 @@ function ledgerRelative(days) {
 
 function ledgerRowWhen(row) {
   if (LD.addedSort) {
-    var added = row.created_date ? '添加于 ' + row.created_date : '无添加时间';
-    return { text: added, title: added };
+    var when = row.first_contact_date ? '首次联系 ' + row.first_contact_date
+      : (row.created_date ? '添加于 ' + row.created_date : '无添加时间');
+    return { text: when, title: when };
   }
   return {
     text: ledgerRelative(row.days),

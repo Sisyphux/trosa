@@ -24,7 +24,7 @@ from tests.app_js_source import read_app_js
 
 ROW_KEYS = {
     'id', 'company', 'person', 'country', 'timezone', 'timezone_source', 'field', 'source', 'website',
-    'event_date', 'days', 'flags', 'created_date',
+    'event_date', 'days', 'flags', 'created_date', 'first_contact_date',
     'has_contact', 'waiting_reply', 'activity_kind', 'activity_snippet', 'next_task_title',
     'next_task_date', 'next_task_days', 'match',
 }
@@ -242,24 +242,23 @@ class CustomerLedgerTest(unittest.TestCase):
         prev_month, prev_label = self._month_key(1)
         old_month, old_label = self._month_key(3)
         ids = {
-            'this_late': self._add('hamid', 'Added This Late', reply_days=30,
+            'this_late': self._add('hamid', 'Added This Late',
                                    created_at=self.today.isoformat() + ' 12:00:00'),
-            'this_early': self._add('hamid', 'Added This Early', reply_days=30,
+            'this_early': self._add('hamid', 'Added This Early',
                                     created_at=self.today.isoformat() + ' 09:00:00'),
-            'prev': self._add('hamid', 'Added Prev', reply_days=30, created_at=self._month_moment(1)),
-            'old': self._add('hamid', 'Added Old', reply_days=30, created_at=self._month_moment(3)),
-            'last_year': self._add('hamid', 'Added Last Year', reply_days=30,
+            'prev': self._add('hamid', 'Added Prev', created_at=self._month_moment(1)),
+            'old': self._add('hamid', 'Added Old', created_at=self._month_moment(3)),
+            'last_year': self._add('hamid', 'Added Last Year',
                                    created_at=f'{self.today.year - 1}-06-15 10:00:00'),
         }
-        ids['unknown'] = self._add('hamid', 'Added Unknown', reply_days=30, created_at='')
+        ids['unknown'] = self._add('hamid', 'Added Unknown', created_at='')
         payload = self._ledger('?sort=created_at&order=desc')
         self.assertEqual(payload['sort'], 'created_at')
         self.assertEqual(payload['order'], 'desc')
         self.assertFalse(payload['ranked'])
         self.assertEqual([entry[0] for entry in payload['index']],
                          [ids[key] for key in ('this_late', 'this_early', 'prev', 'old', 'last_year', 'unknown')])
-        # Activity days still drive the row's second line and the ruler flags.
-        self.assertEqual([entry[1] for entry in payload['index']], [30] * 6)
+        self.assertEqual([entry[1] for entry in payload['index']], [None] * 6)
         last_year_key = f'{self.today.year - 1}-06'
         last_year_label = f'{self.today.year - 1}.06'
         self.assertEqual([(s['key'], s['label'], s['start'], s['count']) for s in payload['segments']],
@@ -288,8 +287,8 @@ class CustomerLedgerTest(unittest.TestCase):
         self.assertEqual([entry[0] for entry in self._ledger('?sort=created_at&order=asc')['index']], [first, second])
 
     def test_search_with_added_sort_orders_matches_by_added_time(self):
-        old_best = self._add('hamid', 'Asta Graphics', created_at=self._month_moment(6), reply_days=3)
-        new_match = self._add('hamid', 'Bright Asta Signs', created_at=self.today.isoformat() + ' 09:00:00', reply_days=3)
+        old_best = self._add('hamid', 'Asta Graphics', created_at=self._month_moment(6))
+        new_match = self._add('hamid', 'Bright Asta Signs', created_at=self.today.isoformat() + ' 09:00:00')
         default_payload = self._ledger('?search=asta')
         self.assertTrue(default_payload['ranked'])
         self.assertEqual([entry[0] for entry in default_payload['index']], [old_best, new_match])
@@ -301,7 +300,7 @@ class CustomerLedgerTest(unittest.TestCase):
         self.assertEqual(added_payload['total'], 2)
 
     def test_added_sort_respects_the_selected_view(self):
-        older_waiting = self._add('hamid', 'Wait Old', sent_days=1, reply_status='pending', created_days=30)
+        older_waiting = self._add('hamid', 'Wait Old', sent_days=30, reply_status='pending', created_days=30)
         newer_waiting = self._add('hamid', 'Wait New', sent_days=1, reply_status='pending', created_days=2)
         other_newer = self._add('hamid', 'Other New', reply_days=1, created_days=1)
         payload = self._ledger('?view=waiting&sort=created_at&order=desc')
@@ -318,19 +317,77 @@ class CustomerLedgerTest(unittest.TestCase):
         self.assertEqual([entry[0] for entry in payload['index']],
                          [ids[key] for key in ('today', 'yesterday', 'week', 'month', 'quarter', 'older', 'none')])
 
-    def test_rows_carry_created_date_alongside_activity_facts(self):
+    def test_rows_carry_first_contact_and_created_dates(self):
         recent = self._add('hamid', 'Recent Add Co', reply_days=5, created_days=2)
         undated = self._add('hamid', 'Undated Co', reply_days=1, created_at='')
         rows = self.client.get(f'/api/customers/ledger/rows?ids={recent},{undated}').get_json()['rows']
         self.assertEqual(rows[0]['created_date'], self._day(2))
+        self.assertEqual(rows[0]['first_contact_date'], self._day(5))
         self.assertEqual(rows[0]['days'], 5)
         self.assertEqual(rows[1]['created_date'], '')
+        self.assertEqual(rows[1]['first_contact_date'], self._day(1))
+
+    def test_added_sort_prefers_first_contact_and_falls_back_to_added_time(self):
+        late_added_early_contact = self._add(
+            'hamid', 'Late Added Early Contact', reply_days=120,
+            created_at=self.today.isoformat() + ' 12:00:00')
+        early_added_late_contact = self._add(
+            'hamid', 'Early Added Late Contact', reply_days=50, sent_days=10,
+            created_at=self._month_moment(3))
+        no_contact_old = self._add('hamid', 'No Contact Old', created_at=self._month_moment(6))
+        deleted_only_old = self._add(
+            'hamid', 'Deleted Old Contact', reply_days=10,
+            created_at=self.today.isoformat() + ' 15:00:00')
+        no_contact_new = self._add(
+            'hamid', 'No Contact New', created_at=self.today.isoformat() + ' 09:00:00')
+        conn = pg_isolation.user_conn('hamid')
+        try:
+            conn.execute(
+                """INSERT INTO follow_up_logs (customer_id, content, follow_date, activity_type, direction,
+                                               source, is_deleted, created_at)
+                   VALUES (?,?,?,?,?,?,1,?)""",
+                (deleted_only_old, '已删除旧记录', self._day(300), 'whatsapp', 'inbound', 'test',
+                 self._day(300) + ' 09:00:00'))
+            conn.commit()
+        finally:
+            conn.close()
+        desc = self._ledger('?sort=created_at&order=desc')
+        self.assertEqual([entry[0] for entry in desc['index']],
+                         [no_contact_new, deleted_only_old, early_added_late_contact,
+                          late_added_early_contact, no_contact_old])
+        asc = self._ledger('?sort=created_at&order=asc')
+        self.assertEqual([entry[0] for entry in asc['index']],
+                         [no_contact_old, late_added_early_contact, early_added_late_contact,
+                          deleted_only_old, no_contact_new])
+        rows = self.client.get(
+            '/api/customers/ledger/rows?ids=' +
+            ','.join(str(value) for value in (late_added_early_contact, early_added_late_contact,
+                                              no_contact_old, deleted_only_old))).get_json()['rows']
+        by_id = {row['id']: row for row in rows}
+        self.assertEqual(by_id[late_added_early_contact]['first_contact_date'], self._day(120))
+        self.assertEqual(by_id[late_added_early_contact]['created_date'], self.today.isoformat())
+        self.assertEqual(by_id[early_added_late_contact]['first_contact_date'], self._day(50))
+        self.assertEqual(by_id[early_added_late_contact]['created_date'], self._month_moment(3)[:10])
+        self.assertEqual(by_id[no_contact_old]['first_contact_date'], '')
+        self.assertEqual(by_id[no_contact_old]['created_date'], self._month_moment(6)[:10])
+        self.assertEqual(by_id[deleted_only_old]['first_contact_date'], self._day(10))
+        expected_keys = []
+        for sort_date in (self.today.isoformat(), self._day(10), self._day(50),
+                          self._day(120), self._month_moment(6)[:10]):
+            key = sort_date[:7]
+            if not expected_keys or expected_keys[-1] != key:
+                expected_keys.append(key)
+        self.assertEqual([segment['key'] for segment in desc['segments']], expected_keys)
+        self.assertEqual([segment['label'] for segment in desc['segments']],
+                         [key.replace('-', '.') for key in expected_keys])
+        self.assertEqual(sum(segment['count'] for segment in desc['segments']), 5)
 
     def test_added_sort_uses_shanghai_calendar_month(self):
         # 17:30 UTC on the previous Shanghai day is already 01:30 today in Shanghai.
-        utc = self._add('hamid', 'Late UTC Co', created_at=self._day(1) + 'T17:30:00Z', reply_days=2)
+        utc = self._add('hamid', 'Late UTC Co', created_at=self._day(1) + 'T17:30:00Z')
         row = self.client.get(f'/api/customers/ledger/rows?ids={utc}').get_json()['rows'][0]
         self.assertEqual(row['created_date'], self.today.isoformat())
+        self.assertEqual(row['first_contact_date'], '')
         payload = self._ledger('?sort=created_at&order=desc')
         self.assertEqual(payload['segments'][0]['label'], self.today.strftime('%Y.%m'))
 
@@ -568,6 +625,7 @@ class CustomerLedgerContractTest(unittest.TestCase):
         self.assertIn("params.set('sort', 'created_at')", self.ledger_js)
         self.assertIn("if (customerSort && customerSort !== 'recent') params.set('sort', customerSort);", self.js)
         self.assertIn('function ledgerRowWhen(row)', self.ledger_js)
+        self.assertIn("'首次联系 ' + row.first_contact_date", self.ledger_js)
         self.assertIn("'添加于 ' + row.created_date", self.ledger_js)
         self.assertIn('.ld-sort button', self.ledger_css)
 

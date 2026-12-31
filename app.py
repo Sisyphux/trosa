@@ -15547,6 +15547,7 @@ def _get_customers_postgres(conn, *, cleaned_search, search_tokens, business_sta
         customer['data_quality_issues'] = [gap['label'] for gap in gaps]
         customer['waiting_reply'] = fact['waiting_reply']
         customer['latest_communication_date'] = fact['latest_communication_date']
+        customer['first_contact_date'] = fact.get('first_contact_date') or ''
         customer['latest_activity'] = fact['latest_activity']
         last_value = customer.get('last_contact') or fact['latest_email_date'] or customer.get('created_at') or ''
         try:
@@ -15928,6 +15929,7 @@ def _customer_list_payload(args, only_ids=None):
             cust['data_quality_issues'] = [gap['label'] for gap in information_gaps]
             cust['waiting_reply'] = canonical['waiting_reply']
             cust['latest_communication_date'] = canonical['latest_communication_date']
+            cust['first_contact_date'] = canonical.get('first_contact_date') or ''
             cust['latest_activity'] = canonical['latest_activity']
             last_value = cust.get('last_contact') or canonical['latest_email_date'] or cust.get('created_at') or ''
             try:
@@ -16097,11 +16099,23 @@ def _ledger_segment_for(days):
     return _LEDGER_SEGMENTS[-1][:2]
 
 
-def _ledger_added_segment_for(created_moment):
+def _ledger_added_segment_for(sort_date):
     """Year-month bucket for added-time sorting (2026.12), or 无添加时间."""
-    if created_moment is None:
+    if not sort_date:
         return _LEDGER_ADDED_NO_DATE_SEGMENT
-    return created_moment.strftime('%Y-%m'), created_moment.strftime('%Y.%m')
+    year_month = sort_date[:7]
+    return year_month, year_month.replace('-', '.')
+
+
+def _ledger_first_contact_date(customer):
+    raw = str(customer.get('first_contact_date') or '')[:10]
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', raw):
+        return ''
+    try:
+        datetime.strptime(raw, '%Y-%m-%d')
+    except ValueError:
+        return ''
+    return raw
 
 
 def _ledger_facts(customer, today):
@@ -16115,6 +16129,8 @@ def _ledger_facts(customer, today):
             days = None
     created_moment = _ledger_created_moment(customer)
     created_date = created_moment.date().isoformat() if created_moment else ''
+    first_contact_date = _ledger_first_contact_date(customer)
+    sort_date = first_contact_date or created_date
     next_date = str(customer.get('next_task_date') or '')[:10]
     silent_threshold = customer.get('silent_threshold')
     since_contact = customer.get('days_since_contact')
@@ -16131,7 +16147,8 @@ def _ledger_facts(customer, today):
     if customer.get('has_contact'):
         flags |= LEDGER_FLAG_CONTACT
     return {'event_date': event_date, 'days': days, 'flags': flags, 'next_date': next_date,
-            'created_moment': created_moment, 'created_date': created_date}
+            'created_moment': created_moment, 'created_date': created_date,
+            'first_contact_date': first_contact_date, 'sort_date': sort_date}
 
 
 def _ledger_view_matches(view, flags):
@@ -16187,11 +16204,13 @@ def get_customer_ledger():
 
     visible = [entry for entry in entries if _ledger_view_matches(view, entry[5]['flags'])]
     if added_sort:
-        # Chronological by the moment the customer was added; records without a
-        # usable created_at stay at the end in either direction.
-        dated = [entry for entry in visible if entry[5]['created_moment'] is not None]
-        undated = [entry for entry in visible if entry[5]['created_moment'] is None]
-        dated.sort(key=lambda entry: (entry[5]['created_moment'], entry[4]), reverse=order == 'desc')
+        # Chronological by first contact time when known, otherwise by the
+        # moment the customer record was added; undated records stay at the end.
+        dated = [entry for entry in visible if entry[5]['sort_date']]
+        undated = [entry for entry in visible if not entry[5]['sort_date']]
+        dated.sort(key=lambda entry: (entry[5]['sort_date'],
+                                      entry[5]['created_moment'] or datetime.min,
+                                      entry[4]), reverse=order == 'desc')
         undated.sort(key=lambda entry: (entry[3], entry[4]))
         visible = dated + undated
     else:
@@ -16203,7 +16222,7 @@ def get_customer_ledger():
         if ranked:
             key, label = _LEDGER_SEARCH_SEGMENT
         elif added_sort:
-            key, label = _ledger_added_segment_for(facts['created_moment'])
+            key, label = _ledger_added_segment_for(facts['sort_date'])
         else:
             key, label = _ledger_segment_for(facts['days'])
         if current is None or current['key'] != key:
@@ -16284,6 +16303,7 @@ def get_customer_ledger_rows():
             'website': customer.get('website') or '',
             'event_date': facts['event_date'], 'days': facts['days'], 'flags': facts['flags'],
             'created_date': facts['created_date'],
+            'first_contact_date': facts['first_contact_date'],
             'has_contact': bool(customer.get('has_contact')),
             'waiting_reply': bool(customer.get('waiting_reply')),
             'activity_kind': _ledger_activity_kind(activity),

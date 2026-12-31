@@ -5237,7 +5237,7 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         self.assertEqual([row['id'] for row in rows], order)
         self.assertEqual(set(rows[0]), {
             'id', 'company', 'person', 'country', 'timezone', 'timezone_source', 'field', 'source', 'website',
-            'event_date', 'days', 'flags', 'created_date',
+            'event_date', 'days', 'flags', 'created_date', 'first_contact_date',
             'has_contact', 'waiting_reply', 'activity_kind', 'activity_snippet', 'next_task_title',
             'next_task_date', 'next_task_days', 'match',
         })
@@ -5245,16 +5245,27 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         self.assertEqual(rows[0]['next_task_days'], 3)
         self.assertTrue(rows[1]['waiting_reply'])
         self.assertEqual(rows[0]['created_date'], today.isoformat())
+        self.assertEqual(rows[0]['first_contact_date'], day(1))
+        self.assertEqual(rows[1]['first_contact_date'], day(20))
+        self.assertEqual(rows[2]['first_contact_date'], '')
 
-        # Added-time sorting reads the PostgreSQL timestamptz created_at.
+        # Added-time sorting prefers first contact (replied day 1, waiting day 20)
+        # and falls back to the PostgreSQL created_at for quiet customers (today).
         added_desc = client.get('/api/customers/ledger?search=Ledger+PG&sort=created_at&order=desc').get_json()
         self.assertEqual(added_desc['sort'], 'created_at')
         self.assertEqual(added_desc['order'], 'desc')
         self.assertFalse(added_desc['ranked'])
-        self.assertEqual([entry[0] for entry in added_desc['index']], [quiet, waiting, replied])
-        self.assertEqual([(s['key'], s['count']) for s in added_desc['segments']], [(today.strftime('%Y-%m'), 3)])
+        self.assertEqual([entry[0] for entry in added_desc['index']], [quiet, replied, waiting])
+        expected_segments = []
+        for sort_date in (today.isoformat(), day(1), day(20)):
+            key = sort_date[:7]
+            if expected_segments and expected_segments[-1][0] == key:
+                expected_segments[-1] = (key, expected_segments[-1][1] + 1)
+            else:
+                expected_segments.append((key, 1))
+        self.assertEqual([(s['key'], s['count']) for s in added_desc['segments']], expected_segments)
         added_asc = client.get('/api/customers/ledger?search=Ledger+PG&sort=created_at&order=asc').get_json()
-        self.assertEqual([entry[0] for entry in added_asc['index']], [replied, waiting, quiet])
+        self.assertEqual([entry[0] for entry in added_asc['index']], [waiting, replied, quiet])
 
         # Bounded ids and per-user isolation.
         self.assertEqual(client.get('/api/customers/ledger/rows?ids=' + ','.join(['1'] * 101)).status_code, 400)
