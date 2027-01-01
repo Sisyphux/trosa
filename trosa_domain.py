@@ -1797,7 +1797,9 @@ def _transfer_prospect_profiles(conn: Any, from_user: str, customer_id: int,
     owner; when the target already has a row for the same source or customer,
     keep the stricter contact permission and drop the stale row.  If the same
     Sela source already belongs to another target customer, a stop fact moves
-    to the transferred customer instead of staying on the unrelated customer.
+    to the transferred customer instead of staying on the unrelated customer;
+    when that other customer is stopped too, its row and the old row both stay
+    so neither customer loses its explicit stop fact.
     """
     rows = conn.execute(
         '''SELECT id, source, source_id, contact_permission, suppression_reason, suppression_at
@@ -1827,6 +1829,13 @@ def _transfer_prospect_profiles(conn: Any, from_user: str, customer_id: int,
         same_customer = [item for item in targets if item['customer_id'] == new_customer_id]
         target = same_customer[0] if same_customer else targets[0]
         stopped = row['contact_permission'] == 'do_not_contact'
+        if stopped and target['customer_id'] != new_customer_id \
+                and target['contact_permission'] == 'do_not_contact':
+            # The target member already stopped the customer that owns this Sela
+            # source.  Moving the row would strip that customer's stop fact, so
+            # both rows stay: the transferred customer is still suppressed
+            # through the stale-profile source key on its own outreach rows.
+            continue
         if stopped and target['customer_id'] != new_customer_id:
             conn.execute(
                 '''UPDATE trosa.agent_prospect_profiles

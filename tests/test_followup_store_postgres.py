@@ -522,6 +522,63 @@ class FollowupTransferPostgresTest(unittest.TestCase):
             aconn.close()
             db.set_db_user(None)
 
+    def test_transfer_conflicting_stopped_source_keeps_both_stop_facts(self):
+        import uuid
+
+        import db
+        import followup_job as job
+        import followup_store as store
+        import trosa_domain
+
+        source_id = 'cand-' + uuid.uuid4().hex[:8]
+        db.set_db_user('amy')
+        aconn = db.get_db()
+        try:
+            target_cid = trosa_domain.create_customer(aconn, values={
+                'name': 'Amy Stopped', 'company': '艾米停联公司', 'country': 'US', 'website': ''})
+            target_account = self._account(aconn, 'amy', target_cid)
+            self._events(aconn, target_account, 'Thanks for the update.')
+            self._profile(aconn, 'amy', source_id, target_cid)
+            aconn.commit()
+        finally:
+            aconn.close()
+
+        db.set_db_user('hamid')
+        conn = db.get_db()
+        try:
+            cid = trosa_domain.create_customer(conn, values={
+                'name': 'Transfer Both Stopped', 'company': '双方停联公司', 'country': 'US', 'website': ''})
+            account = self._account(conn, 'hamid', cid)
+            self._events(conn, account, '请停止联系，不要再发邮件了')
+            self._outreach(conn, account, source_id)
+            self._profile(conn, 'hamid', source_id, cid)
+            trosa_domain.transfer_customer(conn, customer_id=cid, to_user='amy')
+            rows = [dict(item) for item in conn.execute(
+                'SELECT legacy_user_id, customer_id, contact_permission '
+                'FROM trosa.agent_prospect_profiles '
+                'WHERE organization_id=trosa.compat_org_id() AND source=? AND source_id=? '
+                'ORDER BY legacy_user_id', ('sela', source_id)).fetchall()]
+            self.assertEqual(len(rows), 2)
+            self.assertEqual({(r['legacy_user_id'], r['contact_permission']) for r in rows},
+                             {('amy', 'do_not_contact'), ('hamid', 'do_not_contact')})
+            self.assertEqual({r['customer_id'] for r in rows}, {target_cid, cid})
+            conn.commit()
+        finally:
+            conn.close()
+
+        db.set_db_user('amy')
+        aconn = db.get_db()
+        try:
+            self.assertEqual(store.do_not_contact_account_ids(aconn, 'amy'),
+                             {target_account, account})
+            summary = job.run_for_member(aconn, 'amy', self.TODAY, params=self.WIDE)
+            self.assertEqual((summary['released'], summary['stopped_accounts']), (0, 2))
+            self.assertEqual(len(store.list_by_status(aconn, 'new')), 0)
+            aconn.commit()
+        finally:
+            aconn.close()
+            db.set_db_user(None)
+
     def test_transfer_duplicate_source_keeps_stop_fact_on_transferred_customer(self):
         import uuid
 

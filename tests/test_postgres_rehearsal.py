@@ -1135,6 +1135,14 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
                 'company': 'Admin Handover Co ' + uuid.uuid4().hex[:8],
                 'website': 'https://admin-handover.example',
             })
+            stop_source = 'admin-stop-' + uuid.uuid4().hex[:8]
+            amy_connection.execute(
+                "INSERT INTO trosa.agent_prospect_profiles "
+                "(organization_id, legacy_user_id, source, source_id, customer_id, "
+                "contact_permission, suppression_reason) "
+                "VALUES (trosa.compat_org_id(), 'amy', 'sela', ?, ?, 'do_not_contact', "
+                "'客户明确要求停止联系')",
+                (stop_source, customer_id))
             amy_connection.commit()
         finally:
             amy_connection.close()
@@ -1205,6 +1213,18 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
                   AND legacy_user_id='amy' AND legacy_customer_id=?''',
             (customer_id,)).fetchone()
         self.assertIsNone(gone)
+        # The stop-contact profile follows the customer even when an admin
+        # performs the transfer on the original member's behalf.
+        moved_profile = self.connection.execute(
+            '''SELECT legacy_user_id, customer_id, contact_permission
+                 FROM trosa.agent_prospect_profiles
+                WHERE organization_id=trosa.compat_org_id()
+                  AND source='sela' AND source_id=?''',
+            (stop_source,)).fetchone()
+        self.assertEqual(
+            (moved_profile['legacy_user_id'], int(moved_profile['customer_id']),
+             moved_profile['contact_permission']),
+            ('kelley', new_customer_id, 'do_not_contact'))
 
     def test_attachment_transfer_migration_repairs_prior_transfers_and_replays(self):
         """Rows orphaned by an older transfer are re-keyed; replaying is a no-op."""

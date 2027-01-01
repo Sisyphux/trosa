@@ -107,8 +107,6 @@ class StopContactCandidateTest(unittest.TestCase):
         cases = {
             'R2': [ev('e1', 1, 30, '已发报价 单价 3.2 USD/kg，含运费', 'outbound', '报价')],
             'R4': [ev('e1', 1, 20, '客户说10月20日前给答复', 'two_way')],
-            'R5': [ev('e1', 1, 5, '客户回复了邮件：颜色可定制，问我们要哪种', 'inbound',
-                      'customer_reply', 'sela_reply_engine', result='对方似乎把我们当买家')],
         }
         for rule, events in cases.items():
             with self.subTest(rule=rule):
@@ -117,6 +115,17 @@ class StopContactCandidateTest(unittest.TestCase):
                 fixed = scan([account(1)], events, do_not_contact_account_ids={1})
                 self.assertEqual((fixed.released, fixed.held_back), ([], []))
                 self.assertEqual(fixed.excluded, {'do_not_contact': 1})
+
+    def test_stopped_account_with_buyer_misread_letter_still_gets_r1(self):
+        # R5 is proactive and stays off, but the letter itself is still a
+        # customer letter: the stopped account keeps the letter reminder (R1).
+        events = [ev('e1', 1, 5, '客户回复了邮件：颜色可定制，问我们要哪种', 'inbound',
+                     'customer_reply', 'sela_reply_engine', result='对方似乎把我们当买家')]
+        baseline = scan([account(1)], events)
+        self.assertEqual([c.rule for c in baseline.released], ['R5'])
+        fixed = scan([account(1)], events, do_not_contact_account_ids={1})
+        self.assertEqual([c.rule for c in fixed.released], ['R1'])
+        self.assertIn('来信', fixed.released[0].reason)
 
     def test_ordinary_rejection_text_is_not_a_stop_fact(self):
         events = stop_sample('A1', 'Not interested right now, thanks.')

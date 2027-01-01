@@ -948,12 +948,18 @@ def scan(accounts: Iterable[Any], events: Iterable[Any], open_task_account_ids: 
         last_is_misread = bool(rows[-1].get('_buyer_misread'))
         r3 = None
         if last_is_misread:
-            # The letter treated us as the buyer.  R5 is the only prompt it gets;
-            # the ordinary no-reply cadence would say the wrong thing.
+            # The letter treated us as the buyer: the ordinary no-reply cadence
+            # would say the wrong thing, so R5 is the only proactive prompt it
+            # gets.  A stopped account closes R5 with the other proactive rules
+            # and keeps the letter-handling reminder (R1) for the same letter.
             if not stopped:
                 r5 = _rule_r5(account_id, rows, today, cfg)
                 if r5 is not None:
                     fired.append(r5)
+            else:
+                r1 = _rule_r1(account_id, rows, today, cfg)
+                if r1 is not None:
+                    fired.append(r1)
         elif stopped:
             # An explicit stop-contact is a business fact: proactive follow-up
             # (R2/R3/R4/R5) stays off; a customer who writes in is still handled.
