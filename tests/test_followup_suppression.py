@@ -196,6 +196,16 @@ class StoreSuppressionCase(unittest.TestCase):
         self.conn.commit()
         self.assertIsNotNone(store.open_hint(self.conn, 1, TODAY))
 
+    def test_stop_fact_follows_the_sela_source_key_after_rekey(self):
+        # A transferred customer keeps its account and Sela source id on outreach rows,
+        # even though the profile's legacy member/customer key no longer points at it.
+        self.conn.execute(
+            "INSERT INTO outreach_emails "
+            "(customer_id, subject, content, sent_date, reply_status, external_source, external_id) "
+            "VALUES (1, '报价', '正文', '2026-10-01', 'replied', 'sela', 'cand-1')")
+        self.profile('amy', 2, 'do_not_contact', source_id='cand-1')
+        self.assertEqual(store.do_not_contact_account_ids(self.conn, 'hamid'), {'1'})
+
     def test_list_visible_skips_stopped_accounts(self):
         store.upsert_candidates(self.conn, [cand(1), cand(2, 'R2', 'e2')], TODAY)
         self.profile('hamid', 1, 'do_not_contact')

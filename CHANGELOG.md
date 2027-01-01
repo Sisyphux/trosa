@@ -1,8 +1,8 @@
 ## 2027-01-01 — 客户明确停联后，跟进建议不再主动提醒
 
-- 修改：客户开发档案里明确记录为停止联系（`do_not_contact`）的客户，每日跟进扫描不再生成报价后沉默、成交老客户久未联系、客户说过日期、把我们当买家这类主动跟进建议，已有的新建议在下一次扫描时失效，当天客户页提示与 Inbox 早间提醒也不再出现。关联只按已存的成员与客户编号，不按公司名；其他成员或其他组织的记录不影响本人。客户主动来信仍保留「来信未回」提示，人工待办照常挡住建议，未停联客户不受影响。
+- 修改：客户开发档案里明确记录为停止联系（`do_not_contact`）的客户，每日跟进扫描不再生成报价后沉默、成交老客户久未联系、客户说过日期、把我们当买家这类主动跟进建议，已有的新建议在下一次扫描时失效，当天客户页提示与 Inbox 早间提醒也不再出现。关联按已存的成员与客户编号，以及 Sela 来源编号（客户转交后仍能跟随原账户），不按公司名；其他成员或其他组织的同名记录不影响本人。客户主动来信仍保留「来信未回」提示，人工待办照常挡住建议，未停联客户不受影响。
 - 影响范围：`followup_candidates.py` 的候选规则过滤、`followup_job.py` 的加载与早间提醒、`followup_store.py` 的停联读取/今日可见/失效；未改停联状态写入、数据库结构、桌面或跨仓接口。
-- 验证：`tests.test_followup_suppression`、`tests.test_followup_api`、`tests.test_followup_candidates`、`tests.test_followup_daily_job`、`tests.test_followup_store` 等 190 项通过；`tools/postgres_rehearsal.py test` 115 项通过（含真实 PostgreSQL 加载、失效与成员/组织隔离）；详细回执见任务 005。
+- 验证：`tests.test_followup_suppression`、`tests.test_followup_api`、`tests.test_followup_candidates`、`tests.test_followup_daily_job`、`tests.test_followup_store` 等 192 项通过；`tools/postgres_rehearsal.py test` 116 项通过（含真实 PostgreSQL 加载、失效、成员/组织隔离与转交后来源键关联）；详细回执见任务 005。
 
 ## 2026-12-30 — 管理员可以代成员把客户转交给同事
 
