@@ -155,6 +155,7 @@
     busy: false,
     pendingSaveKey: '',
     pendingSaveFingerprint: '',
+    pendingSaveUnknown: false,
   };
 
   const reader = customerReader(cap, $('reader'));
@@ -198,8 +199,8 @@
   }
   function stash() {
     if (!state.customer || !dirty()) return;
-    const {customer,image,uploadedImage,pendingSaveKey,pendingSaveFingerprint,sourceTask} = state;
-    drafts.set(Number(customer.id), { customer, image, uploadedImage, pendingSaveKey, pendingSaveFingerprint,
+    const {customer,image,uploadedImage,pendingSaveKey,pendingSaveFingerprint,pendingSaveUnknown,sourceTask} = state;
+    drafts.set(Number(customer.id), { customer, image, uploadedImage, pendingSaveKey, pendingSaveFingerprint, pendingSaveUnknown,
       sourceTask: sourceTask && Number(sourceTask.customerId) === Number(customer.id) ? sourceTask : null,
       values:[content, summary, nextTask, nextDate, dateInput, $('direction')].map(el => el.value),
       section:reader.section(), expanded:!morePanel.hidden,
@@ -217,8 +218,8 @@
       return false;
     }
     drafts.delete(key);
-    const {values,reminder,image,uploadedImage,pendingSaveKey,pendingSaveFingerprint,sourceTask} = d;
-    Object.assign(state,{image,uploadedImage,pendingSaveKey,pendingSaveFingerprint,
+    const {values,reminder,image,uploadedImage,pendingSaveKey,pendingSaveFingerprint,pendingSaveUnknown,sourceTask} = d;
+    Object.assign(state,{image,uploadedImage,pendingSaveKey,pendingSaveFingerprint,pendingSaveUnknown:Boolean(pendingSaveUnknown),
       sourceTask: sourceTask && Number(sourceTask.customerId) === key
         ? { id: Number(sourceTask.id), customerId: key } : null});
     [content, summary, nextTask, nextDate, dateInput, $('direction')].forEach((el,i) => el.value = values[i]);
@@ -604,6 +605,20 @@
     if (expanded) morePanel.scrollIntoView({block:'nearest'});
   }
 
+  function saveFingerprint(payload, uploaded) {
+    const image = !state.image ? '' : (uploaded && uploaded.customerId === payload.customerId ? 'uploaded:' + uploaded.id : 'pending');
+    return JSON.stringify([payload.customerId, contentForRequest(), payload.result, payload.direction, payload.date, payload.nextTask, payload.nextDate, payload.completeTaskId, image]);
+  }
+
+  function saveFailureIsDefinite(saved) {
+    if (!saved || saved.uncertain === true) return false;
+    if (saved.code === 'task_conflict') return true;
+    if (saved.code === 'receipt_mismatch') return saved.rolledBack === true;
+    const status = Number(saved.status);
+    if (Number.isFinite(status) && status >= 400 && status < 500) return status !== 408 && status !== 429;
+    return false;
+  }
+
   async function save() {
     if (state.busy) return;
     setError('');
@@ -652,14 +667,45 @@
         ? { id: Number(rawSource.id), customerId: Number(customer.id) } : null;
       if (rawSource && !source) state.sourceTask = null;
       const due = source ? tasks.find(t => Number(t.id) === source.id) : null;
-      if (source && !due) throw new Error('原待办已完成或已变更，未保存本次记录。请关闭后重新打开记录。');
-      const conflict = remind && tasks.find(t => t.remind_date?.slice(0,10) === nextDate.value && t.id !== due?.id);
-      if (conflict) throw new Error('同日已有跟进「' + (conflict.title || conflict.content) + '」，请换日期');
+      const uploadedBefore = state.uploadedImage?.customerId === customer.id ? state.uploadedImage : null;
+      const draftPayload = {
+        customerId: customer.id,
+        content: [contentForRequest(), uploadedBefore && '[截图：客户文件 #' + uploadedBefore.id + ']'].filter(Boolean).join('\n'),
+        result: summary.value.trim(),
+        direction: selectedDirection(),
+        date,
+        nextTask: remind ? nextTask.value.trim() : '',
+        nextDate: remind ? nextDate.value : '',
+        completeTaskId: source ? source.id : null,
+      };
+      const fingerprint = saveFingerprint(draftPayload, uploadedBefore);
+      const hasPending = Boolean(state.pendingSaveKey);
+      const sameAsPending = hasPending && state.pendingSaveFingerprint === fingerprint;
+      const pendingUnknown = sameAsPending && Boolean(state.pendingSaveUnknown);
+      const unresolvedPrior = hasPending && Boolean(state.pendingSaveUnknown) && !sameAsPending;
       if (!contractSupported) {
-        if (source) throw new Error('当前服务尚不支持指定完成待办，本次未保存。请先更新服务，或改用待办的「完成」。');
+        if (source) throw new Error('当前服务尚不支持指定完成待办，本次未保存。请先更新服务，或改用待办的「完成」。'
+          + (pendingUnknown ? '上次提交结果尚未确认，请先刷新记录核对。' : ''));
         const legacyDue = tasks.filter(t => t.remind_date && t.remind_date.slice(0,10) <= date)
           .sort((a,b) => b.remind_date.localeCompare(a.remind_date) || b.id - a.id)[0];
-        if (legacyDue) throw new Error('当前服务尚不支持仅记录，本次保存会同时完成「' + (legacyDue.title || legacyDue.content) + '」。已停止保存，请先更新服务。');
+        if (legacyDue) throw new Error('当前服务尚不支持仅记录，本次保存会同时完成「' + (legacyDue.title || legacyDue.content) + '」。已停止保存，请先更新服务。'
+          + (pendingUnknown ? '上次提交结果尚未确认，请先刷新记录核对。' : ''));
+      }
+      // 原样重试与恢复草稿先带着原幂等键去核实原请求结果；只有明确未提交时才按本地预检拦截。
+      const mayHaveCommitted = pendingUnknown && !(source && due);
+      if (!mayHaveCommitted) {
+        if (source && !due) {
+          if (unresolvedPrior) throw new Error('上次保存结果尚未确认，原待办可能已完成；本次修改未保存。请刷新记录核对后再保存。');
+          throw new Error('原待办已完成或已变更，未保存本次记录。请关闭后重新打开记录。');
+        }
+        const conflict = remind && tasks.find(t => t.remind_date?.slice(0,10) === nextDate.value && t.id !== due?.id);
+        if (conflict) {
+          if (unresolvedPrior) throw new Error('上次保存结果尚未确认；同日已有跟进「' + (conflict.title || conflict.content) + '」，本次修改未保存。请刷新记录核对后再保存。');
+          throw new Error('同日已有跟进「' + (conflict.title || conflict.content) + '」，请换日期');
+        }
+        if (unresolvedPrior && !(source && due)) {
+          throw new Error('上次保存结果尚未确认，本次修改未保存。请保持原内容重试确认，或刷新记录核对后再保存。');
+        }
       }
       const key = due && JSON.stringify([customer.id,due.id,due.remind_date,due.title,due.content,date]);
       if (key && approval !== key) {
@@ -686,17 +732,30 @@
         nextDate: remind ? nextDate.value : '',
         completeTaskId: source ? source.id : null
       };
-      // 保存失败后内容不变的重试沿用同一个幂等键，避免超时重试写出两条记录。
-      var fingerprint = JSON.stringify(payload);
-      if (!state.pendingSaveKey || state.pendingSaveFingerprint !== fingerprint) {
+      // 结果不明后内容不变的重试沿用同一个幂等键，避免超时重试写出两条记录。
+      var finalFingerprint = saveFingerprint(payload, uploaded && uploaded.customerId === customer.id ? uploaded : null);
+      if (!state.pendingSaveKey || state.pendingSaveFingerprint !== finalFingerprint) {
         state.pendingSaveKey = 'q' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
-        state.pendingSaveFingerprint = fingerprint;
+        state.pendingSaveFingerprint = finalFingerprint;
       }
+      state.pendingSaveUnknown = true;
       payload.idempotencyKey = state.pendingSaveKey;
-      const saved = await cap.save(payload);
+      let saved;
+      try {
+        saved = await cap.save(payload);
+      } catch (error) {
+        saved = { ok: false, uncertain: true, error: '保存结果尚未确认，请稍后重试' };
+      }
       if (!saved?.ok) {
-        const detail = saved?.error || '保存失败，请重试';
-        setError(state.uploadedImage && saved?.code !== 'receipt_mismatch' ? '截图已存到客户文件，记录未保存。' + detail : detail);
+        const definite = saveFailureIsDefinite(saved);
+        state.pendingSaveUnknown = !definite;
+        if (definite) {
+          const detail = saved?.error || '保存失败，请重试';
+          setError(state.uploadedImage && saved?.code !== 'receipt_mismatch' ? '截图已存到客户文件，记录未保存。' + detail : detail);
+        } else {
+          const detail = saved?.error && /尚未确认|结果不明|核对/.test(saved.error) ? saved.error : '保存结果尚未确认，请稍后原样重试（不会重复记录）';
+          setError(state.uploadedImage && saved?.code !== 'receipt_mismatch' ? '截图已存到客户文件。' + detail : detail);
+        }
         return;
       }
       resetForm();
@@ -715,6 +774,7 @@
   function resetForm() {
     state.pendingSaveKey = '';
     state.pendingSaveFingerprint = '';
+    state.pendingSaveUnknown = false;
     state.customer = null;
     state.sourceTask = null;
     reader.load(null);

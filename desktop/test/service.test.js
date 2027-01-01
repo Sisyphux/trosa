@@ -78,6 +78,29 @@ test('保存沟通：透出服务端的待办冲突码', async () => {
   assert.equal(result.status, 409);
   assert.equal(result.code, 'task_conflict');
   assert.match(result.error, /所选待办已完成或已变更/);
+  assert.equal(result.uncertain, undefined);
+});
+
+test('保存沟通：网络异常与 5xx 标记结果未知，4xx 明确失败', async () => {
+  const base = 'http://127.0.0.1';
+  const offline = await service.saveFollow(fakeSession(null, { throws: true }), base, 7, { activity_content: 'x' });
+  assert.equal(offline.ok, false);
+  assert.equal(offline.uncertain, true);
+  assert.match(offline.error, /尚未确认/);
+  const serverError = await service.saveFollow(fakeSession({ error: 'boom' }, { status: 500 }), base, 7, { activity_content: 'x' });
+  assert.equal(serverError.ok, false);
+  assert.equal(serverError.status, 500);
+  assert.equal(serverError.uncertain, true);
+  const truncated = await service.saveFollow(fakeSession('<html>', { status: 200 }), base, 7, { activity_content: 'x' });
+  assert.equal(truncated.ok, false);
+  assert.equal(truncated.uncertain, true);
+  const timeout = await service.saveFollow(fakeSession({ error: 'timeout' }, { status: 408 }), base, 7, { activity_content: 'x' });
+  assert.equal(timeout.uncertain, true);
+  const invalid = await service.saveFollow(fakeSession({ error: '请填写发生了什么' }, { status: 400 }), base, 7, { activity_content: 'x' });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.uncertain, undefined);
+  const conflict = await service.saveFollow(fakeSession({ error: '冲突', code: 'task_conflict' }, { status: 409 }), base, 7, { activity_content: 'x' });
+  assert.equal(conflict.uncertain, undefined);
 });
 
 test('撤销动作：按令牌提交撤销并识别失败', async () => {

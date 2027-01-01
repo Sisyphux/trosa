@@ -171,14 +171,20 @@ async function saveFollow(session, baseUrl, customerId, payload) {
     );
     if (!response.ok || !response.payload?.success || !response.payload.id) {
       const detail = (response.payload && (response.payload.error || response.payload.message)) || '无法确认保存结果，请核对记录';
+      const uncertain = response.ok || response.status >= 500 || response.status === 408 || response.status === 429;
       return {
         ok: false, status: response.status, error: String(detail),
         ...(response.payload?.code ? { code: String(response.payload.code) } : {}),
+        ...(uncertain ? { uncertain: true } : {}),
       };
     }
     return { ok: true, result: response.payload || {} };
   } catch (error) {
-    return { ok: false, error: '保存失败，请检查网络后重试', detail: String(error && error.message ? error.message : error) };
+    return {
+      ok: false, uncertain: true,
+      error: '保存结果尚未确认，请稍后重试',
+      detail: String(error && error.message ? error.message : error),
+    };
   }
 }
 
