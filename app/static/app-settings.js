@@ -1311,7 +1311,7 @@ async function disableTeamMember(username) {
 
 // 管理员代成员把名下客户转交给另一位同事。只调用既有转交接口，附带原负责人。
 // seq 标记当前这一份列表，busy 标记正在逐个提交（期间禁止关闭/重开弹窗，避免两批并发）。
-var _memberTransfer = { fromUser: '', customers: [], seq: 0, busy: false };
+var _memberTransfer = { fromUser: '', customers: [], seq: 0, busy: false, keys: {} };
 
 async function openMemberTransfer(username) {
   if (_memberTransfer.busy) return;
@@ -1396,11 +1396,23 @@ async function submitMemberTransfer() {
   var failed = [];
   try {
     for (var i = 0; i < ids.length; i++) {
+      var keyId = fromUser + ':' + toUser + ':' + ids[i];
+      var customer = _memberTransfer.customers.find(function(item) { return Number(item.id) === ids[i]; }) || {};
+      var fingerprint = String(customer.name || '') + '|' + String(customer.company || '');
+      var pending = _memberTransfer.keys[keyId];
+      if (!pending || pending.fingerprint !== fingerprint) {
+        pending = {
+          fingerprint: fingerprint,
+          key: 'transfer-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10)
+        };
+        _memberTransfer.keys[keyId] = pending;
+      }
       try {
         await api('/api/customers/' + ids[i] + '/transfer', {
           method: 'POST',
-          body: JSON.stringify({ from_user: fromUser, to_user: toUser })
+          body: JSON.stringify({ from_user: fromUser, to_user: toUser, idempotency_key: pending.key })
         });
+        delete _memberTransfer.keys[keyId];
         done++;
       } catch (error) {
         failed.push('#' + ids[i] + '：' + (error.message || '失败'));

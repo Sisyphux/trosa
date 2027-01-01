@@ -1775,104 +1775,77 @@ def transfer_customer(conn: Any, *, customer_id: int, to_user: str) -> int:
     The database enforces a single active owner per account, so transfer is an
     explicit operation rather than a second shared owner.  A target that already
     owns a customer for the same shared company is reported instead of merged.
+    A target that already has a prospect profile for the same source identity is
+    also reported instead of guessed: both profiles stay untouched until a human
+    resolves the duplicate, and the transfer can then be retried.
     """
     if not postgres_mode():
         raise ValueError('customer transfer is only available in PostgreSQL mode')
     from_user = str(conn.execute('SELECT trosa.compat_current_user() AS legacy_user').fetchone()[0])
+    profiles = _customer_prospect_profiles(conn, from_user, int(customer_id))
+    # Hold the target member's customer id allocation lock from the preflight
+    # check through the move, so a concurrent transfer to the same member either
+    # sees this profile or waits for this transaction to end.
+    reserved_customer_id = int(conn.execute(
+        "SELECT trosa.compat_next_id('customers', ?)", (str(to_user),)).fetchone()[0])
+    if _prospect_profile_conflict(conn, profiles, str(to_user), reserved_customer_id):
+        raise ValueError(
+            '转交冲突：目标负责人已有占用该客户编号或相同来源编号的客户开发档案，'
+            '无法确认是同一客户；请先人工核对并处理重复来源后再转交')
     row = conn.execute(
         'SELECT trosa.transfer_customer_account(?, ?) AS customer_id',
         (int(customer_id), str(to_user)),
     ).fetchone()
     new_customer_id = int(row['customer_id'])
-    _transfer_prospect_profiles(conn, from_user, int(customer_id), str(to_user), new_customer_id)
+    if new_customer_id != reserved_customer_id:
+        raise ValueError('转交冲突：客户编号分配发生变化，请重试')
+    if profiles:
+        _move_prospect_profiles(conn, profiles, str(to_user), new_customer_id)
     return new_customer_id
 
 
-def _transfer_prospect_profiles(conn: Any, from_user: str, customer_id: int,
-                                to_user: str, new_customer_id: int) -> None:
-    """Keep explicit stop-contact facts attached to the transferred Customer.
-
-    ``agent_prospect_profiles`` is keyed by member + legacy customer id, which
-    the transfer re-keys.  Move every profile row of this customer to the new
-    owner; when the target already has a row for the same source or customer,
-    keep the stricter contact permission and drop the stale row.  If the same
-    Sela source already belongs to another target customer, a stop fact moves
-    to the transferred customer instead of staying on the unrelated customer;
-    when that other customer is stopped too, the transfer is refused unless the
-    transferred account's own outreach rows still link the stop fact, so
-    neither customer ever loses an explicit stop fact.
-    """
+def _customer_prospect_profiles(conn: Any, member: str, customer_id: int) -> list[dict]:
     rows = conn.execute(
-        '''SELECT id, source, source_id, contact_permission, suppression_reason, suppression_at
+        '''SELECT id, source, source_id
              FROM trosa.agent_prospect_profiles
             WHERE organization_id=trosa.compat_org_id()
               AND legacy_user_id=? AND customer_id=?
             ORDER BY id''',
-        (from_user, customer_id)).fetchall()
-    account_row = conn.execute(
-        '''SELECT account_id FROM trosa.account_legacy_refs
+        (member, customer_id)).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _prospect_profile_conflict(conn: Any, profiles: list[dict], to_user: str,
+                               new_customer_id: int) -> bool:
+    slot = conn.execute(
+        '''SELECT 1 FROM trosa.agent_prospect_profiles
             WHERE organization_id=trosa.compat_org_id()
-              AND legacy_user_id=? AND legacy_customer_id=?''',
+              AND legacy_user_id=? AND customer_id=?
+            LIMIT 1''',
         (to_user, new_customer_id)).fetchone()
-    account_id = account_row[0] if account_row else None
-    for raw in rows:
-        row = dict(raw)
-        targets = [dict(item) for item in conn.execute(
-            '''SELECT id, customer_id, contact_permission
-                 FROM trosa.agent_prospect_profiles
+    if slot is not None:
+        return True
+    for profile in profiles:
+        row = conn.execute(
+            '''SELECT 1 FROM trosa.agent_prospect_profiles
                 WHERE organization_id=trosa.compat_org_id()
-                  AND legacy_user_id=? AND source=?
-                  AND (source_id=? OR customer_id=?)
-                ORDER BY id''',
-            (to_user, row['source'], row['source_id'], new_customer_id)).fetchall()]
-        if not targets:
-            conn.execute(
-                '''UPDATE trosa.agent_prospect_profiles
-                      SET legacy_user_id=?, customer_id=?,
-                          updated_at=to_char(now(), 'YYYY-MM-DD HH24:MI:SS')
-                    WHERE organization_id=trosa.compat_org_id() AND id=?''',
-                (to_user, new_customer_id, row['id']))
-            continue
-        same_customer = [item for item in targets if item['customer_id'] == new_customer_id]
-        target = same_customer[0] if same_customer else targets[0]
-        stopped = row['contact_permission'] == 'do_not_contact'
-        if stopped and target['customer_id'] != new_customer_id \
-                and target['contact_permission'] == 'do_not_contact':
-            # The target member already stopped the customer owning this Sela
-            # source.  Only the transferred account's own matching outreach row
-            # lets the stale profile keep suppressing it; without one no second
-            # profile row may carry the same source id, so refuse the transfer
-            # instead of dropping either explicit stop fact.
-            linked = account_id is not None and bool(conn.execute(
-                '''SELECT 1 FROM trosa.outreach_messages m
-                    WHERE m.account_id=?
-                      AND COALESCE(m.legacy_payload->>'external_source', '')=?
-                      AND COALESCE(m.legacy_payload->>'external_id', '')=?''',
-                (account_id, row['source'], row['source_id'])).fetchone())
-            if linked:
-                continue
-            raise ValueError(
-                '目标成员已有同一 Sela 来源编号的停联档案且指向另一客户，被转交客户也没有可关联的'
-                '外联记录；请先合并重复客户或处理重复来源后再转交')
-        if stopped and target['customer_id'] != new_customer_id:
-            conn.execute(
-                '''UPDATE trosa.agent_prospect_profiles
-                      SET customer_id=?, contact_permission='do_not_contact',
-                          suppression_reason=?, suppression_at=?,
-                          updated_at=to_char(now(), 'YYYY-MM-DD HH24:MI:SS')
-                    WHERE organization_id=trosa.compat_org_id() AND id=?''',
-                (new_customer_id, row['suppression_reason'] or '',
-                 row['suppression_at'] or '', target['id']))
-        elif stopped and target['contact_permission'] != 'do_not_contact':
-            conn.execute(
-                '''UPDATE trosa.agent_prospect_profiles
-                      SET contact_permission='do_not_contact', suppression_reason=?,
-                          suppression_at=?, updated_at=to_char(now(), 'YYYY-MM-DD HH24:MI:SS')
-                    WHERE organization_id=trosa.compat_org_id() AND id=?''',
-                (row['suppression_reason'] or '', row['suppression_at'] or '', target['id']))
+                  AND legacy_user_id=? AND source=? AND source_id=?
+                LIMIT 1''',
+            (to_user, profile['source'], profile['source_id'])).fetchone()
+        if row is not None:
+            return True
+    return False
+
+
+def _move_prospect_profiles(conn: Any, profiles: list[dict], to_user: str,
+                            new_customer_id: int) -> None:
+    for profile in profiles:
         conn.execute(
-            'DELETE FROM trosa.agent_prospect_profiles '
-            'WHERE organization_id=trosa.compat_org_id() AND id=?', (row['id'],))
+            '''UPDATE trosa.agent_prospect_profiles
+                  SET legacy_user_id=?, customer_id=?,
+                      updated_at=to_char(now(), 'YYYY-MM-DD HH24:MI:SS')
+                WHERE organization_id=trosa.compat_org_id() AND id=?''',
+            (to_user, new_customer_id, profile['id']))
 
 
 def update_task(

@@ -1521,7 +1521,7 @@ def _canonical_account_id(conn, customer_id, user=None):
 
 
 
-def _agent_gateway_receipt_read(conn, action, idempotency_key):
+def _agent_gateway_receipt_read(conn, action, idempotency_key, user=None):
     """Read one Agent Gateway idempotency receipt from canonical audit."""
     if not postgres_mode():
         row = conn.execute(
@@ -1539,7 +1539,7 @@ def _agent_gateway_receipt_read(conn, action, idempotency_key):
             WHERE organization_id=trosa.compat_org_id()
               AND legacy_user_id=? AND action=? AND idempotency_key=?
             LIMIT 1''',
-        (_db_scope_user(), action, idempotency_key),
+        (str(user or _db_scope_user()), action, idempotency_key),
     ).fetchone()
     if not row:
         return None
@@ -1549,11 +1549,11 @@ def _agent_gateway_receipt_read(conn, action, idempotency_key):
 
 
 def _agent_gateway_receipt_write(conn, action, idempotency_key, request_sha256,
-                                 response, created_at=None):
+                                 response, created_at=None, user=None):
     """Persist an Agent Gateway receipt and its old integer projection."""
     created_at = created_at or _calendar_now_text()
     response_json = _json_text(response)
-    user = _db_scope_user()
+    user = str(user or _db_scope_user())
     if not postgres_mode():
         # Upsert on purpose: a receipt whose action has been undone is reissued
         # by a fresh execution, so writing the same key again must replace the
@@ -18651,12 +18651,21 @@ def transfer_customer_owner(customer_id):
     if not postgres_mode():
         return jsonify({'error': '客户转移仅在正式 PostgreSQL 模式可用'}), 400
     payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({'error': '请求无效'}), 400
     to_user = str(payload.get('to_user') or '').strip().lower()
     from_user = str(payload.get('from_user') or '').strip().lower()
     if not to_user:
         return jsonify({'error': '缺少目标负责人'}), 400
     if to_user not in USERS or not USERS[to_user].get('active', True):
         return jsonify({'error': '目标负责人不存在或已停用'}), 400
+    header_key = str(request.headers.get('X-Idempotency-Key') or '').strip()
+    body_key = str(payload.get('idempotency_key') or '').strip()
+    if header_key and body_key and header_key != body_key:
+        return jsonify({'error': '幂等键请求头与正文不一致'}), 400
+    idempotency_key = header_key or body_key
+    if idempotency_key and not re.fullmatch(r'[A-Za-z0-9:._-]{1,200}', idempotency_key):
+        return jsonify({'error': '幂等键格式无效'}), 400
     previous_user = get_current_user()
     acting_as_admin = bool(from_user and from_user != g.current_user)
     if acting_as_admin:
@@ -18671,9 +18680,27 @@ def transfer_customer_owner(customer_id):
         set_db_user(from_user)
     elif to_user == g.current_user:
         return jsonify({'error': '目标负责人不能是当前负责人'}), 400
+    owner = from_user if acting_as_admin else str(g.current_user)
+    request_hash = hashlib.sha256(json.dumps({
+        'owner': owner, 'customer_id': int(customer_id), 'to_user': to_user,
+    }, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
+    receipt_action = 'customer_transfer' if idempotency_key else 'customer_transfer_auto'
+    receipt_key = idempotency_key or f'{int(customer_id)}:{to_user}'
     try:
         conn = get_db()
         try:
+            receipt = _agent_gateway_receipt_read(conn, receipt_action, receipt_key, user=owner)
+            if receipt:
+                if receipt['request_sha256'] != request_hash:
+                    raise CrmWriteError('幂等键已用于其他转交请求', 409)
+                if not idempotency_key and _canonical_account_id(conn, int(customer_id), user=owner) is not None:
+                    raise CrmWriteError(
+                        '该客户编号已转交过，当前编号属于另一客户；如需转交新客户，请重新发起并附带新的幂等键',
+                        409,
+                    )
+                conn.rollback()
+                conn.close()
+                return jsonify(json.loads(receipt['response_json']))
             row = _customer_record(conn, customer_id)
             if not row:
                 conn.close()
@@ -18682,6 +18709,15 @@ def transfer_customer_owner(customer_id):
             new_customer_id = _transfer_customer(conn, customer_id=customer_id, to_user=to_user)
             legacy_map = _remap_legacy_transfer_map(conn, old_legacy_map, to_user)
             _transfer_customer_ai_thread(conn, customer_id, new_customer_id, to_user, legacy_map)
+            response = {'message': f'客户已转移给 {to_user}', 'customer_id': new_customer_id}
+            now = _calendar_now_text()
+            _agent_gateway_receipt_write(
+                conn, 'customer_transfer_auto', f'{int(customer_id)}:{to_user}',
+                request_hash, response, now, user=owner)
+            if idempotency_key:
+                _agent_gateway_receipt_write(
+                    conn, 'customer_transfer', idempotency_key, request_hash,
+                    response, now, user=owner)
             conn.commit()
         except CrmWriteError as error:
             conn.rollback()
@@ -18705,7 +18741,7 @@ def transfer_customer_owner(customer_id):
     if acting_as_admin:
         details += f'（管理员 {g.current_user} 代办）'
     log_operation('TRANSFER', 'customer', customer_id, details)
-    return jsonify({'message': f'客户已转移给 {to_user}', 'customer_id': new_customer_id})
+    return jsonify(response)
 
 
 @app.route('/api/customers/<int:customer_id>/permanent', methods=['DELETE'])

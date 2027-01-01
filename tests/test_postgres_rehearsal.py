@@ -1226,6 +1226,297 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
              moved_profile['contact_permission']),
             ('kelley', new_customer_id, 'do_not_contact'))
 
+    def _transfer_profile_customer(self, member, *, name, company, source_id=None,
+                                   permission='allowed', tag='', outreach=False):
+        import db
+        import trosa_domain
+
+        db.set_db_user(member)
+        conn = db.get_db()
+        try:
+            cid = trosa_domain.create_customer(conn, values={
+                'name': name, 'company': company, 'country': 'US', 'website': ''})
+            account = str(conn.execute(
+                '''SELECT account_id FROM trosa.account_legacy_refs
+                    WHERE organization_id=trosa.compat_org_id()
+                      AND legacy_user_id=? AND legacy_customer_id=?''', (member, cid)).fetchone()[0])
+            if source_id:
+                conn.execute(
+                    "INSERT INTO trosa.agent_prospect_profiles "
+                    "(organization_id, legacy_user_id, source, source_id, customer_id, research_json, "
+                    "legal_name_key, registration_key, address_key, transport_json, contact_permission, "
+                    "suppression_reason, suppression_at) "
+                    "VALUES (trosa.compat_org_id(), ?, 'sela', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (member, source_id, cid, json.dumps({'company': tag, 'note': tag + ' research'}),
+                     f'LEGAL-{tag}', f'REG-{tag}', f'ADDR-{tag}', json.dumps({'channel': tag}), permission,
+                     f'{tag} stop reason' if permission == 'do_not_contact' else '',
+                     '2026-12-01 10:00:00' if permission == 'do_not_contact' else ''))
+            if outreach:
+                conn.execute(
+                    'INSERT INTO trosa.outreach_messages '
+                    '(id, account_id, subject, body, sent_at, reply_status, legacy_payload) '
+                    "VALUES (gen_random_uuid(), ?, '报价', '正文', now(), 'replied', ?::jsonb)",
+                    (account, json.dumps({'external_source': 'sela', 'external_id': source_id})))
+            conn.commit()
+            return cid, account
+        finally:
+            conn.close()
+            db.set_db_user('hamid')
+
+    def _transfer_snapshot_for(self, source_id, account_ids):
+        snapshot = {
+            'profiles': [dict(row) for row in self.connection.execute(
+                'SELECT * FROM trosa.agent_prospect_profiles '
+                'WHERE organization_id=trosa.compat_org_id() AND source=? AND source_id=? '
+                'ORDER BY legacy_user_id, id', ('sela', source_id)).fetchall()],
+            'accounts': [],
+            'refs': [],
+        }
+        for account_id in sorted(account_ids):
+            snapshot['accounts'].append(dict(self.connection.execute(
+                'SELECT id, owner_user_id, company_id, display_name, deleted_at, updated_at '
+                'FROM trosa.accounts WHERE id=?', (account_id,)).fetchone()))
+            snapshot['refs'].extend(dict(row) for row in self.connection.execute(
+                'SELECT organization_id, legacy_user_id, legacy_customer_id, account_id, source_db, '
+                'legacy_payload FROM trosa.account_legacy_refs WHERE account_id=? '
+                'ORDER BY legacy_user_id, legacy_customer_id', (account_id,)).fetchall())
+        return snapshot
+
+    def _login_client(self, module, user):
+        client = module.app.test_client()
+        response = client.post('/api/auth/login', json={'user': user})
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        return client
+
+    def test_transfer_conflict_http_keeps_both_profiles_and_does_not_leak(self):
+        import db
+        import trosa_domain
+
+        module = self._app_module()
+        module.schedule_safety_backup = lambda *_args, **_kwargs: None
+        module.refresh_users_registry()
+        source_id = 'conflict-' + uuid.uuid4().hex[:8]
+        target_cid, target_account = self._transfer_profile_customer(
+            'amy', name='Company B Contact', company='公司B 私密客户 ' + uuid.uuid4().hex[:6],
+            source_id=source_id, permission='do_not_contact', tag='B', outreach=True)
+        source_cid, source_account = self._transfer_profile_customer(
+            'hamid', name='Company A Contact', company='公司A 私密客户 ' + uuid.uuid4().hex[:6],
+            source_id=source_id, permission='do_not_contact', tag='A', outreach=True)
+        before = self._transfer_snapshot_for(source_id, [source_account, target_account])
+
+        hamid = self._login_client(module, 'hamid')
+        conflict = hamid.post(f'/api/customers/{source_cid}/transfer', json={'to_user': 'amy'})
+        self.assertEqual(conflict.status_code, 409, conflict.get_data(as_text=True))
+        body = json.dumps(conflict.get_json(), ensure_ascii=False)
+        self.assertIn('冲突', body)
+        self.assertIn('人工核对', body)
+        for private in ('公司B 私密客户', 'B research', 'LEGAL-B', 'REG-B', 'ADDR-B',
+                        'B stop reason', '{"channel": "B"}'):
+            self.assertNotIn(private, body)
+        self.assertEqual(self._transfer_snapshot_for(source_id, [source_account, target_account]), before)
+        repeat = hamid.post(f'/api/customers/{source_cid}/transfer', json={'to_user': 'amy'})
+        self.assertEqual((repeat.status_code, repeat.get_json()), (409, conflict.get_json()))
+        self.assertEqual(self._transfer_snapshot_for(source_id, [source_account, target_account]), before)
+
+        # Admin proxy on behalf of amy transferring her customer to hamid: hamid
+        # already owns the same source id, so this is the same identity conflict.
+        admin = self._login_client(module, 'hamid')
+        proxy_conflict = admin.post(f'/api/customers/{target_cid}/transfer',
+                                    json={'from_user': 'amy', 'to_user': 'hamid'})
+        self.assertEqual(proxy_conflict.status_code, 409, proxy_conflict.get_data(as_text=True))
+        proxy_body = json.dumps(proxy_conflict.get_json(), ensure_ascii=False)
+        self.assertIn('冲突', proxy_body)
+        for private in ('公司A 私密客户', 'A research', 'LEGAL-A', 'REG-A', 'ADDR-A', 'A stop reason'):
+            self.assertNotIn(private, proxy_body)
+        self.assertEqual(self._transfer_snapshot_for(source_id, [source_account, target_account]), before)
+
+        kelley = self._login_client(module, 'kelley')
+        denied = kelley.post(f'/api/customers/{target_cid}/transfer',
+                             json={'from_user': 'amy', 'to_user': 'kelley'})
+        self.assertEqual(denied.status_code, 403, denied.get_data(as_text=True))
+        not_owned = kelley.post(f'/api/customers/{target_cid}/transfer', json={'to_user': 'hamid'})
+        self.assertEqual(not_owned.status_code, 404, not_owned.get_data(as_text=True))
+        self.assertEqual(self._transfer_snapshot_for(source_id, [source_account, target_account]), before)
+
+    def test_transfer_conflict_resolved_retry_idempotent_and_old_id_reuse(self):
+        import db
+        import trosa_domain
+
+        module = self._app_module()
+        module.schedule_safety_backup = lambda *_args, **_kwargs: None
+        module.refresh_users_registry()
+        source_id = 'resolve-' + uuid.uuid4().hex[:8]
+        target_cid, target_account = self._transfer_profile_customer(
+            'amy', name='Amy Target', company='艾米目标公司 ' + uuid.uuid4().hex[:6],
+            source_id=source_id, permission='allowed', tag='B')
+        source_cid, source_account = self._transfer_profile_customer(
+            'hamid', name='Company A Contact', company='公司A 转交公司 ' + uuid.uuid4().hex[:6],
+            source_id=source_id, permission='do_not_contact', tag='A')
+        before = self._transfer_snapshot_for(source_id, [source_account, target_account])
+
+        hamid = self._login_client(module, 'hamid')
+        key = '005a-resolve-retry-1'
+        conflict = hamid.post(f'/api/customers/{source_cid}/transfer',
+                              json={'to_user': 'amy', 'idempotency_key': key})
+        self.assertEqual(conflict.status_code, 409, conflict.get_data(as_text=True))
+        self.assertEqual(self._transfer_snapshot_for(source_id, [source_account, target_account]), before)
+
+        # Isolated sample: a human removes the duplicate target profile, then retries.
+        db.set_db_user('amy')
+        aconn = db.get_db()
+        try:
+            aconn.execute(
+                'DELETE FROM trosa.agent_prospect_profiles '
+                'WHERE organization_id=trosa.compat_org_id() AND legacy_user_id=? AND source_id=?',
+                ('amy', source_id))
+            aconn.commit()
+        finally:
+            aconn.close()
+            db.set_db_user('hamid')
+
+        moved = hamid.post(f'/api/customers/{source_cid}/transfer',
+                           json={'to_user': 'amy', 'idempotency_key': key})
+        self.assertEqual(moved.status_code, 200, moved.get_data(as_text=True))
+        new_cid = int(moved.get_json()['customer_id'])
+        self.assertEqual(str(self.connection.execute(
+            '''SELECT account_id FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='amy' AND legacy_customer_id=?''', (new_cid,)).fetchone()['account_id']),
+            source_account)
+        self.assertIsNone(self.connection.execute(
+            '''SELECT 1 FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='hamid' AND legacy_customer_id=?''', (source_cid,)).fetchone())
+        moved_profile = dict(self.connection.execute(
+            'SELECT * FROM trosa.agent_prospect_profiles '
+            'WHERE organization_id=trosa.compat_org_id() AND source_id=?', (source_id,)).fetchone())
+        self.assertEqual((moved_profile['legacy_user_id'], moved_profile['customer_id'],
+                          moved_profile['contact_permission'], moved_profile['research_json'],
+                          moved_profile['legal_name_key'], moved_profile['transport_json']),
+                         ('amy', new_cid, 'do_not_contact', '{"company": "A", "note": "A research"}',
+                          'LEGAL-A', '{"channel": "A"}'))
+
+        # Lost receipt retry: same key replays the original response, no second move.
+        replay = hamid.post(f'/api/customers/{source_cid}/transfer',
+                            json={'to_user': 'amy', 'idempotency_key': key})
+        self.assertEqual((replay.status_code, replay.get_json()), (200, moved.get_json()))
+        self.assertEqual(self.connection.execute(
+            'SELECT count(*) FROM trosa.agent_prospect_profiles '
+            'WHERE organization_id=trosa.compat_org_id() AND source_id=?', (source_id,)).fetchone()[0], 1)
+        self.assertEqual(self.connection.execute(
+            'SELECT count(*) FROM trosa.account_legacy_refs '
+            'WHERE organization_id=trosa.compat_org_id() AND account_id=?', (source_account,)).fetchone()[0], 1)
+
+        # Old customer id reused by a brand new customer: the replay must not move it.
+        reuse_cid, reuse_account = self._transfer_profile_customer(
+            'hamid', name='Reuse New Customer', company='复用编号新公司 ' + uuid.uuid4().hex[:6],
+            tag='N')
+        self.assertEqual(reuse_cid, source_cid)
+        replay_after_reuse = hamid.post(f'/api/customers/{source_cid}/transfer',
+                                        json={'to_user': 'amy', 'idempotency_key': key})
+        self.assertEqual((replay_after_reuse.status_code, replay_after_reuse.get_json()),
+                         (200, moved.get_json()))
+        self.assertEqual(str(self.connection.execute(
+            '''SELECT account_id FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='hamid' AND legacy_customer_id=?''', (reuse_cid,)).fetchone()['account_id']),
+            reuse_account)
+        self.assertIsNone(self.connection.execute(
+            '''SELECT 1 FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='amy' AND account_id=?''', (reuse_account,)).fetchone())
+        auto_retry_after_reuse = hamid.post(f'/api/customers/{source_cid}/transfer',
+                                            json={'to_user': 'amy'})
+        self.assertEqual(auto_retry_after_reuse.status_code, 409,
+                         auto_retry_after_reuse.get_data(as_text=True))
+        self.assertEqual(str(self.connection.execute(
+            '''SELECT account_id FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='hamid' AND legacy_customer_id=?''', (reuse_cid,)).fetchone()['account_id']),
+            reuse_account)
+
+        # A fresh idempotency key is a new transfer request for the reused-id customer.
+        new_key = '005a-new-customer-transfer-1'
+        fresh = hamid.post(f'/api/customers/{reuse_cid}/transfer',
+                           json={'to_user': 'amy', 'idempotency_key': new_key})
+        self.assertEqual(fresh.status_code, 200, fresh.get_data(as_text=True))
+        fresh_cid = int(fresh.get_json()['customer_id'])
+        self.assertEqual(str(self.connection.execute(
+            '''SELECT account_id FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='amy' AND legacy_customer_id=?''', (fresh_cid,)).fetchone()['account_id']),
+            reuse_account)
+
+        # No-key transfer: lost-receipt retry replays; reused id retry is refused safely.
+        no_key_cid, no_key_account = self._transfer_profile_customer(
+            'hamid', name='No Key Customer', company='无幂等键公司 ' + uuid.uuid4().hex[:6], tag='K')
+        first_no_key = hamid.post(f'/api/customers/{no_key_cid}/transfer', json={'to_user': 'kelley'})
+        self.assertEqual(first_no_key.status_code, 200, first_no_key.get_data(as_text=True))
+        retry_no_key = hamid.post(f'/api/customers/{no_key_cid}/transfer', json={'to_user': 'kelley'})
+        self.assertEqual((retry_no_key.status_code, retry_no_key.get_json()),
+                         (200, first_no_key.get_json()))
+        reused_no_key_cid, reused_no_key_account = self._transfer_profile_customer(
+            'hamid', name='No Key Reuse', company='无幂等键复用公司 ' + uuid.uuid4().hex[:6], tag='R')
+        self.assertEqual(reused_no_key_cid, no_key_cid)
+        blocked = hamid.post(f'/api/customers/{no_key_cid}/transfer', json={'to_user': 'kelley'})
+        self.assertEqual(blocked.status_code, 409, blocked.get_data(as_text=True))
+        self.assertEqual(str(self.connection.execute(
+            '''SELECT account_id FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='hamid' AND legacy_customer_id=?''',
+            (reused_no_key_cid,)).fetchone()['account_id']), reused_no_key_account)
+        self.assertIsNone(self.connection.execute(
+            '''SELECT 1 FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='kelley' AND account_id=?''', (reused_no_key_account,)).fetchone())
+
+    def test_transfer_midflight_failure_rolls_back_and_retry_succeeds(self):
+        import db
+        import trosa_domain
+
+        module = self._app_module()
+        module.schedule_safety_backup = lambda *_args, **_kwargs: None
+        module.refresh_users_registry()
+        source_id = 'midfail-' + uuid.uuid4().hex[:8]
+        source_cid, source_account = self._transfer_profile_customer(
+            'hamid', name='Midflight Customer', company='中途失败公司 ' + uuid.uuid4().hex[:6],
+            source_id=source_id, permission='do_not_contact', tag='M')
+        before = self._transfer_snapshot_for(source_id, [source_account])
+        hamid = self._login_client(module, 'hamid')
+        key = '005a-midflight-1'
+
+        with mock.patch.object(module, '_transfer_customer_ai_thread',
+                               side_effect=ValueError('模拟中途失败')):
+            failed = hamid.post(f'/api/customers/{source_cid}/transfer',
+                                json={'to_user': 'amy', 'idempotency_key': key})
+        self.assertEqual(failed.status_code, 409, failed.get_data(as_text=True))
+        self.assertEqual(self._transfer_snapshot_for(source_id, [source_account]), before)
+        self.assertEqual(self.connection.execute(
+            "SELECT count(*) FROM audit.agent_gateway_idempotency "
+            "WHERE organization_id=trosa.compat_org_id() AND action IN "
+            "('customer_transfer', 'customer_transfer_auto') AND idempotency_key IN (?, ?)",
+            (key, f'{source_cid}:amy')).fetchone()[0], 0)
+
+        with mock.patch.object(trosa_domain, '_move_prospect_profiles',
+                               side_effect=RuntimeError('模拟档案迁移失败')):
+            failed_move = hamid.post(f'/api/customers/{source_cid}/transfer',
+                                     json={'to_user': 'amy', 'idempotency_key': key})
+        self.assertEqual(failed_move.status_code, 500, failed_move.get_data(as_text=True))
+        self.assertEqual(self._transfer_snapshot_for(source_id, [source_account]), before)
+
+        retry = hamid.post(f'/api/customers/{source_cid}/transfer',
+                           json={'to_user': 'amy', 'idempotency_key': key})
+        self.assertEqual(retry.status_code, 200, retry.get_data(as_text=True))
+        new_cid = int(retry.get_json()['customer_id'])
+        self.assertEqual(str(self.connection.execute(
+            '''SELECT account_id FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='amy' AND legacy_customer_id=?''', (new_cid,)).fetchone()['account_id']),
+            source_account)
+        replay = hamid.post(f'/api/customers/{source_cid}/transfer',
+                            json={'to_user': 'amy', 'idempotency_key': key})
+        self.assertEqual((replay.status_code, replay.get_json()), (200, retry.get_json()))
+
     def test_attachment_transfer_migration_repairs_prior_transfers_and_replays(self):
         """Rows orphaned by an older transfer are re-keyed; replaying is a no-op."""
         import db
