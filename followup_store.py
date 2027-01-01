@@ -110,9 +110,11 @@ def do_not_contact_account_ids(conn, member=None):
     """Accounts whose customer record explicitly says ``do_not_contact``.
 
     Association uses only the stored keys: the profile's organization, member
-    and legacy customer id resolve to that member's own account.  Never by
-    name or company; a profile row of another member or organization is not
-    applied to this member's suggestions.
+    and legacy customer id resolve to that member's own account.  A transferred
+    customer keeps the same account and Sela source id on its outreach rows, so
+    the profile's ``source_id`` still reaches that account after the legacy
+    member key was re-keyed.  Never by name or company; a profile row of another
+    organization is ignored.
     """
     user = str(member or scope_user())
     if is_postgres():
@@ -125,13 +127,35 @@ def do_not_contact_account_ids(conn, member=None):
                   AND ref.legacy_customer_id = p.customer_id
                 WHERE p.organization_id = trosa.compat_org_id()
                   AND p.legacy_user_id = ?
-                  AND p.contact_permission = 'do_not_contact' ''',
+                  AND p.contact_permission = 'do_not_contact'
+                UNION
+               SELECT DISTINCT m.account_id AS account_id
+                 FROM trosa.agent_prospect_profiles p
+                 JOIN trosa.accounts a
+                   ON a.organization_id = p.organization_id
+                 JOIN trosa.outreach_messages m
+                   ON m.account_id = a.id
+                WHERE p.organization_id = trosa.compat_org_id()
+                  AND p.contact_permission = 'do_not_contact'
+                  AND COALESCE(p.source, '') <> ''
+                  AND COALESCE(p.source_id, '') <> ''
+                  AND COALESCE(m.legacy_payload->>'external_source', '') <> ''
+                  AND m.legacy_payload->>'external_source' = p.source
+                  AND COALESCE(m.legacy_payload->>'external_id', '') <> ''
+                  AND m.legacy_payload->>'external_id' = p.source_id''',
             [user]).fetchall()
         return {str(dict(r)['account_id']) for r in rows}
     rows = conn.execute(
         '''SELECT DISTINCT customer_id
              FROM agent_prospect_profiles
-            WHERE legacy_user_id = ? AND contact_permission = 'do_not_contact' ''',
+            WHERE legacy_user_id = ? AND contact_permission = 'do_not_contact'
+            UNION
+           SELECT DISTINCT o.customer_id
+             FROM agent_prospect_profiles p
+             JOIN outreach_emails o
+               ON o.external_source = p.source AND o.external_id = p.source_id
+            WHERE p.contact_permission = 'do_not_contact'
+              AND COALESCE(p.source, '') <> '' AND COALESCE(p.source_id, '') <> '' ''',
         [user]).fetchall()
     return {str(dict(r)['customer_id']) for r in rows}
 
