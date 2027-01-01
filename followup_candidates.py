@@ -846,7 +846,10 @@ def compute_candidates(accounts: Iterable[Any], events: Iterable[Any], open_task
     (``{account_id: [dates]}`` of recent ignores), ``launch_date`` (day the
     feature was switched on; the first days use the smaller cap), ``r3_released_this_week``
     (R3 already shown this ISO week), ``mails`` / ``inbox`` (``{account_id: [rows]}``
-    used only to decide who is Sela-only), ``human_owned_ids`` (override).
+    used only to decide who is Sela-only), ``human_owned_ids`` (override),
+    ``do_not_contact_account_ids`` (accounts whose customer record explicitly says
+    stop contacting; only R1 - the customer wrote and nobody answered - can still
+    prompt, proactive R2/R3/R4/R5 are not proposed).
 
     Optional account field ``name`` enables the same-name duplicate guard (skipped for accounts
     without one).  ``peer_last_contact`` maps a customer name to the day of its newest record
@@ -861,7 +864,8 @@ def scan(accounts: Iterable[Any], events: Iterable[Any], open_task_account_ids: 
          launch_date: date | None = None, r3_released_this_week: int = 0,
          mails: Mapping[Any, list] | None = None, inbox: Mapping[Any, list] | None = None,
          human_owned_ids: Iterable[Any] | None = None,
-         peer_last_contact: Mapping[str, Any] | None = None) -> ScanResult:
+         peer_last_contact: Mapping[str, Any] | None = None,
+         do_not_contact_account_ids: Iterable[Any] = ()) -> ScanResult:
     """Same as :func:`compute_candidates` but also reports what was held back and why."""
     cfg = merge_params(params) if params is not None else merge_params()
     tz = ZoneInfo(cfg['timezone'])
@@ -873,6 +877,7 @@ def scan(accounts: Iterable[Any], events: Iterable[Any], open_task_account_ids: 
         excluded[reason] = excluded.get(reason, 0) + 1
 
     open_tasks = set(open_task_account_ids)
+    stopped_accounts = {str(value) for value in do_not_contact_account_ids}
     muted_keys = {tuple(k) for k in muted}
     human_override = set(human_owned_ids) if human_owned_ids is not None else None
     ignore_window = timedelta(days=int(cfg['limits']['ignore_window_days']))
@@ -937,16 +942,24 @@ def scan(accounts: Iterable[Any], events: Iterable[Any], open_task_account_ids: 
             exclude('ignored_twice')
             continue
 
+        stopped = str(account_id) in stopped_accounts
         fired: list[Candidate] = []
         last_day = rows[-1]['_day']
         last_is_misread = bool(rows[-1].get('_buyer_misread'))
+        r3 = None
         if last_is_misread:
             # The letter treated us as the buyer.  R5 is the only prompt it gets;
             # the ordinary no-reply cadence would say the wrong thing.
-            r5 = _rule_r5(account_id, rows, today, cfg)
-            if r5 is not None:
-                fired.append(r5)
-            r3 = None
+            if not stopped:
+                r5 = _rule_r5(account_id, rows, today, cfg)
+                if r5 is not None:
+                    fired.append(r5)
+        elif stopped:
+            # An explicit stop-contact is a business fact: proactive follow-up
+            # (R2/R3/R4/R5) stays off; a customer who writes in is still handled.
+            r1 = _rule_r1(account_id, rows, today, cfg)
+            if r1 is not None:
+                fired.append(r1)
         else:
             for rule_fn in (_rule_r1, _rule_r2, _rule_r4):
                 candidate = rule_fn(account_id, rows, today, cfg)
@@ -966,7 +979,7 @@ def scan(accounts: Iterable[Any], events: Iterable[Any], open_task_account_ids: 
         else:
             r4_support_only = False
         if not fired:
-            exclude('no_rule_matched')
+            exclude('do_not_contact' if stopped else 'no_rule_matched')
             continue
         for c in fired:
             result.fired[c.rule] = result.fired.get(c.rule, 0) + 1
