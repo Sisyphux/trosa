@@ -1,6 +1,6 @@
-# Trosa 桌面端 · 本机试用
+# Trosa 桌面端 · 测试版
 
-使用 ~/Workspace/trosa-worktrees/desktop-ui。桌面「Trosa 本机版」调用 desktop/打开Trosa.command，同时加载本目录的 Electron 外壳和 app/static 页面。普通安装包自带页面，版本号相同也可能是旧内容。
+使用 ~/Workspace/trosa-worktrees/desktop-ui。桌面「Trosa 测试版」调用 desktop/打开Trosa.command，同时加载本目录的 Electron 外壳和 app/static 页面。普通安装包自带页面，版本号相同也可能是旧内容。
 
 复用现有窗口。页面改动在确认无未保存内容后刷新，外壳改动需安全退出再从上述入口打开。核对进程来源、TROSA_LOCAL_UI 和当次日志，确认目标操作。不要强退、强刷或并行启动第二份。日常试用也提交并推送到 agent/desktop-ui，不升版、不打包、不发布。
 
@@ -10,7 +10,7 @@
 
 正式版和测试版是两个独立 App，共用这套代码和同一个真实服务 https://app.trosa.space ，可以同时运行，登录态、窗口位置、草稿互不串。由 `src/core.js` 的 `resolveChannel` 决定，默认正式版；测试入口带 `TROSA_CHANNEL=dev`。
 
-| | 正式版（打包的 Trosa.app） | 测试版（桌面「Trosa 本机版」） |
+| | 正式版（打包的 Trosa.app） | 测试版（桌面「Trosa 测试版」） |
 | --- | --- | --- |
 | 启动 | 打包安装后直接打开 | desktop/打开Trosa.command，源码 Electron 壳 + 本工作树 app/static |
 | 包标识 | `space.trosa.desktop` | `space.trosa.desktop.dev` |
