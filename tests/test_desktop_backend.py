@@ -260,6 +260,314 @@ class DesktopBackendTest(unittest.TestCase):
         finally:
             conn.close()
 
+    # ---- explicit task completion contract ----
+
+    def task_done(self, task_id, user='hamid'):
+        conn = self.db_conn(user)
+        try:
+            row = conn.execute('SELECT is_done FROM reminders WHERE id=?', (task_id,)).fetchone()
+            return int(row[0]) if row else None
+        finally:
+            conn.close()
+
+    def communication_count(self, customer_id, user='hamid'):
+        conn = self.db_conn(user)
+        try:
+            return conn.execute(
+                'SELECT count(*) FROM follow_up_logs WHERE customer_id=? AND COALESCE(is_deleted,0)=0',
+                (customer_id,)).fetchone()[0]
+        finally:
+            conn.close()
+
+    def test_customer_tasks_advertises_explicit_completion_contract(self):
+        self.login()
+        customer_id = self.create_customer()
+        response = self.client.get(f'/api/customers/{customer_id}/tasks')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json().get('task_completion_contract'), 'explicit-v1')
+
+    def test_explicit_completion_only_completes_selected_same_day_task(self):
+        self.login()
+        customer_id = self.create_customer()
+        conn = self.db_conn()
+        try:
+            conn.execute('DROP INDEX IF EXISTS idx_reminders_one_open_follow_up_per_day')
+            conn.commit()
+        finally:
+            conn.close()
+        task_a = self.insert_reminder(customer_id, '待办 A', '2026-04-02')
+        task_b = self.insert_reminder(customer_id, '待办 B', '2026-04-02')
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': '记录 A 的沟通',
+                'direction': 'outbound',
+                'follow_date': '2026-04-02',
+                'source': 'desktop_quick_capture',
+                'complete_task_id': task_a,
+                'idempotency_key': 'explicit-same-day',
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        body = response.get_json()
+        self.assertEqual(body['completed_task']['id'], task_a)
+        self.assertEqual(body['completed_task']['title'], '待办 A')
+        self.assertEqual(self.task_done(task_a), 1)
+        self.assertEqual(self.task_done(task_b), 0)
+        self.assertEqual(self.communication_count(customer_id), 1)
+
+    def test_explicit_completion_targets_opened_task_even_when_another_is_later_due(self):
+        self.login()
+        customer_id = self.create_customer()
+        task_a = self.insert_reminder(customer_id, '较早到期的 A', '2026-04-01')
+        task_b = self.insert_reminder(customer_id, '较晚到期的 B', '2026-04-03')
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': '从 A 打开后记录',
+                'direction': 'outbound',
+                'follow_date': '2026-04-04',
+                'source': 'desktop_quick_capture',
+                'complete_task_id': task_a,
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        body = response.get_json()
+        self.assertEqual(body['completed_task']['id'], task_a)
+        self.assertEqual(self.task_done(task_a), 1)
+        self.assertEqual(self.task_done(task_b), 0)
+        undo = self.client.post(f"/api/undo/{body['undo_token']}")
+        self.assertEqual(undo.status_code, 200, undo.get_json())
+        self.assertEqual(self.task_done(task_a), 0)
+        self.assertEqual(self.task_done(task_b), 0)
+        self.assertEqual(self.communication_count(customer_id), 0)
+
+    def test_record_only_communication_leaves_due_tasks_open(self):
+        self.login()
+        customer_id = self.create_customer()
+        task_a = self.insert_reminder(customer_id, '待办 A', '2026-04-02')
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': '仅记录沟通',
+                'direction': 'outbound',
+                'follow_date': '2026-04-02',
+                'source': 'desktop_quick_capture',
+                'complete_task_id': None,
+                'idempotency_key': 'record-only-1',
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        body = response.get_json()
+        self.assertIsNone(body['completed_task'])
+        self.assertEqual(self.task_done(task_a), 0)
+        self.assertEqual(self.communication_count(customer_id), 1)
+        undo = self.client.post(f"/api/undo/{body['undo_token']}")
+        self.assertEqual(undo.status_code, 200, undo.get_json())
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.task_done(task_a), 0)
+
+    def test_explicit_completion_rejects_foreign_or_invalid_task_without_side_effects(self):
+        self.login()
+        customer_one = self.create_customer('客户一')
+        task_a = self.insert_reminder(customer_one, '客户一的待办', '2026-04-02')
+        customer_two = self.create_customer('客户二')
+        foreign = self.client.post(
+            f'/api/customers/{customer_two}/follow_history',
+            json={
+                'activity_content': '跨客户提交',
+                'direction': 'outbound',
+                'follow_date': '2026-04-02',
+                'source': 'desktop_quick_capture',
+                'complete_task_id': task_a,
+                'idempotency_key': 'foreign-task-1',
+            },
+        )
+        self.assertEqual(foreign.status_code, 409, foreign.get_json())
+        self.assertEqual(foreign.get_json().get('code'), 'task_conflict')
+        self.assertEqual(self.communication_count(customer_two), 0)
+        self.assertEqual(self.communication_count(customer_one), 0)
+        self.assertEqual(self.task_done(task_a), 0)
+        for bad in (0, -3, True, 'abc', 1.5):
+            response = self.client.post(
+                f'/api/customers/{customer_one}/follow_history',
+                json={
+                    'activity_content': '非法编号',
+                    'direction': 'outbound',
+                    'follow_date': '2026-04-02',
+                    'source': 'desktop_quick_capture',
+                    'complete_task_id': bad,
+                    'idempotency_key': f'bad-task-{bad}',
+                },
+            )
+            self.assertEqual(response.status_code, 400, (bad, response.get_json()))
+        self.assertEqual(self.communication_count(customer_one), 0)
+        self.assertEqual(self.task_done(task_a), 0)
+
+    def test_explicit_completion_conflict_when_task_completed_by_someone_else(self):
+        self.login()
+        customer_id = self.create_customer()
+        task_a = self.insert_reminder(customer_id, '待办 A', '2026-04-02')
+        task_b = self.insert_reminder(customer_id, '待办 B', '2026-04-03')
+        completed = self.client.put(
+            f'/api/reminders/{task_a}',
+            json={'activity_content': '他人已完成 A', 'direction': 'outbound'},
+        )
+        self.assertEqual(completed.status_code, 200, completed.get_json())
+        before_logs = self.communication_count(customer_id)
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': '再次从 A 打开后记录',
+                'direction': 'outbound',
+                'follow_date': '2026-04-04',
+                'source': 'desktop_quick_capture',
+                'complete_task_id': task_a,
+                'idempotency_key': 'completed-elsewhere-1',
+            },
+        )
+        self.assertEqual(response.status_code, 409, response.get_json())
+        self.assertEqual(response.get_json().get('code'), 'task_conflict')
+        self.assertEqual(self.communication_count(customer_id), before_logs)
+        self.assertEqual(self.task_done(task_a), 1)
+        self.assertEqual(self.task_done(task_b), 0)
+
+    def test_explicit_completion_follows_rescheduled_task_identity(self):
+        self.login()
+        customer_id = self.create_customer()
+        task_a = self.insert_reminder(customer_id, '待办 A', '2026-04-01')
+        task_b = self.insert_reminder(customer_id, '待办 B', '2026-04-03')
+        moved = self.client.post(
+            f'/api/reminders/{task_a}/reschedule',
+            json={'remind_date': '2026-04-05', 'customer_id': customer_id},
+        )
+        self.assertEqual(moved.status_code, 200, moved.get_json())
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': 'A 改期后仍完成 A',
+                'direction': 'outbound',
+                'follow_date': '2026-04-04',
+                'source': 'desktop_quick_capture',
+                'complete_task_id': task_a,
+                'idempotency_key': 'rescheduled-task-1',
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        completed = response.get_json()['completed_task']
+        self.assertEqual(completed['id'], task_a)
+        self.assertEqual(str(completed['remind_date'])[:10], '2026-04-05')
+        self.assertEqual(self.task_done(task_a), 1)
+        self.assertEqual(self.task_done(task_b), 0)
+
+    def test_explicit_completion_replay_keeps_receipt_and_undo_without_duplicates(self):
+        self.login()
+        customer_id = self.create_customer()
+        task_a = self.insert_reminder(customer_id, '待办 A', '2026-04-02')
+        task_b = self.insert_reminder(customer_id, '待办 B', '2026-04-03')
+        payload = {
+            'activity_content': '显式完成 A 并安排下一步',
+            'direction': 'outbound',
+            'follow_date': '2026-04-04',
+            'source': 'desktop_quick_capture',
+            'complete_task_id': task_a,
+            'next_task': '下一步 C',
+            'next_follow_up': '2026-04-10',
+            'idempotency_key': 'explicit-replay-1',
+        }
+        first = self.client.post(f'/api/customers/{customer_id}/follow_history', json=payload)
+        self.assertEqual(first.status_code, 200, first.get_json())
+        first_body = first.get_json()
+        self.assertEqual(first_body['completed_task']['id'], task_a)
+        self.assertTrue(first_body.get('undo_token'))
+        self.assertTrue(first_body.get('task_id'))
+        retry = self.client.post(f'/api/customers/{customer_id}/follow_history', json=payload)
+        self.assertEqual(retry.status_code, 200, retry.get_json())
+        retry_body = retry.get_json()
+        self.assertTrue(retry_body.get('duplicate'))
+        self.assertEqual(retry_body['id'], first_body['id'])
+        self.assertEqual(retry_body['completed_task']['id'], task_a)
+        self.assertEqual(retry_body['undo_token'], first_body['undo_token'])
+        self.assertIsNone(retry_body.get('task_id'))
+        self.assertEqual(self.communication_count(customer_id), 1)
+        conn = self.db_conn()
+        try:
+            task_count = conn.execute(
+                'SELECT count(*) FROM reminders WHERE customer_id=?', (customer_id,)).fetchone()[0]
+            next_row = conn.execute(
+                "SELECT id FROM reminders WHERE customer_id=? AND title='下一步 C'", (customer_id,)).fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(task_count, 3)
+        self.assertTrue(next_row)
+        self.assertEqual(self.task_done(task_a), 1)
+        self.assertEqual(self.task_done(task_b), 0)
+        undo = self.client.post(f"/api/undo/{retry_body['undo_token']}")
+        self.assertEqual(undo.status_code, 200, undo.get_json())
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.task_done(task_a), 0)
+        self.assertEqual(self.task_done(task_b), 0)
+        conn = self.db_conn()
+        try:
+            remaining = conn.execute(
+                'SELECT count(*) FROM reminders WHERE customer_id=?', (customer_id,)).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(remaining, 2)
+
+    def test_record_only_replay_keeps_receipt_and_undo_without_duplicates(self):
+        self.login()
+        customer_id = self.create_customer()
+        task_a = self.insert_reminder(customer_id, '待办 A', '2026-04-02')
+        payload = {
+            'activity_content': '仅记录并重试',
+            'direction': 'outbound',
+            'follow_date': '2026-04-02',
+            'source': 'desktop_quick_capture',
+            'complete_task_id': None,
+            'idempotency_key': 'record-only-replay-1',
+        }
+        first = self.client.post(f'/api/customers/{customer_id}/follow_history', json=payload)
+        self.assertEqual(first.status_code, 200, first.get_json())
+        first_body = first.get_json()
+        self.assertIsNone(first_body['completed_task'])
+        self.assertTrue(first_body.get('undo_token'))
+        retry = self.client.post(f'/api/customers/{customer_id}/follow_history', json=payload)
+        self.assertEqual(retry.status_code, 200, retry.get_json())
+        retry_body = retry.get_json()
+        self.assertTrue(retry_body.get('duplicate'))
+        self.assertIsNone(retry_body['completed_task'])
+        self.assertEqual(retry_body['undo_token'], first_body['undo_token'])
+        self.assertEqual(self.communication_count(customer_id), 1)
+        self.assertEqual(self.task_done(task_a), 0)
+        undo = self.client.post(f"/api/undo/{retry_body['undo_token']}")
+        self.assertEqual(undo.status_code, 200, undo.get_json())
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.task_done(task_a), 0)
+
+    def test_explicit_completion_respects_member_scope(self):
+        self.login('hamid')
+        customer_hamid = self.create_customer('Hamid 的客户')
+        task_hamid = self.insert_reminder(customer_hamid, 'Hamid 的待办', '2026-04-02')
+        self.client.post('/api/auth/logout')
+        self.login('amy')
+        customer_amy = self.create_customer('Amy 的客户')
+        response = self.client.post(
+            f'/api/customers/{customer_amy}/follow_history',
+            json={
+                'activity_content': '成员越权尝试',
+                'direction': 'outbound',
+                'follow_date': '2026-04-02',
+                'source': 'desktop_quick_capture',
+                'complete_task_id': task_hamid,
+                'idempotency_key': 'member-scope-1',
+            },
+        )
+        self.assertEqual(response.status_code, 409, response.get_json())
+        self.assertEqual(response.get_json().get('code'), 'task_conflict')
+        self.assertEqual(self.communication_count(customer_amy, 'amy'), 0)
+        self.assertEqual(self.task_done(task_hamid, 'hamid'), 0)
+
     # ---- customer file uploads ----
 
     def _upload(self, customer_id, files, category=''):

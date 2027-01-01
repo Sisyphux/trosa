@@ -16573,7 +16573,8 @@ def get_customer_tasks(customer_id):
         return jsonify({'error': '客户不存在'}), 404
     tasks = _customer_tasks(conn, customer_id)
     conn.close()
-    return jsonify({'tasks': tasks, 'next_task': tasks[0] if tasks else None})
+    return jsonify({'tasks': tasks, 'next_task': tasks[0] if tasks else None,
+                    'task_completion_contract': TASK_COMPLETION_CONTRACT})
 
 
 @app.route('/api/customers/<int:customer_id>', methods=['GET'])
@@ -23255,10 +23256,11 @@ def edit_reminder(reminder_id):
 class CrmWriteError(Exception):
     """A validated business failure that a route can return without partial writes."""
 
-    def __init__(self, message, status=400):
+    def __init__(self, message, status=400, code=''):
         super().__init__(message)
         self.message = message
         self.status = status
+        self.code = code
 
 
 def _normalize_customer_source(value):
@@ -23742,18 +23744,62 @@ def _communication_activity_and_next(conn, customer_id, activity_id):
     return activity, next_task_row
 
 
-def _communication_replay_response(conn, customer_id, activity_id, follow_date):
+TASK_COMPLETION_CONTRACT = 'explicit-v1'
+
+
+def _communication_replayed_task(conn, customer_id, activity_id):
+    relation = 'trade_os_compat.follow_up_logs' if postgres_mode() else 'follow_up_logs'
+    row = conn.execute(
+        f'SELECT related_task_id FROM {relation} WHERE id=? AND customer_id=?',
+        (activity_id, customer_id),
+    ).fetchone()
+    task_id = row['related_task_id'] if row else None
+    if not task_id:
+        return None
+    return next((task for task in _customer_tasks(conn, customer_id, include_done=True)
+                 if int(task.get('id') or 0) == int(task_id)), None)
+
+
+def _communication_replay_undo_token(conn, activity_id):
+    if postgres_mode():
+        row = conn.execute(
+            '''SELECT token FROM audit.undo_snapshots
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id=?
+                  AND operation='RECORD_COMMUNICATION'
+                  AND target_type='follow_up_log'
+                  AND target_id=?
+                  AND status='available'
+                ORDER BY created_at DESC, id DESC LIMIT 1''',
+            (_db_scope_user(), str(activity_id)),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            '''SELECT token FROM undo_actions
+                WHERE operation='RECORD_COMMUNICATION'
+                  AND target_type='follow_up_log'
+                  AND target_id=?
+                  AND status='available'
+                ORDER BY id DESC LIMIT 1''',
+            (activity_id,),
+        ).fetchone()
+    return row['token'] if row else ''
+
+
+def _communication_replay_response(conn, customer_id, activity_id, follow_date, *, explicit=False):
     """Return the original interaction as a side-effect-free idempotent replay."""
     activity, next_task_row = _communication_activity_and_next(conn, customer_id, activity_id)
+    completed_task = _communication_replayed_task(conn, customer_id, activity_id) if explicit else None
+    undo_token = _communication_replay_undo_token(conn, activity_id) if explicit else ''
     return {
         'success': True, 'id': activity_id, 'task_id': None, 'next_follow_up': '',
         'attention': None, 'activity': activity,
         'recent_contact_date': follow_date,
         'current_waiting': '',
-        'completed_task': None,
+        'completed_task': completed_task,
         'next_step': dict(next_task_row) if next_task_row else None,
         'resolved_inbox_item_id': '',
-        'undo_token': '', 'undo_description': '撤销记录沟通',
+        'undo_token': undo_token, 'undo_description': '撤销记录沟通',
         'duplicate': True,
     }
 
@@ -23767,6 +23813,11 @@ def record_customer_communication(customer_id, data, before_commit=None):
     activity_result = str(data.get('activity_result') or data.get('result') or '').strip()
     activity_type = str(data.get('activity_type') or 'follow_up').strip()
     direction = _validate_direction(data.get('direction'))
+    explicit_completion = 'complete_task_id' in data
+    requested_completion_id = (
+        _normalize_positive_id(data.get('complete_task_id'), '待办', allow_empty=True)
+        if explicit_completion else None
+    )
     recorded_next_plan, next_task, next_follow_date = _communication_next_step(data)
     if not activity_content:
         raise CrmWriteError('请填写发生了什么')
@@ -23792,7 +23843,8 @@ def record_customer_communication(customer_id, data, before_commit=None):
             existing_id = _find_external_interaction(
                 probe, customer_id=customer_id, source=source, source_reference=source_reference)
             if existing_id:
-                return _communication_replay_response(probe, customer_id, existing_id, follow_date)
+                return _communication_replay_response(
+                    probe, customer_id, existing_id, follow_date, explicit=explicit_completion)
         finally:
             probe.close()
     # Entry gate: a captured mail/chat body is summarised before it becomes a
@@ -23813,6 +23865,11 @@ def record_customer_communication(customer_id, data, before_commit=None):
         ).fetchone()
         if not customer:
             raise CrmWriteError('客户不存在', 404)
+        if explicit_completion and requested_completion_id is not None and postgres_mode():
+            c.execute(
+                'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))',
+                ('trosa:complete-task', f'{customer_id}:{requested_completion_id}'),
+            )
         # Serialize the check-then-insert for one natural key so two racing
         # retries cannot both create a record and its task side effects.
         if dedupe_by_reference and postgres_mode():
@@ -23837,7 +23894,8 @@ def record_customer_communication(customer_id, data, before_commit=None):
                 occurred_on=follow_date,
             )
         if duplicate_id:
-            return _communication_replay_response(conn, customer_id, duplicate_id, follow_date)
+            return _communication_replay_response(
+                conn, customer_id, duplicate_id, follow_date, explicit=explicit_completion)
         if contact_id:
             if postgres_mode():
                 contact_exists = any(int(row.get('id') or 0) == int(contact_id)
@@ -23878,7 +23936,19 @@ def record_customer_communication(customer_id, data, before_commit=None):
                 for member_id in inbox_group_ids
             }
         now = _calendar_now_text()
-        if postgres_mode():
+        if explicit_completion:
+            if requested_completion_id is None:
+                completed_reminder = None
+            else:
+                completed_reminder = next((
+                    task for task in _customer_tasks(conn, customer_id)
+                    if int(task.get('id') or 0) == requested_completion_id
+                    and task.get('reminder_type') == 'follow_up'
+                ), None)
+                if not completed_reminder:
+                    raise CrmWriteError(
+                        '所选待办已完成或已变更，未保存本次记录', 409, code='task_conflict')
+        elif postgres_mode():
             # Match the SQLite branch: the most recent overdue follow-up is the
             # one this communication closes (_customer_tasks itself is ordered
             # ascending for Today/Customer display).
@@ -24639,7 +24709,10 @@ def add_follow_history(customer_id):
             data['idempotency_key'] = header_key
         return jsonify(record_customer_communication(customer_id, data))
     except CrmWriteError as error:
-        return jsonify({'error': error.message}), error.status
+        payload = {'error': error.message}
+        if error.code:
+            payload['code'] = error.code
+        return jsonify(payload), error.status
     except Exception as error:
         logger.error('add_follow_history error: %s', error, exc_info=True)
         return jsonify({'error': '记录沟通失败，未保存任何更改'}), 500
