@@ -24,6 +24,37 @@ const PAGE_PATHS = {
 
 const DIRECTIONS = ['outbound', 'inbound', 'two_way', 'unknown'];
 
+/**
+ * 发布通道：正式版和测试版是两个独立 App，共用一套代码和同一个真实服务，
+ * 但包标识、数据目录、图标、快捷键分开，可以同时运行、互不干扰。
+ * 测试版由桌面入口带 TROSA_CHANNEL=dev 启动（源码 Electron 壳 + 本机前端）。
+ */
+const CHANNELS = {
+  stable: {
+    id: 'stable',
+    appId: 'space.trosa.desktop',
+    displayName: '操作台',
+    dataFolder: 'Trosa Desktop',
+    downloadFolder: 'Trosa',
+    icon: 'icon.png',
+    captureShortcuts: ['CommandOrControl+Shift+Space', 'CommandOrControl+Alt+Shift+Space'],
+  },
+  dev: {
+    id: 'dev',
+    appId: 'space.trosa.desktop.dev',
+    displayName: '操作台 · 测试版',
+    dataFolder: 'Trosa Desktop Dev',
+    downloadFolder: 'Trosa Dev',
+    icon: 'icon-dev.png',
+    captureShortcuts: ['CommandOrControl+Alt+Shift+Space', 'CommandOrControl+Shift+Space'],
+  },
+};
+
+function resolveChannel(env) {
+  const raw = String((env || {}).TROSA_CHANNEL || '').trim().toLowerCase();
+  return raw === 'dev' ? CHANNELS.dev : CHANNELS.stable;
+}
+
 function isLoopbackHost(hostname) {
   const host = String(hostname || '').toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
   return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.localhost');
@@ -405,6 +436,8 @@ function shouldStartHidden({ platform, argv, loginSettings }) {
 module.exports = {
   DEFAULT_BASE_URL,
   PAGE_PATHS,
+  CHANNELS,
+  resolveChannel,
   isLoopbackHost,
   normalizeBaseUrl,
   resolveBaseUrl,

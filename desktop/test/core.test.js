@@ -254,3 +254,22 @@ test('开机自启：Windows 带 --hidden，mac 靠系统登录项判断', () =>
   assert.equal(core.shouldStartHidden({ platform: 'darwin', argv: ['Trosa'], loginSettings: { wasOpenedAtLogin: false } }), false);
   assert.equal(core.shouldStartHidden({ platform: 'darwin', argv: ['Trosa'], loginSettings: null }), false);
 });
+
+test('发布通道：默认正式版，TROSA_CHANNEL=dev 用独立身份、数据目录和快捷键', () => {
+  const stable = core.resolveChannel({});
+  assert.equal(stable.id, 'stable');
+  assert.equal(stable.appId, 'space.trosa.desktop');
+  assert.equal(stable.dataFolder, 'Trosa Desktop');
+  assert.equal(stable.icon, 'icon.png');
+  assert.equal(stable.captureShortcuts[0], 'CommandOrControl+Shift+Space');
+  assert.equal(core.resolveChannel({ TROSA_CHANNEL: '' }).id, 'stable');
+  assert.equal(core.resolveChannel({ TROSA_CHANNEL: 'prod' }).id, 'stable');
+  const dev = core.resolveChannel({ TROSA_CHANNEL: ' DEV ' });
+  assert.equal(dev.id, 'dev');
+  assert.equal(dev.appId, 'space.trosa.desktop.dev');
+  assert.equal(dev.dataFolder, 'Trosa Desktop Dev');
+  assert.equal(dev.icon, 'icon-dev.png');
+  assert.equal(dev.captureShortcuts[0], 'CommandOrControl+Alt+Shift+Space');
+  assert.notEqual(dev.dataFolder, stable.dataFolder);
+  assert.notEqual(dev.appId, stable.appId);
+});

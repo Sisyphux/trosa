@@ -464,3 +464,19 @@ test('替换脚本：目标目录不可写时退出码 11，原 App 保持不动
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('测试通道不自动更新，即使装成了打包版也保持空闲', () => {
+  const logs = [];
+  let fetched = 0;
+  const updater = new Updater({
+    app: { isPackaged: true },
+    channel: 'dev',
+    platform: 'darwin',
+    arch: 'arm64',
+    log: (message) => logs.push(message),
+    fetchImpl: async () => { fetched += 1; return { ok: false }; },
+  });
+  updater.start();
+  assert.ok(logs.includes('updater idle (dev channel)'));
+  assert.equal(fetched, 0);
+});

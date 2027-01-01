@@ -248,6 +248,7 @@ function defaultOpenExternal(url) {
 class Updater {
   constructor({
     app = null,
+    channel = 'stable',
     log,
     notify,
     fetchImpl,
@@ -260,6 +261,7 @@ class Updater {
     parentPid,
   } = {}) {
     this.app = app;
+    this.channel = channel;
     this.log = log || (() => {});
     this.notify = notify || (() => {});
     this.fetchImpl = fetchImpl || defaultFetch;
@@ -338,6 +340,10 @@ class Updater {
   start() {
     if (this.started) return;
     this.started = true;
+    if (this.channel === 'dev') {
+      this.log('updater idle (dev channel)');
+      return;
+    }
     if (!this.app || !this.app.isPackaged) {
       this.log('updater idle (dev build)');
       return;

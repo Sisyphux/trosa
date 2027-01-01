@@ -6,6 +6,27 @@
 
 页面在 app/static/，原生交互在 desktop/src/，快速记录窗口在 desktop/quick-capture/。业务写入验证用隔离环境。网页预览可从本工作树运行 ~/Workspace/资料/preview。
 
+## 两个通道
+
+正式版和测试版是两个独立 App，共用这套代码和同一个真实服务 https://app.trosa.space ，可以同时运行，登录态、窗口位置、草稿互不串。由 `src/core.js` 的 `resolveChannel` 决定，默认正式版；测试入口带 `TROSA_CHANNEL=dev`。
+
+| | 正式版（打包的 Trosa.app） | 测试版（桌面「Trosa 本机版」） |
+| --- | --- | --- |
+| 启动 | 打包安装后直接打开 | desktop/打开Trosa.command，源码 Electron 壳 + 本工作树 app/static |
+| 包标识 | `space.trosa.desktop` | `space.trosa.desktop.dev` |
+| 数据目录 | `~/Library/Application Support/Trosa Desktop` | `~/Library/Application Support/Trosa Desktop Dev` |
+| 下载 | `~/Downloads/Trosa` | `~/Downloads/Trosa Dev` |
+| 图标 | `build/icons/icon.png`（浅底点阵） | `build/icons/icon-dev.png`（深底点阵） |
+| 窗口/菜单名 | 操作台 | 操作台 · 测试版 |
+| 记录快捷键 | ⌘⇧空格（被占用时退到 ⌘⌥⇧空格） | ⌘⌥⇧空格（把 ⌘⇧空格 留给正式版） |
+| 更新 | 从发布源自动更新 | 不自动更新，直接跟本工作树源码 |
+| 开机自启 | 可勾选 | 不注册（开发壳不是独立 App） |
+| 协议 | `trosa://`（仅打包后注册） | 不注册 |
+
+- 测试版也接正式服务、真实数据；写入会落到真实库，别在测试版发信或批量改业务数据，写入验证用隔离服务（`TROSA_URL`）。
+- 旧数据目录 `Trosa Desktop` 是测试版一直用的登录态；切到测试通道时把它改名或复制成 `Trosa Desktop Dev` 即可保留登录，正式版以后用新的 `Trosa Desktop`。
+- 打包测试通道时（以后需要的话）把 productName 设为 `Trosa Dev`、appId 用 `space.trosa.desktop.dev`、icon 用 `icon-dev.icns`，更新保持关闭，协议用独立 scheme，别和正式版抢。
+
 ## 界面
 
 沿用 [原设计](../design/DESIGN_WORLD.md)。白底、黑字、细线，红色只作少量标记。先排内容和操作，再看样式。主导航用「今日」「Inbox」「客户」，写入入口叫「记录」。能用图标就用图标，保留悬停提示和无障碍名称。文字优先用名词、动词，能用一个词就不写句子。不要给页面补说明段落。
@@ -40,6 +61,7 @@ TROSA_E2E_BASE=http://127.0.0.1:18191 npm run test:e2e
 | 变量 | 作用 |
 | --- | --- |
 | `TROSA_URL` | 覆盖服务器地址，默认 `https://app.trosa.space`；明文 `http://` 只允许 `127.0.0.1` / `localhost`，用于连隔离开发服务。 |
+| `TROSA_CHANNEL` | `dev` 启用测试通道（独立数据目录、测试图标、⌘⌥⇧空格、不自动更新）；不设或其它值是正式版。 |
 | `TROSA_DATA_DIR` | 覆盖本地数据目录（登录态、窗口位置、已通知记录、授权 cookie 罐），多开验证时用来隔离数据。 |
 | `TROSA_DEBUG=1` | 打印 `[trosa]` 日志，并在菜单里显示“开发者工具”。 |
 | `TROSA_DOWNLOAD_DIR` | 覆盖下载目录，默认 `~/Downloads/Trosa`。 |

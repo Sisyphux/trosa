@@ -35,7 +35,8 @@ const { createDiagnostics } = require('./diagnostics');
 const { badgeOverlayPng } = require('./badge');
 
 const APP_NAME = 'Trosa'; // Keep existing local storage and download paths.
-const DISPLAY_NAME = '操作台';
+const CHANNEL = core.resolveChannel(process.env);
+const DISPLAY_NAME = CHANNEL.displayName;
 const BASE_URL = core.resolveBaseUrl(process.env);
 const IS_E2E = process.env.TROSA_E2E === '1';
 const POLL_INTERVAL_MS = Math.max(15000, Number(process.env.TROSA_POLL_INTERVAL_MS) || 45000);
@@ -45,13 +46,14 @@ const NO_TRAY = process.argv.includes('--no-tray');
 //
 // 数据目录刻意叫 "Trosa Desktop" 而不是 productName：服务器的部署脚本和日志
 // 早就占着 %APPDATA%\Trosa（同样是 ~/Library/Application Support/Trosa），
-// 客户端不该往里塞 Cookies 和缓存。
+// 客户端不该往里塞 Cookies 和缓存。测试版用单独的 "Trosa Desktop Dev"，
+// 两个通道可以同时运行，登录态、窗口位置、草稿互不串。
 const userDataDir = process.env.TROSA_DATA_DIR
   ? path.resolve(process.env.TROSA_DATA_DIR)
-  : path.join(app.getPath('appData'), `${APP_NAME} Desktop`);
+  : path.join(app.getPath('appData'), CHANNEL.dataFolder);
 fs.mkdirSync(userDataDir, { recursive: true });
 app.setPath('userData', userDataDir);
-app.setAppUserModelId('space.trosa.desktop');
+app.setAppUserModelId(CHANNEL.appId);
 const diagnostics = createDiagnostics(path.join(userDataDir, 'logs', 'desktop.log'));
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -60,7 +62,7 @@ if (!app.requestSingleInstanceLock()) {
 
 const downloadsDir = process.env.TROSA_DOWNLOAD_DIR
   ? path.resolve(process.env.TROSA_DOWNLOAD_DIR)
-  : path.join(app.getPath('downloads'), APP_NAME);
+  : path.join(app.getPath('downloads'), CHANNEL.downloadFolder);
 
 const state = {
   win: null,
@@ -90,7 +92,7 @@ const state = {
   quitConfirm: null,
   unresponsiveConfirm: null,
   shortcutRegistered: false,
-  captureAccelerator: 'CommandOrControl+Shift+Space',
+  captureAccelerator: CHANNEL.captureShortcuts[0],
   childWindows: new Set(),
   logRing: [],
   e2eQuitDecision: 'cancel',
@@ -158,7 +160,8 @@ function iconPath(name) {
 }
 
 function appIcon() {
-  const image = nativeImage.createFromPath(iconPath('icon.png'));
+  let image = nativeImage.createFromPath(iconPath(CHANNEL.icon));
+  if (image.isEmpty() && CHANNEL.icon !== 'icon.png') image = nativeImage.createFromPath(iconPath('icon.png'));
   return image.isEmpty() ? undefined : image;
 }
 
@@ -217,6 +220,7 @@ function showQuietNotification(title, body, onClick) {
 }
 
 function openAtLoginStatus() {
+  if (CHANNEL.id === 'dev') return false;
   try {
     const settings = app.getLoginItemSettings(core.loginItemQueryOptions(process.platform, process.execPath));
     return Boolean(settings.openAtLogin);
@@ -226,6 +230,10 @@ function openAtLoginStatus() {
 }
 
 function setOpenAtLogin(enabled) {
+  if (CHANNEL.id === 'dev') {
+    log('login item skipped (dev channel)');
+    return false;
+  }
   try {
     app.setLoginItemSettings(core.loginItemSetOptions(process.platform, enabled));
   } catch (error) {
@@ -1311,7 +1319,7 @@ function buildApplicationMenu() {
   return Menu.buildFromTemplate(template);
 }
 
-const CAPTURE_SHORTCUTS = ['CommandOrControl+Shift+Space', 'CommandOrControl+Alt+Shift+Space'];
+const CAPTURE_SHORTCUTS = CHANNEL.captureShortcuts;
 
 function registerShortcuts() {
   state.shortcutRegistered = false;
@@ -1703,7 +1711,7 @@ function wirePowerMonitor() {
 }
 
 async function bootstrap() {
-  diagnostics.info(`start ${app.getVersion()}`);
+  diagnostics.info(`start ${app.getVersion()}${CHANNEL.id === 'dev' ? ' dev' : ''}`);
   const loginSettings = process.platform === 'darwin' ? app.getLoginItemSettings() : null;
   state.startHidden = core.shouldStartHidden({ platform: process.platform, argv: process.argv, loginSettings });
   state.lastPage = new LastPage(path.join(userDataDir, 'last-page.json'), BASE_URL);
@@ -1810,6 +1818,7 @@ async function bootstrap() {
 
   state.updater = new Updater({
     app,
+    channel: CHANNEL.id,
     log,
     notify: (title, body, options) => {
       if (options && options.action === 'install') {
