@@ -6,6 +6,7 @@ change another member's suggestions.  Skipped outside the loopback rehearsal DB.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import unittest
@@ -322,7 +323,7 @@ class FollowupStorePostgresTest(unittest.TestCase):
 
 
 class FollowupTransferPostgresTest(unittest.TestCase):
-    """A stop fact follows the transferred account through the Sela source key."""
+    """A stop fact stays attached to the customer across an owner transfer."""
 
     @classmethod
     def setUpClass(cls):
@@ -351,60 +352,77 @@ class FollowupTransferPostgresTest(unittest.TestCase):
         import db
         db.set_db_user(None)
 
-    def test_stop_fact_follows_transfer_through_the_sela_source_key(self):
-        import json
+    TODAY = date(2027, 1, 4)
+    WIDE = {'r3': {'weekly_cap': 5}, 'limits': {'daily_cap': 5, 'launch_cap': 5}}
+
+    def _events(self, conn, account, last_text):
+        from datetime import timedelta
+        for days, content, direction, etype, source in [
+                (90, '客户下单了，合同已签', 'two_way', '合同', 'manual'),
+                (80, '跟进：确认交期和包装', 'outbound', '跟进', 'manual'),
+                (70, '跟进：发送生产进度', 'outbound', '跟进', 'manual'),
+                (60, last_text, 'inbound', '客户回复', 'sela_reply_engine')]:
+            conn.execute(
+                'INSERT INTO trosa.timeline_events '
+                '(id, account_id, event_type, direction, content, source_module, occurred_at) '
+                'VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, trosa.compat_time(?))',
+                (account, etype, direction, content, source,
+                 (self.TODAY - timedelta(days=days)).isoformat()))
+
+    def _account(self, conn, member, cid):
+        return str(conn.execute(
+            'SELECT account_id FROM trosa.account_legacy_refs '
+            'WHERE organization_id=trosa.compat_org_id() AND legacy_user_id=? AND legacy_customer_id=?',
+            (member, cid)).fetchone()[0])
+
+    def _profile(self, conn, member, source_id, cid, permission='do_not_contact'):
+        conn.execute(
+            "INSERT INTO trosa.agent_prospect_profiles "
+            "(organization_id, legacy_user_id, source, source_id, customer_id, "
+            "contact_permission, suppression_reason) "
+            "VALUES (trosa.compat_org_id(), ?, 'sela', ?, ?, ?, ?)",
+            (member, source_id, cid, permission,
+             '客户明确要求停止联系' if permission == 'do_not_contact' else ''))
+
+    def _outreach(self, conn, account, source_id):
+        conn.execute(
+            'INSERT INTO trosa.outreach_messages '
+            '(id, account_id, subject, body, sent_at, reply_status, legacy_payload) '
+            "VALUES (gen_random_uuid(), ?, '报价', '正文', now(), 'replied', ?::jsonb)",
+            (account, json.dumps({'external_source': 'sela', 'external_id': source_id})))
+
+    def test_transfer_moves_stop_profile_without_outreach_and_reused_id_is_not_stopped(self):
         import uuid
-        from datetime import date, timedelta
 
         import db
         import followup_job as job
         import followup_store as store
         import trosa_domain
 
-        today = date(2027, 1, 4)
-        wide = {'r3': {'weekly_cap': 5}, 'limits': {'daily_cap': 5, 'launch_cap': 5}}
         source_id = 'cand-' + uuid.uuid4().hex[:8]
-
-        def events(conn, account, last_text):
-            for days, content, direction, etype, source in [
-                    (90, '客户下单了，合同已签', 'two_way', '合同', 'manual'),
-                    (80, '跟进：确认交期和包装', 'outbound', '跟进', 'manual'),
-                    (70, '跟进：发送生产进度', 'outbound', '跟进', 'manual'),
-                    (60, last_text, 'inbound', '客户回复', 'sela_reply_engine')]:
-                conn.execute(
-                    'INSERT INTO trosa.timeline_events '
-                    '(id, account_id, event_type, direction, content, source_module, occurred_at) '
-                    'VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, trosa.compat_time(?))',
-                    (account, etype, direction, content, source,
-                     (today - timedelta(days=days)).isoformat()))
-
         db.set_db_user('hamid')
         conn = db.get_db()
         try:
             cid = trosa_domain.create_customer(conn, values={
                 'name': 'Transfer Demo', 'company': '转移同名公司', 'country': 'US', 'website': ''})
-            account = str(conn.execute(
-                'SELECT account_id FROM trosa.account_legacy_refs '
-                'WHERE organization_id=trosa.compat_org_id() AND legacy_user_id=? AND legacy_customer_id=?',
-                ('hamid', cid)).fetchone()[0])
-            events(conn, account, '请停止联系，不要再发邮件了')
-            conn.execute(
-                'INSERT INTO trosa.outreach_messages '
-                '(id, account_id, subject, body, sent_at, reply_status, legacy_payload) '
-                "VALUES (gen_random_uuid(), ?, '报价', '正文', now(), 'replied', ?::jsonb)",
-                (account, json.dumps({'external_source': 'sela', 'external_id': source_id})))
-            conn.execute(
-                "INSERT INTO trosa.agent_prospect_profiles "
-                "(organization_id, legacy_user_id, source, source_id, customer_id, contact_permission) "
-                "VALUES (trosa.compat_org_id(), 'hamid', 'sela', ?, ?, 'do_not_contact')",
-                (source_id, cid))
-            before = job.run_for_member(conn, 'hamid', today, params=wide)
+            account = self._account(conn, 'hamid', cid)
+            self._events(conn, account, '请停止联系，不要再发邮件了')
+            self._profile(conn, 'hamid', source_id, cid)
+            before = job.run_for_member(conn, 'hamid', self.TODAY, params=self.WIDE)
             self.assertEqual((before['released'], before['stopped_accounts']), (0, 1))
             new_cid = trosa_domain.transfer_customer(conn, customer_id=cid, to_user='amy')
-            self.assertEqual(str(conn.execute(
-                'SELECT account_id FROM trosa.account_legacy_refs '
-                'WHERE organization_id=trosa.compat_org_id() AND legacy_user_id=? AND legacy_customer_id=?',
-                ('amy', new_cid)).fetchone()[0]), account)
+            self.assertEqual(self._account(conn, 'amy', new_cid), account)
+            moved = dict(conn.execute(
+                'SELECT legacy_user_id, customer_id, contact_permission FROM trosa.agent_prospect_profiles '
+                'WHERE organization_id=trosa.compat_org_id() AND source=? AND source_id=?',
+                ('sela', source_id)).fetchone())
+            self.assertEqual((moved['legacy_user_id'], moved['customer_id'],
+                              moved['contact_permission']),
+                             ('amy', new_cid, 'do_not_contact'))
+            self.assertEqual(conn.execute(
+                'SELECT count(*) FROM trosa.agent_prospect_profiles '
+                'WHERE organization_id=trosa.compat_org_id() AND legacy_user_id=? AND customer_id=?',
+                ('hamid', cid)).fetchone()[0], 0)
             conn.commit()
         finally:
             conn.close()
@@ -414,18 +432,156 @@ class FollowupTransferPostgresTest(unittest.TestCase):
         try:
             same_name_cid = trosa_domain.create_customer(aconn, values={
                 'name': 'Amy Same Name', 'company': '转移同名公司', 'country': 'US', 'website': ''})
-            same_name_account = str(aconn.execute(
-                'SELECT account_id FROM trosa.account_legacy_refs '
-                'WHERE organization_id=trosa.compat_org_id() AND legacy_user_id=? AND legacy_customer_id=?',
-                ('amy', same_name_cid)).fetchone()[0])
-            events(aconn, same_name_account, 'Thanks for the update.')
+            same_name_account = self._account(aconn, 'amy', same_name_cid)
+            self._events(aconn, same_name_account, 'Thanks for the update.')
             self.assertEqual(store.do_not_contact_account_ids(aconn, 'amy'), {account})
-            after = job.run_for_member(aconn, 'amy', today, params=wide)
+            after = job.run_for_member(aconn, 'amy', self.TODAY, params=self.WIDE)
             self.assertEqual((after['released'], after['stopped_accounts']), (1, 1))
             self.assertEqual([r['account_id'] for r in store.list_by_status(aconn, 'new')],
                              [same_name_account])
+            aconn.commit()
         finally:
-            aconn.rollback()
+            aconn.close()
+
+        db.set_db_user('hamid')
+        hconn = db.get_db()
+        try:
+            reuse_cid = trosa_domain.create_customer(hconn, values={
+                'name': 'Reuse Demo', 'company': '复用编号公司', 'country': 'US', 'website': ''})
+            self.assertEqual(reuse_cid, cid)
+            reuse_account = self._account(hconn, 'hamid', reuse_cid)
+            self._events(hconn, reuse_account, 'Thanks for the update.')
+            self.assertEqual(store.do_not_contact_account_ids(hconn, 'hamid'), set())
+            after_reuse = job.run_for_member(hconn, 'hamid', self.TODAY, params=self.WIDE)
+            self.assertEqual((after_reuse['released'], after_reuse['stopped_accounts']), (1, 0))
+            self.assertEqual([r['account_id'] for r in store.list_by_status(hconn, 'new')],
+                             [reuse_account])
+            hconn.commit()
+        finally:
+            hconn.close()
+            db.set_db_user(None)
+
+    def test_historical_transfer_source_key_only_reaches_transferred_accounts(self):
+        import uuid
+
+        import db
+        import followup_job as job
+        import followup_store as store
+        import trosa_domain
+
+        source_a = 'cand-' + uuid.uuid4().hex[:8]
+        source_b = 'cand-' + uuid.uuid4().hex[:8]
+        db.set_db_user('hamid')
+        conn = db.get_db()
+        try:
+            cid_a = trosa_domain.create_customer(conn, values={
+                'name': 'Stale Profile', 'company': '陈旧档案公司', 'country': 'US', 'website': ''})
+            account_a = self._account(conn, 'hamid', cid_a)
+            self._events(conn, account_a, '请停止联系，不要再发邮件了')
+            self._outreach(conn, account_a, source_a)
+            self._profile(conn, 'hamid', source_a, cid_a)
+
+            cid_b = trosa_domain.create_customer(conn, values={
+                'name': 'Other Org Collision', 'company': '跨组织碰撞公司', 'country': 'US', 'website': ''})
+            account_b = self._account(conn, 'hamid', cid_b)
+            self._events(conn, account_b, 'Thanks for the update.')
+            self._outreach(conn, account_b, source_b)
+
+            new_cid_a = int(conn.execute(
+                'SELECT trosa.transfer_customer_account(?, ?)', (cid_a, 'amy')).fetchone()[0])
+            new_cid_b = int(conn.execute(
+                'SELECT trosa.transfer_customer_account(?, ?)', (cid_b, 'amy')).fetchone()[0])
+            self.assertEqual(self._account(conn, 'amy', new_cid_a), account_a)
+            self.assertEqual(self._account(conn, 'amy', new_cid_b), account_b)
+            other_org = str(uuid.uuid4())
+            conn.execute("INSERT INTO identity.organizations (id, name) VALUES (?, 'Other Org')", (other_org,))
+            conn.execute(
+                "INSERT INTO trosa.agent_prospect_profiles "
+                "(organization_id, legacy_user_id, source, source_id, customer_id, contact_permission) "
+                "VALUES (?, 'amy', 'sela', ?, ?, 'do_not_contact')",
+                (other_org, source_b, new_cid_b))
+            conn.commit()
+        finally:
+            conn.close()
+
+        db.set_db_user('amy')
+        aconn = db.get_db()
+        try:
+            collision_cid = trosa_domain.create_customer(aconn, values={
+                'name': 'Same Source Collision', 'company': '同来源碰撞公司', 'country': 'US', 'website': ''})
+            collision_account = self._account(aconn, 'amy', collision_cid)
+            self._events(aconn, collision_account, 'Thanks for the update.')
+            self._outreach(aconn, collision_account, source_a)
+            self.assertEqual(store.do_not_contact_account_ids(aconn, 'amy'), {account_a})
+            summary = job.run_for_member(aconn, 'amy', self.TODAY, params=self.WIDE)
+            self.assertEqual((summary['released'], summary['stopped_accounts']), (2, 1))
+            self.assertEqual({r['account_id'] for r in store.list_by_status(aconn, 'new')},
+                             {account_b, collision_account})
+            aconn.commit()
+        finally:
+            aconn.close()
+            db.set_db_user(None)
+
+    def test_transfer_duplicate_source_keeps_stop_fact_on_transferred_customer(self):
+        import uuid
+
+        import db
+        import followup_job as job
+        import followup_store as store
+        import trosa_domain
+
+        source_id = 'cand-' + uuid.uuid4().hex[:8]
+        db.set_db_user('amy')
+        aconn = db.get_db()
+        try:
+            target_cid = trosa_domain.create_customer(aconn, values={
+                'name': 'Amy Existing', 'company': '艾米已有公司', 'country': 'US', 'website': ''})
+            target_account = self._account(aconn, 'amy', target_cid)
+            self._events(aconn, target_account, 'Thanks for the update.')
+            self._profile(aconn, 'amy', source_id, target_cid, permission='allowed')
+            aconn.commit()
+        finally:
+            aconn.close()
+
+        db.set_db_user('hamid')
+        conn = db.get_db()
+        try:
+            cid = trosa_domain.create_customer(conn, values={
+                'name': 'Transfer Duplicate', 'company': '重复来源公司', 'country': 'US', 'website': ''})
+            account = self._account(conn, 'hamid', cid)
+            self._events(conn, account, '请停止联系，不要再发邮件了')
+            self._profile(conn, 'hamid', source_id, cid)
+            new_cid = trosa_domain.transfer_customer(conn, customer_id=cid, to_user='amy')
+            rows = conn.execute(
+                'SELECT legacy_user_id, customer_id, contact_permission, suppression_reason '
+                'FROM trosa.agent_prospect_profiles '
+                'WHERE organization_id=trosa.compat_org_id() AND source=? AND source_id=?',
+                ('sela', source_id)).fetchall()
+            self.assertEqual(len(rows), 1)
+            merged = dict(rows[0])
+            self.assertEqual((merged['legacy_user_id'], merged['customer_id'],
+                              merged['contact_permission']),
+                             ('amy', new_cid, 'do_not_contact'))
+            self.assertTrue(merged['suppression_reason'])
+            self.assertEqual(conn.execute(
+                'SELECT count(*) FROM trosa.agent_prospect_profiles '
+                'WHERE organization_id=trosa.compat_org_id() AND legacy_user_id=? AND customer_id=?',
+                ('hamid', cid)).fetchone()[0], 0)
+            conn.commit()
+        finally:
+            conn.close()
+
+        db.set_db_user('amy')
+        aconn = db.get_db()
+        try:
+            self.assertEqual(self._account(aconn, 'amy', new_cid), account)
+            self.assertEqual(store.do_not_contact_account_ids(aconn, 'amy'), {account})
+            summary = job.run_for_member(aconn, 'amy', self.TODAY, params=self.WIDE)
+            self.assertEqual((summary['released'], summary['stopped_accounts']), (1, 1))
+            self.assertEqual([r['account_id'] for r in store.list_by_status(aconn, 'new')],
+                             [target_account])
+            aconn.commit()
+        finally:
             aconn.close()
             db.set_db_user(None)
 

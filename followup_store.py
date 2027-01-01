@@ -109,12 +109,13 @@ def list_by_status(conn, status, limit=500):
 def do_not_contact_account_ids(conn, member=None):
     """Accounts whose customer record explicitly says ``do_not_contact``.
 
-    Association uses only the stored keys: the profile's organization, member
-    and legacy customer id resolve to that member's own account.  A transferred
-    customer keeps the same account and Sela source id on its outreach rows, so
-    the profile's ``source_id`` still reaches that account after the legacy
-    member key was re-keyed.  Never by name or company; a profile row of another
-    organization is ignored.
+    The direct branch uses only the stored member + legacy customer key, so a
+    profile never reaches another member's account.  The source-key branch is
+    limited to a stale profile of another member linking to an account
+    transferred into this member's namespace through that transferred account's
+    own Sela outreach rows; current-member profiles are handled only by the
+    direct key.  Both branches stay inside the profile's organization; SQLite
+    keeps only the direct key.  Never by name or company.
     """
     user = str(member or scope_user())
     if is_postgres():
@@ -129,13 +130,19 @@ def do_not_contact_account_ids(conn, member=None):
                   AND p.legacy_user_id = ?
                   AND p.contact_permission = 'do_not_contact'
                 UNION
-               SELECT DISTINCT m.account_id AS account_id
+               SELECT DISTINCT ref.account_id AS account_id
                  FROM trosa.agent_prospect_profiles p
+                 JOIN trosa.account_legacy_refs ref
+                   ON ref.organization_id = p.organization_id
+                  AND ref.legacy_user_id = ?
+                  AND COALESCE(ref.source_db, '') LIKE '%+transfer'
                  JOIN trosa.accounts a
-                   ON a.organization_id = p.organization_id
+                   ON a.id = ref.account_id
+                  AND a.organization_id = p.organization_id
                  JOIN trosa.outreach_messages m
                    ON m.account_id = a.id
                 WHERE p.organization_id = trosa.compat_org_id()
+                  AND p.legacy_user_id <> ref.legacy_user_id
                   AND p.contact_permission = 'do_not_contact'
                   AND COALESCE(p.source, '') <> ''
                   AND COALESCE(p.source_id, '') <> ''
@@ -143,19 +150,12 @@ def do_not_contact_account_ids(conn, member=None):
                   AND m.legacy_payload->>'external_source' = p.source
                   AND COALESCE(m.legacy_payload->>'external_id', '') <> ''
                   AND m.legacy_payload->>'external_id' = p.source_id''',
-            [user]).fetchall()
+            [user, user]).fetchall()
         return {str(dict(r)['account_id']) for r in rows}
     rows = conn.execute(
         '''SELECT DISTINCT customer_id
              FROM agent_prospect_profiles
-            WHERE legacy_user_id = ? AND contact_permission = 'do_not_contact'
-            UNION
-           SELECT DISTINCT o.customer_id
-             FROM agent_prospect_profiles p
-             JOIN outreach_emails o
-               ON o.external_source = p.source AND o.external_id = p.source_id
-            WHERE p.contact_permission = 'do_not_contact'
-              AND COALESCE(p.source, '') <> '' AND COALESCE(p.source_id, '') <> '' ''',
+            WHERE legacy_user_id = ? AND contact_permission = 'do_not_contact' ''',
         [user]).fetchall()
     return {str(dict(r)['customer_id']) for r in rows}
 

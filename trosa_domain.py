@@ -1778,11 +1778,74 @@ def transfer_customer(conn: Any, *, customer_id: int, to_user: str) -> int:
     """
     if not postgres_mode():
         raise ValueError('customer transfer is only available in PostgreSQL mode')
+    from_user = str(conn.execute('SELECT trosa.compat_current_user() AS legacy_user').fetchone()[0])
     row = conn.execute(
         'SELECT trosa.transfer_customer_account(?, ?) AS customer_id',
         (int(customer_id), str(to_user)),
     ).fetchone()
-    return int(row['customer_id'])
+    new_customer_id = int(row['customer_id'])
+    _transfer_prospect_profiles(conn, from_user, int(customer_id), str(to_user), new_customer_id)
+    return new_customer_id
+
+
+def _transfer_prospect_profiles(conn: Any, from_user: str, customer_id: int,
+                                to_user: str, new_customer_id: int) -> None:
+    """Keep explicit stop-contact facts attached to the transferred Customer.
+
+    ``agent_prospect_profiles`` is keyed by member + legacy customer id, which
+    the transfer re-keys.  Move every profile row of this customer to the new
+    owner; when the target already has a row for the same source or customer,
+    keep the stricter contact permission and drop the stale row.  If the same
+    Sela source already belongs to another target customer, a stop fact moves
+    to the transferred customer instead of staying on the unrelated customer.
+    """
+    rows = conn.execute(
+        '''SELECT id, source, source_id, contact_permission, suppression_reason, suppression_at
+             FROM trosa.agent_prospect_profiles
+            WHERE organization_id=trosa.compat_org_id()
+              AND legacy_user_id=? AND customer_id=?
+            ORDER BY id''',
+        (from_user, customer_id)).fetchall()
+    for raw in rows:
+        row = dict(raw)
+        targets = [dict(item) for item in conn.execute(
+            '''SELECT id, customer_id, contact_permission
+                 FROM trosa.agent_prospect_profiles
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id=? AND source=?
+                  AND (source_id=? OR customer_id=?)
+                ORDER BY id''',
+            (to_user, row['source'], row['source_id'], new_customer_id)).fetchall()]
+        if not targets:
+            conn.execute(
+                '''UPDATE trosa.agent_prospect_profiles
+                      SET legacy_user_id=?, customer_id=?,
+                          updated_at=to_char(now(), 'YYYY-MM-DD HH24:MI:SS')
+                    WHERE organization_id=trosa.compat_org_id() AND id=?''',
+                (to_user, new_customer_id, row['id']))
+            continue
+        same_customer = [item for item in targets if item['customer_id'] == new_customer_id]
+        target = same_customer[0] if same_customer else targets[0]
+        stopped = row['contact_permission'] == 'do_not_contact'
+        if stopped and target['customer_id'] != new_customer_id:
+            conn.execute(
+                '''UPDATE trosa.agent_prospect_profiles
+                      SET customer_id=?, contact_permission='do_not_contact',
+                          suppression_reason=?, suppression_at=?,
+                          updated_at=to_char(now(), 'YYYY-MM-DD HH24:MI:SS')
+                    WHERE organization_id=trosa.compat_org_id() AND id=?''',
+                (new_customer_id, row['suppression_reason'] or '',
+                 row['suppression_at'] or '', target['id']))
+        elif stopped and target['contact_permission'] != 'do_not_contact':
+            conn.execute(
+                '''UPDATE trosa.agent_prospect_profiles
+                      SET contact_permission='do_not_contact', suppression_reason=?,
+                          suppression_at=?, updated_at=to_char(now(), 'YYYY-MM-DD HH24:MI:SS')
+                    WHERE organization_id=trosa.compat_org_id() AND id=?''',
+                (row['suppression_reason'] or '', row['suppression_at'] or '', target['id']))
+        conn.execute(
+            'DELETE FROM trosa.agent_prospect_profiles '
+            'WHERE organization_id=trosa.compat_org_id() AND id=?', (row['id'],))
 
 
 def update_task(
