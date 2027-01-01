@@ -1,5 +1,6 @@
 """One isolated, time-bounded red-zone review. No server access or deployment."""
 import argparse
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import json
@@ -278,7 +279,7 @@ def first_path(path, start):
     return path.with_suffix(".first") if start == path.stem else path.parent / (start + ".json")
 
 
-def check(path, base, head, repo):
+def check(path, base, head, repo, *, announce=True):
     require(path.is_file(), "没有匹配本次基线和目标的独立审查，请先 run")
     record = load(path)
     require(record is not None, "审查记录格式无效")
@@ -314,7 +315,8 @@ def check(path, base, head, repo):
     require(record.get("files") == paths, "审查记录的文件集与实际差异不符")
     require(record.get("status") == "passed" and validate(record["report"], record["files"], record["prior"]),
             "审查未通过或未完成，拒绝上线")
-    print("审查通过", path)
+    if announce:
+        print("审查通过", path)
 
 
 def run(args):
@@ -329,13 +331,35 @@ def run(args):
     branch = git(repo, "branch", "--show-current").strip()
     task = branch if branch.startswith("agent/") else None
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (folder / ".review.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        # A new commit in this task is not a fresh first round.
+    with ExitStack() as stack:
+        # Serialize writes to the same task, candidate or first-round receipt.
+        keys = {head}
+        if task:
+            keys.add("task-" + hashlib.sha256(task.encode()).hexdigest())
+        if args.round == 2 and args.previous:
+            keys.add(tree(repo, args.previous))
+        for key in sorted(keys):
+            lock = stack.enter_context((folder / (key + ".lock")).open("a"))
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError("同一任务或代码树正在审查，请先核对原记录") from None
         if task and not path.exists():
-            blocked_task = [r for r in (load(f) or {} for f in folder.glob("*.json") if f != path)
-                            if r.get("task") == task and r.get("tool_sha") == tool_sha()
-                            and r.get("status") == "blocked"]
+            records = [(f, load(f) or {}) for f in folder.glob("*.json")]
+            resolved = set()
+            for receipt, r in records:
+                if (r.get("round") != 2 or r.get("status") != "passed" or r.get("base") != base
+                        or r.get("head") != receipt.stem or r.get("task") != task):
+                    continue
+                try:
+                    check(receipt, base, receipt.stem, repo, announce=False)
+                    if is_ancestor(repo, r["head_commit"], head_commit):
+                        resolved.add(r["start"])
+                except (KeyError, ValueError, subprocess.SubprocessError):
+                    continue  # Never retire a block on the strength of invalid evidence.
+            blocked_task = [r for _, r in records if r.get("base") == base and r.get("task") == task
+                            and r.get("tool_sha") == tool_sha() and r.get("status") == "blocked"
+                            and not (r.get("round") == 1 and r.get("head") in resolved)]
             require(all(r.get("round") == 1 for r in blocked_task), "两轮仍阻断，停止并重新评估方案")
             for prior_run in blocked_task:
                 require(args.round == 2 and args.previous and tree(repo, args.previous) == prior_run["head"],
@@ -374,7 +398,7 @@ def run(args):
                 old_head = old.get("head_commit")
                 valid = isinstance(old_head, str) and old_head and commit(repo, old_head)
                 items = important_items(old_report) if isinstance(old_report, dict) else []
-                if (valid and old.get("tool_sha") == tool_sha() and old.get("round") == 1
+                if (valid and old.get("base") == base and old.get("tool_sha") == tool_sha() and old.get("round") == 1
                         and old.get("status") == "blocked" and well_formed(old) and old_report["gaps"]
                         and not items and is_ancestor(repo, old_head, head_commit)
                         and not any(r.get("round") == 2 and r.get("start") == old["head"]

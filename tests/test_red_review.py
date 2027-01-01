@@ -728,6 +728,61 @@ sleep 60
         with self.assertRaises(ValueError):
             rr.run(self.args)
 
+    def test_closed_gap_does_not_block_next_candidate(self):
+        self.git("checkout", "-qb", "agent/closed")
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report.update(gaps=["证据"], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report) as invoke:
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+            self.commit("second")
+            self.args.round, self.args.previous = 2, "HEAD^"
+            self.report.update(gaps=[], resolved=["已核实"], verdict="pass")
+            rr.run(self.args)
+            self.commit("third")
+            self.args.round, self.args.previous = 1, None
+            self.report.update(resolved=[])
+            rr.run(self.args)
+            self.assertEqual(invoke.call_count, 3)
+            self.assertEqual(invoke.call_args.args[1], 900)
+            self.assertIn("+third", json.loads(invoke.call_args.args[0])["diff"])
+
+    def test_advanced_base_needs_fresh_full_review(self):
+        self.git("checkout", "-qb", "agent/rebase")
+        self.report.update(gaps=["缺证据"], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report) as invoke:
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+            self.commit("advanced")  # HEAD^ now resolves to a different base tree.
+            self.report.update(gaps=[], verdict="pass")
+            rr.run(self.args)
+            self.assertEqual(invoke.call_count, 2)
+            self.assertEqual(invoke.call_args.args[1], 900)
+
+    def test_independent_review_locks(self):
+        self.git("checkout", "-qb", "agent/one")
+        self.args.base = self.git("rev-parse", "HEAD^")
+        first = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-qb", "agent/two", self.args.base)
+        self.commit("other")
+        other = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "agent/one")
+        self.args.head = first
+        def inside(*args):
+            with patch.object(rr, "invoke", return_value=self.report):
+                with self.assertRaisesRegex(ValueError, "正在审查"):
+                    rr.run(SimpleNamespace(**dict(vars(self.args), head=other)))
+                self.git("checkout", "-q", "agent/two")
+                try:
+                    with self.assertRaisesRegex(ValueError, "正在审查"):
+                        rr.run(self.args)
+                    rr.run(SimpleNamespace(**dict(vars(self.args), head=other)))
+                finally:
+                    self.git("checkout", "-q", "agent/one")
+            return self.report
+        with patch.object(rr, "invoke", side_effect=inside):
+            rr.run(self.args)
+
     def test_task_cannot_reset_rounds_by_committing(self):
         self.git("checkout", "-qb", "agent/task")
         self.args.base = self.git("rev-parse", "HEAD^")
