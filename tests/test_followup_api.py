@@ -136,12 +136,27 @@ class FollowupApiTest(unittest.TestCase):
         conn.commit()
         conn.close()
 
-    def test_explicit_stop_hides_today_hint_before_next_scan(self):
+    def test_explicit_stop_keeps_the_letter_reminder_for_r1(self):
+        # An unanswered customer letter (R1) is letter handling, not proactive
+        # follow-up: it stays visible for a stopped customer.
+        self.assertIsNotNone(self.hint())
+        self._profile('do_not_contact')
+        self.assertIsNotNone(self.hint())
+        conn = db.get_db()
+        self.assertEqual(store.get(conn, self.suggestion)['status'], 'new')
+        conn.close()
+
+    def test_explicit_stop_hides_proactive_hint_before_next_scan(self):
+        conn = db.get_db()
+        store.transition(conn, self.suggestion, 'handled')
+        conn.commit()
+        conn.close()
+        proactive = self._add('R3', f'{self.event_ref}-plan')
         self.assertIsNotNone(self.hint())
         self._profile('do_not_contact')
         self.assertIsNone(self.hint())
         conn = db.get_db()
-        self.assertEqual(store.get(conn, self.suggestion)['status'], 'new')
+        self.assertEqual(store.get(conn, proactive)['status'], 'new')
         conn.close()
 
     def test_allowed_profile_keeps_today_hint(self):

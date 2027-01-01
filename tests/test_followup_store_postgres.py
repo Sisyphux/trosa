@@ -522,6 +522,51 @@ class FollowupTransferPostgresTest(unittest.TestCase):
             aconn.close()
             db.set_db_user(None)
 
+    def test_transfer_conflict_without_outreach_refuses_and_keeps_both_stop_facts(self):
+        import uuid
+
+        import db
+        import trosa_domain
+
+        source_id = 'cand-' + uuid.uuid4().hex[:8]
+        db.set_db_user('amy')
+        aconn = db.get_db()
+        try:
+            target_cid = trosa_domain.create_customer(aconn, values={
+                'name': 'Amy Stopped', 'company': '艾米停联公司', 'country': 'US', 'website': ''})
+            self._events(aconn, self._account(aconn, 'amy', target_cid), 'Thanks for the update.')
+            self._profile(aconn, 'amy', source_id, target_cid)
+            aconn.commit()
+        finally:
+            aconn.close()
+
+        db.set_db_user('hamid')
+        conn = db.get_db()
+        try:
+            cid = trosa_domain.create_customer(conn, values={
+                'name': 'Transfer Refused', 'company': '拒绝转交公司', 'country': 'US', 'website': ''})
+            self._events(conn, self._account(conn, 'hamid', cid), '请停止联系，不要再发邮件了')
+            self._profile(conn, 'hamid', source_id, cid)
+            conn.commit()
+            with self.assertRaises(ValueError):
+                trosa_domain.transfer_customer(conn, customer_id=cid, to_user='amy')
+            conn.rollback()
+            self.assertIsNotNone(conn.execute(
+                'SELECT 1 FROM trosa.account_legacy_refs WHERE organization_id=trosa.compat_org_id() '
+                "AND legacy_user_id='hamid' AND legacy_customer_id=?", (cid,)).fetchone(),
+                'the refused transfer leaves the customer with its original owner')
+            self.assertEqual(conn.execute(
+                'SELECT count(*) FROM trosa.agent_prospect_profiles '
+                'WHERE organization_id=trosa.compat_org_id() AND source=? AND source_id=?',
+                ('sela', source_id)).fetchone()[0], 2,
+                'neither stop fact is dropped when the transfer is refused')
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM trosa.account_legacy_refs WHERE organization_id=trosa.compat_org_id() "
+                "AND legacy_user_id='amy' AND COALESCE(source_db, '') LIKE '%+transfer'").fetchone()[0], 0)
+        finally:
+            conn.close()
+            db.set_db_user(None)
+
     def test_transfer_conflicting_stopped_source_keeps_both_stop_facts(self):
         import uuid
 

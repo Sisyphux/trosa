@@ -161,14 +161,18 @@ def do_not_contact_account_ids(conn, member=None):
 
 
 def list_visible(conn, today, limit=50):
-    """Rows to show today: new ones, plus snoozed ones whose day has come."""
+    """Rows to show today: new ones, plus snoozed ones whose day has come.
+
+    A stopped customer keeps its letter reminder (R1); its proactive rows are
+    hidden even before the next scan voids them.
+    """
     today = _day(today)
     stopped = do_not_contact_account_ids(conn)
     sql, params = _select(
         "(status='new' OR (status='snoozed' AND snooze_until<=?))", [today],
         'priority, suggestion_date DESC, created_at')
     rows = [r for r in map(_row, conn.execute(sql, params).fetchall())
-            if str(r['account_id']) not in stopped]
+            if str(r['account_id']) not in stopped or r['rule'] == 'R1']
     return rows[:int(limit)] if limit else rows
 
 
@@ -449,16 +453,19 @@ def open_hint(conn, account_id, today):
     """The one line the customer page shows for this customer, or ``None``.
 
     Only a suggestion that is still waiting (new, or snoozed with its day come)
-    and not yet answered by a newer record counts.  An account whose customer
-    record explicitly says stop contacting never shows a hint, even before the
-    next scan voids the row.
+    and not yet answered by a newer record counts.  A stopped customer keeps
+    only the letter reminder (R1); its proactive suggestions never show, even
+    before the next scan voids them.
     """
-    if str(account_id) in do_not_contact_account_ids(conn):
-        return None
     today = _day(today)
-    sql, params = _select(
-        "account_id=? AND (status='new' OR (status='snoozed' AND snooze_until<=?))",
-        [str(account_id), today], 'priority, suggestion_date DESC, created_at', 5)
+    waiting = "(status='new' OR (status='snoozed' AND snooze_until<=?))"
+    if str(account_id) in do_not_contact_account_ids(conn):
+        sql, params = _select(f"account_id=? AND rule='R1' AND {waiting}",
+                              [str(account_id), today], 'created_at DESC', 5)
+    else:
+        sql, params = _select(f"account_id=? AND {waiting}",
+                              [str(account_id), today],
+                              'priority, suggestion_date DESC, created_at', 5)
     for row in map(_row, conn.execute(sql, params).fetchall()):
         if not _superseded(conn, row):
             return {'reason': row['reason'], 'date': row['suggestion_date']}

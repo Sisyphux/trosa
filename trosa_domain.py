@@ -1798,8 +1798,9 @@ def _transfer_prospect_profiles(conn: Any, from_user: str, customer_id: int,
     keep the stricter contact permission and drop the stale row.  If the same
     Sela source already belongs to another target customer, a stop fact moves
     to the transferred customer instead of staying on the unrelated customer;
-    when that other customer is stopped too, its row and the old row both stay
-    so neither customer loses its explicit stop fact.
+    when that other customer is stopped too, the transfer is refused unless the
+    transferred account's own outreach rows still link the stop fact, so
+    neither customer ever loses an explicit stop fact.
     """
     rows = conn.execute(
         '''SELECT id, source, source_id, contact_permission, suppression_reason, suppression_at
@@ -1808,6 +1809,12 @@ def _transfer_prospect_profiles(conn: Any, from_user: str, customer_id: int,
               AND legacy_user_id=? AND customer_id=?
             ORDER BY id''',
         (from_user, customer_id)).fetchall()
+    account_row = conn.execute(
+        '''SELECT account_id FROM trosa.account_legacy_refs
+            WHERE organization_id=trosa.compat_org_id()
+              AND legacy_user_id=? AND legacy_customer_id=?''',
+        (to_user, new_customer_id)).fetchone()
+    account_id = account_row[0] if account_row else None
     for raw in rows:
         row = dict(raw)
         targets = [dict(item) for item in conn.execute(
@@ -1831,11 +1838,22 @@ def _transfer_prospect_profiles(conn: Any, from_user: str, customer_id: int,
         stopped = row['contact_permission'] == 'do_not_contact'
         if stopped and target['customer_id'] != new_customer_id \
                 and target['contact_permission'] == 'do_not_contact':
-            # The target member already stopped the customer that owns this Sela
-            # source.  Moving the row would strip that customer's stop fact, so
-            # both rows stay: the transferred customer is still suppressed
-            # through the stale-profile source key on its own outreach rows.
-            continue
+            # The target member already stopped the customer owning this Sela
+            # source.  Only the transferred account's own matching outreach row
+            # lets the stale profile keep suppressing it; without one no second
+            # profile row may carry the same source id, so refuse the transfer
+            # instead of dropping either explicit stop fact.
+            linked = account_id is not None and bool(conn.execute(
+                '''SELECT 1 FROM trosa.outreach_messages m
+                    WHERE m.account_id=?
+                      AND COALESCE(m.legacy_payload->>'external_source', '')=?
+                      AND COALESCE(m.legacy_payload->>'external_id', '')=?''',
+                (account_id, row['source'], row['source_id'])).fetchone())
+            if linked:
+                continue
+            raise ValueError(
+                '目标成员已有同一 Sela 来源编号的停联档案且指向另一客户，被转交客户也没有可关联的'
+                '外联记录；请先合并重复客户或处理重复来源后再转交')
         if stopped and target['customer_id'] != new_customer_id:
             conn.execute(
                 '''UPDATE trosa.agent_prospect_profiles

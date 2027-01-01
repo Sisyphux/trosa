@@ -199,6 +199,29 @@ class StoreSuppressionCase(unittest.TestCase):
         self.assertIsNone(store.open_hint(self.conn, 1, TODAY))
         self.assertIsNotNone(store.open_hint(self.conn, 2, TODAY))
 
+    def test_stopped_account_keeps_r1_in_hint_and_today_list(self):
+        # Letter handling stays visible for a stopped customer; the proactive
+        # rows of the same account are hidden until the next scan voids them.
+        store.upsert_candidates(
+            self.conn, [cand(1), cand(1, 'R1', 'e1-letter', reason='客户 5 天前来信，之后还没有回复'),
+                        cand(2, 'R2', 'e2')], TODAY)
+        self.profile('hamid', 1, 'do_not_contact')
+        self.conn.commit()
+        self.assertEqual({(r['account_id'], r['rule']) for r in store.list_visible(self.conn, TODAY)},
+                         {('1', 'R1'), ('2', 'R2')})
+        hint = store.open_hint(self.conn, 1, TODAY)
+        self.assertIsNotNone(hint)
+        self.assertIn('来信', hint['reason'])
+        self.assertEqual(len(store.list_by_status(self.conn, 'new')), 3)
+
+    def test_stopped_account_proactive_rows_are_hidden_but_kept(self):
+        store.upsert_candidates(self.conn, [cand(1), cand(2, 'R2', 'e2')], TODAY)
+        self.profile('hamid', 1, 'do_not_contact')
+        self.conn.commit()
+        self.assertEqual([r['account_id'] for r in store.list_visible(self.conn, TODAY)], ['2'])
+        self.assertIsNone(store.open_hint(self.conn, 1, TODAY))
+        self.assertIsNotNone(store.open_hint(self.conn, 2, TODAY))
+
     def test_other_member_profile_does_not_hide_this_members_hint(self):
         store.upsert_candidates(self.conn, [cand(1)], TODAY)
         self.profile('amy', 1, 'do_not_contact')
