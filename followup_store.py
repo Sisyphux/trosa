@@ -106,13 +106,46 @@ def list_by_status(conn, status, limit=500):
     return [_row(r) for r in conn.execute(sql, params).fetchall()]
 
 
+def do_not_contact_account_ids(conn, member=None):
+    """Accounts whose customer record explicitly says ``do_not_contact``.
+
+    Association uses only the stored keys: the profile's organization, member
+    and legacy customer id resolve to that member's own account.  Never by
+    name or company; a profile row of another member or organization is not
+    applied to this member's suggestions.
+    """
+    user = str(member or scope_user())
+    if is_postgres():
+        rows = conn.execute(
+            '''SELECT DISTINCT ref.account_id AS account_id
+                 FROM trosa.agent_prospect_profiles p
+                 JOIN trosa.account_legacy_refs ref
+                   ON ref.organization_id = p.organization_id
+                  AND ref.legacy_user_id = p.legacy_user_id
+                  AND ref.legacy_customer_id = p.customer_id
+                WHERE p.organization_id = trosa.compat_org_id()
+                  AND p.legacy_user_id = ?
+                  AND p.contact_permission = 'do_not_contact' ''',
+            [user]).fetchall()
+        return {str(dict(r)['account_id']) for r in rows}
+    rows = conn.execute(
+        '''SELECT DISTINCT customer_id
+             FROM agent_prospect_profiles
+            WHERE legacy_user_id = ? AND contact_permission = 'do_not_contact' ''',
+        [user]).fetchall()
+    return {str(dict(r)['customer_id']) for r in rows}
+
+
 def list_visible(conn, today, limit=50):
     """Rows to show today: new ones, plus snoozed ones whose day has come."""
     today = _day(today)
+    stopped = do_not_contact_account_ids(conn)
     sql, params = _select(
         "(status='new' OR (status='snoozed' AND snooze_until<=?))", [today],
-        'priority, suggestion_date DESC, created_at', limit)
-    return [_row(r) for r in conn.execute(sql, params).fetchall()]
+        'priority, suggestion_date DESC, created_at')
+    rows = [r for r in map(_row, conn.execute(sql, params).fetchall())
+            if str(r['account_id']) not in stopped]
+    return rows[:int(limit)] if limit else rows
 
 
 def _day(value):
@@ -215,17 +248,20 @@ def transition(conn, suggestion_id, status, *, snooze_until=None, feedback_reaso
     return get(conn, suggestion_id)
 
 
-def void_unsupported(conn, supported_keys, today):
+def void_unsupported(conn, supported_keys, today, suppressed_account_ids=()):
     """Rows waiting to be shown whose rule no longer holds become ``voided``.
 
     Covers ``new`` rows and snoozed rows whose day has come; a snoozed row still
-    asleep is left alone (the scan deliberately skips its evidence).
+    asleep is left alone (the scan deliberately skips its evidence), unless its
+    account is explicitly stopped - then it is voided too.
     """
     keys = set(supported_keys)
+    stopped = {str(value) for value in suppressed_account_ids}
     today = _day(today)
     n = 0
     for row in list_by_status(conn, 'new') + list_by_status(conn, 'snoozed'):
-        if row['status'] == 'snoozed' and (row['snooze_until'] or '') > today:
+        if row['status'] == 'snoozed' and (row['snooze_until'] or '') > today \
+                and str(row['account_id']) not in stopped:
             continue
         if _dedupe(conn, row['id']) not in keys:
             transition(conn, row['id'], 'voided')
@@ -389,8 +425,12 @@ def open_hint(conn, account_id, today):
     """The one line the customer page shows for this customer, or ``None``.
 
     Only a suggestion that is still waiting (new, or snoozed with its day come)
-    and not yet answered by a newer record counts.
+    and not yet answered by a newer record counts.  An account whose customer
+    record explicitly says stop contacting never shows a hint, even before the
+    next scan voids the row.
     """
+    if str(account_id) in do_not_contact_account_ids(conn):
+        return None
     today = _day(today)
     sql, params = _select(
         "account_id=? AND (status='new' OR (status='snoozed' AND snooze_until<=?))",

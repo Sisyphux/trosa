@@ -189,5 +189,137 @@ class FollowupStorePostgresTest(unittest.TestCase):
             conn.close()
 
 
+    def test_explicit_stop_suppresses_only_the_key_linked_account(self):
+        """Stop fact comes from agent_prospect_profiles, linked by org/member/customer keys."""
+        import uuid
+        from datetime import date, timedelta
+
+        import db
+        import followup_job as job
+        import followup_store as store
+        import trosa_domain
+
+        today = date(2027, 1, 4)
+        wide = {'r3': {'weekly_cap': 5}, 'limits': {'daily_cap': 5, 'launch_cap': 5}}
+
+        def at(days):
+            return (today - timedelta(days=days)).isoformat()
+
+        def make_customer(conn, user, name, company, events):
+            cid = trosa_domain.create_customer(conn, values={
+                'name': name, 'company': company, 'country': 'US', 'website': ''})
+            account = str(conn.execute(
+                'SELECT account_id FROM trosa.account_legacy_refs '
+                'WHERE organization_id=trosa.compat_org_id() AND legacy_user_id=? AND legacy_customer_id=?',
+                (user, cid)).fetchone()[0])
+            for days, content, direction, etype, source in events:
+                conn.execute(
+                    'INSERT INTO trosa.timeline_events '
+                    '(id, account_id, event_type, direction, content, source_module, occurred_at) '
+                    'VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, trosa.compat_time(?))',
+                    (account, etype, direction, content, source, at(days)))
+            return cid, account
+
+        def sample(last_text):
+            return [(90, '客户下单了，合同已签', 'two_way', '合同', 'manual'),
+                    (80, '跟进：确认交期和包装', 'outbound', '跟进', 'manual'),
+                    (70, '跟进：发送生产进度', 'outbound', '跟进', 'manual'),
+                    (60, last_text, 'inbound', '客户回复', 'sela_reply_engine')]
+
+        db.set_db_user('hamid')
+        conn = db.get_db()
+        stopped_cid = None
+        try:
+            conn.execute('DELETE FROM trosa.followup_suggestions')
+            stopped_cid, stopped_account = make_customer(
+                conn, 'hamid', 'Stop Demo', '同名测试公司', sample('请停止联系，不要再发邮件了'))
+            control_cid, control_account = make_customer(
+                conn, 'hamid', 'Control Demo', '对照测试公司', sample('Thanks for the update.'))
+            hint_cid, hint_account = make_customer(
+                conn, 'hamid', 'Hint Demo', '提示演示公司',
+                [(30, '已发报价 单价 3.2 USD/kg，含运费', 'outbound', '报价', 'manual')])
+            conn.execute(
+                "INSERT INTO trosa.agent_prospect_profiles "
+                "(organization_id, legacy_user_id, source, source_id, customer_id, contact_permission) "
+                "VALUES (trosa.compat_org_id(), 'hamid', 'sela', ?, ?, 'allowed'), "
+                "(trosa.compat_org_id(), 'hamid', 'sela', ?, ?, 'allowed'), "
+                "(trosa.compat_org_id(), 'hamid', 'sela', ?, ?, 'allowed')",
+                (f'stop-{stopped_cid}', stopped_cid, f'control-{control_cid}', control_cid,
+                 f'hint-{hint_cid}', hint_cid))
+
+            first = job.run_for_member(conn, 'hamid', today, params=wide)
+            self.assertEqual(first['inserted'], 3)
+            self.assertEqual({r['account_id'] for r in store.list_visible(conn, today)},
+                             {stopped_account, control_account, hint_account})
+            self.assertIsNotNone(store.open_hint(conn, hint_account, today))
+
+            conn.execute(
+                "UPDATE trosa.agent_prospect_profiles SET contact_permission='do_not_contact', "
+                "suppression_reason='客户明确要求停止联系' "
+                "WHERE organization_id=trosa.compat_org_id() AND legacy_user_id='hamid' "
+                "AND source='sela' AND customer_id IN (?, ?)", (stopped_cid, hint_cid))
+            self.assertEqual(store.do_not_contact_account_ids(conn, 'hamid'),
+                             {stopped_account, hint_account})
+            self.assertIsNone(store.open_hint(conn, hint_account, today))
+            self.assertEqual({r['account_id'] for r in store.list_visible(conn, today)},
+                             {control_account})
+
+            second = job.run_for_member(conn, 'hamid', today, params=wide)
+            self.assertEqual((second['released'], second['inserted'], second['voided']), (1, 0, 2))
+            self.assertEqual(second['stopped_accounts'], 2)
+            self.assertEqual({r['account_id'] for r in store.list_by_status(conn, 'voided')},
+                             {stopped_account, hint_account})
+            self.assertEqual([r['account_id'] for r in store.list_by_status(conn, 'new')],
+                             [control_account])
+            third = job.run_for_member(conn, 'hamid', today, params=wide)
+            self.assertEqual((third['inserted'], third['voided']), (0, 0))
+            self.assertEqual(len(store.list_by_status(conn, 'new'))
+                             + len(store.list_by_status(conn, 'voided')), 3)
+
+            # A same-name, same-numbered profile in another organization never applies.
+            other_org = str(uuid.uuid4())
+            conn.execute("INSERT INTO identity.organizations (id, name) VALUES (?, 'Other Org')", (other_org,))
+            conn.execute(
+                "INSERT INTO trosa.agent_prospect_profiles "
+                "(organization_id, legacy_user_id, source, source_id, customer_id, contact_permission) "
+                "VALUES (?, 'hamid', 'sela-other', 'other-org-stop', ?, 'do_not_contact')",
+                (other_org, control_cid))
+            self.assertEqual(store.do_not_contact_account_ids(conn, 'hamid'),
+                             {stopped_account, hint_account})
+        finally:
+            conn.rollback()
+            conn.close()
+
+        # Another member's profile (even with the same legacy customer number and a
+        # same-name company) neither suppresses nor is suppressed by hamid's rows.
+        db.set_db_user('amy')
+        amy_conn = db.get_db()
+        try:
+            for _ in range(int(stopped_cid)):
+                make_customer(amy_conn, 'amy', 'Amy Extra', f'艾米其他公司 {uuid.uuid4().hex[:6]}', [])
+            amy_same_number_account = str(amy_conn.execute(
+                'SELECT account_id FROM trosa.account_legacy_refs '
+                'WHERE organization_id=trosa.compat_org_id() AND legacy_user_id=? AND legacy_customer_id=?',
+                ('amy', stopped_cid)).fetchone()[0])
+            amy_conn.execute(
+                "INSERT INTO trosa.agent_prospect_profiles "
+                "(organization_id, legacy_user_id, source, source_id, customer_id, contact_permission) "
+                "VALUES (trosa.compat_org_id(), 'amy', 'sela', 'amy-stop', ?, 'do_not_contact')",
+                (stopped_cid,))
+            amy_cid, amy_account = make_customer(
+                amy_conn, 'amy', 'Amy Same Name', '同名测试公司', sample('Thanks for the update.'))
+            self.assertNotEqual(amy_cid, stopped_cid)
+            self.assertEqual(store.do_not_contact_account_ids(amy_conn, 'amy'),
+                             {amy_same_number_account})
+            amy_summary = job.run_for_member(amy_conn, 'amy', today, params=wide)
+            self.assertEqual(amy_summary['inserted'], 1)
+            self.assertEqual([r['account_id'] for r in store.list_by_status(amy_conn, 'new')],
+                             [amy_account])
+        finally:
+            amy_conn.rollback()
+            amy_conn.close()
+            db.set_db_user(None)
+
+
 if __name__ == '__main__':
     unittest.main()

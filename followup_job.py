@@ -96,12 +96,14 @@ def load_member_data(conn, member, today):
     for row in _rows(conn, _PEERS, (member,)):
         peers[row['name']] = row['last_at'].astimezone(TZ).date()
     return {'events': events, 'accounts': accounts, 'mails': mails, 'inbox': inbox,
-            'open_task_account_ids': fc.open_task_account_ids(open_tasks), 'peers': peers}
+            'open_task_account_ids': fc.open_task_account_ids(open_tasks), 'peers': peers,
+            'do_not_contact_account_ids': store.do_not_contact_account_ids(conn, member)}
 
 
 def run_for_member(conn, member, today, loader=load_member_data, params=None):
     """One member's daily pass.  Does not commit.  Returns a small summary dict."""
     data = loader(conn, member, today)
+    stopped = {str(value) for value in (data.get('do_not_contact_account_ids') or ())}
     first = store.first_suggestion_date(conn)
     week_start = today - timedelta(days=today.weekday())
     result = fc.scan(
@@ -111,14 +113,16 @@ def run_for_member(conn, member, today, loader=load_member_data, params=None):
         launch_date=first or today,
         r3_released_this_week=store.count_rule_since(conn, 'R3', week_start),
         mails=data.get('mails'), inbox=data.get('inbox'),
-        peer_last_contact=data.get('peers'))
+        peer_last_contact=data.get('peers'),
+        do_not_contact_account_ids=stopped)
     written = store.upsert_candidates(conn, result.released, today)
     still_true = {c.dedupe_key for c in result.released} | {c.dedupe_key for c in result.held_back}
-    voided = store.void_unsupported(conn, still_true, today)
+    voided = store.void_unsupported(conn, still_true, today, suppressed_account_ids=stopped)
     expired = store.expire_old(conn, today)
     stale = store.stale_new_count(conn, today)
     summary = {'member': member, 'released': len(result.released), **written,
-               'voided': voided, 'expired': expired, 'stale_new': stale, 'ok': stale == 0}
+               'voided': voided, 'expired': expired, 'stale_new': stale,
+               'stopped_accounts': len(stopped), 'ok': stale == 0}
     if stale:
         logger.error('跟进建议自检失败 [%s]: 仍有 %s 条超过有效期的「新」建议', member, stale)
     return summary
@@ -131,7 +135,10 @@ def morning_note(conn, member, today):
     the job twice never says it twice.  Does not commit.
     """
     day = today.isoformat()
-    rows = [r for r in store.list_by_status(conn, 'new') if r['suggestion_date'] == day]
+    stopped = store.do_not_contact_account_ids(conn, member)
+    rows = [r for r in store.list_by_status(conn, 'new')
+            if r['suggestion_date'] == day
+            and (r['rule'] == 'R1' or str(r['account_id']) not in stopped)]
     items = store.describe(conn, rows)
     if not items:
         return 0

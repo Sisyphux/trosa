@@ -126,6 +126,32 @@ class FollowupApiTest(unittest.TestCase):
             s['user'] = 'amy'
         self.assertEqual(other.get(f'/api/customers/{self.cid}/summary').status_code, 404)
 
+    def _profile(self, permission, member='hamid', source_id='api-stop'):
+        conn = db.get_db()
+        conn.execute(
+            "INSERT INTO agent_prospect_profiles "
+            "(legacy_user_id, source, source_id, customer_id, contact_permission) "
+            "VALUES (?, 'sela', ?, ?, ?)",
+            (member, source_id, self.cid, permission))
+        conn.commit()
+        conn.close()
+
+    def test_explicit_stop_hides_today_hint_before_next_scan(self):
+        self.assertIsNotNone(self.hint())
+        self._profile('do_not_contact')
+        self.assertIsNone(self.hint())
+        conn = db.get_db()
+        self.assertEqual(store.get(conn, self.suggestion)['status'], 'new')
+        conn.close()
+
+    def test_allowed_profile_keeps_today_hint(self):
+        self._profile('allowed')
+        self.assertIsNotNone(self.hint())
+
+    def test_other_member_profile_does_not_hide_this_members_hint(self):
+        self._profile('do_not_contact', member='amy', source_id='amy-stop')
+        self.assertIsNotNone(self.hint())
+
     def test_reading_creates_no_task(self):
         before = db.get_db().execute('SELECT count(*) FROM reminders').fetchone()[0]
         self.hint()
