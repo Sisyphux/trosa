@@ -144,6 +144,29 @@ test('快速记录：空内容直接拒绝，非法方向退回 unknown', () => 
   assert.equal(payload.direction, 'unknown');
 });
 
+test('快速记录：显式完成目标区分仅记录、指定任务与旧调用', () => {
+  const legacy = core.buildFollowPayload({ content: '旧调用' });
+  assert.equal(Object.hasOwn(legacy, 'complete_task_id'), false);
+  const recordOnly = core.buildFollowPayload({ content: '仅记录', completeTaskId: null });
+  assert.equal(Object.hasOwn(recordOnly, 'complete_task_id'), true);
+  assert.equal(recordOnly.complete_task_id, null);
+  assert.equal(core.buildFollowPayload({ content: '空值', complete_task_id: '' }).complete_task_id, null);
+  assert.equal(core.buildFollowPayload({ content: '完成 A', completeTaskId: 42 }).complete_task_id, 42);
+  assert.equal(core.buildFollowPayload({ content: '完成 B', complete_task_id: '7' }).complete_task_id, 7);
+  for (const bad of [0, -1, 1.5, 'abc', true, undefined]) {
+    assert.throws(() => core.buildFollowPayload({ content: 'x', completeTaskId: bad }), /所选待办无效/);
+  }
+});
+
+test('快速记录回执：只接受请求指定的待办或明确的仅记录', () => {
+  assert.equal(core.verifyCompletionReceipt({ complete_task_id: 5 }, { completed_task: { id: 5 } }).ok, true);
+  assert.equal(core.verifyCompletionReceipt({ complete_task_id: 5 }, { completed_task: null }).ok, false);
+  assert.equal(core.verifyCompletionReceipt({ complete_task_id: 5 }, { completed_task: { id: 6 } }).ok, false);
+  assert.equal(core.verifyCompletionReceipt({ complete_task_id: null }, { completed_task: null }).ok, true);
+  assert.equal(core.verifyCompletionReceipt({ complete_task_id: null }, { completed_task: { id: 6 } }).ok, false);
+  assert.equal(core.verifyCompletionReceipt({}, { completed_task: { id: 6 } }).ok, true);
+});
+
 test('AI 整理结果取成可编辑草稿', () => {
   const draft = core.analysisDraft({
     summary: '客户确认收到报价', needs: ['价格', ''], key_facts: ['200 张'],

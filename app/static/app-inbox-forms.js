@@ -1895,7 +1895,7 @@ function closeDeskContext() {
 
 function openTaskRecord(id) {
   const task = _tideActiveReminders.find(r => Number(r.id) === id);
-  if (task?.customer_id) window.trosaDesktop.openQuickCapture({customerId:Number(task.customer_id)});
+  if (task?.customer_id) window.trosaDesktop.openQuickCapture({customerId:Number(task.customer_id), taskId:Number(task.id)});
 }
 
 function selectTodayReminder(reminderId) {

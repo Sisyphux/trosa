@@ -20,6 +20,23 @@
 - 首次成功响应形态不变，仅额外包含 `duplicate: false`。
 - 客户端超时（桌面端当前 30 秒）短于原文摘要可能耗时（服务端预算 60 秒）；超时重试现在不会产生重复记录。
 
+## 记录沟通：完成哪条待办（explicit-v1）
+
+`GET /api/customers/<id>/tasks`
+
+- 在原有 `{tasks, next_task}` 之外返回 `task_completion_contract: "explicit-v1"`，供桌面小窗等新客户端判断后端是否支持显式完成目标；旧服务没有该字段。
+
+`POST /api/customers/<id>/follow_history`
+
+- 请求体 `complete_task_id` 为三态：
+  - 缺省（旧客户端）：保持旧行为，按客户与沟通日期自动完成最近一条到期的 `follow_up` 待办。
+  - `null`（或空字符串）：仅记录沟通，不完成任何待办。
+  - 正整数：只完成该 id 的待办。服务端在写入事务内校验该待办属于当前成员可见的该客户且仍为未完成的 `follow_up` 待办；不存在、已由他人完成、已改属其他客户或类型不符时返回 409 `{error, code: "task_conflict"}`，不写入沟通，也不改动其他待办。
+- 首次成功响应的 `completed_task` 是实际完成的待办对象或 `null`。带 `complete_task_id` 的幂等重放（`duplicate: true`）也会返回原 `completed_task` 和原可用的 `undo_token`，且不会重复记沟通或重复建/合并待办。
+- `POST /api/undo/<token>` 可撤销本次记录：恢复被完成待办、删除本次沟通及本次新建的下一步待办；仅记录模式只删除沟通。
+- 旧服务兼容：新客户端遇到没有 `task_completion_contract` 的旧后端时，指定待办直接拒绝保存；仅记录只在旧后端不会自动完成任何到期待办时放行。桌面主进程仍核对响应回执，发现完成对象与所选待办不一致时会立即调用撤销并报错。
+- 桌面外壳同样协商：主进程 `capture:contract` / preload `trosaCapture.contract()` 返回 `explicit-v1`；记录页只有在外壳与服务端都声明该契约时才使用新语义，否则保留草稿并提示安全退出重开「Trosa 测试版」。
+
 ## 截图与附件上传
 
 `POST /api/customers/<id>/files`

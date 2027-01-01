@@ -1386,6 +1386,7 @@ function registerIpc() {
     }
     return result;
   });
+  ipcMain.handle('capture:contract', () => 'explicit-v1');
   ipcMain.handle('capture:read', async (event, id, section) => {
     if (event.sender !== state.quick?.win?.webContents || !Number.isSafeInteger(id) || id <= 0) return null;
     const suffix = { facts: '', tasks: '/tasks', mail: '/outreach' };
@@ -1413,8 +1414,7 @@ function registerIpc() {
     } catch (error) {
       return { ok: false, error: error.message };
     }
-    const saved = service.saveFollow(ses, BASE_URL, customerId, follow);
-    return saved.then((result) => {
+    return service.saveCaptureFollow(ses, BASE_URL, customerId, follow).then((result) => {
       if (result?.ok && event.sender === state.quick?.win?.webContents) {
         state.quick.notifySaved(customerId, result.result.undo_token, {
           id: result.result.completed_task?.id, content: result.result.activity?.content,

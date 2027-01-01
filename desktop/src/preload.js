@@ -55,6 +55,7 @@ const captureApi = {
   close: () => invoke('quick:close'),
   setBusy: (busy) => ipcRenderer.send('quick:busy', Boolean(busy)),
   baseUrl: () => invoke('app:base-url'),
+  contract: () => invoke('capture:contract'),
   customers: (term) => invoke('capture:customers', term),
   customersByIds: (ids) => invoke('capture:customers-by-ids', ids),
   read: (id, section) => invoke('capture:read', id, section),

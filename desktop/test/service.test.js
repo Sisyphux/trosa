@@ -71,6 +71,108 @@ test('记录截图上传至所选客户，收到文件编号才算成功', async
   assert.equal((await service.uploadCaptureImage(fakeSession({}, { throws: true }), base, 7, image)).ok, false);
 });
 
+test('保存沟通：透出服务端的待办冲突码', async () => {
+  const session = fakeSession({ error: '所选待办已完成或已变更，未保存本次记录', code: 'task_conflict' }, { status: 409 });
+  const result = await service.saveFollow(session, 'http://127.0.0.1', 7, { activity_content: 'x' });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 409);
+  assert.equal(result.code, 'task_conflict');
+  assert.match(result.error, /所选待办已完成或已变更/);
+});
+
+test('撤销动作：按令牌提交撤销并识别失败', async () => {
+  const okSession = fakeSession({ success: true, status: 'undone' });
+  const ok = await service.undoAction(okSession, 'http://127.0.0.1', 'tok-1');
+  assert.equal(ok.ok, true);
+  assert.deepEqual(okSession.calls, ['http://127.0.0.1/api/undo/tok-1']);
+  const bad = await service.undoAction(fakeSession({ error: '撤销记录不存在或已经使用' }, { status: 404 }), 'http://127.0.0.1', 'tok-2');
+  assert.equal(bad.ok, false);
+  assert.equal(bad.status, 404);
+  assert.match(bad.error, /撤销记录不存在/);
+  const empty = await service.undoAction(okSession, 'http://127.0.0.1', '');
+  assert.equal(empty.ok, false);
+  assert.equal(okSession.calls.length, 1);
+});
+
+function scriptedSession(handler) {
+  const calls = [];
+  return {
+    calls,
+    fetch: async (url, init) => {
+      calls.push({ url, init });
+      const result = await handler(url, init, calls);
+      const body = JSON.stringify(result.body || {});
+      return { status: result.status || 200, ok: (result.status || 200) < 400, text: async () => body };
+    },
+  };
+}
+
+test('小窗保存：显式完成 A 且回执一致才成功', async () => {
+  const session = scriptedSession(async () => ({
+    body: { success: true, id: 11, duplicate: false, undo_token: 'tok-ok', completed_task: { id: 5 }, activity: { content: 'x' } },
+  }));
+  const follow = { activity_content: 'x', source: 'desktop_quick_capture', complete_task_id: 5 };
+  const result = await service.saveCaptureFollow(session, 'http://127.0.0.1', 7, follow);
+  assert.equal(result.ok, true);
+  assert.equal(result.result.completed_task.id, 5);
+  assert.equal(session.calls.length, 1);
+  assert.equal(JSON.parse(session.calls[0].init.body).complete_task_id, 5);
+});
+
+test('小窗保存：旧服务忽略指定待办而完成其他任务时自动撤销并报错', async () => {
+  const session = scriptedSession(async (url) => {
+    if (url.endsWith('/api/undo/tok-wrong')) return { body: { success: true, status: 'undone' } };
+    return { body: { success: true, id: 12, duplicate: false, undo_token: 'tok-wrong', completed_task: { id: 6 } } };
+  });
+  const follow = { activity_content: 'x', source: 'desktop_quick_capture', complete_task_id: 5 };
+  const result = await service.saveCaptureFollow(session, 'http://127.0.0.1', 7, follow);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'receipt_mismatch');
+  assert.equal(result.rolledBack, true);
+  assert.match(result.error, /已撤销本次记录/);
+  assert.deepEqual(session.calls.map((call) => new URL(call.url).pathname), [
+    '/api/customers/7/follow_history', '/api/undo/tok-wrong',
+  ]);
+});
+
+test('小窗保存：仅记录却完成了待办时自动撤销并报错', async () => {
+  const session = scriptedSession(async (url) => {
+    if (url.endsWith('/api/undo/tok-race')) return { body: { success: true, status: 'undone' } };
+    return { body: { success: true, id: 13, duplicate: false, undo_token: 'tok-race', completed_task: { id: 9 } } };
+  });
+  const follow = { activity_content: 'x', source: 'desktop_quick_capture', complete_task_id: null };
+  const result = await service.saveCaptureFollow(session, 'http://127.0.0.1', 7, follow);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'receipt_mismatch');
+  assert.equal(result.rolledBack, true);
+  assert.equal(session.calls.length, 2);
+});
+
+test('小窗保存：回执不符且没有撤销凭据时不冒充成功', async () => {
+  const session = scriptedSession(async () => ({
+    body: { success: true, id: 14, duplicate: false, undo_token: '', completed_task: { id: 6 } },
+  }));
+  const follow = { activity_content: 'x', source: 'desktop_quick_capture', complete_task_id: 5 };
+  const result = await service.saveCaptureFollow(session, 'http://127.0.0.1', 7, follow);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'receipt_mismatch');
+  assert.equal(result.rolledBack, false);
+  assert.match(result.error, /本次结果不明/);
+  assert.equal(session.calls.length, 1);
+});
+
+test('小窗保存：显式目标冲突原样报错且不触发撤销', async () => {
+  const session = scriptedSession(async () => ({
+    status: 409, body: { error: '所选待办已完成或已变更，未保存本次记录', code: 'task_conflict' },
+  }));
+  const follow = { activity_content: 'x', source: 'desktop_quick_capture', complete_task_id: 5 };
+  const result = await service.saveCaptureFollow(session, 'http://127.0.0.1', 7, follow);
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 409);
+  assert.equal(result.code, 'task_conflict');
+  assert.equal(session.calls.length, 1);
+});
+
 test('requestJson 用 AbortSignal 做超时，不把 timeout 字段交给 fetch', async () => {
   const seen = [];
   const session = {

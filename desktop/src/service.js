@@ -171,12 +171,54 @@ async function saveFollow(session, baseUrl, customerId, payload) {
     );
     if (!response.ok || !response.payload?.success || !response.payload.id) {
       const detail = (response.payload && (response.payload.error || response.payload.message)) || '无法确认保存结果，请核对记录';
-      return { ok: false, status: response.status, error: String(detail) };
+      return {
+        ok: false, status: response.status, error: String(detail),
+        ...(response.payload?.code ? { code: String(response.payload.code) } : {}),
+      };
     }
     return { ok: true, result: response.payload || {} };
   } catch (error) {
     return { ok: false, error: '保存失败，请检查网络后重试', detail: String(error && error.message ? error.message : error) };
   }
+}
+
+async function undoAction(session, baseUrl, token) {
+  const value = String(token || '').trim();
+  if (!value) return { ok: false, error: '撤销令牌无效' };
+  try {
+    const response = await requestJson(
+      session,
+      `${baseUrl}/api/undo/${encodeURIComponent(value)}`,
+      { method: 'POST', timeout: 30000 }
+    );
+    if (!response.ok || !response.payload?.success) {
+      return {
+        ok: false, status: response.status,
+        error: String(response.payload?.error || '撤销失败，请核对结果'),
+      };
+    }
+    return { ok: true, result: response.payload };
+  } catch (error) {
+    return { ok: false, error: '撤销结果不明，请刷新核对', detail: String(error && error.message ? error.message : error) };
+  }
+}
+
+async function saveCaptureFollow(session, baseUrl, customerId, follow) {
+  const explicit = Boolean(follow) && Object.hasOwn(follow, 'complete_task_id');
+  const result = await saveFollow(session, baseUrl, customerId, follow);
+  if (result?.ok && explicit && !core.verifyCompletionReceipt(follow, result.result).ok) {
+    const token = result.result?.undo_token || '';
+    const undone = token ? await undoAction(session, baseUrl, token) : { ok: false };
+    return {
+      ok: false,
+      code: 'receipt_mismatch',
+      rolledBack: Boolean(undone?.ok),
+      error: undone?.ok
+        ? '服务端完成的任务与所选待办不一致，已撤销本次记录，请重试'
+        : '服务端完成的任务与所选待办不一致，本次结果不明，请刷新核对',
+    };
+  }
+  return result;
 }
 
 async function uploadCaptureImage(session, baseUrl, customerId, dataUrl) {
@@ -216,4 +258,4 @@ async function gmailStatus(session, baseUrl) {
   }
 }
 
-module.exports = { requestJson, pollView, fetchCustomers, customersByIds, analyzeReply, saveFollow, uploadCaptureImage, gmailStatus };
+module.exports = { requestJson, pollView, fetchCustomers, customersByIds, analyzeReply, saveFollow, saveCaptureFollow, undoAction, uploadCaptureImage, gmailStatus };

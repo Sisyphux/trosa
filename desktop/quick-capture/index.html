@@ -143,6 +143,7 @@
 
   var state = {
     customer: null,
+    sourceTask: null,
     image: '',
     uploadedImage: null,
     searchSeq: 0,
@@ -197,8 +198,9 @@
   }
   function stash() {
     if (!state.customer || !dirty()) return;
-    const {customer,image,uploadedImage,pendingSaveKey,pendingSaveFingerprint} = state;
+    const {customer,image,uploadedImage,pendingSaveKey,pendingSaveFingerprint,sourceTask} = state;
     drafts.set(Number(customer.id), { customer, image, uploadedImage, pendingSaveKey, pendingSaveFingerprint,
+      sourceTask: sourceTask && Number(sourceTask.customerId) === Number(customer.id) ? sourceTask : null,
       values:[content, summary, nextTask, nextDate, dateInput, $('direction')].map(el => el.value),
       section:reader.section(), expanded:!morePanel.hidden,
       reminder:!$('reminder').hidden });
@@ -206,14 +208,19 @@
   function restore(customer) {
     const key = Number(customer.id);
     const d = drafts.get(key);
-    if (!d) return true;
+    if (!d) {
+      if (!state.customer || Number(state.customer.id) !== key) state.sourceTask = null;
+      return true;
+    }
     if (dirty()) {
       setError('该客户已有草稿。请先保留或清空当前内容。');
       return false;
     }
     drafts.delete(key);
-    const {values,reminder,image,uploadedImage,pendingSaveKey,pendingSaveFingerprint} = d;
-    Object.assign(state,{image,uploadedImage,pendingSaveKey,pendingSaveFingerprint});
+    const {values,reminder,image,uploadedImage,pendingSaveKey,pendingSaveFingerprint,sourceTask} = d;
+    Object.assign(state,{image,uploadedImage,pendingSaveKey,pendingSaveFingerprint,
+      sourceTask: sourceTask && Number(sourceTask.customerId) === key
+        ? { id: Number(sourceTask.id), customerId: key } : null});
     [content, summary, nextTask, nextDate, dateInput, $('direction')].forEach((el,i) => el.value = values[i]);
     toggleReminder(reminder);
     if (state.image) { thumbImg.src = state.image; thumb.hidden = false; }
@@ -631,10 +638,29 @@
       if (!Array.isArray(data?.tasks)) throw new Error('待办读取失败，请重试');
       const date = dateInput.value || localToday();
       const tasks = data.tasks.filter(t => t.reminder_type === 'follow_up');
-      const due = tasks.filter(t => t.remind_date && t.remind_date.slice(0,10) <= date)
-        .sort((a,b) => b.remind_date.localeCompare(a.remind_date) || b.id - a.id)[0];
+      let shellSupported = false;
+      try {
+        shellSupported = typeof cap.contract === 'function' && (await cap.contract()) === 'explicit-v1';
+      } catch {
+        shellSupported = false;
+      }
+      if (!shellSupported) throw new Error('当前桌面窗口尚未加载待办校验，本次未保存。请安全退出并重新打开「Trosa 测试版」。');
+      const contractSupported = data.task_completion_contract === 'explicit-v1';
+      const rawSource = state.sourceTask;
+      const source = rawSource && Number(rawSource.customerId) === Number(customer.id)
+        && Number.isSafeInteger(Number(rawSource.id)) && Number(rawSource.id) > 0
+        ? { id: Number(rawSource.id), customerId: Number(customer.id) } : null;
+      if (rawSource && !source) state.sourceTask = null;
+      const due = source ? tasks.find(t => Number(t.id) === source.id) : null;
+      if (source && !due) throw new Error('原待办已完成或已变更，未保存本次记录。请关闭后重新打开记录。');
       const conflict = remind && tasks.find(t => t.remind_date?.slice(0,10) === nextDate.value && t.id !== due?.id);
       if (conflict) throw new Error('同日已有跟进「' + (conflict.title || conflict.content) + '」，请换日期');
+      if (!contractSupported) {
+        if (source) throw new Error('当前服务尚不支持指定完成待办，本次未保存。请先更新服务，或改用待办的「完成」。');
+        const legacyDue = tasks.filter(t => t.remind_date && t.remind_date.slice(0,10) <= date)
+          .sort((a,b) => b.remind_date.localeCompare(a.remind_date) || b.id - a.id)[0];
+        if (legacyDue) throw new Error('当前服务尚不支持仅记录，本次保存会同时完成「' + (legacyDue.title || legacyDue.content) + '」。已停止保存，请先更新服务。');
+      }
       const key = due && JSON.stringify([customer.id,due.id,due.remind_date,due.title,due.content,date]);
       if (key && approval !== key) {
         approval = key;
@@ -657,7 +683,8 @@
         direction: selectedDirection(),
         date: dateInput.value || localToday(),
         nextTask: remind ? nextTask.value.trim() : '',
-        nextDate: remind ? nextDate.value : ''
+        nextDate: remind ? nextDate.value : '',
+        completeTaskId: source ? source.id : null
       };
       // 保存失败后内容不变的重试沿用同一个幂等键，避免超时重试写出两条记录。
       var fingerprint = JSON.stringify(payload);
@@ -668,14 +695,16 @@
       payload.idempotencyKey = state.pendingSaveKey;
       const saved = await cap.save(payload);
       if (!saved?.ok) {
-        setError(state.uploadedImage ? '截图已存到客户文件，记录未保存。请重试' : saved?.error || '保存失败，请重试');
+        const detail = saved?.error || '保存失败，请重试';
+        setError(state.uploadedImage && saved?.code !== 'receipt_mismatch' ? '截图已存到客户文件，记录未保存。' + detail : detail);
         return;
       }
       resetForm();
       cap.close();
     } catch (error) {
       clearApproval();
-      setError(state.uploadedImage ? '截图已存到客户文件，请核对记录后重试' : (error.message?.includes('invoke') ? '待办读取失败，请重试' : error.message || '保存失败，请重试'));
+      const detail = error.message?.includes('invoke') ? '待办读取失败，请重试' : error.message || '保存失败，请重试';
+      setError(state.uploadedImage ? '截图已存到客户文件，记录未保存。' + detail : detail);
     } finally {
       setBusy(false);
       $('saveLabel').textContent = approval ? '记录并完成' : '记录';
@@ -687,6 +716,7 @@
     state.pendingSaveKey = '';
     state.pendingSaveFingerprint = '';
     state.customer = null;
+    state.sourceTask = null;
     reader.load(null);
     chat?.reset();
     showDrafts();
@@ -717,12 +747,24 @@
     showMore(false);
   }
 
+  function seedTaskFrom(seed, customerId) {
+    const raw = seed && seed.taskId;
+    if (!(customerId > 0) || raw === undefined || raw === null || raw === '') return null;
+    let taskId = null;
+    if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0) taskId = raw;
+    else if (typeof raw === 'string' && /^[1-9]\d*$/.test(raw.trim()) && Number.isSafeInteger(Number(raw.trim()))) taskId = Number(raw.trim());
+    return taskId ? { id: taskId, customerId } : null;
+  }
+
   async function applySeed(seed) {
     if (state.busy) return;
     clearApproval();
     const id = Number(seed && seed.customerId);
+    const seedTask = seedTaskFrom(seed, id);
     const seq = ++state.seedSeq;
     if (state.customer && id === Number(state.customer.id)) {
+      if (seedTask) state.sourceTask = seedTask;
+      else if (!dirty()) state.sourceTask = null;
       if (chat) chat.reopen(seed);
       else if (seed.section || !dirty()) reader.load(state.customer, seed.section, null, !!seed.text);
       if (seed.text && !dirty()) content.value = seed.text;
@@ -761,6 +803,7 @@
       const {name,company} = facts;
       const hadDraft = dirty();
       showCustomer({id,name,company}, { section:seed.section, facts, preload, withText:seed.text, askAI:seed.askAI });
+      if (seedTask) state.sourceTask = seedTask;
       if (seed.text && !hadDraft && !dirty()) content.value = seed.text;
       else if (seed.text && content.value !== seed.text) setError('已保留小窗草稿，待办原文仍在今日。');
       if (chat && seed.askAI) chat.askAbout(seed.quote);

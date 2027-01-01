@@ -28,7 +28,7 @@ interface TrosaDesktop {
   togglePin?(id: number, name?: string): Promise<{ ok: boolean; pinned?: boolean; id?: number; name?: string }>;
   openDownloadsFolder?(): Promise<string>;
   revealDownload?(index: number): Promise<boolean>;
-  openQuickCapture?(seed?: { customerId?: number }): Promise<boolean>;
+  openQuickCapture?(seed?: { customerId?: number; taskId?: number; askAI?: boolean; quote?: { author?: string; text: string }; section?: string; text?: string }): Promise<boolean>;
   closeQuickCapture?(): Promise<boolean>;
   onCaptureSaved?(handler: () => void): void;
   refreshNow?(): Promise<{ ok?: boolean; busy?: boolean; pending?: number; counts: Record<string, number>; reminders: number }>;

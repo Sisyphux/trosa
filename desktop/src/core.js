@@ -280,6 +280,18 @@ function buildFollowPayload(input) {
   // 同一次保存的失败重试复用同一个幂等键，服务端据此去重，避免重复写入时间线和待办。
   const idempotencyKey = String(data.idempotencyKey || data.idempotency_key || '').trim();
   if (idempotencyKey) payload.idempotency_key = idempotencyKey;
+  if (Object.hasOwn(data, 'completeTaskId') || Object.hasOwn(data, 'complete_task_id')) {
+    const raw = Object.hasOwn(data, 'completeTaskId') ? data.completeTaskId : data.complete_task_id;
+    if (raw === null || raw === '') {
+      payload.complete_task_id = null;
+    } else if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0) {
+      payload.complete_task_id = raw;
+    } else if (typeof raw === 'string' && /^[1-9]\d*$/.test(raw.trim()) && Number.isSafeInteger(Number(raw.trim()))) {
+      payload.complete_task_id = Number(raw.trim());
+    } else {
+      throw new Error('所选待办无效');
+    }
+  }
   const nextTask = String(data.nextTask || '').trim();
   const nextDate = String(data.nextDate || '').slice(0, 10);
   if (nextTask && nextDate) {
@@ -292,6 +304,15 @@ function buildFollowPayload(input) {
     if (!payload.activity_result) payload.activity_result = nextTask;
   }
   return payload;
+}
+
+/** 校验保存回执是否完成了请求指定的待办（或确实没有完成任何待办）。 */
+function verifyCompletionReceipt(payload, result) {
+  if (!payload || !Object.hasOwn(payload, 'complete_task_id')) return { ok: true };
+  const expected = payload.complete_task_id === null ? null : Number(payload.complete_task_id);
+  const completedId = result?.completed_task?.id;
+  const actual = completedId === undefined || completedId === null ? null : Number(completedId);
+  return actual === expected ? { ok: true } : { ok: false, expected, actual };
 }
 
 /** 从 analyze-reply 的返回里取默认值，全部可被用户改写。 */
@@ -455,6 +476,7 @@ module.exports = {
   inboxNotification,
   inboxBadgeCount,
   buildFollowPayload,
+  verifyCompletionReceipt,
   analysisDraft,
   clampWindowBounds,
   fileNameFromDisposition,
