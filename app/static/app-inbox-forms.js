@@ -402,6 +402,7 @@ function bindZhDateInput(input) {
 
 function syncAllZhDateFields() {
   Array.prototype.slice.call(document.querySelectorAll('input[type="date"]')).forEach(function(input) {
+    if (input.hasAttribute('data-native')) return;
     if (!input._zhDateBound) bindZhDateInput(input);
     syncZhDateField(input);
   });
@@ -425,19 +426,42 @@ function inboxDateLabel(value) {
 }
 
 const captureButton = document.getElementById('desktopCapture');
-if (captureButton && window.trosaDesktop?.isDesktop && window.trosaDesktop.openQuickCapture) {
+if (captureButton && window.trosaDesktop?.isDesktop) {
   document.querySelector('#roomTop .room-key')?.after(captureButton);
-  captureButton.insertAdjacentHTML('afterbegin', '<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path pathLength="1" d="M3 16.8L4 13.1L14.8 2.5Q15.7 1.7 17.2 3.3Q18.6 4.6 17.7 5.5L6.9 16.1L3 16.8M13 4.5L16 7.3M10 17.2Q14 16.6 18 17.1"/></svg>');
-  captureButton.title = window.trosaDesktop.platform === 'darwin' ? '记录 (⇧⌘空格)' : '记录 (Ctrl+Shift+空格)';
+  captureButton.innerHTML = '<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path pathLength="1" d="M3 16.8L4 13.1L14.8 2.5Q15.7 1.7 17.2 3.3Q18.6 4.6 17.7 5.5L6.9 16.1L3 16.8M13 4.5L16 7.3M10 17.2Q14 16.6 18 17.1"/></svg>';
+  captureButton.title = '记录';
+  captureButton.setAttribute('aria-label', '记录');
   captureButton.hidden = false;
-  window.trosaDesktop.onCaptureSaved?.(function() {
-    if (!currentUser || document.querySelector('.modal-overlay.show')) return;
+  window.trosaDesktop.onCaptureSaved?.(function(id, token, completed, label) {
+    if (!currentUser) return;
+    // A capture writes outside this window's api(). Invalidate both the
+    // ten-second snapshot and any reminder read begun before the save.
+    _dashboardCacheAt = 0;
+    _dashboardLoadToken++;
+    var saved = window.deskAgenda?.todayReturn;
+    if (saved && +saved.customer === +id && +saved.id === +completed?.id) window.deskAgenda.todayReturn = null;
+    if (completed?.id) window.deskAgenda?.recorded(id,completed);
+    delete _todayFactsCache[id];
+    delete _customerWorkspaceCache[id];
+    window.deskAgenda?.refresh();
     if (currentPage === 'dashboard') loadDashboard();
     if (currentPage === 'calendar') loadCalendar({ background: true });
+    if (currentPage === 'customers' && !document.querySelector('.modal-overlay.show')) loadCustomers({preservePosition:true});
+    if (currentPage === 'dialogue' && !document.querySelector('.modal-overlay.show') &&
+        !(typeof dialogueNoteMode !== 'undefined' && dialogueNoteMode) &&
+        typeof reloadDialogueThread === 'function') {
+      // 小窗确认/忽略建议后，主窗口停在对话页时要换掉旧卡片；草稿由 selectDialogueThread 保留。
+      reloadDialogueThread();
+    }
+    if (Number(_customerDetailCache?.id) === Number(id) && document.querySelector('#customerEditModal.show') &&
+        !customerModalIsDirty('customerEditModal')) {
+      Promise.all([refreshCustomerTimeline(),refreshCustomerWorkspace()]).catch(() => showToast('客户资料刷新失败','error'));
+    }
+    if (!document.hidden) showCompleteUndoToast({undo_token:token}, label || '已记录');
   });
-  captureButton.addEventListener('click', async function() {
-    try { if (await window.trosaDesktop.openQuickCapture({}) === false) throw new Error(); }
-    catch { showToast('无法打开记录，请稍后重试', 'error'); }
+  captureButton.addEventListener('click', function() {
+    const customerId = currentPage === 'dialogue' && !dialogueNoteMode ? dialogueLinkCustomerId() : null;
+    window.trosaDesktop.openQuickCapture(customerId ? {customerId:Number(customerId)} : {});
   });
 }
 
@@ -460,7 +484,7 @@ function overdueForRescheduling() {
 function arrangeOverdueReminders(button) {
   var overdue = overdueForRescheduling();
   if (!overdue.length) { showToast('没有需要重新安排的逾期待办', 'success'); return; }
-  if (!window.confirm('将 ' + overdue.length + ' 项逾期待办按当前优先顺序，安排到未来 9 个工作日？')) return;
+  if (!window.confirm('将 ' + overdue.length + ' 项逾期待办按顺序安排到后续工作日，每天最多 5 项？')) return;
   if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); button.dataset.tip = '正在整理'; }
   var nextDate = new Date();
   var businessDates = [];
@@ -474,6 +498,7 @@ function arrangeOverdueReminders(button) {
     for (var index = 0; index < overdue.length; index++) {
       var item = overdue[index];
       try {
+        if (window.deskAgenda) await window.deskAgenda.check(item.customer_id,businessDates[Math.floor(index/5)],item.id);
         await api('/api/reminders/' + item.id + '/reschedule', {
           method: 'POST',
           body: JSON.stringify({ remind_date: businessDates[Math.floor(index / 5)], customer_id: item.customer_id })
@@ -485,7 +510,7 @@ function arrangeOverdueReminders(button) {
     }
     if (button) { button.disabled = false; button.removeAttribute('aria-busy'); button.dataset.tip = '整理逾期'; }
     await loadDashboard();
-    if (failed.length) showToast('已安排 ' + changed + ' 项，' + failed.length + ' 项因客户匹配冲突保留待处理', 'warning');
+    if (failed.length) showToast('已安排 ' + changed + ' 项，' + failed.length + ' 项未能改期，请核对', 'warning');
     else showToast('已按工作日安排 ' + changed + ' 项逾期待办', 'success');
   })().catch(function() {
     if (button) { button.disabled = false; button.removeAttribute('aria-busy'); button.dataset.tip = '整理逾期'; }
@@ -503,7 +528,7 @@ var TIDE_WORK_START = 9;
 var TIDE_WORK_END = 18;
 var TIDE_WD_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 var TIDE_GROUP_LABELS = window.trosaDesktop?.isDesktop
-  ? { open: '上班中', later: '稍后上班', none: '今日已结束或休息', unknown: '时区未知' }
+  ? { open: '上班中', later: '稍后上班', none: '已下班或休息', unknown: '时区未知' }
   : { open: '窗口已开', later: '稍后开窗', none: '今天没有窗口', unknown: '时区未知' };
 var TIDE_GROUP_ORDER = ['open', 'later', 'none', 'unknown'];
 var _tidePreview = null;          // minutes into our day, or null for "now"
@@ -512,13 +537,19 @@ var _tideActiveReminders = [];
 var _tideUpcomingCache = [];
 var _tideBound = false;
 var _todayRendered = false;
+var _todayLastSuccessAt = 0;
 
+// An empty date tracks the real current day, including overdue tasks.
+var _deskDate = '';
 function tideDayStartMs() {
-  var d = new Date();
+  var d = _deskDate ? new Date(_deskDate + 'T00:00:00') : new Date();
   d.setHours(0, 0, 0, 0);
   return d.getTime();
 }
-function tideNowMin() { return (Date.now() - tideDayStartMs()) / 60000; }
+function tideNowMin() {
+  var d = new Date();
+  return d.getHours() * 60 + d.getMinutes();
+}
 function tideActiveMin() { return _tidePreview == null ? tideNowMin() : _tidePreview; }
 
 // Intl is the only source of truth for offsets: DST is whatever the IANA zone
@@ -700,6 +731,7 @@ function tideC3Html(r, t) {
     return '<span class="desk-local" title="' + escapeHtml(info.main + ' · ' + info.sub) + '">' +
       tideClock(at.hh * 60 + at.mm) + '<small>' + escapeHtml(place) + '</small></span>';
   }
+  if (window.deskAgenda && !r.timezone) return statusGlyph('globe','时区未知');
   var glyph = { '时区未知': 'globe', '开窗中': 'today', '今天没有窗口': 'none' }[info.main];
   var mainHtml = glyph ? statusGlyph(glyph, info.main) : (/ 开窗$/.test(info.main) ? statusGlyph('clock', info.main, info.main.replace(/ 开窗$/, '')) : escapeHtml(info.main));
   return '<b class="tide-status ' + info.cls + '">' + mainHtml + '</b>' +
@@ -722,17 +754,18 @@ function renderTideChart() {
   var svg = document.getElementById('todayTideSvg');
   if (!svg) return;
   var rems = _tideActiveReminders || [];
-  var tzs = [];
-  for (var i = 0; i < rems.length; i++) {
-    if (rems[i].timezone && tzs.indexOf(rems[i].timezone) < 0) tzs.push(rems[i].timezone);
-  }
+  var byZone = new Map();
+  rems.forEach(function(item) {
+    if (item.timezone) byZone.set(item.timezone, (byZone.get(item.timezone) || 0) + 1);
+  });
+  var tzs = Array.from(byZone.keys());
   var dayStart = tideDayStartMs();
   var N = 145, step = 10;
   var counts = [];
   for (var s = 0; s < N; s++) {
     var ms = dayStart + s * step * 60000;
     var c = 0;
-    for (var z = 0; z < tzs.length; z++) if (tideIsWorking(tzs[z], ms)) c++;
+    for (var z = 0; z < tzs.length; z++) if (tideIsWorking(tzs[z], ms)) c += byZone.get(tzs[z]);
     counts.push(c);
   }
   var smooth = [];
@@ -783,9 +816,14 @@ function updateTideLines() {
   var nowEl = document.getElementById('todayTideNowline');
   if (nowEl) nowEl.style.left = 'calc(var(--c1) + (100% - var(--c1) - var(--c3)) * ' + nowX.toFixed(5) + ')';
   var pvEl = document.getElementById('todayTidePreviewline');
-  if (pvEl) pvEl.style.left = 'calc(var(--c1) + (100% - var(--c1) - var(--c3)) * ' + pvX.toFixed(5) + ')';
+  // While leaving a preview the dashed line fades where it stood instead of
+  // snapping back under the now line first; the next drag places it fresh.
+  if (pvEl && _tidePreview != null) pvEl.style.left = 'calc(var(--c1) + (100% - var(--c1) - var(--c3)) * ' + pvX.toFixed(5) + ')';
   var root = document.getElementById('todayRoom');
-  if (root) root.classList.toggle('is-previewing', _tidePreview != null);
+  if (root) {
+    root.classList.toggle('is-previewing', _tidePreview != null);
+    if (window.deskAgenda) root.style.setProperty('--cursor-time', (pvX * 100).toFixed(3) + '%');
+  }
   var ticks = document.querySelectorAll('#todayReminders .tide-nowtick');
   for (var i = 0; i < ticks.length; i++) ticks[i].style.left = (nowX * 100).toFixed(3) + '%';
 }
@@ -793,7 +831,7 @@ function updateTideLines() {
 function updateTideCaption() {
   var t = tideActiveMin();
   var w = tideWorkingCount(t);
-  var label = _tidePreview == null ? ('现在 ' + tideClock(t)) : ('预演 ' + tideClock(t));
+  var label = (_deskDate || _tidePreview != null ? '预演 ' : '现在 ') + tideClock(t);
   var tideRoom = document.getElementById('todayRoom');
   var text = w.total ? (label + ' · ' + w.working + ' / ' + w.total + ' 位对方在工作时间')
     : (tideRoom && tideRoom.classList.contains('is-clear') ? (label + ' · 今天没有要跟进的客户') : (label + ' · 还没有客户设置时区'));
@@ -802,8 +840,10 @@ function updateTideCaption() {
   var deskClock = document.querySelector('#todayTideGrid .desk-clock time');
   if (deskClock) {
     deskClock.textContent = tideClock(t);
+    deskClock.nextElementSibling.textContent = _deskDate ? '预演' : '本地时间';
+    deskClock.parentNode.querySelector('button').textContent = _deskDate ? '重置时间' : '返回现在';
     var deskWorking = document.querySelector('#todayTideGrid .desk-working');
-    deskWorking.querySelector('span').textContent = String(w.working).padStart(2, '0');
+    deskWorking.querySelector('span').textContent = w.working + ' 项';
     deskWorking.toggleAttribute('disabled', !w.working && deskWorking.getAttribute('aria-pressed') !== 'true');
   }
   var chart = document.getElementById('todayTideChart');
@@ -862,16 +902,65 @@ function initTodayTide() {
   if (!chart) return;
   _tideBound = true;
   if (window.trosaDesktop?.isDesktop) {
+    var room = document.getElementById('todayRoom');
+    // Rebuild groups only when a working window opens or closes. Avoid
+    // detaching focused controls or moving the reader every minute.
+    setInterval(function() {
+      if (document.hidden || currentPage !== 'dashboard') return;
+      if (room.dataset.localDay !== localDateString()) { loadDashboard(); return; }
+      if (_tidePreview != null || !_tideActiveReminders.length) return;
+      var rows = Array.from(document.querySelectorAll('#todayReminders .tide-row'));
+      var byId = new Map(_tideActiveReminders.map(function(r) { return [String(r.id), r]; }));
+      var t = tideActiveMin();
+      var regroup = false;
+      rows.forEach(function(row) {
+        var task = byId.get(row.dataset.reminderId);
+        if (!task?.timezone) return;
+        if (row.dataset.tideState !== tideGroupOf(task, t)) regroup = true;
+        row.querySelector('.tide-c3').innerHTML = tideC3Html(task, t);
+      });
+      if (regroup && !room.contains(document.activeElement)) applyTodayGroups();
+      updateTideCaption();
+      updateTodayFocusClock();
+    }, 60000);
+    var body = room.querySelector('.tide-body');
+    const picker = document.createElement('input');
+    picker.type = 'date';
+    picker.setAttribute('data-native','');
+    picker.className = 'agenda-picker';
+    picker.setAttribute('aria-label','选择日期');
+    picker.onchange = () => { if (picker.value) showTodayScheduleDetail(picker.value); };
+    const header = document.getElementById('dashDate');
+    header.after(picker);
+    header.role = 'button';
+    header.tabIndex = 0;
+    header.title = '选择日期';
+    header.onclick = () => { picker.value = _deskDate || localDateString(); picker.showPicker(); };
+    header.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); header.click(); } };
+    var strip = document.getElementById('todayScheduleGrid');
+    strip.className = 'desk-dates';
+    strip.setAttribute('aria-label', '今天和接下来两周');
+    body.before(document.getElementById('todayUpcomingError'));
+    room.querySelector('.day-title').insertAdjacentHTML('beforeend',
+      '<button type="button" class="desk-today" hidden>' +
+      (typeof handIcon === 'function' ? handIcon('back', {cls: 'desk-today-ic'}) : '') +
+      '<span>回到今天</span></button>');
+    room.querySelector('.desk-today').onclick = function() { showTodayScheduleDetail(localDateString()); };
+    chart.title = '拖动预演客户工作时段，双击重置';
     chart.addEventListener('dblclick', clearTidePreview);
     chart.insertAdjacentHTML('beforebegin', '<div class="desk-clock"><time></time><span>本地时间</span><button type="button">返回现在</button></div>');
-    chart.insertAdjacentHTML('afterend', '<button type="button" class="desk-working" aria-pressed="false"><span></span><small>上班中</small></button>');
+    chart.insertAdjacentHTML('afterend', '<button type="button" class="desk-working" aria-pressed="false"><span></span><small>工作时段内</small></button>');
+    if (window.deskAgenda) window.deskAgenda.layout(room, strip, chart);
+    else body.before(strip);
     var grid = document.getElementById('todayTideGrid');
     grid.querySelector('.desk-clock button').addEventListener('click', clearTidePreview);
     grid.querySelector('.desk-working').addEventListener('click', function() {
       if (grid.querySelector('.is-selection-mode')) return;
       var limited = grid.classList.toggle('desk-filter');
       this.setAttribute('aria-pressed', String(limited));
-      this.querySelector('small').textContent = limited ? '显示全部' : '上班中';
+      this.querySelector('small').textContent = limited ? '显示全部' : '工作时段内';
+      this.title = limited ? '显示全部待办' : '只看处于客户工作时段的待办';
+      window.deskAgenda.counts();
     });
   }
   var dragging = false;
@@ -908,7 +997,8 @@ function initTodayTide() {
 function updateTodayFocusClock(r) {
   var el = document.getElementById('todayDockClock');
   if (!el) return;
-  var rem = r || (_tideActiveReminders || [])[0];
+  var focusId = document.getElementById('todayFocus')?.dataset.reminderId;
+  var rem = r || _tideActiveReminders.find(function(item) { return String(item.id) === focusId; }) || _tideActiveReminders[0];
   if (!rem) { el.innerHTML = ''; return; }
   if (!rem.timezone) {
     el.innerHTML = '<span class="micro">对方当地时间</span><span class="tide-clock">—</span><span class="tide-clock-note">时区未知，可到客户资料补充</span>';
@@ -922,35 +1012,158 @@ function updateTodayFocusClock(r) {
     '<span class="tide-clock-note">' + (working ? '工作时间' : '非工作时间') + ' · ' + escapeHtml(rem.timezone) + '</span>';
 }
 
+function resetDashboardExtras() {
+  _dashboardExtrasState = {
+    key: '',
+    logs: { loadedAt: 0, failed: false, promise: null },
+    weekly: { loadedAt: 0, failed: false, promise: null },
+  };
+}
+
+function dashboardExtrasStateForCurrentContext() {
+  var key = JSON.stringify([String(currentUser && currentUser.id || ''), localDateString(), _lastMutationAt]);
+  if (_dashboardExtrasState.key !== key) {
+    _dashboardExtrasState = {
+      key: key,
+      logs: { loadedAt: 0, failed: false, promise: null },
+      weekly: { loadedAt: 0, failed: false, promise: null },
+    };
+  }
+  return _dashboardExtrasState;
+}
+
+function renderDashboardRecentActivity(logs) {
+  var actEl = document.getElementById('recentActivity');
+  if (!actEl) return;
+  actEl.innerHTML = logs.length ? logs.map(function(l) {
+    return '<div class="log-item"><span class="log-time">' + (window.trosaDesktop?.isDesktop ? logTimeLabel(l.created_at) : escapeHtml(l.created_at || '')) + '</span><span class="log-action">' + escapeHtml(window.trosaDesktop?.isDesktop ? logActionLabel(l.action) : l.action || '') + '</span><span class="log-detail">' + renderRichText(l.details || '') + '</span></div>';
+  }).join('') : window.trosaDesktop?.isDesktop ? '<p class="desk-empty-log">暂无动态</p>' : '<div class="empty-state"><p>暂无最近动态</p></div>';
+}
+
+function todayWeeklyMemberId() {
+  if (typeof currentUser !== 'undefined' && currentUser) {
+    var id = typeof currentUser === 'object' ? currentUser.id : currentUser;
+    if (id) return String(id);
+  }
+  return typeof defaultWeeklyMember === 'function' ? defaultWeeklyMember() : '';
+}
+
+function todayWeeklySummaryUrl(uid, offset) {
+  var weekStart = typeof getWeekStart === 'function' ? getWeekStart(0) : localDateString();
+  return '/api/weekly-summary/' + encodeURIComponent(uid) + '?week_start=' + encodeURIComponent(weekStart) +
+    '&limit=30&offset=' + (offset || 0);
+}
+
+function loadDashboardExtra(kind, retry) {
+  if (kind !== 'logs' && kind !== 'weekly') return Promise.resolve();
+  var state = dashboardExtrasStateForCurrentContext();
+  var section = state[kind];
+  var isCurrent = function() { return _dashboardExtrasState === state && state[kind] === section; };
+  var now = Date.now();
+  if (!retry && section.loadedAt && now >= section.loadedAt && now - section.loadedAt < _DASHBOARD_CACHE_TTL_MS) return Promise.resolve();
+  if (!retry && section.failed) return Promise.resolve();
+  if (section.promise) return section.promise;
+  var el = document.getElementById(kind === 'logs' ? 'recentActivity' : 'weeklyFollowList');
+  if (el && !section.loadedAt) {
+    el.innerHTML = '<div class="empty-state"><p>' + (kind === 'logs' ? '正在加载最近动态…' : '正在加载本周记录…') + '</p></div>';
+  }
+  var weeklyUid = kind === 'weekly' ? todayWeeklyMemberId() : '';
+  var url = kind === 'logs' ? '/api/logs?limit=8' : todayWeeklySummaryUrl(weeklyUid, 0);
+  var operation = api(url, { silentError: !!window.trosaDesktop?.isDesktop }).then(function(data) {
+    if (!isCurrent()) return;
+    if (kind === 'logs') {
+      if (!Array.isArray(data)) throw new Error('最近动态格式无效');
+      renderDashboardRecentActivity(data);
+      return;
+    }
+    if (!data || typeof data !== 'object') throw new Error('本周记录格式无效');
+    return loadTodayWeeklyReport(data, weeklyUid);
+  }).then(function() {
+    if (!isCurrent()) return;
+    section.loadedAt = Date.now();
+    section.failed = false;
+  }).catch(function() {
+    if (!isCurrent()) return;
+    section.failed = true;
+    var target = document.getElementById(kind === 'logs' ? 'recentActivity' : 'weeklyFollowList');
+    if (target) {
+      var label = kind === 'logs' ? '最近动态' : '本周记录';
+      target.innerHTML = '<div class="empty-state list-error-state" role="status"><p>' + label + '暂时无法加载</p><button class="btn btn-sm" type="button">重新加载</button></div>';
+      target.querySelector('button')?.addEventListener('click', function() { loadDashboardExtra(kind, true); });
+    }
+  }).finally(function() {
+    if (isCurrent() && section.promise === operation) section.promise = null;
+  });
+  section.promise = operation;
+  return operation;
+}
+
+function loadDashboardExtras() {
+  var details = document.querySelector('#todayRoom .today-more');
+  if (!details || !details.open) return Promise.resolve();
+  dashboardExtrasStateForCurrentContext();
+  var weekly = loadDashboardExtra('weekly');
+  return document.getElementById('recentActivity') ? Promise.all([loadDashboardExtra('logs'), weekly]) : weekly;
+}
+
+function bindDashboardExtrasToggle() {
+  var details = document.querySelector('#todayRoom .today-more');
+  if (!details || details.dataset.dashboardExtrasBound === '1') return;
+  details.dataset.dashboardExtrasBound = '1';
+  details.addEventListener('toggle', function() {
+    if (details.open) loadDashboardExtras();
+  });
+}
+
 async function loadDashboard() {
-  _pageDataLoadedAt = Date.now();
+  var startedAt = Date.now();
+  var owner = String(currentUser && currentUser.id || '');
+  var pageDay = localDateString();
+  _pageDataLoadedAt = startedAt;
+  bindDashboardExtrasToggle();
+  if (document.querySelector('#todayRoom .today-more')?.open) loadDashboardExtras();
+  if (owner && _dashboardCacheAt && startedAt >= _dashboardCacheAt &&
+      startedAt - _dashboardCacheAt < _DASHBOARD_CACHE_TTL_MS &&
+      _dashboardCacheMutationAt === _lastMutationAt && _dashboardCacheOwner === owner &&
+      _dashboardCacheDay === pageDay) return;
+  var mutationAtStart = _lastMutationAt;
+  var loadKey = JSON.stringify([owner, pageDay, mutationAtStart]);
+  if (owner && _dashboardLoadInFlight && _dashboardLoadInFlight.key === loadKey &&
+      _dashboardLoadInFlight.token === _dashboardLoadToken) return _dashboardLoadInFlight.promise;
   _todayFactsCache = {};
   initTodayTide();
+  window.deskAgenda?.refresh();
+  if (window.deskAgenda) document.getElementById('todayRoom').dataset.localDay = localDateString();
   var loadToken = ++_dashboardLoadToken;
   var errorEl = document.getElementById('todayDashboardError');
   var showError = function(message) {
     if (!errorEl) return;
     errorEl.hidden = false;
+    if (window.trosaDesktop?.isDesktop) {
+      errorEl.innerHTML = loadFailureHtml(null, todayFailed ? '今日待办' : '统计', 'loadDashboard()');
+      return;
+    }
     errorEl.innerHTML = '<span>' + escapeHtml(message || '今天数据暂时无法加载') + '</span><button type="button" class="btn btn-sm" onclick="loadDashboard()">重新加载</button>';
   };
   var clearError = function() { if (errorEl) { errorEl.hidden = true; errorEl.innerHTML = ''; } };
   clearError();
+  if (!_deskDate) {
+    if (window.deskAgenda) window.deskAgenda.dateTitle(new Date());
+    else document.getElementById('dashDate').textContent = formatChineseToday();
+  }
 
-  // Keep each panel independent. A failed optional section must not turn the
-  // whole workbench into a misleading “没有待办” state. Each request paints as
-  // soon as it settles, so a slow stats/weekly/logs read never holds today's
-  // todo list back; the two reminder reads still decide the 14-day schedule
-  // together so a failed “未来 14 天” never blanks the table.
-  var statsRequest = api('/api/stats');
-  var todayRequest = api('/api/reminders/today');
-  var upcomingRequest = api('/api/reminders/upcoming');
-  var logsRequest = api('/api/logs?limit=8');
-  var weeklyRequest = api('/api/my-weekly-logs');
+  // Keep the core Today requests independent. Secondary history is loaded only
+  // when its folded panel opens; the two reminder reads still decide the
+  // 14-day schedule together so a failed upcoming read never blanks the table.
+  var dashboardRead = { silentError: !!window.trosaDesktop?.isDesktop };
+  var todayRequest = api('/api/reminders/today', dashboardRead);
+  var upcomingRequest = api('/api/reminders/upcoming', dashboardRead);
   var todaySettled = false;
   var todaySucceeded = false;
   var upcomingSettled = false;
   var upcomingResult = null;
   var todayFailed = false;
+  var cacheResults = { today: false, upcoming: false };
 
   // A slower earlier read must not repaint today's stats/reminders over a newer
   // one (e.g. completing a task then returning to Today).
@@ -960,46 +1173,24 @@ async function loadDashboard() {
     if (upcomingResult && upcomingResult.ok) {
       clearTodayUpcomingError();
       renderTodaySchedule((dashboardReminders || []).concat(upcomingResult.value));
+      if (window.deskAgenda && todaySucceeded) window.deskAgenda.sync();
     } else {
       renderTodayUpcomingError();
     }
     // The empty-day line (“下一件：…”) reads _tideUpcomingCache, so refresh it
     // once the upcoming read has settled too.
-    if (todaySucceeded && !(dashboardReminders || []).length) renderTodayTasks(dashboardReminders);
+    if (!window.trosaDesktop?.isDesktop && todaySucceeded && !(dashboardReminders || []).length) renderTodayTasks(dashboardReminders);
   };
-
-  var statsDone = statsRequest.then(function(stats) {
-    if (isStale()) return;
-    stats = stats || {};
-    var followingEl = document.getElementById('statFollowing');
-    if (followingEl) followingEl.textContent = stats.pending || 0;
-    document.getElementById('dashDate').textContent = formatChineseToday();
-    var distEl = document.getElementById('statusDist');
-    if (distEl) {
-      var total = stats.total || 1;
-      var statusColors = { '未标记': '#9B8E82', '成交': '#5B7B5A', '流失': '#A0522D' };
-      var sc = stats.stage_counts || {};
-      var distHtml = '';
-      for (var s in sc) {
-        var c = sc[s];
-        var pct = Math.round(c / total * 100);
-        distHtml += '<div style="margin-bottom:12px;"><div style="display:flex;justify-content:space-between;font-size:0.82rem;"><span style="color:var(--fg-secondary);">' + s + '</span><span style="color:var(--fg-muted);">' + c + ' (' + pct + '%)</span></div><div class="progress-bar"><div class="progress-fill" style="width:' + pct + '%;background:' + (statusColors[s] || '#9B8E82') + ';"></div></div></div>';
-      }
-      if (!distHtml) distHtml = '<div class="empty-state"><p>暂无数据</p></div>';
-      distEl.innerHTML = distHtml;
-    }
-  }, function() {
-    if (isStale() || todayFailed) return;
-    showError('今天统计暂时无法加载，客户数据没有被清空。');
-  });
 
   var todayDone = todayRequest.then(function(reminders) {
     if (isStale()) return;
+    cacheResults.today = Array.isArray(reminders);
     dashboardReminders = reminders || [];
     _todayRendered = true;
+    _todayLastSuccessAt = Date.now();
     todaySucceeded = true;
     clearTodayStale();
-    renderTodayTasks(dashboardReminders);
+    if (!_deskDate && !(window.trosaDesktop?.isDesktop && upcomingSettled && upcomingResult?.ok)) renderTodayTasks(dashboardReminders);
     todaySettled = true;
     renderTodayScheduleIfReady();
   }, function() {
@@ -1010,6 +1201,7 @@ async function loadDashboard() {
       // painting an empty day.
       renderTodayStale();
     } else {
+      clearTodayStale();
       todayFailed = true;
       dashboardReminders = [];
       renderTodayError();
@@ -1020,6 +1212,7 @@ async function loadDashboard() {
 
   var upcomingDone = upcomingRequest.then(function(upcoming) {
     if (isStale()) return;
+    cacheResults.upcoming = Array.isArray(upcoming);
     _tideUpcomingCache = upcoming || [];
     upcomingResult = { ok: true, value: _tideUpcomingCache };
     upcomingSettled = true;
@@ -1032,21 +1225,20 @@ async function loadDashboard() {
     renderTodayScheduleIfReady();
   });
 
-  var logsDone = logsRequest.then(function(logs) {
-    if (isStale()) return;
-    logs = logs || [];
-    var actEl = document.getElementById('recentActivity');
-    if (actEl) actEl.innerHTML = logs.length ? logs.map(function(l) {
-      return '<div class="log-item"><span class="log-time">' + (window.trosaDesktop?.isDesktop ? logTimeLabel(l.created_at) : escapeHtml(l.created_at || '')) + '</span><span class="log-action">' + escapeHtml(window.trosaDesktop?.isDesktop ? logActionLabel(l.action) : l.action || '') + '</span><span class="log-detail">' + renderRichText(l.details || '') + '</span></div>';
-    }).join('') : '<div class="empty-state"><p>暂无最近动态</p></div>';
-  }, function() {});
-
-  var weeklyDone = weeklyRequest.then(function(data) {
-    if (isStale()) return;
-    loadWeeklyFollowList(data || []);
-  }, function() {});
-
-  await Promise.allSettled([statsDone, todayDone, upcomingDone, logsDone, weeklyDone]);
+  var loadFlight;
+  var loadCompletion = Promise.allSettled([todayDone, upcomingDone]).then(function() {
+    if (!isStale() && _lastMutationAt === mutationAtStart && cacheResults.today && cacheResults.upcoming) {
+      _dashboardCacheAt = Date.now();
+      _dashboardCacheMutationAt = mutationAtStart;
+      _dashboardCacheOwner = owner;
+      _dashboardCacheDay = pageDay;
+    }
+  }).finally(function() {
+    if (_dashboardLoadInFlight === loadFlight) _dashboardLoadInFlight = null;
+  });
+  loadFlight = { key: loadKey, token: loadToken, promise: loadCompletion };
+  if (owner) _dashboardLoadInFlight = loadFlight;
+  await loadCompletion;
 }
 
 function renderTodayError() {
@@ -1054,7 +1246,10 @@ function renderTodayError() {
   updateTodayQueueLabel([]);
   var remEl = document.getElementById('todayReminders');
   if (remEl) {
-    remEl.innerHTML = '<div class="today-load-error" role="status"><strong>今天的待办没有加载出来</strong><span>这可能是网络或服务问题，不是「今天没有待办」。待办没有被标记完成，客户数据也没有被清空。</span></div>';
+    if (window.trosaDesktop?.isDesktop) {
+      document.getElementById('todayRoom').classList.add('is-clear', 'no-timezones');
+      remEl.replaceChildren();
+    } else remEl.innerHTML = '<div class="today-load-error" role="status"><strong>今天的待办没有加载出来</strong><span>这可能是网络或服务问题，不是「今天没有待办」。待办没有被标记完成，客户数据也没有被清空。</span></div>';
   }
   var focus = document.getElementById('todayFocus');
   if (focus) {
@@ -1075,9 +1270,13 @@ function renderTodayError() {
 function renderTodayStale() {
   var el = document.getElementById('todayStaleBanner');
   if (!el) return;
-  var at = _pageDataLoadedAt ? new Date(_pageDataLoadedAt) : null;
+  var at = _todayLastSuccessAt ? new Date(_todayLastSuccessAt) : null;
   var hhmm = at ? (('0' + at.getHours()).slice(-2) + ':' + ('0' + at.getMinutes()).slice(-2)) : '';
   el.hidden = false;
+  if (window.trosaDesktop?.isDesktop) {
+    el.innerHTML = '<div class="desk-load-error">刷新失败 · ' + (hhmm ? escapeHtml(hhmm) : '上次') + ' 的待办<button type="button" title="重试" aria-label="重试" onclick="loadDashboard()">' + uiIcon('refresh') + '</button></div>';
+    return;
+  }
   el.innerHTML = '<span>刷新失败 · 显示的是 ' + escapeHtml(hhmm) + ' 加载的内容，没有丢失任何待办</span><button type="button" class="btn btn-sm" onclick="loadDashboard()">重试</button>';
 }
 
@@ -1087,13 +1286,14 @@ function clearTodayStale() {
 }
 
 function renderTodayUpcomingError() {
+  if (_deskDate && !_todayRendered) showTodayScheduleDetail(localDateString());
   var el = document.getElementById('todayUpcomingError');
   if (el) {
     el.hidden = false;
-    el.innerHTML = '<span>未来 14 天暂时无法加载。</span><button type="button" class="btn btn-sm" onclick="reloadTodayUpcoming()">重试</button>';
+    el.innerHTML = window.trosaDesktop?.isDesktop ? loadFailureHtml(null, '后续待办', 'reloadTodayUpcoming()') : '<span>未来 14 天暂时无法加载。</span><button type="button" class="btn btn-sm" onclick="reloadTodayUpcoming()">重试</button>';
   }
   var grid = document.getElementById('todayScheduleGrid');
-  if (grid) grid.innerHTML = '';
+  if (grid && !window.deskAgenda) grid.innerHTML = '';
   var detail = document.getElementById('todayScheduleDetail');
   if (detail) detail.textContent = '加载失败后这里暂不显示';
 }
@@ -1105,7 +1305,7 @@ function clearTodayUpcomingError() {
 
 function reloadTodayUpcoming() {
   clearTodayUpcomingError();
-  return api('/api/reminders/upcoming').then(function(upcoming) {
+  return api('/api/reminders/upcoming', { silentError: !!window.trosaDesktop?.isDesktop }).then(function(upcoming) {
     _tideUpcomingCache = upcoming || [];
     renderTodaySchedule((dashboardReminders || []).concat(_tideUpcomingCache));
   }).catch(function() {
@@ -1120,9 +1320,33 @@ function setTodayWorkspaceEmpty(isEmpty) {
   if (shell) shell.classList.toggle('is-empty', !!isEmpty);
 }
 
-function renderTodayTasks(reminders) {
+function renderTodayTasks(reminders, resume) {
   var remEl = document.getElementById('todayReminders');
   if (!remEl) return;
+  var focused = remEl.querySelector(':focus');
+  var expanded = remEl.querySelector('.today-task-row.selected');
+  var expandedId = expanded?.dataset.reminderId;
+  var reading = window.deskAgenda && currentPage === 'dashboard' && !document.querySelector('.modal-overlay.show');
+  var anchor = reading && expanded ? expanded.getBoundingClientRect().top : null;
+  var rowIndex = expanded ? Array.from(remEl.querySelectorAll('.tide-row')).indexOf(expanded) : -1;
+  function afterRemoval() {
+    if (!reading || !expanded || (document.activeElement !== document.body && !focused &&
+        document.activeElement.id !== 'desktopCapture')) return;
+    var rows = Array.from(remEl.querySelectorAll('.tide-row')).filter(row => row.offsetHeight);
+    var next = rows[Math.min(rowIndex, rows.length - 1)];
+    // A short list returns to the date. In a long queue keep the next task in view.
+    var y = next ? next.getBoundingClientRect().bottom + scrollY + 12 - innerHeight : 0;
+    window.scrollTo({top: Math.min(scrollY, Math.max(0, y)), behavior:'instant'});
+    (next || document.querySelector('.desk-day.selected'))?.focus({preventScroll:true});
+  }
+  if (window.trosaDesktop?.isDesktop) {
+    closeDeskContext();
+    var room = document.getElementById('todayRoom');
+    room.classList.toggle('desk-future', !!_deskDate);
+    room.querySelector('.desk-today').hidden = !_deskDate;
+    if (window.deskAgenda) window.deskAgenda.dateTitle(new Date(tideDayStartMs()));
+    else document.getElementById('dashDate').textContent = formatChineseToday(new Date(tideDayStartMs()));
+  }
   _tideActiveReminders = reminders || [];
   _tideWindowsCache = {};
   var isEmpty = !reminders || reminders.length === 0;
@@ -1132,18 +1356,10 @@ function renderTodayTasks(reminders) {
   var tideRoom = document.getElementById('todayRoom');
   if (tideRoom) tideRoom.classList.toggle('is-clear', isEmpty);
   if (window.trosaDesktop?.isDesktop && tideRoom) {
-    var filtered = tideRoom.querySelector('.desk-filter .desk-working');
-    if (filtered) filtered.click();
-  }
-  if (window.trosaDesktop?.isDesktop && tideRoom) {
-    var recent = tideRoom.querySelector('.today-more');
-    if (recent && !recent.dataset.initialized) {
-      recent.open = isEmpty;
-      recent.dataset.initialized = 'true';
-    }
+    if (isEmpty || !reminders.some(r => r.timezone)) tideRoom.querySelector('.desk-filter .desk-working')?.click();
     tideRoom.classList.toggle('no-timezones', !isEmpty && !reminders.some(function(item) { return item.timezone; }));
     tideRoom.classList.toggle('has-overdue', overdueForRescheduling().length > 0);
-    tideRoom.classList.toggle('has-batch', _tideActiveReminders.length > 1);
+    tideRoom.classList.toggle('has-batch', reminders.filter(r => todayDueGroup(r.remind_date) === 'today').length > 1);
   }
   updateTodayQueueLabel(reminders);
   if (isEmpty) {
@@ -1157,9 +1373,22 @@ function renderTodayTasks(reminders) {
       clearHint = remEl.querySelector('.today-clear > span');
     }
     if (window.trosaDesktop?.isDesktop) {
-      clearHint.previousElementSibling.textContent = '今天暂无跟进';
+      clearHint.previousElementSibling.textContent = _deskDate ? '暂无待办' : '暂无待办';
+      var next = _tideUpcomingCache.find(function(r) {
+        var key = String(r.remind_date).slice(0, 10);
+        return key > (_deskDate || localDateString()) && document.querySelector('[data-schedule-date="' + CSS.escape(key) + '"]');
+      });
+      clearHint.replaceChildren();
+      if (next) {
+        var nextDay = next.remind_date.slice(0, 10);
+        var jump = document.createElement('button');
+        jump.type = 'button';
+        jump.textContent = '' + formatChineseDate(nextDay) + '　' + (next.customer_company || next.customer_name || '') + ' →';
+        jump.onclick = function() { showTodayScheduleDetail(nextDay); };
+        clearHint.append(jump);
+      }
     }
-    clearHint.textContent = tideEmptyNextText();
+    if (!window.trosaDesktop?.isDesktop) clearHint.textContent = tideEmptyNextText();
     var focusEmpty = document.getElementById('todayFocus');
     if (focusEmpty) {
       focusEmpty.innerHTML = '<div class="empty-state"><p>今天没有待处理事项</p></div>';
@@ -1175,6 +1404,8 @@ function renderTodayTasks(reminders) {
     }
     renderTideChart();
     updateTideCaption();
+    window.deskAgenda?.drawDay();
+    afterRemoval();
     return;
   }
 
@@ -1184,10 +1415,12 @@ function renderTodayTasks(reminders) {
   if (!reminders.some(function(item) { return Number(item.id) === selectedId; })) selectedId = Number(reminders[0].id);
   reconcileKeyedElements(remEl, reminders, {
     selector: '.today-task-row',
+    // API order is temporary. Only the final time-zone groups are visible.
+    reflow: !window.deskAgenda,
     key: function(item) { return 'reminder-' + item.id; },
     render: function(item, index) { return buildTodayTaskRow(item, index, Number(item.id) === selectedId); }
   });
-  applyTodayGroups();
+  applyTodayGroups(true);
   if (!hadSelection) {
     // Rows are regrouped by who is reachable now, so the default pick is the first row on screen,
     // not the first item the API returned; otherwise the side card describes a row nobody can see.
@@ -1199,6 +1432,36 @@ function renderTodayTasks(reminders) {
   }
   renderTideChart();
   updateTideCaption();
+  if (window.trosaDesktop?.isDesktop) {
+    window.deskAgenda?.drawDay();
+    // Fetch history only when a row is expanded, not on every date change.
+    remEl.querySelectorAll('.today-task-row').forEach(function(row) {
+      row.classList.remove('selected');
+      row.setAttribute('aria-expanded','false');
+    });
+    var back = resume && Array.from(remEl.querySelectorAll('.tide-row')).find(row =>
+      row.dataset.reminderId === resume.id && row.dataset.customerId === resume.customer && row.offsetHeight);
+    if (back || (expandedId && hadSelection)) {
+      var target = back || expanded;
+      window.deskAgenda.reflow = true;
+      try { selectTodayReminder(Number(target.dataset.reminderId)); } finally { window.deskAgenda.reflow = false; }
+      if (back) {
+        var history = remEl.querySelector('details.room-panel');
+        if (history) history.open = resume.history;
+        var facts = document.getElementById('todayFacts');
+        if (facts) facts.scrollTop = resume.facts;
+      }
+      if (reading && target.offsetHeight) {
+        // offsetTop is unaffected by the day-entry animation.
+        var top = target.getBoundingClientRect().top + scrollY;
+        var y = back ? resume.scroll + target.offsetTop - resume.offset : top - anchor;
+        window.scrollTo({top:y, behavior:'instant'});
+        if (back || document.activeElement === document.body) target.focus({preventScroll:true});
+      }
+    } else afterRemoval();
+    if (focused?.isConnected && focused.offsetHeight && remEl.contains(focused)) focused.focus({preventScroll:true});
+    return;
+  }
   renderTodayFocus(reminders.filter(function(item) { return Number(item.id) === selectedId; })[0] || reminders[0]);
 }
 
@@ -1222,8 +1485,9 @@ function buildTodayTaskRow(r, index, selected) {
   var customerId = Number(r.customer_id);
   var isMultiSelected = selectedTodayCustomers.has(customerId);
   var t = tideActiveMin();
+  var recordId = window.trosaDesktop?.isDesktop ? 'todayRecord' + Number(r.id) : '';
   return '<div class="today-task-row tide-row' + (selected ? ' selected' : '') + (isMultiSelected ? ' is-multi-selected' : '') + '" data-reminder-id="' + r.id + '" data-customer-id="' + customerId + '" data-remind-date="' + escapeHtml(date) + '" data-due-group="' + todayDueGroup(r.remind_date) + '" data-tide-state="' + (r.timezone ? tideGroupOf(r, t) : 'unknown') + '" role="button" tabindex="0" onclick="selectTodayReminder(' + r.id + ')" onkeydown="if(event.target===this&&(event.key===\'Enter\'||event.key===\' \')){event.preventDefault();selectTodayReminder(' + r.id + ')}">' +
-    '<div class="tide-c1">' +
+    '<div class="tide-c1"' + (recordId ? ' id="' + recordId + 'Task"' : '') + '>' +
       '<div class="tide-c1-top">' +
         '<span class="today-task-index-wrap">' +
           '<span class="today-task-index">' + (index + 1) + '</span>' +
@@ -1236,6 +1500,7 @@ function buildTodayTaskRow(r, index, selected) {
     '</div>' +
     '<div class="tide-track">' + tideTrackHtml(r, t) + '</div>' +
     '<div class="tide-c3">' + tideC3Html(r, t) + '</div>' +
+    (recordId ? '<button type="button" class="desk-chat" id="' + recordId + '" aria-labelledby="' + recordId + ' ' + recordId + 'Task" onclick="event.stopPropagation();openTaskRecord(' + Number(r.id) + ')">记录</button>' : '') +
   '</div>';
 }
 
@@ -1266,7 +1531,7 @@ var TODAY_DUE_GROUP_LABELS = { overdue: '已逾期', today: '今天', later: '�
 
 // Rebuild the table at the active moment: the three tide groups plus the quiet
 // "timezone unknown" group, then reflow with FLIP so the movement reads.
-function applyTodayGroups() {
+function applyTodayGroups(refresh = false) {
   var list = document.getElementById('todayReminders');
   if (!list) return;
   var t = tideActiveMin();
@@ -1275,7 +1540,8 @@ function applyTodayGroups() {
   var byId = {};
   rowEls.forEach(function(row) { byId[row.dataset.reminderId] = row; });
   var groups = tideOrderedGroups(_tideActiveReminders, t);
-  var reduceMotion = document.documentElement.classList.contains('reduce-motion') ||
+  if (window.deskAgenda) return window.deskAgenda.group(groups,byId,t,refresh);
+  var reduceMotion = window.trosaDesktop?.isDesktop || document.documentElement.classList.contains('reduce-motion') ||
     !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   var before = {};
   if (!reduceMotion) rowEls.forEach(function(row) { before[row.dataset.reminderId] = row.getBoundingClientRect().top; });
@@ -1301,8 +1567,10 @@ function applyTodayGroups() {
       frag.appendChild(row);
     });
   });
+  var expanded = list.querySelector('#todayDock');
   list.textContent = '';
   list.appendChild(frag);
+  if (expanded) list.querySelector('.today-task-row.selected').after(expanded);
   refreshTodayTaskIndexes();
 
   if (!reduceMotion) {
@@ -1617,6 +1885,19 @@ function initTodayTaskSorting() {
   });
 }
 
+function closeDeskContext() {
+  window.deskAgenda?.cancelMotion?.();
+  var dock = document.getElementById('todayDock');
+  document.querySelector('#todayRoom .tide-side').prepend(dock);
+  dock.hidden = true;
+  delete document.getElementById('todayFocus').dataset.reminderId;
+}
+
+function openTaskRecord(id) {
+  const task = _tideActiveReminders.find(r => Number(r.id) === id);
+  if (task?.customer_id) window.trosaDesktop.openQuickCapture({customerId:Number(task.customer_id)});
+}
+
 function selectTodayReminder(reminderId) {
   var list = document.getElementById('todayReminders');
   if (list && list.classList.contains('is-selection-mode')) {
@@ -1627,12 +1908,40 @@ function selectTodayReminder(reminderId) {
     }
     return;
   }
-  var selected = dashboardReminders.find(function(r) { return Number(r.id) === Number(reminderId); });
+  var selected = _tideActiveReminders.find(function(r) { return Number(r.id) === Number(reminderId); });
   if (!selected) return;
-  document.querySelectorAll('#todayReminders .today-task-row').forEach(function(row) {
-    row.classList.toggle('selected', Number(row.dataset.reminderId) === Number(reminderId));
-  });
+  if (window.trosaDesktop?.isDesktop) {
+    var target = list.querySelector('[data-reminder-id="' + Number(reminderId) + '"]');
+    if (!target) return;
+    var reveal = window.deskAgenda?.transition(target);
+    var previous = list.querySelector('.today-task-row.selected');
+    if (previous === target) {
+      // Collapse: the dock stays in place while deskAgenda folds it away, so
+      // the rows below ride its lower edge up instead of closing a blank gap.
+      delete document.getElementById('todayFocus').dataset.reminderId;
+      previous.classList.remove('selected');
+      previous.setAttribute('aria-expanded','false');
+      if (reveal) reveal();
+      else closeDeskContext();
+      return;
+    }
+    if (previous) {
+      previous.classList.remove('selected');
+      previous.setAttribute('aria-expanded','false');
+    }
+    var dock = document.getElementById('todayDock');
+    target.after(dock);
+    dock.hidden = false;
+    target.classList.add('selected');
+    target.setAttribute('aria-expanded','true');
+  } else {
+    list.querySelectorAll('.today-task-row').forEach(function(row) {
+      row.classList.toggle('selected', Number(row.dataset.reminderId) === Number(reminderId));
+    });
+  }
   renderTodayFocus(selected);
+  window.deskAgenda?.open(selected);
+  reveal?.();
   toggleTodayQueue(false);
 }
 
@@ -1647,15 +1956,21 @@ function renderTodayFocus(r) {
   var meta = [r.country, r.field].filter(Boolean).join(' · ');
   var website = r.website || '';
   if (website && !/^https?:\/\//i.test(website)) website = 'https://' + website;
-  // The room holds one sentence and one solid button: what happens next, and the
-  // way to record that it happened. Everything else is a quiet secondary action.
-  setHtmlIfChanged(el, '<div class="room-acts">' +
+  if (window.trosaDesktop?.isDesktop) {
+    // The task row already carries the name, local time and record action.
+    setHtmlIfChanged(el, '<div class="room-acts">' +
+      '<button type="button" class="room-act" title="查看客户" aria-label="查看客户" onclick="openEditModal(' + Number(r.customer_id) + ',{returnTo:\'dashboard\'})">' + uiIcon('open') + '</button>' +
+      (website ? '<a class="room-act" href="' + escapeHtml(website) + '" target="_blank" rel="noopener" title="网站" aria-label="网站">' + uiIcon('globe') + '</a>' : '') + '</div>' +
+      (contact ? '<p class="room-hint">' + escapeHtml(contact) + '</p>' : ''));
+  } else {
+    setHtmlIfChanged(el, '<div class="room-acts">' +
       '<button type="button" class="room-act primary" onclick="openTodayCommunicationConfirm()" title="确认记录后，这条待办会一并完成，也可以顺手安排下一步">记录沟通</button>' +
       '<button type="button" class="room-act" onclick="openEditModal(' + Number(r.customer_id) + ',{returnTo:\'dashboard\'})">查看客户</button>' +
       (website ? '<a class="room-act" href="' + escapeHtml(website) + '" target="_blank" rel="noopener">访问网站</a>' : '') +
-    '</div>' +
-    (contact ? '<p class="room-hint">联系人：' + escapeHtml(contact) + '</p>' : ''));
-  renderTodayWideDetail(r, name, meta, website);
+      '</div>' +
+      (contact ? '<p class="room-hint">联系人：' + escapeHtml(contact) + '</p>' : ''));
+  }
+  renderTodayWideDetail(r, name, window.deskAgenda && r.timezone ? r.field : meta, website);
   updateTodayFocusClock(r);
   updateTodayRoomStatus();
   if (window.refreshDaylightRest) window.refreshDaylightRest();
@@ -1764,14 +2079,21 @@ function renderTodayFacts(items, customerId) {
   var body = document.getElementById('todayFacts');
   var meta = document.getElementById('todayFactsMeta');
   if (!body) return;
+  var panel = body.closest('.room-panel');
   if (!items.length) {
     // 最后一条先在原处淡出，再换成空状态。
     body.classList.remove('lit-group--dim', 'has-lit');
-    replaceAfterRowsFade(body, '.room-row',
-      '<div class="room-note">' + emptyStateHtml('timeline', '还没有沟通记录', '第一次沟通发生后，会先出现在这里。', '', { compact: true }) + '</div>');
+    if (window.trosaDesktop?.isDesktop) {
+      body.replaceChildren();
+      if (panel) panel.hidden = true;
+    } else {
+      replaceAfterRowsFade(body, '.room-row',
+        '<div class="room-note">' + emptyStateHtml('timeline', '还没有沟通记录', '第一次沟通发生后，会先出现在这里。', '', { compact: true }) + '</div>');
+    }
     if (meta) meta.textContent = '';
     return;
   }
+  if (panel) panel.hidden = false;
   body.classList.add('lit-group--dim');
   body.dataset.customerId = String(customerId);
   var restoreFocus = captureFocusWithin(body, '.room-row');
@@ -1787,7 +2109,7 @@ function renderTodayFacts(items, customerId) {
   });
   if (restoreLit) restoreLit();
   if (restoreFocus) restoreFocus(body);
-  if (meta) meta.textContent = items.length > _TODAY_FACTS_LIMIT ? '最近 ' + _TODAY_FACTS_LIMIT + ' 条' : items.length + ' 条记录';
+  if (meta) meta.textContent = items.length > _TODAY_FACTS_LIMIT ? '最近 ' + _TODAY_FACTS_LIMIT + ' 条' : items.length + (window.deskAgenda ? ' 条' : ' 条记录');
 }
 
 // Recent communications for the customer the room is holding. Loading, empty and
@@ -1804,7 +2126,9 @@ async function loadTodayFacts(customerId) {
   }
   // 刷新时已有的行留在原位等数据；只有没有可读内容时才显示等待。
   var hasRows = !!body.querySelector('.room-row') && body.dataset.customerId === String(id);
+  var panel = body.closest('.room-panel');
   if (!hasRows) {
+    if (panel) panel.hidden = false;
     body.classList.remove('lit-group--dim', 'has-lit');
     body.innerHTML = '<div class="room-note">' + waitHtml('正在读取最近沟通…', 'inline') + '</div>';
   }
@@ -1822,8 +2146,11 @@ async function loadTodayFacts(customerId) {
       showToast('最近沟通暂时无法读取，显示的是上一次的结果', 'error');
       return;
     }
-    if (meta) meta.textContent = '';
-    body.innerHTML = '<div class="room-note is-error" role="alert"><span>最近沟通暂时无法读取，客户数据没有被清空。</span> <button type="button" class="room-act" onclick="loadTodayFacts(' + id + ')">重新加载</button></div>';
+    if (meta) meta.textContent = window.deskAgenda ? '读取失败' : '';
+    if (panel) panel.hidden = false;
+    body.innerHTML = window.trosaDesktop?.isDesktop
+      ? '<div class="room-note is-error" role="alert">加载失败 <button type="button" class="room-act" title="重试" aria-label="重试" onclick="loadTodayFacts(' + id + ')">' + uiIcon('refresh') + '</button></div>'
+      : '<div class="room-note is-error" role="alert"><span>最近沟通暂时无法读取，客户数据没有被清空。</span> <button type="button" class="room-act" onclick="loadTodayFacts(' + id + ')">重新加载</button></div>';
   }
 }
 
@@ -1834,18 +2161,23 @@ function renderTodayWideDetail(r, name, meta, website) {
   el.dataset.customerId = r.customer_id;
   el.dataset.customerName = name;
   // 同一个客户、同一份抬头：右栏保持原样，最近沟通的列表容器不重建，刷新时行才能留在原位。
-  var signature = JSON.stringify([r.customer_id, name, meta, website]);
+  var taskTitle = String(r.task_title || r.title || r.content || '').trim();
+  var signature = JSON.stringify([r.customer_id, r.id, taskTitle, r.reason, name, meta, website]);
   if (el.dataset.shellSignature === signature && el.querySelector('#todayFacts')) { loadTodayFacts(r.customer_id); return; }
   el.dataset.shellSignature = signature;
+  var panel = window.deskAgenda ? 'details' : 'section';
+  var panelHead = window.deskAgenda ? 'summary' : 'div';
+  var panelOpen = window.deskAgenda?.wide?.matches ? ' open' : '';
   setHtmlIfChanged(el,
     '<div class="room-ident"><h3 class="room-company">' + handUnderlined(escapeHtml(name)) + '</h3>' +
       (meta ? '<p class="room-lines">' + escapeHtml(meta) + '</p>' : '') +
       '<div class="tide-dock-clock" id="todayDockClock"></div></div>' +
-    '<section class="room-panel" aria-label="最近沟通">' +
-      '<div class="room-panel-head"><span class="micro">最近沟通</span><span class="micro tnum" id="todayFactsMeta"></span></div>' +
+    (window.deskAgenda && r.reason && String(r.reason).trim() !== taskTitle ? '<p class="agenda-source">' + escapeHtml(r.reason) + '</p>' : '') +
+    '<' + panel + panelOpen + ' class="room-panel" aria-label="最近沟通">' +
+      '<' + panelHead + ' class="room-panel-head"><span class="micro">最近沟通</span><span class="micro tnum" id="todayFactsMeta"></span></' + panelHead + '>' +
       '<div class="room-panel-body lit-group" id="todayFacts" aria-live="polite"></div>' +
-    '</section>', { silent: true });
-  playContentReveal(el);
+    '</' + panel + '>', { silent: true });
+  if (!window.deskAgenda) playContentReveal(el);
   loadTodayFacts(r.customer_id);
 }
 
@@ -1973,6 +2305,10 @@ function renderTodaySchedule(reminders, preferDate) {
     calendarData[dateStr].push(r);
   });
 
+  if (window.deskAgenda) {
+    showTodayScheduleDetail(preferDate || _deskDate || localDateString());
+    return;
+  }
   var grid = document.getElementById('todayScheduleGrid');
   var weekdays = ['日','一','二','三','四','五','六'];
   var html = '';
@@ -1990,17 +2326,58 @@ function renderTodaySchedule(reminders, preferDate) {
       (tasks.length ? '<span class="schedule-count">' + tasks.length + ' 项</span>' : '<span class="schedule-empty">—</span>') + '</button>';
   }
   setHtmlIfChanged(grid, html, { silent: true });
-  if (window.trosaDesktop?.isDesktop) grid.closest(".tide-later").classList.toggle("no-upcoming", !firstTaskDate);
   var initialDate = preferDate || firstTaskDate || localDateString(new Date(Date.now() + 86400000));
   showTodayScheduleDetail(initialDate);
 }
 
 function showTodayScheduleDetail(dateStr) {
-  document.querySelectorAll('.today-schedule-day').forEach(function(day) {
+  window.deskAgenda?.week(dateStr);
+  document.querySelectorAll('#todayScheduleGrid [data-schedule-date]').forEach(function(day) {
     var selected = day.dataset.scheduleDate === dateStr;
     day.classList.toggle('selected', selected);
     day.setAttribute('aria-pressed', String(selected));
+    if (window.trosaDesktop?.isDesktop) {
+      var date = day.dataset.scheduleDate;
+      var count = (todayScheduleData[date] || []).length;
+      day.setAttribute('aria-label', formatChineseToday(new Date(date + 'T12:00:00')) + '，' + count + ' 项');
+    }
   });
+  if (window.trosaDesktop?.isDesktop) {
+    var nextDate = dateStr === localDateString() ? '' : dateStr;
+    if (nextDate === _deskDate && !nextDate && _tideActiveReminders === dashboardReminders && dashboardReminders.length) return;
+    var resume;
+    if (nextDate !== _deskDate) {
+      if (window.deskAgenda) {
+        if (!_deskDate) {
+          var row = document.querySelector('#todayReminders .tide-row.selected');
+          window.deskAgenda.todayReturn = row && {
+            day:localDateString(), id:row.dataset.reminderId, customer:row.dataset.customerId,
+            offset:row.offsetTop, scroll:document.getElementById('todayScheduleGrid').getBoundingClientRect().bottom > 48
+              ? (row._readingScroll ?? window.scrollY) : window.scrollY,
+            history:!!document.querySelector('#todayDock details.room-panel[open]'),
+            facts:document.getElementById('todayFacts')?.scrollTop || 0
+          };
+        } else if (!nextDate) {
+          if (window.deskAgenda.todayReturn?.day === dateStr) resume = window.deskAgenda.todayReturn;
+          window.deskAgenda.todayReturn = null;
+        }
+      }
+      exitTodaySelectionMode();
+      _tidePreview = null;
+      _deskDate = nextDate;
+      document.querySelector('#todayReminders .selected')?.classList.remove('selected');
+    }
+    if (!_deskDate && !_todayRendered) {
+      closeDeskContext();
+      if (window.deskAgenda) window.deskAgenda.dateTitle(new Date());
+      else document.getElementById('dashDate').textContent = formatChineseToday();
+      document.querySelector('#todayRoom .desk-today').hidden = true;
+      renderTodayError();
+      return;
+    }
+    renderTodayTasks(_deskDate ? todayScheduleData[dateStr] || [] : dashboardReminders, resume);
+    return;
+  }
   var tasks = todayScheduleData[dateStr] || [];
   var el = document.getElementById('todayScheduleDetail');
   if (!el) return;
@@ -2015,66 +2392,31 @@ function showTodayScheduleDetail(dateStr) {
   setHtmlIfChanged(el, html + '</div>');
 }
 
-async function loadWeeklyFollowList(prefetchedData) {
-  try {
-    var data = prefetchedData || await api('/api/my-weekly-logs');
-    var el = document.getElementById('weeklyFollowList');
-    
-    // Merge and sort
-    var items = [];
-    (data.follow_logs || []).forEach(function(f) {
-      items.push({
-        type: 'follow',
-        id: f.id,
-        date: f.follow_date || '',
-        customer_id: f.customer_id,
-        customer: f.customer_company || f.customer_name || '客户',
-        content: f.content || '',
-        result: f.result || '',
-        is_reported: f.is_reported || false,
-        meta: communicationDisplayText(f.result || f.content || '', f.activity_type, f.direction).substring(0, 60),
-      });
-    });
-    (data.outreach_logs || []).forEach(function(o) {
-      items.push({
-        type: 'outreach',
-        id: o.id,
-        date: o.sent_date || '',
-        customer_id: o.customer_id,
-        customer: o.customer_company || o.customer_name || '客户',
-        content: o.subject || '',
-        result: o.reply_status || '',
-        is_reported: o.is_reported || false,
-        meta: (o.content || '').substring(0, 60),
-      });
-    });
-    items.sort(function(a, b) { return b.date.localeCompare(a.date); });
-    
-    if (items.length === 0) {
-      el.innerHTML = window.trosaDesktop?.isDesktop ? '<p>本周暂无记录</p>' : emptyStateHtml('week', '本周暂无沟通记录', '在“完成跟进”里勾选“同步到周报”后，会出现在这里。', '', { compact: true });
-      return;
-    }
-    
-    var html = '';
-    items.forEach(function(item) {
-      var icon = item.type === 'follow' ? uiIcon('message') : uiIcon('mail');
-      var iconClass = item.type === 'follow' ? 'follow' : 'outreach';
-      var star = uiIcon('star');
-      var starClass = item.is_reported ? 'reported' : '';
-      var starTitle = item.is_reported ? '从本周工作中移除' : '加入本周工作';
-      
-      html += '<div class="dash-wl-item">';
-      html += '<div class="dash-wl-icon ' + iconClass + '">' + icon + '</div>';
-      html += '<div class="dash-wl-info">';
-      html += '<div class="dash-wl-cust"><a href="javascript:void(0)" onclick="openEditModal(' + item.customer_id + ',{returnTo:\'dashboard\',locateKey:\'' + escapeHtml(customerTimelineKey({ type: item.type, id: item.id })) + '\'})">' + escapeHtml(item.customer) + '</a></div>';
-      html += '<div class="dash-wl-text" title="' + escapeHtml(item.content) + '">' + (item.type === 'follow' ? renderRecordedText(item.meta || item.content, item.customer_id) : escapeHtml(item.meta || item.content)) + '</div>';
-      html += '<div class="dash-wl-date">' + formatDate(item.date) + '</div>';
-      html += '</div>';
-      html += '<div class="dash-wl-report"><button class="' + starClass + '" onclick="toggleReportFromDashboard(\'' + item.type + '\',' + item.id + ')" title="' + starTitle + '">' + star + '</button></div>';
-      html += '</div>';
-    });
-    el.innerHTML = html;
-  } catch(e) { console.error(e); }
+// Today's recap is the weekly report itself, not a separate list of every
+// logged action: same records, facts and next steps that the 本周工作 page prints.
+async function loadTodayWeeklyReport(prefetchedData, uid) {
+  var el = document.getElementById('weeklyFollowList');
+  if (!el) return;
+  var data = prefetchedData;
+  var records = Array.isArray(data.reported_customers) ? data.reported_customers.slice() : [];
+  var guard = 0;
+  while (data && data.reported_customer_pagination && data.reported_customer_pagination.has_next && guard++ < 50) {
+    var next = await api(todayWeeklySummaryUrl(uid, records.length), { silentError: !!window.trosaDesktop?.isDesktop });
+    if (!next || !Array.isArray(next.reported_customers) || !next.reported_customers.length) break;
+    records = records.concat(next.reported_customers);
+    data = next;
+  }
+  if (!records.length) {
+    el.innerHTML = '<p class="wk-person-empty">本周暂无汇报</p>';
+    return;
+  }
+  if (typeof weeklyRecordHtml !== 'function') throw new Error('周报渲染不可用');
+  el.innerHTML = '<div class="wk-person-body today-weekly-list">' +
+    records.map(function(r) { return weeklyRecordHtml(r, uid); }).join('') + '</div>';
+  el.querySelectorAll('.wk-record-text').forEach(function(text) {
+    var button = text.parentNode.querySelector('.wk-record-more');
+    if (button && !text.classList.contains('is-open')) button.hidden = text.scrollHeight <= text.clientHeight + 1;
+  });
 }
 
 async function toggleReportFromDashboard(type, id) {
@@ -2084,13 +2426,16 @@ async function toggleReportFromDashboard(type, id) {
       : '/api/outreach/' + id + '/report';
     var res = await api(url, { method: 'POST' });
     showToast(res.is_reported ? '已加入本周工作' : '已从本周工作中移除', 'success');
-    loadWeeklyFollowList();
+    var state = dashboardExtrasStateForCurrentContext();
+    state.weekly = { loadedAt: 0, failed: false, promise: null };
+    if (document.querySelector('#todayRoom .today-more')?.open) loadDashboardExtra('weekly', true);
   } catch(e) {}
 }
 
 async function batchCompleteToday() {
   try {
     var reminders = await api('/api/reminders/today');
+    if (window.deskAgenda) reminders = reminders.filter(r => todayDueGroup(r.remind_date) === 'today');
     if (reminders.length === 0) { showToast('今日暂无任务', 'info'); return; }
     _batchCompleteTargets = reminders;
     _batchCompleteMode = 'today';

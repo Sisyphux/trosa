@@ -8,8 +8,8 @@
 const path = require('node:path');
 const { BrowserWindow, screen } = require('electron');
 
-const WIDTH = 480;
-const HEIGHT = 342;
+const WIDTH = 760;
+const HEIGHT = 550;
 const EDGE = 16;
 const HIDE_DELAY_MS = 120;
 
@@ -40,6 +40,8 @@ class QuickCapture {
       minHeight: 286,
       show: false,
       frame: false,
+      // A non-activating panel takes keyboard input without promoting the main window.
+      ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
       resizable: true,
       skipTaskbar: true,
       alwaysOnTop: true,
@@ -123,8 +125,9 @@ class QuickCapture {
       this.sendSeed(value);
       return;
     }
+    this.returnWindow = BrowserWindow.getFocusedWindow();
     this.placeAtCursor(win);
-    if (this.app && this.app.dock) this.app.dock.show();
+
     win.show();
     win.focus();
     this.sendSeed(value);
@@ -133,7 +136,12 @@ class QuickCapture {
 
   hide() {
     this.clearHideTimer();
-    if (this.win && !this.win.isDestroyed() && this.win.isVisible()) this.win.hide();
+    if (!this.win || this.win.isDestroyed() || !this.win.isVisible()) return;
+    const previous = this.returnWindow;
+    const focused = this.win.isFocused();
+    this.returnWindow = null;
+    this.win.hide();
+    if (focused && previous && previous !== this.win && !previous.isDestroyed() && previous.isVisible()) previous.focus();
   }
 
   /** 对外语义是"关闭"，实际只隐藏，下次秒开。 */
@@ -151,7 +159,7 @@ class QuickCapture {
     this.clearHideTimer();
     this.hideTimer = setTimeout(() => {
       this.hideTimer = null;
-      if (!this.busy) this.hide();
+      if (!this.busy && !this.viewer) this.hide();
     }, HIDE_DELAY_MS);
   }
 
@@ -162,8 +170,30 @@ class QuickCapture {
   }
 
   /** 保存成功后由主进程调用，用来刷新托盘 / 角标。 */
-  notifySaved() {
-    if (this.onSaved) this.onSaved();
+  preview(id, fileId) {
+    const parent = this.win;
+    if (this.viewer && !this.viewer.isDestroyed()) return this.viewer.focus();
+    const view = this.viewer = new BrowserWindow({
+      parent, modal: true, width: 720, height: 680, autoHideMenuBar: true,
+      webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true },
+    });
+    this.clearHideTimer();
+    view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    view.webContents.on('will-navigate', (e, url) => {
+      if (!url.startsWith(this.baseUrl + '/api/customers/' + id + '/files/' + fileId + '/')) e.preventDefault();
+    });
+    view.webContents.on('before-input-event', (_, input) => {
+      if (input.key === 'Escape') view.close();
+    });
+    view.on('closed', () => {
+      this.viewer = null;
+      if (!this.destroyed && !parent.isDestroyed()) parent.focus();
+    });
+    view.loadURL(this.baseUrl + '/api/customers/' + id + '/files/' + fileId + '/preview').catch(() => {});
+  }
+
+  notifySaved(id, token, completed) {
+    if (this.onSaved) this.onSaved(id, token, completed);
   }
 
   /** 小窗里有没有没保存的草稿（文字或截图）。退出前用来提醒。 */
@@ -174,6 +204,7 @@ class QuickCapture {
       return Boolean(await win.webContents.executeJavaScript(
         `(() => {
           try {
+            if (window.captureHasDraft?.()) return true;
             const text = document.getElementById('content');
             const thumb = document.getElementById('thumb');
             return Boolean((text && text.value.trim()) || (thumb && !thumb.hidden));

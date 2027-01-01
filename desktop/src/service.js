@@ -169,8 +169,8 @@ async function saveFollow(session, baseUrl, customerId, payload) {
       `${baseUrl}/api/customers/${id}/follow_history`,
       jsonRequest(payload, 30000)
     );
-    if (!response.ok) {
-      const detail = (response.payload && (response.payload.error || response.payload.message)) || '保存失败';
+    if (!response.ok || !response.payload?.success || !response.payload.id) {
+      const detail = (response.payload && (response.payload.error || response.payload.message)) || '无法确认保存结果，请核对记录';
       return { ok: false, status: response.status, error: String(detail) };
     }
     return { ok: true, result: response.payload || {} };

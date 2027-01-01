@@ -275,7 +275,9 @@ test('Mac 更新流：发现新版 → 校验下载解包 → 就绪 → 退出�
   assert.equal(updater.ready && updater.ready.version, '1.1.0');
   assert.equal(fs.existsSync(updater.ready.appPath), true);
   assert.equal(fs.existsSync(path.join(dataDir, 'updates', 'v1.1.0', 'Trosa-1.1.0-mac-arm64.zip')), false);
-  assert.ok(notifications.some((n) => n.title === '更新已就绪' && n.options && n.options.action === 'install'));
+  assert.ok(notifications.some((n) => n.title === '更新已就绪' && n.options && n.options.action === 'install' && n.options.version === '1.1.0'));
+  // 发现新版时不再提前弹提示，只在下载好之后说一次。
+  assert.equal(notifications.some((n) => n.title === '发现新版本'), false);
 
   // 再次检查：直接返回就绪状态，不改动通知。
   const countBefore = notifications.length;
@@ -363,7 +365,7 @@ test('已是最新或检查失败：返回明确结果，不触发下载', async
     userDataPath: dataDir,
   });
   const same = await updater.checkManually();
-  assert.deepEqual(same, { ok: true, message: '已是最新版本' });
+  assert.deepEqual(same, { ok: true, message: '已是最新版本（1.1.0）' });
   assert.equal(calls, 1);
   assert.equal(notifications.length, 0);
 

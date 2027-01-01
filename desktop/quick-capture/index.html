@@ -4,106 +4,61 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>记录</title>
-<style>
-  :root { --dl-ink:#111; --dl-ink-3:#595959; --dl-hair:#dedede; --dl-paper:#fff; --dl-danger:#a42616; }
-  * { box-sizing:border-box; }
-  [hidden] { display:none !important; }
-  .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
-  body { margin:0; background:var(--dl-paper); color:var(--dl-ink); font:14px/1.5 "Hanken Grotesk","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif; }
-  button,input,textarea,select { color:inherit; font:inherit; background:transparent; border:0; border-radius:2px; min-width:0; }
-  button { cursor:pointer; min-height:36px; min-width:36px; padding:0 8px; }
-  button:hover,.result[aria-selected=true] { background:#f2f2f2; }
-  button:disabled { opacity:.55; cursor:default; }
-  :focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
-  header,.row,footer,.tools,#thumb,#done { display:flex; align-items:center; }
-  header { height:40px; -webkit-app-region:drag; user-select:none; padding:0 4px 0 18px; }
-  h1 { max-width:calc(100% - 84px); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; margin:0; font-size:14px; font-weight:600; }
-  #closeBtn { margin-left:auto; -webkit-app-region:no-drag; font-size:20px; }
-  .mac header { justify-content:center; padding:0; }
-  .mac #closeBtn { position:absolute; left:4px; }
-  form { height:calc(100dvh - 40px); display:flex; flex-direction:column; }
-  .scroll { flex:1; min-height:0; overflow:auto; padding:0 18px; display:flex; flex-direction:column; }
-  .row { gap:12px; border-bottom:1px solid var(--dl-hair); min-height:42px; flex:none; }
-  .row:focus-within { border-color:var(--dl-ink); }
-  label,.tools,footer,#thumb { font-size:13px; color:var(--dl-ink-3); }
-  .row label { flex:none; }
-  input,select,#chipRow { flex:1; min-width:0; width:100%; padding:0; height:38px; }
-  input:focus-visible,textarea:focus-visible { outline:none; }
-  #chipClear { display:flex; width:100%; align-items:center; justify-content:space-between; gap:6px; padding:0 4px 0 0; }
-  #chipName,.result-name,.result-meta { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  #chipName { font-weight:600; }
-  #chipClear small { flex:none; font-size:13px; color:var(--dl-ink-3); }
-  #results { flex:none; list-style:none; margin:0; padding:0; overflow:auto; max-height:calc(100% - 42px); border-bottom:1px solid var(--dl-hair); }
-  .result { width:100%; display:flex; gap:12px; align-items:center; justify-content:space-between; text-align:left; }
-  .result-meta { max-width:55%; font-size:12px; color:var(--dl-ink-3); }
-  .results-empty,p { margin:0; padding:5px 0; font-size:13px; }
-  #formError,#aiError { color:var(--dl-danger); }
-  #formError { padding:4px 18px; max-height:24vh; overflow:auto; overflow-wrap:anywhere; }
-  .editor { display:flex; flex-direction:column; flex:1 0 116px; padding-top:12px; }
-  .editor:focus-within label { color:var(--dl-ink); font-weight:600; }
-  textarea { flex:1; resize:none; padding:6px 0; font-size:16px; line-height:1.6; }
-  #thumb { gap:8px; }
-  #thumb img { max-height:54px; max-width:100%; }
-  #inspectImage { display:grid; place-items:center; max-width:30%; padding:0; cursor:zoom-in; }
-  #imageViewer { border:0; background:var(--dl-paper); padding:6px; max-width:94vw; max-height:94vh; }
-  #imageViewer img { display:block; max-width:90vw; max-height:86vh; cursor:zoom-out; }
-  #imageViewer::backdrop { background:rgb(0 0 0 / 30%); }
-  .tools { flex-wrap:wrap; margin-left:-8px; }
-  .caption { display:flex; justify-content:space-between; }
-  .scroll:has(#morePanel:not([hidden])) > :is(.editor,.row,#thumb,#autoHint) { display:none; }
-  .scroll:has(#results:not([hidden])) .editor { display:none; }
-  #morePanel { padding-top:2px; }
-  @media(max-height:310px) { #morePanel .row { min-height:36px; } #morePanel :is(input,select) { height:36px; } }
-  footer:has([aria-expanded=true]) .tools button:not(#moreToggle) { display:none; }
-  @media(max-width:450px) { #kbdHint { display:none; } .tools button { padding-inline:5px; } }
-  #moreToggle { margin-left:auto; }
-
-  #morePanel label { width:66px; }
-  footer { border-top:1px solid var(--dl-hair); padding:9px 18px; gap:8px; }
-  #saveBtn { margin-left:auto; flex:none; background:var(--dl-ink); color:var(--dl-paper); font-weight:600; padding:0 16px; }
-  #saveBtn:hover { background:#333; }
-  #saveBtn:focus-visible { outline-color:var(--dl-ink); outline-offset:2px; }
-  #kbdHint { margin-left:8px; font-size:12px; font-weight:400; }
-  #done { gap:5px; color:var(--dl-ink); }
-  #done path { stroke-dasharray:32; animation:draw .28s ease-out; }
-  @keyframes draw { from { stroke-dashoffset:32; } }
-  @media(prefers-reduced-motion:reduce) { #done path { animation:none; } }
-  @media(max-width:340px) { #kbdHint { display:none; } .tools { font-size:12px; } button { padding:0 5px; } }
-  @font-face {font-family:"Hanken Grotesk";src:url(./HankenGrotesk-Normal-latin.woff2);font-weight:100 900}
-  body { -webkit-font-smoothing:antialiased; font-variant-numeric:tabular-nums lining-nums; }
-  header { margin-inline:18px; padding:0; border-bottom:1px solid #1b1b1b; }
-  h1 { font-size:15px; font-weight:500; }
-  .row label, .tools button, #chipClear small, #kbdHint {font-size:12px}
-  #chipName,#customerSearch {font-size:14.7px;font-weight:400}
-  textarea {font-size:14px;line-height:1.65}
-  #saveBtn {font-size:12.5px;font-weight:400;border-radius:3px}
-  #done path {animation-duration:.42s}
-</style>
+<link rel="stylesheet" href="./capture.css">
+<link rel="stylesheet" href="./chat.css">
 </head>
 <body>
 <header>
-  <h1>记录沟通</h1>
+  <h1>记录</h1>
+  <div id="chipRow" hidden>
+    <span id="chipName"></span>
+    <button type="button" id="contextToggle" aria-label="客户资料" aria-controls="reader" aria-expanded="true" title="客户资料" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4.5Q11 4 21 4.4L20.8 19.5Q12 19.1 3 19.7Z M14 4.4L13.9 19.3"/></svg></button>
+    <button type="button" id="chipClear" aria-label="更换客户">更换</button>
+  </div>
   <button type="button" id="closeBtn" aria-label="关闭" title="关闭 (Esc)">×</button>
 </header>
 <form id="form" novalidate>
   <div class="scroll">
-    <div class="row">
+    <div class="row" id="customerRow">
       <label for="customerSearch">客户</label>
-      <div id="chipRow" hidden>
-        <button type="button" id="chipClear"><span id="chipName"></span><small>更换</small></button>
-      </div>
-      <input id="customerSearch" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" autocomplete="off" placeholder="公司或姓名" spellcheck="false">
+      <input id="customerSearch" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" autocomplete="off" spellcheck="false">
+      <kbd id="customerKey" aria-hidden="true"></kbd>
     </div>
     <p id="autoHint" hidden></p>
     <ul id="results" role="listbox" aria-label="客户" hidden></ul>
-    <div class="editor">
-      <div class="caption"><label for="content" class="sr-only">沟通内容</label>
-    <div id="done" role="status" hidden>
-      <svg width="20" height="18" viewBox="0 0 22 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 9Q5 11 8 15Q14 6 20 2"/></svg>
-      已保存
-    </div>
+    <div id="drafts"></div>
+    <div id="chatLog" hidden aria-label="与 AI 的对话" role="log" aria-live="polite"></div>
+    <section id="reader" hidden aria-label="客户资料">
+      <div id="columnDivider" role="separator" aria-label="调整对话和资料宽度" aria-orientation="vertical" aria-controls="chatLog profile evidence" title="拖动调整宽度，双击恢复默认" tabindex="0"></div>
+      <div id="profile" hidden>
+        <div id="companyMeta"><button type="button" id="companyName" title="查看客户详情"></button><small id="country"></small></div>
+        <small id="companyError" role="alert" hidden>无法打开客户详情，请重试</small>
+        <div id="companyBio"></div>
+        <button type="button" id="website" hidden></button>
       </div>
-      <textarea id="content" placeholder="写下或粘贴内容" rows="2" spellcheck="false"></textarea>
+      <nav aria-label="客户记录">
+        <button type="button" id="readerBack" title="返回记录 (Esc)" aria-label="返回记录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.3 5.2Q9.4 9.5 5.2 12Q9.5 14.6 14.4 18.8"/></svg><span>返回</span></button>
+        <button type="button" data-section="history">沟通<small></small></button>
+        <button type="button" data-section="quotes">报价<small></small></button>
+        <button type="button" data-section="tasks">待办<small></small></button>
+        <button type="button" data-section="files">附件<small></small></button>
+        <button type="button" id="find" title="查找记录" aria-label="查找记录" aria-controls="queryRow" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.9 3.6C7.2 1.8 2.4 6.4 3.6 11.8C5.6 20.7 19.3 17.3 16.8 8.5Q15.8 4.3 11 3.8"/><path d="M15 15Q16.8 17.9 21.1 20.5"/></svg><span>查找</span></button>
+        <button type="button" id="fold" aria-label="收起资料" title="收起资料" aria-controls="evidence" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.6 9C7.4 10.5 10 13.3 12 15L18.4 9"/></svg></button>
+      </nav>
+      <div id="queryRow" class="row" hidden><input id="question" type="search" aria-label="查找记录" placeholder="查报价、往来、待办…" autocomplete="off"><button id="ask" type="button" title="查找" aria-label="查找">↵</button></div>
+      <div id="evidence" aria-live="polite"></div>
+    </section>
+    <section id="chatComposer" hidden aria-label="问 AI">
+      <div id="chatQuote" hidden><span></span><button type="button" aria-label="移除引用" title="移除引用">×</button></div>
+      <div id="chatImage" hidden><img alt="截图预览"><button type="button" aria-label="移除附图" title="移除附图">×</button></div>
+      <textarea id="chatInput" aria-label="给 AI 的消息" placeholder="问报价、待办、怎么回…" rows="2" maxlength="8000" spellcheck="false"></textarea>
+    </section>
+    <div class="editor">
+      <div class="caption">
+        <label for="content"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.1 20.4L5 14.7Q11.7 9.6 17.7 3.8Q21.2 4.4 21.2 8Q15.5 11.1 9.1 18.7L3.1 20.4"/><path d="M14.9 6.6Q17 7.2 18.1 10.1"/><path d="M5.2 15.1L8.5 18.1"/></svg><span class="pen-label">沟通记录<svg aria-hidden="true" viewBox="0 0 100 8" preserveAspectRatio="none"><path pathLength="100" d="M2 5.7Q32 1.1 75 3.3T98 3.9"/></svg></span></label>
+        <button type="button" id="moreToggle" title="更多" aria-label="更多" aria-expanded="false" aria-controls="morePanel"><span>更多</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.6 9C7.4 10.5 10 13.3 12 15L18.4 9"/></svg></button>
+      </div>
+      <textarea id="content" rows="2" placeholder="写几句，或粘贴原话…" spellcheck="false"></textarea>
     </div>
     <div id="thumb" hidden>
       <button type="button" id="inspectImage" aria-label="放大截图"><img id="thumbImg" alt="截图预览"></button>截图将保存到客户文件
@@ -111,10 +66,9 @@
     </div>
     <p id="clipNote" role="status" hidden></p>
     <p id="aiError" role="alert" hidden></p>
+    <div id="reminder" hidden><input id="nextTask" type="text" aria-label="下一步" placeholder="下一步"><input type="date" id="nextDate" aria-label="跟进日期"></div>
     <section id="morePanel" hidden>
       <div class="row"><label for="summary">摘要</label><input id="summary"></div>
-      <div class="row"><label for="nextTask">下一步</label><input id="nextTask" placeholder="选填"></div>
-      <div class="row"><label for="nextDate">跟进日期</label><input type="date" id="nextDate"></div>
       <div class="row"><label for="date">沟通日期</label><input type="date" id="date"></div>
       <div class="row"><label for="direction">沟通方向</label>
         <select id="direction">
@@ -124,19 +78,27 @@
       </div>
     </section>
   </div>
+  <div id="warning" role="status" hidden></div>
+  <p id="seedStatus" role="status" hidden></p>
   <div id="formError" role="alert" hidden></div>
+  <div id="chatStatus" role="status" hidden><span></span><button type="button" hidden>重新读取</button></div>
   <footer>
+    <button type="button" id="manualMode" title="问 AI" aria-label="问 AI" hidden>问 AI</button>
+    <button type="button" id="chatPaste" title="粘贴截图给 AI" aria-label="粘贴截图给 AI" hidden></button>
+    <button type="button" id="chatSend" title="发送给 AI · Enter 发送，Shift + Enter 换行" aria-label="发送给 AI" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20Q11.8 12 12 4M5 11L12 4L19 11"/></svg></button>
     <div class="tools">
-      <button type="button" id="pasteText">粘贴文字</button>
-      <button type="button" id="pasteImage" title="截图将保存到客户文件">粘贴截图</button>
+      <button type="button" id="pasteText" title="粘贴文字" aria-label="粘贴文字"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H5L4.8 21 19 20.8 19.1 5H16 M8 3.5L16 3.4 15.9 7 8 7Z M8 11.5L16 11.4M8 15.5H13"/></svg></button>
+      <button type="button" id="pasteImage" title="粘贴截图 · 保存到客户文件" aria-label="粘贴截图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.2 5L20.7 4.8 21 19.4 3 19.2Z M3 16L8.5 10.7 14 16 17 13 21 17 M15.5 8.5a1.3 1.3 0 1 0 2.6 0 1.3 1.3 0 1 0-2.6 0"/></svg></button>
       <button type="button" id="analyzeBtn">AI 整理</button>
-      <button type="button" id="moreToggle" aria-expanded="false" aria-controls="morePanel">更多</button>
+      <button type="button" id="addReminder" aria-controls="reminder" aria-expanded="false">＋ 提醒</button>
     </div>
-    <button type="submit" id="saveBtn"><span id="saveLabel">保存</span><span id="kbdHint" aria-hidden="true"></span></button>
+    <button type="submit" id="saveBtn"><span id="saveLabel">记录</span><span id="kbdHint" aria-hidden="true"></span></button>
   </footer>
 </form>
 <dialog id="imageViewer" aria-label="截图预览"><img alt="截图"></dialog>
 <p id="unsupported" hidden>请在桌面端记录</p>
+<script src="./facts.js"></script>
+<script src="./chat.js"></script>
 <script>
 (function () {
   'use strict';
@@ -145,7 +107,6 @@
 
   if (!cap) {
     document.getElementById('form').hidden = true;
-    document.getElementById('done').hidden = true;
     document.getElementById('unsupported').hidden = false;
     document.getElementById('closeBtn').hidden = true;
     return;
@@ -155,6 +116,7 @@
 
   var form = $('form');
   var formError = $('formError');
+  var seedStatus = $('seedStatus');
   var customerSearch = $('customerSearch');
   var chipRow = $('chipRow');
   var chipName = $('chipName');
@@ -174,7 +136,6 @@
   var nextTask = $('nextTask');
   var nextDate = $('nextDate');
   var saveBtn = $('saveBtn');
-  var doneView = $('done');
   var scroll = form.querySelector('.scroll');
   var kbdHint = $('kbdHint');
 
@@ -186,12 +147,78 @@
     uploadedImage: null,
     searchSeq: 0,
     searchTimer: null,
+    searchScheduledTerm: '',
+    searchRequest: null,
     active: -1,
     seedSeq: 0,
     busy: false,
     pendingSaveKey: '',
     pendingSaveFingerprint: '',
   };
+
+  const reader = customerReader(cap, $('reader'));
+  const chat = cap.chat ? captureConversation(cap, reader, {
+    busy: () => state.busy,
+    beforeSwitch: () => { clearApproval(); clearResults(); setError(''); },
+  }) : null;
+  function focusComposer() {
+    (chat?.active() ? $('chatInput') : content).focus();
+  }
+  const drafts = new Map();
+  let approval = '';
+  function clearApproval() {
+    approval = '';
+    $('warning').hidden = true;
+    $('saveLabel').textContent = '记录';
+  }
+  function toggleReminder(on) {
+    $('reminder').hidden = !on;
+    $('addReminder').setAttribute('aria-expanded', String(on));
+    $('addReminder').textContent = on ? '取消提醒' : '＋ 提醒';
+    clearApproval();
+  }
+  function dirty() {
+    return !!(content.value.trim() || state.image || summary.value.trim() || !$('reminder').hidden);
+  }
+  window.captureHasDraft = () => dirty() || drafts.size > 0 || state.busy || !!chat?.hasDraft();
+  function showDrafts() {
+    const box = $('drafts');
+    box.replaceChildren();
+    if (state.customer) return;
+    const available = new Map(drafts);
+    for (const c of chat?.draftOwners() || []) if (!available.has(Number(c.id))) available.set(Number(c.id), { customer:c });
+    available.forEach(d => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '草稿 · ' + customerLabel(d.customer);
+      btn.onclick = () => { showCustomer(d.customer); focusComposer(); };
+      box.append(btn);
+    });
+  }
+  function stash() {
+    if (!state.customer || !dirty()) return;
+    const {customer,image,uploadedImage,pendingSaveKey,pendingSaveFingerprint} = state;
+    drafts.set(Number(customer.id), { customer, image, uploadedImage, pendingSaveKey, pendingSaveFingerprint,
+      values:[content, summary, nextTask, nextDate, dateInput, $('direction')].map(el => el.value),
+      section:reader.section(), expanded:!morePanel.hidden,
+      reminder:!$('reminder').hidden });
+  }
+  function restore(customer) {
+    const key = Number(customer.id);
+    const d = drafts.get(key);
+    if (!d) return true;
+    if (dirty()) {
+      setError('该客户已有草稿。请先保留或清空当前内容。');
+      return false;
+    }
+    drafts.delete(key);
+    const {values,reminder,image,uploadedImage,pendingSaveKey,pendingSaveFingerprint} = d;
+    Object.assign(state,{image,uploadedImage,pendingSaveKey,pendingSaveFingerprint});
+    [content, summary, nextTask, nextDate, dateInput, $('direction')].forEach((el,i) => el.value = values[i]);
+    toggleReminder(reminder);
+    if (state.image) { thumbImg.src = state.image; thumb.hidden = false; }
+    return true;
+  }
 
   function pad2(value) {
     return String(value).padStart(2, '0');
@@ -216,6 +243,8 @@
     state.busy = Boolean(value);
     cap.setBusy(value);
     scroll.inert = state.busy;
+    chipClear.disabled = state.busy;
+    $('closeBtn').disabled = state.busy;
     form.querySelector('.tools').inert = state.busy;
     saveBtn.disabled = state.busy;
   }
@@ -254,12 +283,32 @@
 
   function clearResults() {
     clearTimeout(state.searchTimer);
+    state.searchTimer = null;
+    state.searchScheduledTerm = '';
     state.searchSeq++;
+    state.searchRequest = null;
     state.active = -1;
     customerSearch.setAttribute('aria-expanded', 'false');
     customerSearch.removeAttribute('aria-activedescendant');
     results.hidden = true;
     results.textContent = '';
+  }
+
+  function hideResults() {
+    customerSearch.setAttribute('aria-expanded', 'false');
+    customerSearch.removeAttribute('aria-activedescendant');
+    results.hidden = true;
+  }
+
+  function showResults() {
+    if (!results.childElementCount) return;
+    results.hidden = false;
+    customerSearch.setAttribute('aria-expanded', 'true');
+    var rows = results.querySelectorAll('.result');
+    if (!rows.length) return;
+    var selected = state.active >= 0 ? rows[state.active] : null;
+    if (selected) customerSearch.setAttribute('aria-activedescendant', selected.id);
+    else highlight(0);
   }
 
   function highlight(index) {
@@ -273,14 +322,31 @@
 
   function customerLabel(customer) {
     if (!customer) return '';
+    if (!customer.name) return customer.company || '';
     return customer.company && customer.company !== customer.name
       ? customer.company + ' · ' + customer.name : customer.name;
   }
 
   function showCustomer(customer, options) {
     var opts = options || {};
+    const draft = drafts.get(Number(customer.id));
+    if (chat && !chat.canSelect(customer)) { setError('这位客户已有对话草稿，请先处理当前文字'); return; }
+    if (!restore(customer)) return;
     state.customer = customer;
-    chipName.textContent = chipClear.title = customerLabel(customer);
+    showDrafts();
+    const section = opts.section || draft?.section;
+    if (chat) chat.select(customer, opts, section, !!draft || dirty() || !!opts.withText);
+    else reader.load(customer, section, opts.facts, dirty() || !!opts.withText);
+    if (draft?.expanded) showMore(true);
+    $('customerRow').hidden = document.querySelector('h1').hidden = true;
+    scroll.scrollTop = 0;
+    chipName.textContent = chipName.title = customerLabel(customer);
+    if (customer.company && customer.name && customer.name !== customer.company) {
+      const person = document.createElement('span');
+      person.className = 'person';
+      person.textContent = ' · ' + customer.name;
+      chipName.replaceChildren(customer.company, person);
+    }
     chipRow.hidden = false;
     customerSearch.hidden = true;
     customerSearch.value = '';
@@ -296,27 +362,22 @@
   }
 
   function clearCustomer() {
-    state.customer = null;
-    chipRow.hidden = true;
-    chipName.textContent = '';
-    customerSearch.hidden = false;
-    customerSearch.value = '';
-    autoHint.hidden = true;
-    autoHint.textContent = '';
-    clearResults();
+    state.seedSeq++;
+    stash();
+    resetForm();
     customerSearch.focus();
   }
 
   function renderResults(term, payload) {
     results.textContent = '';
-    customerSearch.setAttribute('aria-expanded', 'true');
     var customers = payload && Array.isArray(payload.customers) ? payload.customers : [];
     if (!customers.length) {
       var empty = document.createElement('li');
       empty.className = 'results-empty';
       empty.textContent = payload && payload.ok === false ? '搜索失败，稍后再试' : '未找到客户';
       results.appendChild(empty);
-      results.hidden = false;
+      if (document.activeElement === customerSearch) showResults();
+      else hideResults();
       return;
     }
     customers.forEach(function (customer, index) {
@@ -332,58 +393,78 @@
 
       var name = document.createElement('span');
       name.className = 'result-name';
-      name.textContent = customer.name || customer.company || ('客户 ' + customer.id);
+      name.textContent = customer.company || customer.name || ('客户 ' + customer.id);
 
       var meta = document.createElement('span');
       meta.className = 'result-meta';
-      meta.textContent = [customer.company, customer.country, customer.contact]
-        .filter(function (part) { return part && part !== customer.name; })
+      meta.textContent = [customer.name, customer.country, customer.contact]
+        .filter(function (part) { return part && part !== name.textContent; })
         .join(' · ');
 
       button.appendChild(name);
       if (meta.textContent) button.appendChild(meta);
       button.addEventListener('click', function () {
         showCustomer(customer, {});
-        content.focus();
+        focusComposer();
       });
       item.appendChild(button);
       results.appendChild(item);
     });
-    results.hidden = false;
-    highlight(0);
+    state.active = -1;
+    if (document.activeElement === customerSearch) showResults();
+    else hideResults();
   }
 
   function searchCustomers(term) {
     state.searchTimer = null;
+    state.searchScheduledTerm = '';
     var value = String(term || '').trim();
     if (!value) {
       clearResults();
-      return;
+      return Promise.resolve(null);
     }
+    if (state.searchRequest && state.searchRequest.term === value) return state.searchRequest.promise;
     var seq = ++state.searchSeq;
-    Promise.resolve()
+    var request = { term: value, completed: false, promise: null };
+    state.searchRequest = request;
+    request.promise = Promise.resolve()
       .then(function () { return cap.customers(value); })
       .then(function (payload) {
-        if (seq !== state.searchSeq) return;
-        if (state.customer) return;
+        if (seq !== state.searchSeq || state.searchRequest !== request || state.customer || customerSearch.value.trim() !== value) return null;
+        request.completed = true;
         renderResults(value, payload);
+        return payload;
       })
       .catch(function () {
-        if (seq !== state.searchSeq) return;
-        renderResults(value, { ok: false, customers: [] });
+        if (seq !== state.searchSeq || state.searchRequest !== request || state.customer || customerSearch.value.trim() !== value) return null;
+        var payload = { ok: false, customers: [] };
+        request.completed = true;
+        renderResults(value, payload);
+        return payload;
       });
+    return request.promise;
   }
 
   function scheduleSearch() {
+    var term = customerSearch.value.trim();
+    if (state.searchTimer && state.searchScheduledTerm === term) return;
+    if (state.searchRequest && state.searchRequest.term === term) {
+      if (state.searchRequest.completed) showResults();
+      return;
+    }
     clearResults();
-    state.searchTimer = setTimeout(() => searchCustomers(customerSearch.value), 140);
+    if (!term) return;
+    state.searchScheduledTerm = term;
+    state.searchTimer = setTimeout(() => searchCustomers(term), 140);
   }
 
   function appendClipboardText() {
     clearClipNote();
+    const target = state.customer;
     Promise.resolve()
       .then(function () { return cap.readClipboardText(); })
       .then(function (text) {
+        if (target !== state.customer || state.busy) return;
         var value = String(text || '');
         if (!value.trim()) {
           showClipNote('剪贴板里没有文字');
@@ -400,18 +481,20 @@
 
   function pasteClipboardImage() {
     clearClipNote();
+    const target = state.customer;
     Promise.resolve()
       .then(function () { return cap.readClipboardImage(); })
       .then(function (dataUrl) {
+        if (target !== state.customer || state.busy) return;
         if (!dataUrl) {
           showClipNote('剪贴板里没有图片');
           return;
         }
+        clearApproval();
         state.image = dataUrl;
         state.uploadedImage = null;
         thumbImg.src = dataUrl;
         thumb.hidden = false;
-        doneView.hidden = true;
         content.focus();
         thumb.scrollIntoView({block:'nearest'});
       })
@@ -428,6 +511,7 @@
   viewer.onclick = function () { viewer.close(); };
   viewer.onclose = function () { viewer.querySelector('img').removeAttribute('src'); };
   function removeImage() {
+    clearApproval();
     if (viewer.open) viewer.close();
     state.image = '';
     state.uploadedImage = null;
@@ -437,6 +521,7 @@
 
   function analyze() {
     if (state.busy) return;
+    clearApproval();
     clearAiError();
     setError('');
     var text = content.value.trim();
@@ -470,7 +555,7 @@
           showAiError('AI 暂时不可用，请稍后重试');
         }
         if (analysis.summary) summary.value = String(analysis.summary);
-        if (analysis.suggested_next_action) nextTask.value = String(analysis.suggested_next_action);
+        if (analysis.suggested_next_action && !nextTask.value) nextTask.value = String(analysis.suggested_next_action);
         if (DIRECTIONS.indexOf(analysis.direction) >= 0) setDirection(analysis.direction);
         var messageDate = String(analysis.message_date || '').slice(0, 10);
         if (/^\d{4}-\d{2}-\d{2}$/.test(messageDate)) dateInput.value = messageDate;
@@ -502,15 +587,17 @@
   }
 
   function showMore(expanded) {
-    document.querySelector('h1').textContent = expanded && state.customer ? customerLabel(state.customer) : '记录';
     moreToggle.setAttribute('aria-expanded', String(expanded));
-    moreToggle.textContent = expanded ? '收起' : '更多';
+    moreToggle.title = expanded ? '收起' : '更多';
+    moreToggle.setAttribute('aria-label', moreToggle.title);
     morePanel.hidden = !expanded;
+    moreToggle.querySelector('span').textContent = expanded ? '收起' : '更多';
     clearResults();
     scroll.scrollTop = 0;
+    if (expanded) morePanel.scrollIntoView({block:'nearest'});
   }
 
-  function save() {
+  async function save() {
     if (state.busy) return;
     setError('');
 
@@ -527,65 +614,86 @@
       return;
     }
 
+    const remind = !$('reminder').hidden;
+    if (remind && (!nextTask.value.trim() || !nextDate.value || !nextDate.validity.valid)) {
+      showMore(false);
+      setError('请填写下一步和日期');
+      (nextTask.value.trim() ? nextDate : nextTask).focus();
+      return;
+    }
     setBusy(true);
-    $('saveLabel').textContent = '保存中';
+    $('saveLabel').textContent = '核对中';
 
     var customer = state.customer;
 
-    Promise.resolve()
-      .then(function () {
-        if (!state.image) return null;
-        if (state.uploadedImage && state.uploadedImage.customerId === customer.id) return state.uploadedImage;
-        return cap.uploadImage(customer.id, state.image).then(function (result) {
-          if (!result || !result.ok) throw new Error((result && result.error) || '截图上传失败，请重试');
-          state.uploadedImage = { customerId: customer.id, id: result.id };
-          return state.uploadedImage;
-        });
-      })
-      .then(function (uploaded) {
-        var payload = {
-          customerId: customer.id,
-          content: [contentForRequest(), uploaded && '[截图：客户文件 #' + uploaded.id + ']'].filter(Boolean).join('\n'),
-          result: summary.value.trim(),
-          direction: selectedDirection(),
-          date: dateInput.value || localToday(),
-          nextTask: nextTask.value.trim(),
-          nextDate: nextDate.value || ''
-        };
-        // 保存失败后内容不变的重试沿用同一个幂等键，避免超时重试写出两条记录。
-        var fingerprint = JSON.stringify(payload);
-        if (!state.pendingSaveKey || state.pendingSaveFingerprint !== fingerprint) {
-          state.pendingSaveKey = 'q' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
-          state.pendingSaveFingerprint = fingerprint;
-        }
-        payload.idempotencyKey = state.pendingSaveKey;
-        return cap.save(payload);
-      })
-      .then(function (payload) {
-        if (!payload || !payload.ok) {
-          setError(state.uploadedImage ? '截图已存到客户文件，记录未保存。请重试' : (payload && payload.error) || '保存失败，请重试');
-          return;
-        }
-        resetForm();
-        showCustomer(customer, {});
-        doneView.hidden = false;
-      })
-      .catch(function (error) {
-        setError(state.uploadedImage ? '截图已存到客户文件，请核对记录后重试' : (error && error.message) || '保存失败，请重试');
-      })
-      .then(function () {
-        setBusy(false);
-        $('saveLabel').textContent = '保存';
-        (morePanel.hidden ? content : summary).focus();
-      });
+    try {
+      const data = await cap.read(Number(customer.id), 'tasks');
+      if (!Array.isArray(data?.tasks)) throw new Error('待办读取失败，请重试');
+      const date = dateInput.value || localToday();
+      const tasks = data.tasks.filter(t => t.reminder_type === 'follow_up');
+      const due = tasks.filter(t => t.remind_date && t.remind_date.slice(0,10) <= date)
+        .sort((a,b) => b.remind_date.localeCompare(a.remind_date) || b.id - a.id)[0];
+      const conflict = remind && tasks.find(t => t.remind_date?.slice(0,10) === nextDate.value && t.id !== due?.id);
+      if (conflict) throw new Error('同日已有跟进「' + (conflict.title || conflict.content) + '」，请换日期');
+      const key = due && JSON.stringify([customer.id,due.id,due.remind_date,due.title,due.content,date]);
+      if (key && approval !== key) {
+        approval = key;
+        $('warning').textContent = '记录将同时完成' + (due.remind_date.slice(0,10) === localToday() ? '' : ' ' + due.remind_date.slice(0,10)) + '「' + (due.title || due.content) + '」';
+        $('warning').hidden = false;
+        return;
+      }
+      clearApproval();
+      $('saveLabel').textContent = '保存中';
+      if (state.image && state.uploadedImage?.customerId !== customer.id) {
+        const result = await cap.uploadImage(customer.id, state.image);
+        if (!result?.ok) throw new Error(result?.error || '截图上传失败，请重试');
+        state.uploadedImage = { customerId:customer.id, id:result.id };
+      }
+      const uploaded = state.uploadedImage;
+      var payload = {
+        customerId: customer.id,
+        content: [contentForRequest(), uploaded && '[截图：客户文件 #' + uploaded.id + ']'].filter(Boolean).join('\n'),
+        result: summary.value.trim(),
+        direction: selectedDirection(),
+        date: dateInput.value || localToday(),
+        nextTask: remind ? nextTask.value.trim() : '',
+        nextDate: remind ? nextDate.value : ''
+      };
+      // 保存失败后内容不变的重试沿用同一个幂等键，避免超时重试写出两条记录。
+      var fingerprint = JSON.stringify(payload);
+      if (!state.pendingSaveKey || state.pendingSaveFingerprint !== fingerprint) {
+        state.pendingSaveKey = 'q' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+        state.pendingSaveFingerprint = fingerprint;
+      }
+      payload.idempotencyKey = state.pendingSaveKey;
+      const saved = await cap.save(payload);
+      if (!saved?.ok) {
+        setError(state.uploadedImage ? '截图已存到客户文件，记录未保存。请重试' : saved?.error || '保存失败，请重试');
+        return;
+      }
+      resetForm();
+      cap.close();
+    } catch (error) {
+      clearApproval();
+      setError(state.uploadedImage ? '截图已存到客户文件，请核对记录后重试' : (error.message?.includes('invoke') ? '待办读取失败，请重试' : error.message || '保存失败，请重试'));
+    } finally {
+      setBusy(false);
+      $('saveLabel').textContent = approval ? '记录并完成' : '记录';
+      (morePanel.hidden ? content : summary).focus();
+    }
   }
 
   function resetForm() {
     state.pendingSaveKey = '';
     state.pendingSaveFingerprint = '';
     state.customer = null;
+    reader.load(null);
+    chat?.reset();
+    showDrafts();
+    toggleReminder(false);
     state.image = '';
     form.reset();
+    chat?.restoreInput();
     content.value = '';
     summary.value = '';
     nextTask.value = '';
@@ -594,6 +702,7 @@
     setDirection('unknown');
     removeImage();
     chipRow.hidden = true;
+    $('customerRow').hidden = document.querySelector('h1').hidden = false;
     chipName.textContent = '';
     customerSearch.hidden = false;
     customerSearch.value = '';
@@ -603,44 +712,80 @@
     clearClipNote();
     clearAiError();
     setError('');
+    seedStatus.hidden = true;
+    seedStatus.textContent = '';
     showMore(false);
-    doneView.hidden = true;
   }
 
   async function applySeed(seed) {
     if (state.busy) return;
-    showMore(false);
+    clearApproval();
     const id = Number(seed && seed.customerId);
     const seq = ++state.seedSeq;
-    const dirty = content.value || state.image || summary.value || nextTask.value ||
-      nextDate.value || selectedDirection() !== 'unknown' || dateInput.value !== localToday();
-    if (!dirty && (!doneView.hidden || (id && id !== state.customer?.id))) resetForm();
-    if (!dirty && !id && !state.customer) dateInput.value = localToday();
-    if (state.customer && id && id !== state.customer.id) {
-      setError('上次的沟通还没保存，请核对客户。');
+    if (state.customer && id === Number(state.customer.id)) {
+      if (chat) chat.reopen(seed);
+      else if (seed.section || !dirty()) reader.load(state.customer, seed.section, null, !!seed.text);
+      if (seed.text && !dirty()) content.value = seed.text;
+      else if (seed.text && content.value !== seed.text) setError('已保留小窗草稿，待办原文仍在今日。');
+      if (chat && seed.askAI) chat.askAbout(seed.quote);
+      focusComposer();
+      return;
+    }
+    if (!id && (dirty() || chat?.retain())) {
+      chat?.reopen({});
+      focusComposer();
+      return;
+    }
+    if (id && !state.customer && (dirty() || chat?.retain())) {
+      setError('请先为上次的草稿选择客户');
+      customerSearch.focus();
+      return;
+    }
+    stash();
+    resetForm();
+    if (!id) {
       content.focus();
       return;
     }
-    if (!id || state.customer) {
-      content.focus();
-      return;
+    seedStatus.textContent = '正在读取客户资料…';
+    seedStatus.hidden = false;
+    if (!seed.text) content.focus();
+    const preload = chat && !seed.text ? chat.preload(id) : null;
+    const facts = await cap.read(id, 'facts').catch(() => null);
+    if (seq === state.seedSeq) {
+      seedStatus.hidden = true;
+      seedStatus.textContent = '';
     }
-    content.focus();
-    const found = await cap.customersByIds([id]).catch(() => []);
     if (seq !== state.seedSeq || state.customer || state.busy) return;
-    if (found?.[0]) showCustomer(found[0], {});
-    else setError('未找到客户，请重新选择。');
+    if (Number(facts?.id) === id) {
+      const {name,company} = facts;
+      const hadDraft = dirty();
+      showCustomer({id,name,company}, { section:seed.section, facts, preload, withText:seed.text, askAI:seed.askAI });
+      if (seed.text && !hadDraft && !dirty()) content.value = seed.text;
+      else if (seed.text && content.value !== seed.text) setError('已保留小窗草稿，待办原文仍在今日。');
+      if (chat && seed.askAI) chat.askAbout(seed.quote);
+      focusComposer();
+    } else {
+      setError('未找到客户，请重新选择。');
+      customerSearch.focus();
+    }
   }
 
+  $('addReminder').onclick = () => {
+    toggleReminder($('reminder').hidden);
+    if (!$('reminder').hidden) nextTask.focus();
+  };
   $('closeBtn').addEventListener('click', () => cap.close());
   customerSearch.addEventListener('paste', event => {
     const data = event.clipboardData;
     if (data?.files[0]?.type.startsWith('image/')) {
       event.preventDefault();
-      pasteClipboardImage();
+      if (chat?.active()) chat.pasteImage();
+      else pasteClipboardImage();
     } else if (data?.getData('text/plain').includes('\n')) {
       event.preventDefault();
-      appendClipboardText();
+      if (chat?.active()) chat.pasteText(data.getData('text/plain'));
+      else appendClipboardText();
     }
   });
   customerSearch.addEventListener('input', event => {
@@ -658,21 +803,38 @@
     if (event.isComposing || event.metaKey || event.ctrlKey) return;
     if (event.key === 'Enter') {
       event.preventDefault();
-      results.querySelector('[aria-selected=true]')?.click();
+      var selected = results.querySelector('[aria-selected=true]');
+      if (selected) {
+        selected.click();
+        return;
+      }
+      var term = customerSearch.value.trim();
+      if (!term) return;
+      if (state.searchTimer) {
+        clearTimeout(state.searchTimer);
+        state.searchTimer = null;
+        state.searchScheduledTerm = '';
+      }
+      var request = state.searchRequest && state.searchRequest.term === term
+        ? state.searchRequest.promise : searchCustomers(term);
+      Promise.resolve(request).then(payload => {
+        if (!payload || customerSearch.value.trim() !== term || state.customer) return;
+        var first = results.querySelector('[aria-selected=true]') || results.querySelector('.result');
+        if (first) first.click();
+      });
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       highlight(state.active + (event.key === 'ArrowDown' ? 1 : -1));
     }
   });
   results.addEventListener('mousedown', event => event.preventDefault());
-  customerSearch.addEventListener('blur', clearResults);
-  chipClear.addEventListener('click', () => {
-    doneView.hidden = true;
-    clearCustomer();
-  });
+  customerSearch.addEventListener('blur', hideResults);
+  chipClear.addEventListener('click', clearCustomer);
   form.addEventListener('input', () => {
-    doneView.hidden = true;
+    clearApproval();
     clearClipNote();
+    seedStatus.hidden = true;
+    seedStatus.textContent = '';
     setError('');
   });
   content.addEventListener('paste', event => {
@@ -691,22 +853,36 @@
   });
   form.addEventListener('submit', event => {
     event.preventDefault();
-    save();
+    if (chat?.active()) chat.send();
+    else save();
   });
   document.addEventListener('keydown', event => {
     if (viewer.open || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       if (state.busy) return;
-      if (!results.hidden) clearResults();
-      else if (!morePanel.hidden) {
+      if (!results.hidden) {
+        clearResults();
+        return;
+      }
+      if (chat?.back()) return;
+      if (reader.dismissSearch()) return;
+      if (!morePanel.hidden) {
         showMore(false);
         content.focus();
-      } else cap.close();
+        return;
+      }
+      clearApproval();
+      cap.close();
     } else if (!state.busy && (event.metaKey || event.ctrlKey)) {
       if (event.key === 'Enter') {
         event.preventDefault();
-        save();
+        if (chat?.active()) chat.send();
+        else save();
+      } else if (event.key.toLowerCase() === 'f' && state.customer) {
+        event.preventDefault();
+        if (chat) chat.searchFacts();
+        else reader.find();
       } else if (event.key.toLowerCase() === 'k') {
         event.preventDefault();
         showMore(false);
@@ -721,9 +897,11 @@
   const mac = cap.platform === 'darwin';
   document.body.classList.toggle('mac', mac);
   dateInput.value = localToday();
+  $('find').title = '查找记录 · ' + (mac ? '⌘F' : 'Ctrl+F');
+  $('customerKey').textContent = mac ? '⌘K' : 'Ctrl+K';
+  chipClear.title = '更换客户 · ' + $('customerKey').textContent;
   kbdHint.textContent = mac ? '⌘↵' : 'Ctrl+Enter';
   cap.onSeed(applySeed);
-  content.focus();
 })();
 </script>
 </body>

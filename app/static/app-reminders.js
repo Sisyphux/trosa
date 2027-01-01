@@ -99,7 +99,7 @@ function setCompleteDateChoiceLabels() {
 }
 
 function selectedTodayScheduleDate() {
-  var day = document.querySelector('.today-schedule-day.selected');
+  var day = document.querySelector('#todayScheduleGrid [data-schedule-date].selected');
   return day ? day.dataset.scheduleDate : '';
 }
 
@@ -216,8 +216,35 @@ function undoCompletedTasks(tokens) {
   });
 }
 
+// Use the spare space in the desktop toolbar, never the reading surface.
+function desktopReceipt(message, undo) {
+  if (!window.trosaDesktop?.isDesktop || !['dashboard','dialogue'].includes(currentPage) ||
+      document.querySelector('.modal-overlay.show')) return false;
+  var slot = document.querySelector('#roomTop .room-top-spacer');
+  if (!slot || !slot.offsetWidth) return false;
+  slot.querySelector('.desk-receipt:not(:has(button))')?.remove();
+  var note = document.createElement('span');
+  note.className = 'desk-receipt';
+  note.setAttribute('role','status');
+  slot.append(note);
+  var label = document.createElement('span');
+  label.textContent = message;
+  label.title = message;
+  note.append(label);
+  if (undo) {
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = '撤销';
+    button.onclick = function() { note.remove(); undo(); };
+    note.append(button);
+  }
+  setTimeout(function() { note.remove(); }, undo ? 6000 : 3000);
+  return true;
+}
+
 function showCompleteUndoToast(saved, message) {
   var token = saved && saved.undo_token;
+  if (desktopReceipt(message, token && function() { undoCompletedTasks([token]); })) return;
   if (!token) { showToast(message, 'success'); return; }
   showToastAction(message, 'success', '撤销', function() { undoCompletedTasks([token]); });
 }
@@ -551,7 +578,7 @@ function draftContactHtml(prefix, index) {
   var primary = index === 0;
   var fieldId = function(name) { return prefix + 'DraftContact' + index + '-' + name; };
   return '<div class="draft-contact-card" data-index="' + index + '"><div class="draft-contact-title"><strong>' + (primary ? '主要联系人' : '联系人 ' + (index + 1)) + '</strong>' +
-    (!primary ? '<button type="button" class="text-action danger" onclick="this.closest(\'.draft-contact-card\').remove()">移除</button>' : '<span>暂时不知道可以留空</span>') + '</div>' +
+    (!primary ? '<button type="button" class="text-action danger" onclick="this.closest(\'.draft-contact-card\').remove()">移除</button>' : '') + '</div>' +
     '<div class="form-row"><div class="form-group"><label class="form-label" for="' + fieldId('name') + '">姓名</label><input class="form-control draft-contact-name" id="' + fieldId('name') + '" placeholder="联系人姓名"></div><div class="form-group"><label class="form-label" for="' + fieldId('email') + '">邮箱</label><input type="email" class="form-control draft-contact-email" id="' + fieldId('email') + '" placeholder="name@company.com" onblur="dedupeDraftContactCards(\'' + prefix + '\')"></div></div>' +
     '<div class="form-group"><label class="form-label" for="' + fieldId('whatsapp') + '">WhatsApp</label><input class="form-control draft-contact-whatsapp" id="' + fieldId('whatsapp') + '" placeholder="含国家区号"></div>' +
     '<details class="draft-contact-more"><summary>更多联系方式</summary><div class="form-row"><div class="form-group"><label class="form-label" for="' + fieldId('title') + '">职位</label><input class="form-control draft-contact-title-input" id="' + fieldId('title') + '" placeholder="采购、负责人、技术等"></div><div class="form-group"><label class="form-label" for="' + fieldId('phone') + '">电话</label><input class="form-control draft-contact-phone" id="' + fieldId('phone') + '" placeholder="含国家区号"></div></div>' +
@@ -569,7 +596,10 @@ function toggleAddCustomerAdvanced(prefix) {
   if (!modal) return;
   var showing = modal.classList.toggle('show-add-advanced');
   var button = modal.querySelector('.add-more-toggle');
-  if (button) button.textContent = showing ? '收起更多资料' : '更多公司资料';
+  if (button) {
+    button.textContent = showing ? '收起' : '更多资料';
+    button.setAttribute('aria-expanded', String(showing));
+  }
 }
 
 function normalizeEmailList(text) {
@@ -1372,7 +1402,7 @@ function applyDraftContacts(prefix, contacts) {
 function openAddCustomerModal() {
   document.getElementById('addCustomerModal').classList.remove('show-add-advanced');
   var advancedToggle = document.getElementById('addCustomerModal').querySelector('.add-more-toggle');
-  if (advancedToggle) advancedToggle.textContent = '更多公司资料';
+  if (advancedToggle) { advancedToggle.textContent = '更多资料'; advancedToggle.setAttribute('aria-expanded', 'false'); }
   document.getElementById('addExistName').value = '';
   document.getElementById('addExistWebsite').value = '';
   document.getElementById('addExistTags').value = '';
@@ -1571,7 +1601,7 @@ async function submitExistCustomer(copyEmails) {
 function openAddNewCustomerModal() {
   document.getElementById('addNewCustomerModal').classList.remove('show-add-advanced');
   var advancedToggle = document.getElementById('addNewCustomerModal').querySelector('.add-more-toggle');
-  if (advancedToggle) advancedToggle.textContent = '更多公司资料';
+  if (advancedToggle) { advancedToggle.textContent = '更多资料'; advancedToggle.setAttribute('aria-expanded', 'false'); }
   document.getElementById('newCustomerName').value = '';
   document.getElementById('newCustomerCountry').value = '';
   document.getElementById('newCustomerField').value = '';

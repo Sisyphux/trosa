@@ -748,8 +748,180 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
   assert.ok(doneMemory.textContent.includes('从中国进口 PMMA 板材'), doneMemory.textContent);
   assert.ok(ignored.classList.contains('is-ignored'));
   assert.ok(ignored.textContent.includes('已忽略'), ignored.textContent);
-  assert.ok(doneHost.querySelectorAll('.dialogue-ai-label').length === 0, '只剩处理过的卡片时不再显示 AI 建议标题');
   assert.ok(doneHost.querySelectorAll('.dialogue-suggest-group--memory').length === 0, '已处理的记忆不再进勾选组');
+
+  // 待办建议卡：新建卡只有主操作；改期卡带隐藏 task_id，并给一个不抢主按钮的「另建一条」。
+  const suggestionState = [
+    { id: 'sg-resched', type: 'task', status: 'pending', source_message_id: 'm7',
+      payload: { title: '重新确认样品规格', due_date: '2027-01-08', task_id: 42, reason: '客户推迟' } },
+    { id: 'sg-new-task', type: 'task', status: 'pending', source_message_id: 'm7',
+      payload: { title: '寄样品目录', due_date: '2027-01-09' } },
+  ];
+  let suggestionMode = 'ok'; // 'ok' | 'stale409' | 'task404' | 'fail500'
+  let suggestionFetches = 0;
+  const suggestionDecisionBodies = [];
+  const suggestionFetch = async (url, options) => {
+    const target = String(url);
+    const method = String((options && options.method) || 'GET').toUpperCase();
+    const decisionMatch = new RegExp('^/api/inbox/customer-threads/' + E + '/suggestions/([^/]+)/decision$').exec(target);
+    if (method === 'POST' && decisionMatch) {
+      const sid = decodeURIComponent(decisionMatch[1]);
+      let body = {};
+      try { body = JSON.parse((options && options.body) || '{}'); } catch (error) { body = {}; }
+      suggestionDecisionBodies.push({ suggestionId: sid, body });
+      if (suggestionMode === 'stale409') {
+        for (let i = 0; i < suggestionState.length; i += 1) {
+          if (suggestionState[i].id !== sid) continue;
+          suggestionState[i] = Object.assign({}, suggestionState[i], {
+            status: 'confirmed', confirmed_at: now(),
+            confirmed_payload: Object.assign({}, suggestionState[i].payload) });
+        }
+        return errorResponse({ error: { code: 'suggestion_already_consumed', message: '建议已经被处理' } }, 409);
+      }
+      if (suggestionMode === 'task404') {
+        return errorResponse({ error: '待办不存在或已经完成' }, 404);
+      }
+      if (suggestionMode === 'fail500') {
+        return errorResponse({ error: { code: 'internal_error', message: '服务暂时不可用' } }, 500);
+      }
+      const source = suggestionState.find((item) => item.id === sid);
+      const confirmedPayload = Object.assign({}, source ? source.payload : {}, body.payload || {});
+      for (let i = 0; i < suggestionState.length; i += 1) {
+        if (suggestionState[i].id !== sid) continue;
+        suggestionState[i] = Object.assign({}, suggestionState[i], {
+          status: 'confirmed', confirmed_at: now(), confirmed_payload: confirmedPayload });
+      }
+      return jsonResponse({ success: true, suggestion: suggestionState.find((item) => item.id === sid),
+        result: {}, undo_token: 'undo-suggestion-1' });
+    }
+    if (target.indexOf('/api/inbox/customer-threads/') === 0) {
+      if (/\/suggestions$/.test(target)) {
+        suggestionFetches += 1;
+        return jsonResponse({ suggestions: suggestionState.slice(), memories: [] });
+      }
+      if (/\/memories$/.test(target)) return jsonResponse({ memories: [] });
+      if (/\/drafts$/.test(target)) return jsonResponse({ drafts: [] });
+      return jsonResponse({ suggestions: suggestionState.slice(), memories: [] });
+    }
+    if (target.indexOf('/api/inbox/threads/' + E) === 0) return jsonResponse({ success: true, thread: customerThread });
+    return originalFetch(url, options);
+  };
+  win.fetch = suggestionFetch;
+  const originalAgenda = win.deskAgenda;
+  const agendaStub = { refreshes: 0, refresh() { this.refreshes += 1; } };
+  win.deskAgenda = agendaStub;
+  await win.selectDialogueThread(E, { keepList: true });
+  const suggestionPane = () => doc.getElementById('dialogueThreadPane');
+  const reschedCard = suggestionPane().querySelector('[data-suggestion-id="sg-resched"]');
+  assert.ok(reschedCard, '改期建议卡应渲染');
+  assert.ok(reschedCard.textContent.includes('调整待办'), reschedCard.textContent);
+  assert.equal(reschedCard.querySelector('.btn-primary').textContent, '保存改期');
+  assert.equal(reschedCard.querySelector('[data-task-id="sg-resched"]').value, '42');
+  const createNewButton = reschedCard.querySelector('[data-task-create-new="sg-resched"]');
+  assert.ok(createNewButton, '改期卡应提供「另建一条」次要操作');
+  assert.equal(createNewButton.textContent, '另建一条');
+  assert.equal(createNewButton.getAttribute('title'), '保留原待办，另建一条待办');
+  assert.ok(createNewButton.classList.contains('dialogue-link-btn') && !createNewButton.classList.contains('btn-primary'),
+    '另建一条用次要链接样式，不抢主按钮');
+  assert.ok(createNewButton.getAttribute('onclick').includes("confirmDialogueSuggestion('sg-resched', 'task', true)"),
+    createNewButton.getAttribute('onclick'));
+  const freshTaskCard = suggestionPane().querySelector('[data-suggestion-id="sg-new-task"]');
+  assert.ok(freshTaskCard, '新建建议卡应渲染');
+  assert.ok(freshTaskCard.textContent.includes('创建待办'), freshTaskCard.textContent);
+  assert.equal(freshTaskCard.querySelector('.btn-primary').textContent, '创建待办');
+  assert.equal(freshTaskCard.querySelector('[data-task-id]'), null, '新建卡没有隐藏 task_id');
+  assert.equal(freshTaskCard.querySelector('[data-task-create-new]'), null, '新建卡不显示另建一条');
+
+  // payload 语义：普通确认带隐藏 task_id 走改期；另建一条显式传 task_id:null 覆盖原建议；
+  // 新建卡不带 task_id 字段。
+  reschedCard.querySelector('[data-task-title="sg-resched"]').value = '改期后确认规格';
+  reschedCard.querySelector('[data-task-date="sg-resched"]').value = '2027-01-12';
+  assert.equal(win.dialogueSuggestionPayload('sg-resched', 'task').task_id, '42');
+  const createNewPayload = win.dialogueSuggestionPayload('sg-resched', 'task', true);
+  assert.equal(createNewPayload.title, '改期后确认规格');
+  assert.equal(createNewPayload.due_date, '2027-01-12');
+  assert.ok(Object.prototype.hasOwnProperty.call(createNewPayload, 'task_id') && createNewPayload.task_id === null,
+    '另建一条应显式回传 task_id:null');
+  freshTaskCard.querySelector('[data-task-title="sg-new-task"]').value = '寄目录';
+  const freshTaskPayload = win.dialogueSuggestionPayload('sg-new-task', 'task');
+  assert.equal(Object.prototype.hasOwnProperty.call(freshTaskPayload, 'task_id'), false, '新建卡请求不带 task_id');
+
+  // 点「另建一条」：确认同一个建议，但 payload.task_id 为 null；处理后卡片按 confirmed_payload 显示为「创建待办」。
+  win.fetch = suggestionFetch;
+  suggestionMode = 'ok';
+  await win.confirmDialogueSuggestion('sg-resched', 'task', true);
+  assert.equal(suggestionDecisionBodies.length, 1);
+  assert.equal(suggestionDecisionBodies[0].body.action, 'confirm');
+  assert.equal(suggestionDecisionBodies[0].body.payload.task_id, null, '另建一条请求里 task_id 为 null');
+  assert.equal(suggestionDecisionBodies[0].body.payload.title, '改期后确认规格');
+  assert.equal(suggestionDecisionBodies[0].body.payload.due_date, '2027-01-12');
+  assert.ok(String(suggestionDecisionBodies[0].body.idempotency_key).startsWith('customer-ai:sg-resched:confirm:'),
+    '幂等键仍按建议和 payload 生成');
+  assert.ok(agendaStub.refreshes >= 1, '确认后应失效今日日程缓存');
+  const doneResched = suggestionPane().querySelector('[data-suggestion-id="sg-resched"]');
+  assert.ok(doneResched && doneResched.classList.contains('dialogue-suggest-card--done'), '处理后应变成只读卡片');
+  assert.ok(doneResched.textContent.includes('创建待办'), '另建后的卡片显示为创建待办：' + doneResched.textContent);
+  assert.ok(doneResched.textContent.includes('改期后确认规格'), doneResched.textContent);
+  assert.equal(doneResched.querySelectorAll('button,input,textarea').length, 0);
+
+  // 撤销成功后除了重读对话，也失效今日日程缓存。
+  const savedToast = Array.from(doc.querySelectorAll('#toastContainer .toast'))
+    .find((toast) => toast.textContent.includes('已保存，可撤销'));
+  assert.ok(savedToast && savedToast.querySelector('.toast-action'), '确认成功提示应带撤销按钮');
+  const undoAction = savedToast.querySelector('.toast-action');
+  const fetchesBeforeUndo = suggestionFetches;
+  const refreshesBeforeUndo = agendaStub.refreshes;
+  undoAction.click();
+  await tick(40);
+  assert.ok(suggestionFetches > fetchesBeforeUndo, '撤销后应重读对话');
+  assert.ok(agendaStub.refreshes > refreshesBeforeUndo, '撤销后应失效今日日程缓存');
+  assert.ok(doc.getElementById('toastContainer').textContent.includes('已撤销'));
+
+  // 过期建议（409 suggestion_already_consumed）：提示原因并重读，让卡片更新为已处理。
+  suggestionMode = 'stale409';
+  const fetchesBefore409 = suggestionFetches;
+  await win.confirmDialogueSuggestion('sg-new-task', 'task');
+  assert.ok(doc.getElementById('toastContainer').textContent.includes('建议已经被处理'), '应提示服务端给的过期原因');
+  assert.ok(suggestionFetches > fetchesBefore409, '409 过期后应重读服务端状态');
+  const staleCard = suggestionPane().querySelector('[data-suggestion-id="sg-new-task"]');
+  assert.ok(staleCard && staleCard.classList.contains('dialogue-suggest-card--done'), '已处理的建议卡应更新为只读');
+
+  // 目标待办已完成/不存在（404）：提示原因、重读，按钮恢复为可点且文案不变。
+  suggestionState.push({ id: 'sg-task-404', type: 'task', status: 'pending', source_message_id: 'm7',
+    payload: { title: '跟进旧待办', due_date: '2027-01-10', task_id: 99 } });
+  await win.selectDialogueThread(E, { keepList: true });
+  suggestionMode = 'task404';
+  const fetchesBefore404 = suggestionFetches;
+  await win.confirmDialogueSuggestion('sg-task-404', 'task');
+  assert.ok(doc.getElementById('toastContainer').textContent.includes('待办不存在或已经完成'));
+  assert.ok(suggestionFetches > fetchesBefore404, '404 后应重读服务端状态');
+  const missingTaskCard = suggestionPane().querySelector('[data-suggestion-id="sg-task-404"]');
+  assert.ok(missingTaskCard, '仍是待处理的卡片应保留');
+  assert.equal(missingTaskCard.querySelector('.btn-primary').disabled, false, '重读后主按钮恢复可用');
+  assert.equal(missingTaskCard.querySelector('.btn-primary').textContent, '保存改期');
+  assert.equal(missingTaskCard.querySelector('[data-task-create-new]').disabled, false, '重读后次要按钮恢复可用');
+
+  // 普通失败（500）：内容保留，主/次按钮都恢复原文案和可点状态。
+  suggestionMode = 'fail500';
+  await win.confirmDialogueSuggestion('sg-task-404', 'task', true);
+  assert.ok(doc.getElementById('toastContainer').textContent.includes('服务暂时不可用'));
+  const failedCard = suggestionPane().querySelector('[data-suggestion-id="sg-task-404"]');
+  assert.equal(failedCard.querySelector('.btn-primary').disabled, false);
+  assert.equal(failedCard.querySelector('.btn-primary').textContent, '保存改期');
+  assert.equal(failedCard.querySelector('[data-task-create-new]').disabled, false);
+  assert.equal(failedCard.querySelector('[data-task-create-new]').textContent, '另建一条');
+
+  // 忽略失败同样是过期 409：提示原因并重读，让卡片更新为只读。
+  suggestionMode = 'stale409';
+  const fetchesBeforeIgnore = suggestionFetches;
+  await win.ignoreDialogueSuggestion('sg-task-404');
+  assert.ok(doc.getElementById('toastContainer').textContent.includes('建议已经被处理'));
+  assert.ok(suggestionFetches > fetchesBeforeIgnore, '忽略遇到过期 409 后也应重读服务端状态');
+  const ignoredStaleCard = suggestionPane().querySelector('[data-suggestion-id="sg-task-404"]');
+  assert.ok(ignoredStaleCard && ignoredStaleCard.classList.contains('dialogue-suggest-card--done'), '过期忽略后卡片更新为只读');
+  if (originalAgenda === undefined) delete win.deskAgenda;
+  else win.deskAgenda = originalAgenda;
+  win.fetch = originalFetch;
 
   // 错误体是 {"error": {"code","message"}} 时提示里要出现那句话，不能是 [object Object]。
   assert.equal(win.apiErrorText({ error: { code: 'suggestion_already_consumed', message: '建议已经被处理' } }),

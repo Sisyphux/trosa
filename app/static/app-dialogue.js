@@ -10,6 +10,13 @@ var dialogueCounts = { awaiting_human: 0, awaiting_sela: 0, open: 0 };
 var dialogueSelectedId = null;
 var dialogueThread = null;
 var dialogueListError = null;
+var desktopInboxLoading = false;
+var _dialoguePageCacheAt = 0;
+var _dialoguePageCacheMutationAt = -1;
+var _dialoguePageCacheOwner = '';
+var _dialoguePageCacheQuery = '';
+var _dialoguePageCacheFilter = 'all';
+var _DIALOGUE_PAGE_CACHE_TTL_MS = 10000;
 var dialogueThreadError = null;
 var dialogueListToken = 0;
 var dialogueThreadToken = 0;
@@ -57,7 +64,7 @@ var dialogueSeen = null;
 var dialogueReadMap = null;
 var dialogueReadScope = null;
 
-var DIALOGUE_GROUP_LABELS = { awaiting: '等你', sela: '处理中', done: '已归档' };
+var DIALOGUE_GROUP_LABELS = { awaiting: window.trosaDesktop?.isDesktop ? '待处理' : '等你', sela: '处理中', done: '已归档' };
 // Finished conversations are archived: the group stays collapsed unless the reader opens it.
 var dialogueArchivedOpen = false;
 try { dialogueArchivedOpen = localStorage.getItem('trosa.dialogue.archivedOpen') === '1'; } catch (error) { dialogueArchivedOpen = false; }
@@ -79,12 +86,14 @@ function dialogueDoneCollapsible() {
 function dialogueArchivedIsOpen() {
   if (dialogueArchivedOpen) return true;
   if (!dialogueSelectedId || dialogueArchivedShutFor === dialogueSelectedId) return false;
+  if (isDesktopQuestion(dialogueSelectedId)) return isRetiredInboxSendApproval(desktopSelectedQuestion());
   return dialogueThreads.some(function(thread) { return thread.id === dialogueSelectedId && dialogueGroup(thread) === 'done'; });
 }
 
 // ---- 草稿：切换对话、刷新、去「和 sela 说」都不丢没发出去的话 -------------------
 function dialogueCurrentDraftKey() {
   if (dialogueNoteMode) return 'note';
+  if (isDesktopQuestion(dialogueSelectedId)) return null;
   return dialogueSelectedId || null;
 }
 
@@ -379,9 +388,99 @@ function dialogueGroup(thread) {
   return 'sela';
 }
 
+// Desktop uses a shared list key only for presentation. The question keeps its
+// own revision, draft and submit handler, and never goes to the threads API.
+function desktopInboxNarrow() {
+  return !!(window.trosaDesktop?.isDesktop && window.matchMedia && window.matchMedia('(max-width: 900px)').matches);
+}
+
+function dialogueNarrowList() {
+  if (!window.matchMedia) return false;
+  return window.matchMedia(window.trosaDesktop?.isDesktop ? '(max-width: 900px)' : '(max-width: 760px)').matches;
+}
+
+function desktopQuestionKey(id) {
+  return 'question:' + encodeURIComponent(String(id)).replace(/'/g, '%27');
+}
+
+function isDesktopQuestion(id) {
+  return window.trosaDesktop?.isDesktop && String(id).startsWith('question:');
+}
+
+function desktopSelectedQuestion() {
+  if (!isDesktopQuestion(dialogueSelectedId)) return null;
+  return inboxState.questions.find(function(q) { return desktopQuestionKey(q.id) === dialogueSelectedId; }) || null;
+}
+
+function desktopQuestionRows() {
+  var query = dialogueSearchQuery.trim().toLowerCase();
+  return inboxState.questions.map(function(q) {
+    var subject = q.subject || {};
+    var customer = q.customer || {};
+    var company = subject.company || customer.company || '';
+    var kind = inboxQuestionFilter(q.kind);
+    var headline = String(q.headline || q.question || kind);
+    if (typeof isDesktopInboxLetter === 'function' && isDesktopInboxLetter(q)) {
+      var info = desktopInboxLetterInfo(q);
+      var row = {
+        id: desktopQuestionKey(q.id), title: info.sender,
+        rowOrg: info.known && info.company && info.company !== info.sender ? info.company : '',
+        rowTag: info.known ? '待记录' : '待归属', rowTagAlert: !info.known, _isLetter: true,
+        updated_at: q.updated_at || q.created_at,
+        last_message_preview: { text: info.preview },
+        status: isRetiredInboxSendApproval(q) ? 'closed' : 'open', awaiting: 'human'
+      };
+      if (query) {
+        var hay = [info.sender, info.company, info.text, row.rowTag].join(' ').toLowerCase();
+        if (hay.indexOf(query) < 0) return null;
+      }
+      return row;
+    }
+    var title = company || headline;
+    var preview = company ? headline.split(company).join('').replace(/^[·，,\s]+/, '') : '';
+    if (!preview || preview === kind) preview = (q.summary !== title && q.summary) || (q.question !== title && q.question) || '';
+    if (!preview.startsWith(kind) && kind !== title && kind !== '其他待处理') preview = [kind, preview].filter(Boolean).join(' · ');
+    if (query && ![title, preview, q.summary, q.question, customer.contact_name, subject.label]
+        .join(' ').toLowerCase().includes(query)) return null;
+    return {
+      id: desktopQuestionKey(q.id), title: title, updated_at: q.updated_at || q.created_at,
+      last_message_preview: { text: preview }, status: isRetiredInboxSendApproval(q) ? 'closed' : 'open',
+      awaiting: 'human'
+    };
+  }).filter(Boolean);
+}
+
+function syncDesktopInboxQuestions() {
+  renderDialogueOverview();
+  renderDialogueList();
+  if (!isDesktopQuestion(dialogueSelectedId)) return;
+  if (desktopSelectedQuestion()) { renderDialogueThread(); return; }
+  // A completed question may disappear during a refresh. Never leave an
+  // actionable copy on screen or interrupt a different selection.
+  dialogueSelectedId = null;
+  inboxState.expandedQuestionId = '';
+  renderDialogueThread();
+  if (currentPage !== 'dialogue') return;
+  showDialogueList();
+  var next = dialogueVisibleThreads(orderedDialogueThreads())[0];
+  if (!next) {
+    document.getElementById('dialogueSearchInput')?.focus({preventScroll:true});
+    return;
+  }
+  // On a narrow window leave the list in front. Don't mark an unseen chat read.
+  if (!desktopInboxNarrow() || isDesktopQuestion(next.id)) {
+    selectDialogueThread(next.id, { auto: true, keepList: true });
+  }
+  focusDialogueRow(next.id);
+}
+
 function orderedDialogueThreads() {
   var buckets = { awaiting: [], sela: [], done: [] };
   (dialogueThreads || []).forEach(function(thread) { buckets[dialogueGroup(thread)].push(thread); });
+  if (window.trosaDesktop?.isDesktop && inboxState.questions.length) {
+    desktopQuestionRows().forEach(function(row) { buckets[dialogueGroup(row)].push(row); });
+    buckets.awaiting.sort(function(a, b) { return (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0); });
+  }
   return buckets.awaiting.concat(buckets.sela, buckets.done);
 }
 
@@ -394,6 +493,10 @@ function dialogueNextAwaitingId(excludeId) {
 }
 
 function dialogueAwaitingCount() { return Number(dialogueCounts.awaiting_human || 0); }
+
+function dialoguePendingCount() {
+  return dialogueAwaitingCount() + (window.trosaDesktop?.isDesktop ? _inboxOtherCount : 0);
+}
 
 function dialogueNavBadge() {
   var tabCount = document.getElementById('dialogueNavCount');
@@ -415,10 +518,31 @@ function dialogueWaitShort(value) {
   return { n: Math.round(hours / 24), u: '天' };
 }
 
+function toggleInboxWait(button) {
+  var open = document.getElementById('dialogueWorkspace').classList.toggle('show-wait');
+  button.setAttribute('aria-expanded', String(open));
+  fitDialogueWorkspace();
+}
+
 function renderDialogueOverview() {
   var overview = document.getElementById('dialogueOverview');
   if (!overview) return;
-  var awaiting = dialogueAwaitingCount();
+  var awaiting = dialoguePendingCount();
+  if (window.trosaDesktop?.isDesktop) {
+    var filter = document.querySelector('#dialogueFilters [data-dialogue-filter="awaiting"]');
+    var count = filter.querySelector('.dialogue-lead-n');
+    if (!count) {
+      count = document.createElement('span');
+      count.className = 'dialogue-lead-n tnum';
+      filter.appendChild(count);
+    }
+    count.textContent = String(awaiting);
+    count.hidden = !awaiting;
+    var ruler = dialogueFilter === 'all' || dialogueFilter === 'awaiting' ? dialogueRulerHtml() : '';
+    overview.innerHTML = ruler;
+    document.getElementById('inboxWaitButton').hidden = !ruler;
+    return;
+  }
   var weekStart = new Date();
   weekStart.setHours(0, 0, 0, 0);
   weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
@@ -433,16 +557,15 @@ function renderDialogueOverview() {
   overview.innerHTML =
     '<div class="dialogue-lead' + (awaiting > 0 ? ' is-on' : '') + '">' +
       '<span class="dialogue-lead-n tnum">' + awaiting + '</span>' +
-      '<span class="dialogue-lead-t"><span class="dialogue-lead-l">' + handUnderlined('等你回复') + '</span></span>' +
+      '<span class="dialogue-lead-t"><span class="dialogue-lead-l">' + handUnderlined(window.trosaDesktop?.isDesktop ? '待处理' : '等你回复') + '</span></span>' +
     '</div>' + dialogueRulerHtml();
 }
 
 // 候信尺：每条等你的对话按“等了多久”钉在一把尺上（开方刻度，新的在左、久的在右），点一下就打开它。
 var _RULER_STROKE = '<svg class="dialogue-ruler-stroke" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M1 5c16-3 33-2 50-1s33 1 48-2"/></svg>';
 function dialogueRulerHtml() {
-  if (window.trosaDesktop?.isDesktop) return '';
   var now = Date.now();
-  var items = (dialogueThreads || []).filter(function(thread) { return dialogueGroup(thread) === 'awaiting' && thread.updated_at; })
+  var items = orderedDialogueThreads().filter(function(thread) { return dialogueGroup(thread) === 'awaiting' && thread.updated_at; })
     .map(function(thread) {
       var minutes = Math.max(0, (now - new Date(thread.updated_at).getTime()) / 60000);
       return { thread: thread, minutes: isNaN(minutes) ? 0 : minutes };
@@ -462,7 +585,7 @@ function dialogueRulerHtml() {
       ' style="left:' + pos(item.minutes).toFixed(1) + '%" aria-label="' + escapeHtml(title) + '" title="' + escapeHtml(title) + '"' +
       ' onclick="selectDialogueThread(\'' + thread.id + '\')"></button>';
   }).join('');
-  return '<div class="dialogue-ruler" role="group" aria-label="等你的对话各等了多久">' + _RULER_STROKE + marks + ticks + '</div>';
+  return '<div class="dialogue-ruler" role="group" aria-label="等待时间">' + _RULER_STROKE + marks + ticks + '</div>';
 }
 
 // 对话区占满一屏：列表与消息各自滚动，回复框始终在屏幕底部，不随页面滚走。
@@ -503,19 +626,40 @@ function refreshDialogueBadge() {
 async function loadDialogue(options) {
   options = options || {};
   var token = ++dialogueListToken;
-  var listEl = document.getElementById('dialogueList');
-  if (listEl && !dialogueThreads.length && !dialogueListError) listEl.innerHTML = loadLoadingHtml('正在加载对话…');
+  var startedAt = Date.now();
+  var owner = String(currentUser && currentUser.id || '');
   var query = dialogueSearchQuery.trim();
+  var filter = String(dialogueFilter || 'all');
+  var normalNavigation = !options.searchOnly && !options.quiet && !options.taskThread && !options.afterReply && !dialogueNoteMode && !dialogueLoadingMore;
+  if (!normalNavigation) _dialoguePageCacheAt = 0;
+  if (window.trosaDesktop?.isDesktop && normalNavigation && owner && _inboxQuestionsContractLoaded &&
+      !inboxState.loadError && !dialogueListError && !dialogueThreadError && _dialoguePageCacheAt &&
+      startedAt >= _dialoguePageCacheAt && startedAt - _dialoguePageCacheAt < _DIALOGUE_PAGE_CACHE_TTL_MS &&
+      _dialoguePageCacheMutationAt === _lastMutationAt && _dialoguePageCacheOwner === owner &&
+      _dialoguePageCacheQuery === query && _dialoguePageCacheFilter === filter) {
+    _pageDataLoadedAt = startedAt;
+    return;
+  }
+  var mutationAtStart = _lastMutationAt;
+  var listEl = document.getElementById('dialogueList');
+  if (listEl && !orderedDialogueThreads().length && !dialogueListError) listEl.innerHTML = loadLoadingHtml(window.trosaDesktop?.isDesktop ? '正在加载…' : '正在加载对话…');
+  desktopInboxLoading = !!window.trosaDesktop?.isDesktop;
+  var questionsReady = desktopInboxLoading && (!options.searchOnly || !_inboxQuestionsContractLoaded) ? loadInbox() : null;
   var searching = query !== '';
   var url = '/api/inbox/threads?status=all&limit=200';
   if (searching) url += '&q=' + encodeURIComponent(query);
   var data;
   try {
-    data = await api(url);
+    data = await api(url, { silentError: !!window.trosaDesktop?.isDesktop });
+    // Show available rows immediately, but wait for both sources before
+    // declaring the entire Inbox empty or opening a non-actionable thread.
+    if (questionsReady && !data?.counts?.awaiting_human) await questionsReady;
   } catch (error) {
     if (token !== dialogueListToken) return;
+    desktopInboxLoading = false;
     dialogueListError = error; renderDialogueList(); return;
   }
+  if (token === dialogueListToken) desktopInboxLoading = false;
   if (token !== dialogueListToken) return;
   if (data === null) { dialogueListError = loadAuthError(); renderDialogueList(); return; }
   dialogueListError = null;
@@ -530,15 +674,46 @@ async function loadDialogue(options) {
   dialogueNavBadge();
   renderDialogueOverview();
   fitDialogueWorkspace();
+  if (options.taskThread) {
+    // Select the requested thread before any automatic selection can replace a draft.
+    var target = options.taskThread;
+    if (!dialogueThreads.some(function(t) { return t.id === target.id; })) dialogueThreads.unshift(target);
+    await selectDialogueThread(target.id, { keepList: true });
+    if (token !== dialogueListToken || dialogueThread?.id !== target.id || dialogueSelectedId !== target.id || dialogueNoteMode) return;
+    var input = document.getElementById('dialogueReplyInput');
+    if (options.taskText && !input?.value && !dialogueDraft && !dialogueAttachments.length && !dialogueQuotes.length) {
+      // The WorkBuddy status may resolve after the thread. Keep the seed in
+      // the same draft store used when the composer is mounted again.
+      dialogueDraft = options.taskText;
+      dialogueStoreDraft();
+      if (input) { input.value = dialogueDraft; growDialogueReply(); }
+    }
+    if (input && currentPage === 'dialogue') focusDialogueReply();
+    return;
+  }
   if (dialogueNoteMode) { renderDialogueList(); renderDialogueThread(); return; }
-  var stillPresent = !!(dialogueSelectedId && dialogueThreads.some(function(t) { return t.id === dialogueSelectedId; }));
-  if (options.afterReply) dialogueSelectedId = dialogueNextAwaitingId(options.sentId);
-  else if (!stillPresent && !searching) dialogueSelectedId = dialogueNextAwaitingId(null) || (orderedDialogueThreads()[0] || {}).id || null;
-  renderDialogueList();
-  if (dialogueSelectedId && (stillPresent || !searching)) {
-    await selectDialogueThread(dialogueSelectedId, { keepList: true, auto: true });
-  } else if (!dialogueSelectedId) {
-    dialogueThread = null; dialogueThreadError = null; renderDialogueThread();
+  if (!options.afterReply && (searching || dialogueFilter !== 'all') && alignInboxSelection()) return;
+  var stillPresent = !!(dialogueSelectedId && orderedDialogueThreads().some(function(t) { return t.id === dialogueSelectedId; }));
+  var selection = dialogueSelectedId;
+  if (options.afterReply) selection = dialogueNextAwaitingId(options.sentId);
+  else if (!stillPresent && !searching) selection = dialogueNextAwaitingId(null) || (orderedDialogueThreads()[0] || {}).id || null;
+  if (selection && (stillPresent || !searching)) {
+    await selectDialogueThread(selection, { keepList: true, auto: true });
+  } else {
+    if (!selection) {
+      dialogueSelectedId = null;
+      dialogueThread = null; dialogueThreadError = null; renderDialogueThread();
+    }
+    renderDialogueList();
+  }
+  if (token !== dialogueListToken) return;
+  if (window.trosaDesktop?.isDesktop && normalNavigation && owner && _inboxQuestionsContractLoaded &&
+      !inboxState.loadError && !dialogueListError && !dialogueThreadError && _lastMutationAt === mutationAtStart) {
+    _dialoguePageCacheAt = Date.now();
+    _dialoguePageCacheMutationAt = mutationAtStart;
+    _dialoguePageCacheOwner = owner;
+    _dialoguePageCacheQuery = query;
+    _dialoguePageCacheFilter = filter;
   }
 }
 
@@ -614,15 +789,15 @@ function onDialogueSearchInput(value) {
   var clear = document.getElementById('dialogueSearchClear');
   if (clear) clear.hidden = !dialogueSearchQuery;
   if (dialogueSearchTimer) clearTimeout(dialogueSearchTimer);
-  if (!dialogueSearchQuery.trim()) { dialogueSearchTimer = null; loadDialogue(); return; }
-  dialogueSearchTimer = setTimeout(function() { dialogueSearchTimer = null; loadDialogue(); }, 220);
+  if (!dialogueSearchQuery.trim()) { dialogueSearchTimer = null; loadDialogue({ searchOnly: true }); return; }
+  dialogueSearchTimer = setTimeout(function() { dialogueSearchTimer = null; loadDialogue({ searchOnly: true }); }, 220);
 }
 
 function dialogueSearchKeydown(event) {
   if (event.key === 'Enter') {
     event.preventDefault();
     if (dialogueSearchTimer) { clearTimeout(dialogueSearchTimer); dialogueSearchTimer = null; }
-    loadDialogue();
+    loadDialogue({ searchOnly: true });
   } else if (event.key === 'Escape') {
     event.preventDefault();
     clearDialogueSearch();
@@ -638,7 +813,7 @@ function resetDialogueSearchAndFilter() {
   var clear = document.getElementById('dialogueSearchClear');
   if (clear) clear.hidden = true;
   syncDialogueFilterButtons();
-  loadDialogue();
+  loadDialogue({ searchOnly: true });
 }
 
 function clearDialogueSearch() {
@@ -648,7 +823,7 @@ function clearDialogueSearch() {
   if (input) input.value = '';
   var clear = document.getElementById('dialogueSearchClear');
   if (clear) clear.hidden = true;
-  loadDialogue();
+  loadDialogue({ searchOnly: true });
 }
 
 function syncDialogueFilterButtons() {
@@ -659,11 +834,32 @@ function syncDialogueFilterButtons() {
   });
 }
 
+// Keep the reading pane and the list in agreement after searching or filtering.
+function alignInboxSelection() {
+  if (!window.trosaDesktop?.isDesktop || dialogueNoteMode) return false;
+  var rows = dialogueVisibleThreads(orderedDialogueThreads());
+  if (dialogueSelectedId && rows.some(function(row) { return row.id === dialogueSelectedId; })) return false;
+  if (rows.length) {
+    selectDialogueThread(rows[0].id, { auto: true, keepList: true });
+  } else {
+    captureDialogueDraftFromInput();
+    dialogueStoreDraft();
+    ++dialogueThreadToken;
+    dialogueSelectedId = dialogueThread = dialogueThreadError = null;
+    inboxState.expandedQuestionId = '';
+    renderDialogueList();
+    renderDialogueThread();
+    renderDialogueOverview();
+  }
+  return true;
+}
+
 function dialogueSetFilter(filter) {
   if (['all', 'awaiting', 'sela', 'done'].indexOf(filter) < 0) return;
   dialogueFilter = filter;
   syncDialogueFilterButtons();
-  renderDialogueList();
+  if (window.trosaDesktop?.isDesktop) renderDialogueOverview();
+  if (!alignInboxSelection()) renderDialogueList();
 }
 
 function dialogueGroupSectionHtml(group) {
@@ -720,15 +916,22 @@ function dialogueGroupRows(section) {
 }
 
 function dialogueEmptyListHtml() {
-  var narrow = !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches);
+  var narrow = dialogueNarrowList();
   if (window.trosaDesktop?.isDesktop && !dialogueSearchActive() && dialogueFilter === 'all') {
-    return emptyStateHtml('inbox', '暂无对话', '', '', { compact: true, noArt: true });
+    return emptyStateHtml('inbox', '暂无待处理事项', '',
+      '<button type="button" class="dialogue-empty-note" title="记录" aria-label="记录" onclick="startDialogueNote()">' + uiIcon('edit','md') + '</button>');
   }
   var filterOnly = dialogueFilter !== 'all' && !dialogueSearchActive();
   if (dialogueSearchActive() || filterOnly) {
     var label = dialogueSearchActive() ? (window.trosaDesktop?.isDesktop ? '未找到对话' : '没有匹配的对话')
       : dialogueFilter === 'awaiting' ? '没有等你回复的对话'
       : dialogueFilter === 'sela' ? '没有处理中的对话' : '还没有已归档的对话';
+    if (window.trosaDesktop?.isDesktop) {
+      var title = dialogueSearchActive() ? '没有匹配的结果' :
+        ({ awaiting: '暂无待处理事项', sela: '暂无处理中的事项', done: '暂无已归档事项' })[dialogueFilter];
+      var reset = '<button type="button" class="dialogue-filter-reset" aria-label="显示全部" title="显示全部" onclick="resetDialogueSearchAndFilter()">' + uiIcon('back') + '</button>';
+      return emptyStateHtml('inbox', title, '', reset, { compact: !narrow, noArt: !narrow });
+    }
     var action = '<button type="button" class="cw-link" onclick="resetDialogueSearchAndFilter()">看全部对话</button>';
     return narrow
       ? emptyStateHtml('inbox', label, '', action)
@@ -754,17 +957,24 @@ function dialogueVisibleThreads(ordered) {
 function renderDialogueList() {
   var listEl = document.getElementById('dialogueList');
   if (!listEl) return;
-  if (window.trosaDesktop?.isDesktop) {
+  var ordered = orderedDialogueThreads();
+  var desktop = window.trosaDesktop?.isDesktop;
+  var failed = dialogueListError || (desktop && inboxState.loadError);
+  if (desktop) {
+    var notice = document.getElementById('desktopInboxError');
+    notice.hidden = !failed;
+    var source = dialogueListError && inboxState.loadError ? 'Inbox' : dialogueListError ? '对话' : '事项';
+    notice.innerHTML = failed ? '<span>' + source + '刷新失败</span><button class="text-action" onclick="loadDialogue()">重试</button>' : '';
+    if (desktopInboxLoading && !ordered.length && !failed) return;
     document.getElementById('dialogueWorkspace').classList.toggle('desktop-empty',
-      !dialogueListError && !dialogueThreads.length && !dialogueSearchActive() && dialogueFilter === 'all');
+      !failed && !ordered.length && !dialogueSearchActive() && dialogueFilter === 'all');
   }
   syncDialogueLoadMore();
-  if (dialogueListError) { replaceAfterRowsFade(listEl, '.dialogue-row', loadFailureHtml(dialogueListError, '对话列表', 'loadDialogue()')); return; }
-  if (!dialogueThreads.length) {
-    replaceAfterRowsFade(listEl, '.dialogue-row', dialogueEmptyListHtml());
+  if (dialogueListError && !desktop) { replaceAfterRowsFade(listEl, '.dialogue-row', loadFailureHtml(dialogueListError, '对话列表', 'loadDialogue()')); return; }
+  if (!ordered.length) {
+    replaceAfterRowsFade(listEl, '.dialogue-row', failed ? '' : dialogueEmptyListHtml());
     return;
   }
-  var ordered = orderedDialogueThreads();
   // A selected archived conversation keeps the group open until the reader collapses it.
   var open = dialogueDoneExpanded();
   var visible = dialogueVisibleThreads(ordered);
@@ -775,6 +985,10 @@ function renderDialogueList() {
     if (filtered && group !== dialogueFilter) return;
     sectionCounts[group] += 1;
   });
+  if (desktop && !filtered && !open && !sectionCounts.awaiting && !sectionCounts.sela && sectionCounts.done) {
+    replaceAfterRowsFade(listEl, '.dialogue-row', emptyStateHtml('inbox', '已处理完', ''));
+    return;
+  }
   var anySection = sectionCounts.awaiting + sectionCounts.sela + sectionCounts.done;
   if (!anySection) {
     replaceAfterRowsFade(listEl, '.dialogue-row', dialogueEmptyListHtml());
@@ -847,33 +1061,52 @@ function renderDialogueList() {
   if (restoreFocus) restoreFocus(listEl);
 }
 
+function inboxEnvelope(open) {
+  return '<svg class="inbox-envelope" aria-hidden="true" viewBox="0 0 30 28" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55">' +
+    (open ? '<path d="M2.8 11 14.5 2.7Q15 2.3 16 3l11 8.1"/><path d="M6.5 13.2 6 7.7l17.7-.3.1 6.4" fill="white"/><path d="m10 11 8-.2" stroke="#e54225"/>'
+          : '<path d="M3 8.6Q15 8 26.6 8.5"/>') +
+    '<path d="' + (open ? 'M2.8 11' : 'M3 8.6') + ' 3.4 24Q15 23.2 26.7 23.7L27 ' + (open ? '11' : '8.6') + '"/>' +
+    '<path d="' + (open ? 'M3.2 11.3' : 'M3 8.7') + ' 15.1 18 26.8 ' + (open ? '11.4' : '8.6') + 'M4 23l8-6.5m6-.1 8 6.8"/></svg>';
+}
+
 function dialogueRowHtml(thread) {
   var group = dialogueGroup(thread);
   var wait = dialogueWaitShort(thread.updated_at);
   var selected = thread.id === dialogueSelectedId;
-  var unread = dialogueIsUnread(thread);
+  var unread = !isDesktopQuestion(thread.id) && dialogueIsUnread(thread);
   var title = thread.title || dialogueSubjectText(thread.subject) || '对话';
+  var letter = !!thread._isLetter;
   // 一条对话是台账里的两行：第一行 标题 ……… 等了多久；第二行 最后一句话（带出处）· 国家。
   var preview = (thread.last_message_preview && thread.last_message_preview.text) || '';
   var line = preview.replace(/\s+/g, ' ').trim();
   var role = (thread.last_message_preview && thread.last_message_preview.role) || '';
-  var speaker = role === 'human' ? '你' : role === 'sela' ? '助手' : '';
+  var speaker = role === 'human' ? '你' : role === 'sela' ? 'AI' : '';
   var parts = [];
   if (thread.country) parts.push(thread.country);
   if (!parts.length && thread.company && thread.company !== title) parts.push(thread.company);
   if (line) parts.push((speaker ? speaker + ' · ' : '') + line);
   var sub = parts.join(' · ');
-  return '<div class="dialogue-row dialogue-row--' + group + (selected ? ' is-selected' : '') + (unread ? ' is-unread' : '') + '" role="listitem" tabindex="-1"' +
+  var org = thread.rowOrg ? '<span class="dialogue-row-org">' + escapeHtml(thread.rowOrg) + '</span>' : '';
+  var subHtml = '';
+  if (letter) {
+    subHtml = '<span class="dialogue-row-sub">' +
+      (thread.rowTagAlert ? '<span class="dialogue-row-tag' + (thread.rowTagAlert ? ' is-alert' : '') + '">' + escapeHtml(thread.rowTag) + '</span>' : '') +
+      (line ? '<span class="dialogue-row-snippet">' + escapeHtml(line) + '</span>' : '') +
+    '</span>';
+  } else if (sub) {
+    subHtml = '<span class="dialogue-row-sub">' + escapeHtml(sub) + '</span>';
+  }
+  return '<div class="dialogue-row dialogue-row--' + group + (letter ? ' dialogue-row--letter' : '') + (selected ? ' is-selected' : '') + (unread ? ' is-unread' : '') + '" role="listitem" tabindex="-1"' +
       ' data-dialogue-id="' + escapeHtml(thread.id) + '" aria-current="' + (selected ? 'true' : 'false') + '"' +
       ' data-unread="' + (unread ? 'true' : 'false') + '"' +
       ' onclick="selectDialogueThread(\'' + thread.id + '\')">' +
-      '<span class="dialogue-row-mark" aria-hidden="true"></span>' +
+      (letter ? inboxEnvelope(selected && (!desktopInboxNarrow() || dialogueMobileView === 'thread')) : '<span class="dialogue-row-mark" aria-hidden="true"></span>') +
       '<span class="dialogue-row-top">' +
-        '<span class="dialogue-row-title">' + escapeHtml(title) + '</span>' +
+        '<span class="dialogue-row-title">' + escapeHtml(title) + '</span>' + org +
         '<i class="dialogue-row-leader" aria-hidden="true"></i>' +
         '<time class="dialogue-row-time tnum">' + (wait ? wait.n + ' ' + wait.u : '') + '</time>' +
       '</span>' +
-      (sub ? '<span class="dialogue-row-sub">' + escapeHtml(sub) + '</span>' : '') +
+      subHtml +
       (unread ? '<span class="sr-only">未读</span>' : '') +
       '<span class="sr-only">' + DIALOGUE_GROUP_LABELS[group] + '</span>' +
     '</div>';
@@ -882,6 +1115,8 @@ function dialogueRowHtml(thread) {
 async function selectDialogueThread(id, options) {
   options = options || {};
   if (!id) return;
+  var question = isDesktopQuestion(id);
+  if (question && !inboxState.questions.some(function(q) { return desktopQuestionKey(q.id) === id; })) return;
   // 离开当前对话前先把没发出去的字和附件收好，回来还在。
   captureDialogueDraftFromInput();
   dialogueStoreDraft();
@@ -891,18 +1126,21 @@ async function selectDialogueThread(id, options) {
   if (id !== dialogueSelectedId) dialogueConflictNote = null;
   var changed = id !== dialogueSelectedId;
   if (changed) {
+    dialogueMemoryPanelOpen = false;
     dialogueEditState = null;
     dialogueRollbackState = null;
     dialogueRetryBusyId = null;
   }
   dialogueSelectedId = id;
-  dialogueLoadDraft(id);
-  dialogueMarkRead(id);
-  // 手机（单栏）上，列表加载完自动选中的那条只在右栏预备好，不替人点进去：先让人看到列表。
-  var autoOnPhone = options.auto && window.matchMedia && window.matchMedia('(max-width: 760px)').matches;
+  if (window.trosaDesktop?.isDesktop) inboxState.expandedQuestionId = '';
+  dialogueLoadDraft(question ? null : id);
+  if (!question) dialogueMarkRead(id);
+  // 半屏（单栏）上，列表加载完自动选中的那条只在右栏预备好，不替人点进去：先让人看到列表。
+  var narrowList = dialogueNarrowList();
+  var autoOnPhone = options.auto && narrowList;
   var page = document.getElementById('page-dialogue');
   if (!autoOnPhone) {
-    if (window.trosaDesktop?.isDesktop && dialogueMobileView === 'list' && window.matchMedia('(max-width: 760px)').matches) {
+    if (window.trosaDesktop?.isDesktop && dialogueMobileView === 'list' && narrowList) {
       dialogueDesktopListScroll = document.getElementById('dialogueList').scrollTop;
     }
     dialogueMobileView = 'thread';
@@ -914,9 +1152,13 @@ async function selectDialogueThread(id, options) {
   dialogueThreadError = null;
   if (!dialogueThread || dialogueThread.id !== id) dialogueThread = null;
   renderDialogueThread();
+  if (question) {
+    if (options.focusList) focusDialogueRow(id);
+    return;
+  }
   var data;
   try {
-    data = await api('/api/inbox/threads/' + encodeURIComponent(id));
+    data = await api('/api/inbox/threads/' + encodeURIComponent(id), { silentError: !!window.trosaDesktop?.isDesktop });
   } catch (error) {
     if (token !== dialogueThreadToken) return;
     dialogueThreadError = error; renderDialogueThread(); return;
@@ -927,12 +1169,14 @@ async function selectDialogueThread(id, options) {
   if (dialogueNeedsWorkbuddy()) ensureDialogueWorkbuddyStatus();
   if (!options.keepConflict) dialogueConflictNote = null;
   reconcileDialogueListEntry(dialogueThread);
-  await loadDialogueCustomerState(dialogueThread, token);
+  var customerState = loadDialogueCustomerState(dialogueThread, token);
+  renderDialogueThread();
+  if (options.focusList) focusDialogueRow(id);
+  else if (!options.keepList) focusDialogueReply();
+  await customerState;
   if (token !== dialogueThreadToken) return;
   renderDialogueThread();
   if (changed) dialogueMarkRead(id);
-  if (options.focusList) focusDialogueRow(id);
-  else if (!options.keepList) focusDialogueReply();
 }
 
 // The list is a snapshot; the opened thread is the truth.  When sela has
@@ -961,7 +1205,7 @@ function reconcileDialogueListEntry(thread) {
 function renderDialogueWorkbuddySlot() {
   var slot = document.getElementById('dialogueWorkbuddySlot');
   if (!slot) return;
-  var onPhoneList = window.matchMedia && window.matchMedia('(max-width: 760px)').matches && dialogueMobileView !== 'thread';
+  var onPhoneList = dialogueNarrowList() && dialogueMobileView !== 'thread';
   var showingNote = dialogueNoteMode;
   var showingThread = !dialogueThreadError && dialogueSelectedId && dialogueThread;
   var html = (!onPhoneList && (showingNote || showingThread)) ? dialogueWorkbuddyTopHtml() : '';
@@ -971,7 +1215,7 @@ function renderDialogueWorkbuddySlot() {
 }
 
 function dialogueDesktopBackHtml() {
-  return window.trosaDesktop?.isDesktop ? '<button type="button" class="dialogue-back dialogue-state-back" onclick="showDialogueList()">' + uiIcon('back') + ' 返回对话列表</button>' : '';
+  return window.trosaDesktop?.isDesktop ? '<button type="button" class="dialogue-back dialogue-state-back" aria-label="返回列表" onclick="showDialogueList()">' + uiIcon('back') + '</button>' : '';
 }
 
 function renderDialogueThread() {
@@ -979,6 +1223,26 @@ function renderDialogueThread() {
   if (!pane) return;
   renderDialogueWorkbuddySlot();
   dialogueProgressStop();
+  var question = desktopSelectedQuestion();
+  if (question) {
+    inboxState.expandedQuestionId = question.id;
+    var card = pane.querySelector('.inbox-lightbox');
+    if (!card) {
+      delete pane._htmlSig;
+      pane.innerHTML = '<div class="inbox-lightbox is-open"></div>';
+      card = pane.firstElementChild;
+    }
+    var changed = !document.getElementById('inbox-question-' + question.id);
+    var markup = renderInboxQuestionCard(question);
+    if (changed || card._motionHtml !== markup) syncBlockElement(card, markup);
+    if (changed) {
+      card.scrollTop = 0;
+      if (isDesktopInboxLetter(question)) card.firstElementChild.classList.add('fresh-letter');
+    }
+    hydrateInboxPickers();
+    fitDialogueWorkspace();
+    return;
+  }
   if (dialogueNoteMode) { delete pane._htmlSig; pane.innerHTML = dialogueNoteHtml(); return; }
   if (dialogueThreadError) {
     delete pane._htmlSig;
@@ -994,6 +1258,7 @@ function renderDialogueThread() {
   // Polling / re-selecting the same thread must not rebuild the pane under the
   // reader: skip identical markup so the reply box keeps focus and draft.
   setHtmlIfChanged(pane, renderDialogueThreadHtml(), { silent: true });
+  syncDialogueMemoryPanel();
   syncAllZhDateFields();
   fitDialogueWorkspace();
   growDialogueReply();
@@ -1282,7 +1547,7 @@ function renderDialogueThreadHtml() {
     : escapeHtml(thread.title || '对话');
   var position = group === 'awaiting' ? dialogueAwaitingPosition() : null;
   var stepper = position && position.total > 1
-    ? '<div class="dialogue-stepper" role="group" aria-label="在等你回复的对话之间切换">' +
+    ? '<div class="dialogue-stepper" role="group" aria-label="切换待处理项">' +
         '<button type="button" class="dialogue-step" onclick="moveDialogueSelection(-1)" title="上一条（K）" aria-label="上一条"' +
           (position.index === 1 ? ' disabled' : '') + '>' + uiIcon('left') + '</button>' +
         '<span class="dialogue-step-count tnum">' + position.index + ' / ' + position.total + '</span>' +
@@ -1294,7 +1559,7 @@ function renderDialogueThreadHtml() {
         uiIcon('archive') + '<span>归档</span></button>';
   var nextAwaitingId = group === 'awaiting' ? null : dialogueNextAwaitingId(thread.id);
   var nextButton = !closed && nextAwaitingId
-    ? '<button type="button" class="dialogue-close-btn dialogue-next-btn" onclick="goToNextDialogueAwaiting()" title="去下一条等你回复的对话">' +
+    ? '<button type="button" class="dialogue-close-btn dialogue-next-btn" onclick="goToNextDialogueAwaiting()" title="下一条待处理">' +
         '<span>下一条等你</span>' + uiIcon('right') + '</button>'
     : '';
   var memoryButton = customerThread
@@ -1302,16 +1567,18 @@ function renderDialogueThreadHtml() {
         uiIcon('open') + '<span>记忆</span></button>'
     : '';
   var ctx = thread.context || {};
-  var place = [ctx.company || (window.trosaDesktop?.isDesktop && thread.company), ctx.country || thread.country].filter(Boolean).join(' · ');
+  var place = window.trosaDesktop?.isDesktop && ctx.company ? '' : [ctx.company || (window.trosaDesktop?.isDesktop && thread.company), ctx.country || thread.country].filter(Boolean).join(' · ');
   var titleInner = titleHtml;
+  var factsButton = window.trosaDesktop?.isDesktop && titleCustomerId
+    ? '<button type="button" class="dialogue-close-btn" onclick="window.trosaDesktop.openQuickCapture({customerId:' + Number(titleCustomerId) + '})" title="查客户记录与报价" aria-label="查客户记录与报价">' + uiIcon('search') + '</button>' : '';
   var header = '<header class="dialogue-thread-head"' + (thread.subject ? ' title="' + escapeHtml(thread.subject) + '"' : '') + '>' +
-      '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回对话列表" data-tip="返回对话列表">' + uiIcon('back') + '</button>' +
+      '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回列表" data-tip="返回列表">' + uiIcon('back') + '</button>' +
       '<div class="dialogue-thread-titles">' +
         '<div class="dialogue-thread-kicker">' + (place ? '<span>' + escapeHtml(place) + '</span>' : '') +
           (group === 'awaiting' ? '' : '<span class="dialogue-thread-status dialogue-thread-status--' + group + '">' + DIALOGUE_GROUP_LABELS[group] + '</span>') + '</div>' +
         '<div class="dialogue-thread-title" role="heading" aria-level="3">' + titleInner + '</div>' +
       '</div>' +
-      '<div class="dialogue-thread-tools">' + stepper + nextButton + memoryButton + archive + '</div>' +
+      '<div class="dialogue-thread-tools">' + stepper + nextButton + factsButton + memoryButton + archive + '</div>' +
     '</header>';
   var conflict = dialogueConflictNote
     ? '<div class="dialogue-conflict" role="alert"><span>有新消息，请先看</span>' +
@@ -1324,7 +1591,7 @@ function renderDialogueThreadHtml() {
   var lastMessage = messages[messages.length - 1];
   var closingSummary = closed && thread.closed_by === 'sela' && thread.closed_summary
     ? '<div class="dialogue-msg dialogue-msg--sela dialogue-msg--summary' + (lastMessage && lastMessage.role === 'sela' ? ' is-cont' : '') + '" data-role="sela">' +
-        '<div class="dialogue-msg-head"><span class="dialogue-msg-who">助手</span>' + dialogueClockHtml(thread.closed_at) + '</div>' +
+        '<div class="dialogue-msg-head"><span class="dialogue-msg-who">AI</span>' + dialogueClockHtml(thread.closed_at) + '</div>' +
         '<div class="dialogue-msg-body"><div class="dialogue-msg-text">' + dialogueTextHtml(thread.closed_summary) + '</div></div>' +
       '</div>'
     : '';
@@ -1345,7 +1612,7 @@ function renderDialogueThreadHtml() {
         : customerThread ? '' : '<div class="dialogue-msg dialogue-msg--system"><div class="dialogue-msg-head"><span class="dialogue-msg-who">系统</span></div><div class="dialogue-msg-body"><div class="dialogue-msg-text">这段对话还没有消息。</div></div></div>') +
       closingSummary +
       (group === 'sela' ? '<div class="dialogue-msg dialogue-msg--writing" data-state="sela-writing">' +
-        '<div class="dialogue-msg-head"><span class="dialogue-msg-who">助手</span></div>' +
+        '<div class="dialogue-msg-head"><span class="dialogue-msg-who">AI</span></div>' +
         '<div class="dialogue-msg-body">' +
         '<svg class="wait-pen dialogue-ink" data-ink="idle" viewBox="0 0 50 34" aria-hidden="true">' + dialogueInkArt('idle') + '</svg>' +
         '<span class="wait" role="status">在处理…</span>' +
@@ -1355,7 +1622,7 @@ function renderDialogueThreadHtml() {
     '</div>';
   // 归档不等于说完：输入框照样留着，发出去就把这条对话重新打开。
   var composer = dialogueWorkbuddyComposerHtml();
-  var memoryPanel = customerThread ? dialogueCustomerMemoryHtml() : '';
+  var memoryPanel = customerThread ? '<div id="dialogueMemorySlot" hidden></div>' : '';
   var dossier = dialogueDossierHtml(thread.context);
   return '<article class="dialogue-thread' + (dossier ? ' has-dossier' : '') + '" data-thread-id="' + escapeHtml(thread.id) + '">' +
     '<div class="dialogue-main">' + header + conflict + customerStateError + body + memoryPanel + composer + '</div>' + dossier + '</article>';
@@ -1447,6 +1714,13 @@ function dialogueDossierGlanceHtml(context, place) {
     (intro ? '<span class="dialogue-glance-intro">' + escapeHtml(intro) + '</span>' : '');
 }
 
+// 切换并排与上下布局只开合资料，保留正在编辑的表单和回复。
+var dialogueDossierWide = window.matchMedia?.('(min-width: 1361px)');
+dialogueDossierWide?.addEventListener?.('change', function(event) {
+  var fold = document.querySelector('#dialogueWorkspace .dialogue-dossier-fold');
+  if (fold) fold.open = event.matches;
+});
+
 function dialogueDossierHtml(context) {
   if (!context || !context.company) return '';
   var place = [context.country, context.city].filter(Boolean).join(' · ');
@@ -1487,7 +1761,7 @@ function dialogueDossierHtml(context) {
     rows += dialogueKvHtml('上次联系', lastContact || '<span class="is-empty">没有记录</span>');
     rows += dialogueKvHtml('下次跟进', dialogueDossierDate(context.next_follow_up) ? escapeHtml(dialogueDossierDate(context.next_follow_up)) : '');
   }
-  var wide = !window.matchMedia || window.matchMedia('(min-width: 1361px)').matches;
+  var wide = !dialogueDossierWide || dialogueDossierWide.matches;
   return '<aside class="dialogue-dossier" aria-label="这家公司">' +
     '<details class="dialogue-dossier-fold"' + (wide ? ' open' : '') + '>' +
       '<summary class="dialogue-dossier-summary">' + dialogueDossierGlanceHtml(context, place) + '</summary>' +
@@ -1497,6 +1771,10 @@ function dialogueDossierHtml(context) {
 }
 
 function dialogueLinkCustomerId() {
+  var question = desktopSelectedQuestion();
+  if (question) return question.subject?.customer_id || question.customer?.id || null;
+  const linkedId = dialogueCustomerIdFromSubject(dialogueThread);
+  if (linkedId) return linkedId;
   if (dialogueThread && /^\d+$/.test(String(dialogueThread.customer_id || ''))) return String(dialogueThread.customer_id);
   return dialogueCustomerId();
 }
@@ -1742,7 +2020,7 @@ function dialogueWorkbuddyGateHtml() {
   if (view === 'unconfigured') {
     var unconfigured = dialogueWorkbuddyStatusForCurrentUser() || {};
     return '<div class="dialogue-wb-top dialogue-wb-gate--error" role="alert">' +
-      '<span>' + escapeHtml(window.trosaDesktop?.isDesktop ? '助手尚未配置，请联系管理员' : (unconfigured.message || 'WorkBuddy 暂未配置，请联系管理员。')) + '</span>' +
+      '<span>' + escapeHtml(window.trosaDesktop?.isDesktop ? 'WorkBuddy 未配置' : (unconfigured.message || 'WorkBuddy 暂未配置，请联系管理员。')) + '</span>' +
       '<button type="button" class="btn btn-sm" onclick="loadDialogueWorkbuddyStatus()">重试</button></div>';
   }
   if (view !== 'gate') return '';
@@ -1777,9 +2055,8 @@ function dialogueWorkbuddyBarHtml() {
   }
   var login = dialogueWorkbuddyLogin;
   var html = '<div class="dialogue-wb-top dialogue-wb-bar">' +
-    '<span class="dialogue-wb-who">WorkBuddy · ' + escapeHtml(who) + '</span>' +
-    credits +
-    '<label class="dialogue-wb-model"><span class="sr-only">模型</span>' +
+    (window.trosaDesktop?.isDesktop ? '' : '<span class="dialogue-wb-who">WorkBuddy · ' + escapeHtml(who) + '</span>' + credits) +
+    '<label class="dialogue-wb-model" title="' + escapeHtml('WorkBuddy · ' + who + (status.credits != null ? ' · 积分 ' + status.credits : '')) + '"><span class="sr-only">模型</span>' +
       '<select onchange="changeDialogueWorkbuddyModel(this.value)"' + (login.busy ? ' disabled' : '') + '>' + options + '</select>' +
     '</label>' +
     (login.busy && login.url ? '<a class="dialogue-wb-open" href="' + escapeHtml(login.url) + '" target="_blank" rel="noopener">打开授权页</a>' : '') +
@@ -1812,13 +2089,14 @@ function dialogueComposerFormHtml(opts) {
       dialogueComposerAttachmentsHtml() +
       '<label class="sr-only" for="dialogueReplyInput">' + escapeHtml(opts.label) + '</label>' +
       '<textarea id="dialogueReplyInput" class="dialogue-reply-input" rows="' + opts.rows + '"' +
-        ' placeholder="' + escapeHtml(opts.placeholder || (window.trosaDesktop?.isDesktop ? opts.label : '')) + '"' +
+        ' placeholder="' + escapeHtml(opts.placeholder || '') + '"' +
         ' title="' + (window.trosaDesktop?.isDesktop ? '回车发送 · Shift+回车换行 · 可粘贴截图' : '回车发送，Shift+回车换行，可直接粘贴截图') + '"' +
         ' oninput="dialogueDraftChanged(this.value)" onkeydown="return dialogueReplyKeydown(event)" onpaste="return pasteDialogueAttachment(event)">' +
         escapeHtml(dialogueDraft) + '</textarea>' +
       '<div class="dialogue-composer-actions">' + dialogueAttachButtonHtml() +
         (dialogueUploading ? '<span class="dialogue-uploading">' + waitHtml('正在上传…', 'inline') + '</span>' : '') +
-        '<button type="submit" class="btn btn-sm btn-primary dialogue-send"' + (dialogueSending || dialogueUploading ? ' disabled' : '') + '>' + escapeHtml(opts.submitLabel) + '</button>' +
+        '<button type="submit" class="btn btn-sm btn-primary dialogue-send" aria-label="发送" title="发送"' + (dialogueSending || dialogueUploading ? ' disabled' : '') + '>' +
+          (window.trosaDesktop?.isDesktop ? '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17V3M4 9l6-6 6 6"/></svg>' : escapeHtml(opts.submitLabel)) + '</button>' +
       '</div>' +
     '</div>' +
     '<div class="dialogue-composer-error" role="alert" hidden></div>' +
@@ -1908,7 +2186,7 @@ function dialogueComposerQuoteHtml() {
   return quotes.map(function(quote, index) {
     var who = quote.author || '';
     return '<div class="dialogue-composer-quote" role="group" aria-label="正在引用第 ' + (index + 1) + ' 段"' +
-        ' title="选中消息里的原话，随下一条回复发给助手">' +
+        ' title="引用">' +
       '<span class="dialogue-composer-quote-bar" aria-hidden="true"></span>' +
       '<span class="dialogue-composer-quote-body">' +
         '<span class="dialogue-composer-quote-label">引用</span>' +
@@ -2003,7 +2281,7 @@ function dialogueQuoteFromSelection() {
   var msg = textEl && textEl.closest ? textEl.closest('.dialogue-msg[data-role]') : null;
   if (!msg) return null;
   var role = msg.getAttribute('data-role');
-  var author = role === 'human' ? '你说' : (role === 'system' ? '系统' : '助手');
+  var author = role === 'human' ? '你说' : (role === 'system' ? '系统' : 'AI');
   return { text: text, author: author, messageId: msg.getAttribute('data-message-id') || '' };
 }
 
@@ -2351,8 +2629,8 @@ function dialogueEditFormHtml(message, index, messages) {
   var state = dialogueEditState || { text: message.text || '', busy: false, error: '' };
   var removed = Math.max(0, (Array.isArray(messages) ? messages.length : 0) - index - 1);
   var hint = removed > 0
-    ? '保存后，后面的 ' + removed + ' 条消息会撤回，助手重新回答'
-    : '保存后，助手会重新回答';
+    ? '保存后，后面的 ' + removed + ' 条消息会撤回，并重新生成回复'
+    : '保存后重新生成回复';
   return '<div class="dialogue-edit">' +
     '<label class="sr-only" for="dialogueEditInput">编辑消息</label>' +
     '<textarea id="dialogueEditInput" class="dialogue-edit-input" rows="2"' +
@@ -2518,7 +2796,8 @@ async function saveDialogueEdit() {
       dialogueThread = Object.assign({}, dialogueThread, result.thread);
       reconcileDialogueListEntry(dialogueThread);
     }
-    showToast(result && result.answered ? '已改好，助手重新回答' : '已保存，助手重新回答', 'success');
+    showToast(window.trosaDesktop?.isDesktop ? '已保存' :
+      (result && result.answered ? '已改好，助手重新回答' : '已保存，助手重新回答'), 'success');
     await loadDialogue({ quiet: true });
   } catch (error) {
     if (dialogueEditState) dialogueEditState.busy = false;
@@ -2566,7 +2845,7 @@ async function retryDialogueMessage(messageId) {
       dialogueThread = Object.assign({}, dialogueThread, result.thread);
       reconcileDialogueListEntry(dialogueThread);
     }
-    showToast('已重新发送，助手在处理', 'success');
+    showToast(window.trosaDesktop?.isDesktop ? '已重发' : '已重新发送，助手在处理', 'success');
     await loadDialogue({ quiet: true });
   } catch (error) {
     dialogueRetryBusyId = null;
@@ -2616,7 +2895,7 @@ async function toggleDialogueBasis(button) {
 
 function renderDialogueMessageHtml(message, index, messages, focus) {
   var role = String(message.role || 'system');
-  var who = role === 'human' ? '你' : (role === 'system' ? '系统' : '助手');
+  var who = role === 'human' ? '你' : (role === 'system' ? '系统' : 'AI');
   var refs = renderDialogueRefsHtml(message.refs);
   var attachments = renderDialogueAttachmentsHtml(message.attachments);
   var draftHtml = isCustomerDialogueThread(dialogueThread) ? dialogueDraftCardHtml(message) : '';
@@ -2641,12 +2920,13 @@ function renderDialogueMessageHtml(message, index, messages, focus) {
   var editable = dialogueCanModifyMessages();
   var editingThis = !!(editable && dialogueEditState && String(message.id || '') === dialogueEditState.messageId && role === 'human');
   var rollbackThis = !!(editable && dialogueRollbackState && String(message.id || '') === dialogueRollbackState.messageId);
+  var actions = editingThis ? '' : dialogueMessageActionsHtml(message, index, messages);
   var edited = !!(message.hints && typeof message.hints === 'object' && message.hints.edited_at);
   return '<div class="dialogue-msg dialogue-msg--' + escapeHtml(role) + (continued ? ' is-cont' : '') + (focus ? ' is-focus' : '') + '" data-role="' + escapeHtml(role) + '" data-message-id="' + escapeHtml(message.id || '') + '">' +
       '<div class="dialogue-msg-head"><span class="dialogue-msg-who">' + escapeHtml(who) + '</span>' +
         dialogueClockHtml(message.created_at) +
         (edited ? '<span class="dialogue-msg-edited">已编辑</span>' : '') +
-        (focus ? '<span class="dialogue-msg-ask">等你回答</span>' : '') + '</div>' +
+        (focus ? '<span class="dialogue-msg-ask">' + DIALOGUE_GROUP_LABELS.awaiting + '</span>' : '') + (window.trosaDesktop?.isDesktop ? actions : '') + '</div>' +
       '<div class="dialogue-msg-body">' +
         quoteHtml +
         (messageText && !editingThis ? '<div class="dialogue-msg-text">' + dialogueTextHtml(messageText, focus) + '</div>' : '') +
@@ -2658,7 +2938,7 @@ function renderDialogueMessageHtml(message, index, messages, focus) {
         (refs ? '<div class="dialogue-msg-refs">' + refs + '</div>' : '') +
         (suggestions.length ? '<div class="dialogue-ai-suggestions">' + renderDialogueSuggestionsHtml(suggestions) + '</div>' : '') +
         (rollbackThis ? dialogueRollbackConfirmHtml(index, messages) : '') +
-        (editingThis ? '' : dialogueMessageActionsHtml(message, index, messages)) +
+        (window.trosaDesktop?.isDesktop ? '' : actions) +
       '</div>' +
     '</div>';
 }
@@ -2777,19 +3057,19 @@ function renderDialogueSuggestionsHtml(suggestions) {
           '<input type="checkbox" data-memory-suggestion="' + escapeHtml(item.id) + '">' +
           '<span><b>长期记忆</b><textarea rows="2" data-memory-content="' + escapeHtml(item.id) + '" aria-label="编辑记忆">' + escapeHtml(payload.content || '') + '</textarea></span>' +
         '</label>';
-      }).join('') + '<button type="button" class="btn btn-sm" onclick="confirmDialogueMemoryBatch()">保存所选记忆</button></div>';
+      }).join('') + '<button type="button" class="btn btn-sm" onclick="confirmDialogueMemoryBatch()">保存所选</button></div>';
     }
     html += others.map(function(item) {
       var payload = item.payload || {};
       if (item.type === 'communication') {
         return '<div class="dialogue-suggest-card" data-suggestion-id="' + escapeHtml(item.id) + '">' +
-          '<b>记录已发送沟通</b>' +
+          '<b>记录</b>' +
           '<textarea rows="3" data-communication-content="' + escapeHtml(item.id) + '" aria-label="沟通内容">' + escapeHtml(payload.content || '') + '</textarea>' +
           '<div class="dialogue-suggest-fields">' +
             '<label>渠道<input data-communication-channel="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.channel || '邮件') + '"></label>' +
             '<label>发出日期<input type="date" data-communication-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(String(payload.sent_at || '').slice(0, 10)) + '"></label>' +
           '</div>' +
-          '<label class="dialogue-suggest-check"><input type="checkbox" data-communication-sent="' + escapeHtml(item.id) + '"> 已经实际发出</label>' +
+          '<label class="dialogue-suggest-check"><input type="checkbox" data-communication-sent="' + escapeHtml(item.id) + '"> 确认已发出</label>' +
           '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'communication\')">保存记录</button>' +
             '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(item.id) + '\')">忽略</button></div>' +
         '</div>';
@@ -2797,11 +3077,14 @@ function renderDialogueSuggestionsHtml(suggestions) {
       if (item.type === 'contact' || item.type === 'profile') {
         return renderDialogueRecordCardHtml(item, payload);
       }
+      var taskEditing = payload.task_id != null && payload.task_id !== '';
       return '<div class="dialogue-suggest-card" data-suggestion-id="' + escapeHtml(item.id) + '">' +
-        '<b>创建待办</b>' +
+        '<b>' + (taskEditing ? '调整待办' : '创建待办') + '</b>' +
         '<label>动作<input data-task-title="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.title || '') + '"></label>' +
         '<label>日期<input type="date" data-task-date="' + escapeHtml(item.id) + '" value="' + escapeHtml(payload.due_date || '') + '"></label>' +
-        '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'task\')">创建待办</button>' +
+        (taskEditing ? '<input type="hidden" data-task-id="' + escapeHtml(item.id) + '" value="' + escapeHtml(String(payload.task_id)) + '">' : '') +
+        '<div class="dialogue-suggest-actions"><button type="button" class="btn btn-sm btn-primary" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'task\')">' + (taskEditing ? '保存改期' : '创建待办') + '</button>' +
+          (taskEditing ? '<button type="button" class="dialogue-link-btn" data-task-create-new="' + escapeHtml(item.id) + '" title="保留原待办，另建一条待办" aria-label="保留原待办，另建一条待办" onclick="confirmDialogueSuggestion(\'' + escapeHtml(item.id) + '\', \'task\', true)">另建一条</button>' : '') +
           '<button type="button" class="dialogue-link-btn" onclick="ignoreDialogueSuggestion(\'' + escapeHtml(item.id) + '\')">忽略</button></div>' +
       '</div>';
     }).join('');
@@ -2819,12 +3102,12 @@ var DIALOGUE_SUGGESTION_DONE_FIELDS = {
   profile: [['company', '公司'], ['country', '国家'], ['website', '网站'], ['field', '领域'], ['industry', '行业'], ['company_size', '规模'], ['profile', '简介']]
 };
 
-function dialogueSuggestionCardTitle(item) {
-  var payload = item.payload || {};
+function dialogueSuggestionCardTitle(item, payload) {
+  payload = payload || item.payload || {};
   if (item.type === 'contact') return payload.contact_id != null && payload.contact_id !== '' ? '更新联系人' : '新联系人';
   if (item.type === 'profile') return '客户资料';
   if (item.type === 'communication') return '记录已发送沟通';
-  if (item.type === 'task') return '创建待办';
+  if (item.type === 'task') return payload.task_id != null && payload.task_id !== '' ? '调整待办' : '创建待办';
   return '长期记忆';
 }
 
@@ -2845,7 +3128,7 @@ function dialogueSuggestionDoneHtml(item) {
   if (!rows) rows = '<p class="dialogue-suggest-done-empty">没有留下内容</p>';
   return '<div class="dialogue-suggest-card dialogue-suggest-card--done' + (ignored ? ' is-ignored' : '') + '"' +
       ' data-suggestion-id="' + escapeHtml(item.id) + '" data-suggestion-status="' + escapeHtml(item.status) + '">' +
-      '<div class="dialogue-suggest-done-head"><b>' + escapeHtml(dialogueSuggestionCardTitle(item)) + '</b>' +
+      '<div class="dialogue-suggest-done-head"><b>' + escapeHtml(dialogueSuggestionCardTitle(item, payload)) + '</b>' +
         '<span class="dialogue-suggest-done-state">' + (ignored ? '已忽略' : '已保存 ' + dialogueClockHtml(item.confirmed_at)) + '</span></div>' +
       rows +
     '</div>';
@@ -2904,7 +3187,7 @@ function dialogueRecordPayload(id, type) {
   return data;
 }
 
-function dialogueSuggestionPayload(id, type) {
+function dialogueSuggestionPayload(id, type, createNew) {
   if (type === 'communication') {
     return {
       content: (document.querySelector('[data-communication-content="' + id + '"]') || {}).value || '',
@@ -2915,10 +3198,15 @@ function dialogueSuggestionPayload(id, type) {
     };
   }
   if (type === 'task') {
-    return {
+    var taskPayload = {
       title: (document.querySelector('[data-task-title="' + id + '"]') || {}).value || '',
       due_date: (document.querySelector('[data-task-date="' + id + '"]') || {}).value || ''
     };
+    var taskId = (document.querySelector('[data-task-id="' + id + '"]') || {}).value || '';
+    // 改期卡上点「另建一条」：显式传 null 覆盖原建议的 task_id，后端 merge 后走新建。
+    if (createNew === true) taskPayload.task_id = null;
+    else if (taskId) taskPayload.task_id = taskId;
+    return taskPayload;
   }
   if (type === 'contact' || type === 'profile') return dialogueRecordPayload(id, type);
   return { content: (document.querySelector('[data-memory-content="' + id + '"]') || {}).value || '' };
@@ -2936,6 +3224,7 @@ async function decideDialogueSuggestion(id, action, payload) {
       try {
         await api('/api/undo/' + encodeURIComponent(result.undo_token), { method: 'POST', body: '{}' });
         await reloadDialogueThread();
+        refreshDialogueSuggestionViews();
         showToast('已撤销', 'success');
       } catch (error) { showToast((error && error.message) || '撤销失败', 'error'); }
     });
@@ -2943,21 +3232,65 @@ async function decideDialogueSuggestion(id, action, payload) {
   return result;
 }
 
-async function confirmDialogueSuggestion(id, type) {
-  var payload = dialogueSuggestionPayload(id, type);
-  var button = document.querySelector('[data-suggestion-id="' + id + '"] .btn-primary');
-  if (button) { button.disabled = true; button.textContent = '正在保存…'; }
+// 建议已被别的窗口处理（409）或目标待办已完成/不存在（404）：服务端状态已变，
+// 重读对话让过期卡片消失或更新；其他失败保留输入，只恢复按钮。
+function dialogueSuggestionErrorIsStale(error) {
+  if (!error) return false;
+  if (error.status === 404) return true;
+  return !!(error.error && error.error.code === 'suggestion_already_consumed');
+}
+
+function restoreDialogueSuggestionButtons(items) {
+  (items || []).forEach(function(item) {
+    if (!item || !item.el || !item.el.isConnected) return;
+    item.el.disabled = false;
+    item.el.textContent = item.label;
+  });
+}
+
+// 待办/客户档案变了，主窗口缓存的今日日程和角标也一并失效；当前页面若正好是
+// 今日/客户就重拉一次，其余页面等切过去时按既有入口刷新。
+function refreshDialogueSuggestionViews() {
+  if (window.deskAgenda && typeof window.deskAgenda.refresh === 'function') window.deskAgenda.refresh();
+  if (typeof refreshInboxBadge === 'function') { try { refreshInboxBadge(); } catch (error) {} }
+  if (typeof refreshDialogueBadge === 'function') { try { refreshDialogueBadge(); } catch (error) {} }
+  if (typeof currentPage === 'undefined') return;
+  if (currentPage === 'dashboard' && typeof loadDashboard === 'function') loadDashboard();
+  else if (currentPage === 'customers' && typeof loadCustomers === 'function') loadCustomers({ preservePosition: true });
+}
+
+async function confirmDialogueSuggestion(id, type, createNew) {
+  createNew = createNew === true;
+  var payload = dialogueSuggestionPayload(id, type, createNew);
+  var card = document.querySelector('[data-suggestion-id="' + id + '"]');
+  var button = card ? card.querySelector(createNew ? '[data-task-create-new]' : '.btn-primary') : null;
+  var restore = card ? Array.from(card.querySelectorAll('.dialogue-suggest-actions button')).map(function(item) {
+    return { el: item, label: item.textContent };
+  }) : [];
+  restore.forEach(function(item) { item.el.disabled = true; });
+  if (button) button.textContent = '正在保存…';
   try {
     await decideDialogueSuggestion(id, 'confirm', payload);
-    await reloadDialogueThread();
   } catch (error) {
     showToast((error && error.message) || '保存失败，内容已保留', 'error');
-    if (button) { button.disabled = false; button.textContent = dialogueSuggestionButtonLabel(type); }
+    if (dialogueSuggestionErrorIsStale(error)) {
+      try { await reloadDialogueThread(); } catch (reloadError) {}
+      refreshDialogueSuggestionViews();
+    }
+    restoreDialogueSuggestionButtons(restore);
+    return;
+  }
+  try {
+    await reloadDialogueThread();
+    refreshDialogueSuggestionViews();
+  } catch (reloadError) {
+    showToast('已保存，但对话刷新失败，请重试', 'warning');
+    restoreDialogueSuggestionButtons(restore);
   }
 }
 
-function dialogueSuggestionButtonLabel(type) {
-  if (type === 'task') return '创建待办';
+function dialogueSuggestionButtonLabel(type, editing) {
+  if (type === 'task') return editing ? '保存改期' : '创建待办';
   if (type === 'contact') return '保存联系人';
   if (type === 'profile') return '保存资料';
   return '保存记录';
@@ -2984,7 +3317,14 @@ async function ignoreDialogueSuggestion(id) {
   try {
     await decideDialogueSuggestion(id, 'ignore', {});
     await reloadDialogueThread();
-  } catch (error) { showToast((error && error.message) || '忽略失败', 'error'); }
+    refreshDialogueSuggestionViews();
+  } catch (error) {
+    showToast((error && error.message) || '忽略失败', 'error');
+    if (dialogueSuggestionErrorIsStale(error)) {
+      try { await reloadDialogueThread(); } catch (reloadError) {}
+      refreshDialogueSuggestionViews();
+    }
+  }
 }
 
 function dialogueCustomerMemoryHtml() {
@@ -2993,24 +3333,33 @@ function dialogueCustomerMemoryHtml() {
   var rows = active.length ? active.map(function(item) {
     return '<div class="dialogue-memory-row" data-memory-id="' + escapeHtml(item.id) + '">' +
       '<textarea rows="2" data-memory-edit="' + escapeHtml(item.id) + '" aria-label="长期记忆">' + escapeHtml(item.content) + '</textarea>' +
-      '<div class="dialogue-memory-actions"><button type="button" class="dialogue-link-btn" onclick="saveDialogueMemory(\'' + escapeHtml(item.id) + '\')">保存修改</button>' +
+      '<div class="dialogue-memory-actions"><button type="button" class="dialogue-link-btn" onclick="saveDialogueMemory(\'' + escapeHtml(item.id) + '\')">保存</button>' +
       '<button type="button" class="dialogue-link-btn" onclick="deleteDialogueMemory(\'' + escapeHtml(item.id) + '\')">删除</button></div>' +
     '</div>';
-  }).join('') : '<p class="dialogue-memory-empty">还没有确认的长期记忆</p>';
+  }).join('') : '<p class="dialogue-memory-empty">暂无记忆</p>';
   return '<section class="dialogue-memory-panel" aria-label="长期记忆">' +
-    '<div class="dialogue-memory-head"><b>长期记忆</b><button type="button" class="dialogue-link-btn" onclick="toggleDialogueMemoryPanel()">收起</button></div>' +
+    '<div class="dialogue-memory-head"><b>长期记忆</b><button type="button" class="dialogue-link-btn" onclick="toggleDialogueMemoryPanel()" aria-label="收起" title="收起">' + uiIcon('close') + '</button></div>' +
     (dialogueCustomerStateError ? '<div class="dialogue-inline-error" role="alert">记忆读取失败，请刷新重试。</div>' : '') +
     '<div class="dialogue-memory-list">' + rows + '</div>' +
-    '<div class="dialogue-memory-new"><textarea id="newDialogueMemory" rows="2" aria-label="新记忆" placeholder="重要事实、偏好、承诺或关键决定"></textarea>' +
+    '<div class="dialogue-memory-new"><textarea id="newDialogueMemory" rows="2" aria-label="新记忆" placeholder="新记忆"></textarea>' +
       '<button type="button" class="btn btn-sm" onclick="createDialogueMemory()">添加记忆</button></div>' +
   '</section>';
 }
 
+// Keep the editor independent of the message list and its unfinished suggestions.
+function syncDialogueMemoryPanel() {
+  var slot = document.getElementById('dialogueMemorySlot');
+  if (!slot) return;
+  var button = document.querySelector('.dialogue-thread-tools [onclick="toggleDialogueMemoryPanel()"]');
+  if (button) button.setAttribute('aria-expanded', String(dialogueMemoryPanelOpen));
+  if (dialogueMemoryPanelOpen) setHtmlIfChanged(slot, dialogueCustomerMemoryHtml(), { silent: true });
+  else if (slot.contains(document.activeElement) && button) button.focus({ preventScroll: true });
+  slot.hidden = !dialogueMemoryPanelOpen;
+}
+
 function toggleDialogueMemoryPanel() {
   dialogueMemoryPanelOpen = !dialogueMemoryPanelOpen;
-  renderDialogueThread();
-  var button = document.querySelector('.dialogue-thread-tools [onclick="toggleDialogueMemoryPanel()"]');
-  if (button) button.setAttribute('aria-expanded', dialogueMemoryPanelOpen ? 'true' : 'false');
+  syncDialogueMemoryPanel();
 }
 
 async function saveDialogueMemory(id) {
@@ -3125,22 +3474,21 @@ function startDialogueNote() {
 
 function dialogueNoteComposerHtml() {
   if (dialogueNeedsWorkbuddy() && dialogueWorkbuddyView() !== 'ready') return '';
-  return dialogueComposerFormHtml({ label: '对助手说', rows: 3, submitLabel: '发送', placeholder: '' });
+  return dialogueComposerFormHtml({ label: '记录', rows: 3, submitLabel: '发送', placeholder: '' });
 }
 
 function dialogueNoteHtml() {
   return '<article class="dialogue-thread dialogue-thread--note">' +
     '<header class="dialogue-thread-head">' +
-      '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回对话列表" data-tip="返回对话列表">' + uiIcon('back') + '</button>' +
+      '<button type="button" class="dialogue-back" onclick="showDialogueList()" aria-label="返回列表" data-tip="返回列表">' + uiIcon('back') + '</button>' +
       '<div class="dialogue-thread-titles">' +
-        '<div class="dialogue-thread-title">' + (window.trosaDesktop?.isDesktop ? '问助手' : '和助手说') + '</div>' +
-        '<div class="dialogue-thread-sub"><span>' + (window.trosaDesktop?.isDesktop ? '记录沟通，或请助手处理客户事务' : '说说今天和客户聊了什么，或者要助手帮你办哪一家的事') + '</span></div>' +
+        '<div class="dialogue-thread-title">记录</div>' +
       '</div>' +
     '</header>' +
     '<div class="dialogue-messages" id="dialogueMessages">' +
-      '<label class="dialogue-note-drop" for="dialogueAttachInput">' +
-        (typeof handIcon === 'function' ? handIcon('message', { cls: 'hi-id dialogue-note-art' }) : '') +
-        '<span class="dialogue-note-drop-title">' + (window.trosaDesktop?.isDesktop ? '粘贴、拖入或选择附件' : '粘贴、拖入或点这里选截图、文件') + '</span>' +
+      '<label class="dialogue-note-drop" for="dialogueAttachInput" title="添加附件" aria-label="添加附件">' +
+        (window.trosaDesktop?.isDesktop ? emptyIllustration('timeline') :
+          (typeof handIcon === 'function' ? handIcon('message', { cls: 'hi-id dialogue-note-art' }) : '') + '<span class="dialogue-note-drop-title">粘贴、拖入或点这里选截图、文件</span>') +
       '</label>' +
     '</div>' +
     dialogueNoteComposerHtml() +
@@ -3175,7 +3523,7 @@ async function submitDialogueNote() {
   if (notePage) notePage.classList.remove('dialogue-note-open');
   dialogueDraft = '';
   dialogueAttachments = [];
-  showToast('已发给助手', 'success');
+  showToast('已发送', 'success');
   var created = data && data.thread && data.thread.id;
   await loadDialogue();
   if (created) await selectDialogueThread(created, { keepList: true });
@@ -3255,7 +3603,7 @@ async function submitDialogueReply(event) {
   dialogueClearDraft(threadId);
   // 发出去就留在这条对话里看「处理中」，不跳走；想换一条，右上角有「下一条等你」。
   var answered = !!(sent && sent.answered);
-  if (!answered) showToast(closed ? '已重新打开，助手在处理' : '已收到', 'success');
+  if (!answered) showToast(closed ? '已重新打开' : '已收到', 'success');
   if (sent && sent.thread) {
     dialogueThread = Object.assign({}, dialogueThread, sent.thread);
     reconcileDialogueListEntry(dialogueThread);
@@ -3318,7 +3666,7 @@ async function undoDialogueArchive(threadId, seenRevision) {
     }
     reconcileDialogueListEntry(Object.assign({}, data.thread, dialogueThread && dialogueThread.id === threadId ? dialogueThread : {}));
   }
-  showToast('已恢复，放回「等你」', 'success');
+  showToast('已恢复', 'success');
   await loadDialogue({ quiet: true });
   if (dialogueSelectedId === threadId) await selectDialogueThread(threadId, { keepList: true });
 }
@@ -3454,8 +3802,9 @@ async function reloadDialogueThread() {
   await selectDialogueThread(dialogueSelectedId, { keepList: true });
 }
 
-function moveDialogueSelection(delta) {
+function moveDialogueSelection(delta, stayInList) {
   var list = orderedDialogueThreads();
+  if (window.trosaDesktop?.isDesktop) list = dialogueVisibleThreads(list);
   if (!list.length) return;
   var index = -1;
   for (var i = 0; i < list.length; i++) { if (list[i].id === dialogueSelectedId) { index = i; break; } }
@@ -3463,13 +3812,13 @@ function moveDialogueSelection(delta) {
   if (next < 0) next = 0;
   if (next > list.length - 1) next = list.length - 1;
   if (index >= 0 && next === index) { focusDialogueList(); return; }
-  selectDialogueThread(list[next].id, { focusList: true });
+  selectDialogueThread(list[next].id, { focusList: true, auto: !!stayInList });
 }
 
 function dialogueKeydown(event) {
   var page = document.getElementById('page-dialogue');
   if (!page || !page.classList.contains('active')) return;
-  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
   if (document.querySelector('.modal-overlay.show')) return;
   if (event.key === 'Escape') {
     if (isTypingTarget(event.target)) { event.target.blur(); event.preventDefault(); return; }
@@ -3477,23 +3826,47 @@ function dialogueKeydown(event) {
     return;
   }
   if (isTypingTarget(event.target)) return;
+  if (window.trosaDesktop?.isDesktop && !event.shiftKey && !event.isComposing &&
+      !event.target.closest?.('button,a,summary,[role="menu"]')) {
+    var listMode = desktopInboxNarrow() && !page.classList.contains('dialogue-thread-open');
+    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+        (listMode || event.target.closest?.('.dialogue-list') || (desktopSelectedQuestion() && !desktopInboxNarrow()))) {
+      event.preventDefault();
+      moveDialogueSelection(event.key === 'ArrowDown' ? 1 : -1, listMode);
+      return;
+    }
+    if (listMode && event.key === 'Enter' && event.target.dataset.dialogueId) {
+      event.preventDefault();
+      if (!event.repeat) selectDialogueThread(event.target.dataset.dialogueId);
+      return;
+    }
+    if (event.key === 'Enter' && !event.repeat && !listMode && isDesktopInboxLetter(desktopSelectedQuestion())) {
+      event.preventDefault();
+      document.querySelector('#dialogueThreadPane .inbox-record-btn')?.click();
+      return;
+    }
+  }
   if (event.key === 'j' || event.key === 'J') { event.preventDefault(); moveDialogueSelection(1); return; }
   if (event.key === 'k' || event.key === 'K') { event.preventDefault(); moveDialogueSelection(-1); return; }
-  if (event.key === 'Enter') { event.preventDefault(); focusDialogueReply(); }
+  if (event.key === 'Enter' && !event.target.closest?.('button,a')) {
+    event.preventDefault();
+    if (isDesktopQuestion(dialogueSelectedId)) selectDialogueThread(dialogueSelectedId);
+    else focusDialogueReply();
+  }
 }
 document.addEventListener('keydown', dialogueKeydown);
 
 function updateTodayDialogueEntry() {
   var entry = document.getElementById('todayDialogueEntry');
   if (!entry) return;
-  var count = dialogueAwaitingCount();
+  var count = dialoguePendingCount();
   var countEl = document.getElementById('todayDialogueCount');
   var labelEl = document.getElementById('todayDialogueLabel');
   if (countEl) setWritten(countEl, count);
-  if (labelEl) labelEl.textContent = '条对话等你回复';
+  if (labelEl) labelEl.textContent = window.trosaDesktop?.isDesktop ? '待处理' : '条对话等你回复';
   // 没有等你回复的对话时整块不出现：没在用对话的成员看到的就是普通 CRM。
   entry.hidden = !count;
-  entry.setAttribute('aria-label', count + ' 条对话等你回复');
+  entry.setAttribute('aria-label', count + (window.trosaDesktop?.isDesktop ? ' 项待处理' : ' 条对话等你回复'));
 }
 
 function openTodayDialogueEntry() { switchPage('dialogue'); }

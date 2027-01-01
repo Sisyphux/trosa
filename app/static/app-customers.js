@@ -69,9 +69,30 @@ function toggleCustomerFilters() {
   var panel = document.getElementById('customerAdvancedFilters');
   if (panel) {
     panel.hidden = !panel.hidden;
+    if (window.trosaDesktop?.isDesktop) {
+      if (panel.hidden) {
+        document.querySelector('[popovertarget="desktopListActions"]')?.focus({ preventScroll: true });
+      } else {
+        var slot = document.getElementById('ledgerToolsSlot');
+        if (slot) slot.scrollTop = 0;
+        document.getElementById('filterCountry').focus({ preventScroll: true });
+      }
+    }
     document.querySelectorAll('[onclick="toggleCustomerFilters()"]').forEach(function(button) {
       button.setAttribute('aria-expanded', String(!panel.hidden));
     });
+  }
+}
+
+function customerFilterKeydown(event) {
+  if (!window.trosaDesktop?.isDesktop || event.isComposing || event.keyCode === 229) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    toggleCustomerFilters();
+  } else if (event.key === 'Enter' && event.target.matches('input[type=text], input[type=number]')) {
+    event.preventDefault();
+    applyCustomerFilters();
   }
 }
 
@@ -127,8 +148,10 @@ function renderCustomerActiveFilters(filters) {
       '<button type="button" class="customer-search-chip-clear" aria-label="清除搜索" onclick="clearCustomerSearch()">×</button></span>'
     : '';
   var filterChips = (filters || []).map(function(item) { return '<span>' + escapeHtml(item) + '</span>'; }).join('');
-  var clearButton = window.trosaDesktop?.isDesktop && filterChips
-    ? '<button type="button" class="customer-clear-filters" onclick="clearCustomerFilters()">清除筛选</button>' : '';
+  var filterCount = Object.keys(customerFilters || {}).filter(function(key) { return customerFilters[key] !== ''; }).length;
+  if (window.trosaDesktop?.isDesktop && filterCount && !filterChips) filterChips = '<span>筛选 · ' + filterCount + '</span>';
+  var clearButton = window.trosaDesktop?.isDesktop && filterCount
+    ? '<button type="button" class="customer-clear-filters" aria-label="清除筛选" title="清除筛选" onclick="clearCustomerFilters()">' + uiIcon('close') + '</button>' : '';
   element.innerHTML = searchChip + filterChips + clearButton;
 }
 
@@ -213,13 +236,15 @@ var LEDGER_VIEWS = [
 var LEDGER_FLAG_OVERDUE = 1, LEDGER_FLAG_NO_NEXT = 2, LEDGER_FLAG_WAITING = 4, LEDGER_FLAG_SILENT = 8, LEDGER_FLAG_CONTACT = 16;
 var LEDGER_BLOCK = 50;
 var LEDGER_WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+var ledgerController;
 var LD = {
-  ready: false, state: 'loading', error: null, view: 'all', query: '', token: 0,
+  ready: false, state: 'loading', error: null, view: 'all', query: '', token: 0, appliedToken: 0,
   total: 0, counts: null, segments: [], today: '', hints: {},
   order: [], flags: [], days: [], pos: {},
   items: [], offs: new Float64Array(1), itemOfPos: [], segOfItem: [],
   rows: {}, blocks: {}, cur: null, nodes: {}, erow: 70, hrow: 76,
-  raf: 0, fetchTimer: 0, lensTimer: 0, lensPos: -1, dragging: false, refreshing: false
+  raf: 0, fetchTimer: 0, lensTimer: 0, lensPos: -1, dragging: false, refreshing: false,
+  inflight: null, returnState: null
 };
 
 function isLedgerView(view) {
@@ -235,6 +260,15 @@ function setCustomerMode(mode) {
   var shared = ledgerEl('customerSharedTools');
   var slot = ledgerEl('ledgerToolsSlot');
   var legacyList = ledgerEl('customerLegacyList');
+  // 添加客户与列表操作坐在台账工具栏里；手动排序 / 已归档沿用页头。
+  var shelf = page && page.querySelector('.customer-command-shelf');
+  var workbar = page && page.querySelector('.customer-page-workbar');
+  var head = ledgerEl('ledgerRoom') && ledgerEl('ledgerRoom').querySelector('.ld-head');
+  var viewsRow = head && head.querySelector('.ld-views-row');
+  if (shelf && workbar && head) {
+    if (mode === 'ledger' && shelf.parentNode !== head) head.insertBefore(shelf, viewsRow || null);
+    else if (mode !== 'ledger' && shelf.parentNode !== workbar) workbar.appendChild(shelf);
+  }
   if (!shared || !slot || !legacyList) return;
   if (mode === 'ledger' && shared.parentNode !== slot) slot.appendChild(shared);
   else if (mode !== 'ledger' && shared.parentNode !== legacyList.parentNode) legacyList.parentNode.insertBefore(shared, legacyList);
@@ -296,11 +330,26 @@ function ledgerInit() {
     var action = event.target.closest('[data-ld-act]');
     if (!action) return;
     var name = action.dataset.ldAct;
-    if (name === 'retry') loadLedger();
-    else if (name === 'retry-rows') { LD.blocks = {}; ledgerNotice(''); ledgerEnsureRows(); }
+    if (name === 'retry') {
+      var retried = loadLedger();
+      if (retried && retried.then) retried.then(function() {
+        if (currentPage !== 'customers') return;
+        var again = ledgerEl('ledgerState').querySelector('[data-ld-act="retry"]');
+        if (again) again.focus({ preventScroll: true });
+        else if (LD.state === 'ok' && ledgerEl('ledgerScroll')) ledgerEl('ledgerScroll').focus({ preventScroll: true });
+      });
+    }
+    else if (name === 'retry-rows') {
+      var keepFocus = document.activeElement === action;
+      LD.blocks = {}; ledgerNotice(''); ledgerEnsureRows();
+      if (keepFocus) ledgerEl('ledgerScroll').focus({ preventScroll: true });
+    }
     else if (name === 'clear-search') { clearCustomerSearch(); var box = ledgerEl('ledgerSearch'); if (box) box.focus(); }
     else if (name === 'clear-filters') clearCustomerFilters();
-    else if (name === 'all-view') setCustomerView('all');
+    else if (name === 'all-view') {
+      setCustomerView('all');
+      ledgerEl('ledgerScroll').focus({ preventScroll: true });
+    }
     else if (name === 'add') openAddCustomerModal();
     else if (name === 'open') ledgerOpen(Number(action.dataset.id));
     else if (name === 'archive') ledgerArchive(Number(action.dataset.id));
@@ -312,36 +361,56 @@ function ledgerInit() {
   var input = ledgerEl('ledgerSearch');
   var timer = 0;
   var composing = false;
-  // Run the search for whatever is in the box right now; resolves once the list is current.
-  var searchNow = function() {
+  var intent = 0, pending;
+  function cancelSearch() {
+    ++intent;
     clearTimeout(timer);
+    if (pending && pending.token === LD.token) ledgerController?.abort();
+    pending = null;
+  }
+  function searchNow() {
+    clearTimeout(timer);
+    var query = input.value.trim();
     var global = ledgerEl('globalPageSearch');
     if (global) global.value = input.value;
     customerPage = 1;
-    return loadLedger();
-  };
-  var schedule = function() {
+    if (pending && pending.query === query && pending.token === LD.token) return pending.promise;
+    // 视图切换或回车已经为同一个词发起读取：等它的结果，不再重复取一次。
+    if (LD.inflight && LD.inflight.token === LD.token && LD.inflight.query === query && LD.inflight.view === customerView) return LD.inflight.promise;
+    if (LD.appliedToken === LD.token && LD.state === 'ok' && LD.query === query && LD.view === customerView && !LD.refreshing) {
+      ledgerEnsureRows();
+      return Promise.resolve(LD.order[0]);
+    }
+    var promise = loadLedger();
+    pending = { query: query, token: LD.token, promise: promise };
+    promise.finally(function() { if (pending?.promise === promise) pending = null; });
+    return promise;
+  }
+  function schedule() {
+    cancelSearch();
+    // 词一改就同步给路由和列表状态：紧接着切筛选、回车，读到的都是最新的词。
+    var global = ledgerEl('globalPageSearch');
+    if (global) global.value = input.value;
     ledgerEl('ledgerSearchBox').classList.toggle('has-text', !!input.value);
-    clearTimeout(timer);
-    // While a pinyin/kana IME is composing, the box holds half-typed syllables
-    // ("a si ta"); searching them makes the list flicker through wrong results.
-    if (composing) return;
-    timer = setTimeout(searchNow, 220);
-  };
-  input.addEventListener('compositionstart', function() { composing = true; clearTimeout(timer); });
+    if (!composing) timer = setTimeout(searchNow, window.trosaDesktop?.isDesktop ? 130 : 220);
+  }
+  input.addEventListener('blur', function() { ++intent; });
+  input.addEventListener('compositionstart', function() { composing = true; cancelSearch(); });
   input.addEventListener('compositionend', function() { composing = false; schedule(); });
   input.addEventListener('input', function(event) {
     if (event.isComposing) composing = true;
     schedule();
   });
   input.addEventListener('keydown', function(event) {
-    if (event.isComposing || event.keyCode === 229) return;
+    if (composing || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       scroll.focus({ preventScroll: true });
     } else if (event.key === 'Enter') {
       event.preventDefault();
+      if (event.repeat) return;
       // Searching for a name and pressing Enter opens the best match; with an empty box it just enters the list.
+      var openIntent = ++intent;
       var query = input.value.trim();
       if (!query) { scroll.focus({ preventScroll: true }); return; }
       rememberRecentSearchTerm(input.value);
@@ -349,12 +418,15 @@ function ledgerInit() {
       var global = ledgerEl('globalPageSearch');
       if (global) global.value = input.value;
       // The list already answers this exact query: open the best match without searching again.
-      if (LD.query === query && LD.state === 'ok' && !LD.refreshing && ledgerEl('ledgerNotice').hidden && LD.order.length) {
+      if (LD.appliedToken === LD.token && LD.query === query && LD.state === 'ok' && !LD.refreshing && ledgerEl('ledgerNotice').hidden && LD.order.length) {
         ledgerOpen(LD.order[0]);
         return;
       }
-      searchNow().then(function() {
-        if (ledgerEl('ledgerSearch').value.trim() === LD.query && ledgerEl('ledgerNotice').hidden && LD.state === 'ok' && LD.order.length) ledgerOpen(LD.order[0]);
+      var result = searchNow();
+      var token = LD.token;
+      result.then(function(firstId) {
+        if (firstId != null && openIntent === intent && token === LD.token &&
+            input.value.trim() === query && LD.query === query) ledgerOpen(firstId);
       });
     } else if (event.key === 'Escape') {
       event.preventDefault();
@@ -369,9 +441,78 @@ function ledgerInit() {
   });
   window.addEventListener('resize', function() {
     if (currentPage !== 'customers' || !isLedgerView(customerView)) return;
-    ledgerFit();
-    ledgerLayout(true);
+    ledgerReflow();
   });
+  // 详情关掉后把列表接回原处：同一行、同一个滚动锚点、同一个焦点。
+  var modal = document.getElementById('customerEditModal');
+  if (modal && window.MutationObserver) {
+    var wasOpen = modal.classList.contains('show');
+    new MutationObserver(function() {
+      var open = modal.classList.contains('show');
+      if (wasOpen && !open) requestAnimationFrame(function() { requestAnimationFrame(ledgerRestoreReturn); });
+      wasOpen = open;
+    }).observe(modal, { attributes: true, attributeFilter: ['class'] });
+  }
+}
+
+// 以“顶部可见条目 + 行内偏移”记滚动锚点：行高或窗口高度变化后仍落在同一行。
+function ledgerAnchor(top) {
+  if (!LD.items.length) return null;
+  var at = ledgerFind(Math.max(0, top));
+  return { item: at, offset: Math.max(0, top - LD.offs[at]) };
+}
+
+function ledgerReflow() {
+  var scroll = ledgerEl('ledgerScroll');
+  if (!LD.items.length) { ledgerFit(); ledgerLayout(true, 0); return; }
+  var top = scroll.scrollTop;
+  var anchor = ledgerAnchor(top);
+  var erow = LD.erow, hrow = LD.hrow;
+  ledgerFit();
+  ledgerMeasure();
+  ledgerLayout(true, 0);
+  var target = LD.erow === erow && LD.hrow === hrow ? top : LD.offs[anchor.item] + anchor.offset;
+  scroll.scrollTop = Math.max(0, Math.min(target, Math.max(0, LD.offs[LD.items.length] - scroll.clientHeight)));
+  ledgerPaint();
+  if (LD.returnState) {
+    LD.returnState.top = scroll.scrollTop;
+    LD.returnState.anchor = ledgerAnchor(scroll.scrollTop);
+    LD.returnState.height = scroll.clientHeight;
+  }
+}
+
+function ledgerRememberReturn(id) {
+  var scroll = ledgerEl('ledgerScroll');
+  if (!scroll) return;
+  var active = document.activeElement;
+  LD.returnState = {
+    id: id, view: customerView, query: LD.query, cur: LD.cur,
+    top: scroll.scrollTop, anchor: ledgerAnchor(scroll.scrollTop), height: scroll.clientHeight,
+    erow: LD.erow, hrow: LD.hrow,
+    focus: active && active !== document.body && active !== document.documentElement ? active : null
+  };
+}
+
+function ledgerRestoreReturn() {
+  var state = LD.returnState;
+  LD.returnState = null;
+  if (!state || currentPage !== 'customers' || !isLedgerView(customerView) || LD.state !== 'ok') return;
+  if (customerView !== state.view) return;
+  var scroll = ledgerEl('ledgerScroll');
+  if (!scroll || !LD.items.length) return;
+  var target = state.erow === LD.erow && state.hrow === LD.hrow && state.height === scroll.clientHeight
+    ? state.top
+    : (state.anchor && LD.offs[state.anchor.item] != null ? LD.offs[state.anchor.item] + state.anchor.offset : state.top);
+  target = Math.max(0, Math.min(target, Math.max(0, LD.offs[LD.items.length] - scroll.clientHeight)));
+  if (Math.abs(scroll.scrollTop - target) > 1) {
+    scroll.scrollTop = target;
+    ledgerPaint();
+  }
+  if (LD.pos[state.cur] != null && LD.cur !== state.cur) ledgerSetCursor(state.cur, { noReveal: true });
+  if (state.focus && state.focus.isConnected && document.activeElement !== state.focus &&
+      !document.querySelector('.modal-overlay.show')) {
+    state.focus.focus({ preventScroll: true });
+  }
 }
 
 function ledgerFit() {
@@ -397,12 +538,15 @@ function ledgerCriteria() {
   return !!(getCustomerSearchQuery() || Object.keys(customerFilters || {}).some(function(key) { return customerFilters[key] !== ''; }));
 }
 
-async function loadLedger(options) {
+function loadLedger(options) {
   options = options || {};
   ledgerInit();
   _pageDataLoadedAt = Date.now();
   syncCustomersRoute();
   var token = ++LD.token;
+  ledgerController?.abort();
+  ledgerController = new AbortController();
+  var signal = ledgerController.signal;
   LD.view = customerView;
   LD.query = getCustomerSearchQuery();
   var scroll = ledgerEl('ledgerScroll');
@@ -417,21 +561,30 @@ async function loadLedger(options) {
   else LD.refreshing = true;
   scroll.setAttribute('aria-busy', 'true');
   ledgerNotice('');
+  var promise = ledgerFetch(token, signal, keep, hadContent);
+  LD.inflight = { token: token, query: LD.query, view: LD.view, promise: promise };
+  return promise;
+}
+
+async function ledgerFetch(token, signal, keep, hadContent) {
+  var scroll = ledgerEl('ledgerScroll');
   try {
     var params = new URLSearchParams({ view: customerView });
     if (LD.query) params.set('search', LD.query);
     Object.keys(customerFilters || {}).forEach(function(key) { if (customerFilters[key] !== '') params.set(key, customerFilters[key]); });
     if (new URLSearchParams(window.location.search).get('motion_state') === 'customer_error') throw new Error('QA simulated customer failure');
-    var data = await api('/api/customers/ledger?' + params.toString(), { silentError: true });
-    if (token !== LD.token) return;
+    var data = await api('/api/customers/ledger?' + params.toString(), { silentError: true, signal: signal });
+    if (token !== LD.token || signal.aborted) return;
     if (data === null) {
       var expired = new Error('登录已过期');
       expired.kind = 'auth';
       throw expired;
     }
     ledgerApply(data, keep);
+    LD.appliedToken = token;
+    return LD.order[0];
   } catch (error) {
-    if (token !== LD.token) return;
+    if (token !== LD.token || signal.aborted) return;
     LD.refreshing = false;
     if (hadContent) {
       ledgerNotice('刷新失败，显示的是上一次读取的客户。', true);
@@ -440,6 +593,8 @@ async function loadLedger(options) {
       ledgerShowState('error');
     }
     scroll.setAttribute('aria-busy', 'false');
+  } finally {
+    if (LD.inflight && LD.inflight.token === token) LD.inflight = null;
   }
 }
 
@@ -488,6 +643,10 @@ function ledgerApply(data, keep) {
   LD.cur = keep && keep.cur != null && LD.pos[keep.cur] != null ? keep.cur : (keep ? fallback : LD.order[0]);
   LD.archiveFallback = null;
   ledgerLayout(true, keep ? keep.top : 0);
+  if (LD.query && window.trosaDesktop?.isDesktop) {
+    clearTimeout(LD.fetchTimer);
+    ledgerEnsureRows();
+  }
 }
 
 function ledgerBuildItems() {
@@ -572,7 +731,7 @@ function ledgerDue(row) {
   var days = row.next_task_days;
   var parts = String(row.next_task_date).split('-');
   var date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-  var short = (date.getMonth() + 1) + '/' + date.getDate();
+  var short = window.trosaDesktop?.isDesktop ? (date.getMonth() + 1) + '月' + date.getDate() + '日' : (date.getMonth() + 1) + '/' + date.getDate();
   if (days === null || days === undefined) return { text: short, cls: 'later' };
   if (days < 0) return { text: '逾期 ' + (-days) + ' 天', cls: 'over' };
   if (days === 0) return { text: '今天', cls: 'soon' };
@@ -582,11 +741,16 @@ function ledgerDue(row) {
 }
 
 function ledgerGroupHtml(segment) {
-  var parts = ['<b>' + segment.count + ' 家</b>'];
+  var parts = ['<b>' + segment.count + (window.trosaDesktop?.isDesktop ? '' : ' 家') + '</b>'];
   if (segment.overdue) parts.push('<span class="ld-over">' + statusGlyph('alert', '逾期 ' + segment.overdue + ' 家', segment.overdue) + '</span>');
   if (segment.waiting) parts.push(statusGlyph('wait', '等待回复 ' + segment.waiting + ' 家', segment.waiting));
   if (segment.no_next && !window.trosaDesktop?.isDesktop) parts.push(statusGlyph('none', '尚无下一步 ' + segment.no_next + ' 家', segment.no_next));
   if (segment.silent) parts.push(statusGlyph('clock', '长期未联系 ' + segment.silent + ' 家', segment.silent));
+  if (window.trosaDesktop?.isDesktop) {
+    var group = segment.label === '最近联系' && LD.segments.length === 1 ? '客户' : segment.label;
+    return '<span class="ld-identity"><span class="ld-gl">' + escapeHtml(group) + '</span><span class="ld-gr">' + parts.join(' · ') +
+      '</span></span><span class="ld-col-next">下一步</span><span class="ld-col-last">最近联系</span>';
+  }
   return '<span class="ld-gl">' + escapeHtml(segment.label) + '</span><span class="ld-gr">' + parts.join(' · ') + '</span>';
 }
 
@@ -598,29 +762,44 @@ function ledgerDuplicateHtml(id) {
   return '<span class="ld-dup">另有 ' + hint.count + ' 条同名记录' + tail + '</span>';
 }
 
+// 选中行公司名下的那一笔：起笔略重、行笔轻提、收笔出锋。只在选中移动时从左写到右。
+var LEDGER_INK = '<svg class="ld-ink" viewBox="0 0 120 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M1.4 4.6C3.6 2.2 9.5 1.7 19 2.4C40 3.6 62 2.3 84 2.7C98 2.9 110 2.6 119 1.9C112 3.9 100 4.6 86 4.8C62 5.1 40 5.4 22 5.3C13 5.2 5.5 5.9 1.4 4.6Z"/></svg>';
+
 function ledgerRowHtml(row) {
   var due = ledgerDue(row);
   var query = LD.query;
   var company = row.company || '未命名公司';
   var what = row.days === null ? '' : (row.waiting_reply ? statusGlyph('wait', '等待回复') : (row.has_contact ? statusGlyph('done', '已有联系') : statusGlyph('none', '未获回复')));
+  if (window.trosaDesktop?.isDesktop && row.has_contact && !row.waiting_reply) what = '';
   var shownCountry = countryDisplayName(row.country);
   var cf = [shownCountry, row.field, customerSourceLabel(row.source)].filter(Boolean).join(' · ') || (window.trosaDesktop?.isDesktop ? '' : '—');
   var cfTitle = row.country && shownCountry !== String(row.country).trim() ? ' title="' + escapeHtml(row.country) + '"' : '';
   var dup = ledgerDuplicateHtml(row.id);
-  var snippet;
+  var snippet = '';
+  var isHit = false;
   // A company-name hit is already shown (and marked) on the line above; say where else it matched.
-  if (row.match && query && row.match.indexOf('公司名称 · ') !== 0) snippet = '命中 · ' + highlightSearchText(row.match, query);
-  else if (row.activity_snippet || row.activity_kind) snippet = escapeHtml([row.activity_kind, row.activity_snippet].filter(Boolean).join(' · '));
-  else snippet = window.trosaDesktop?.isDesktop ? '' : '尚无沟通记录';
+  if (row.match && query && row.match.indexOf('公司名称 · ') !== 0) {
+    var cut = row.match.indexOf(' · ');
+    var hitKind = cut > 0 ? row.match.slice(0, cut) : '';
+    var hitValue = cut > 0 ? row.match.slice(cut + 3) : row.match;
+    snippet = '<span class="ld-hit-k">' + escapeHtml(window.trosaDesktop?.isDesktop ? hitKind || '匹配' : '匹配' + hitKind) + '</span><span class="ld-hit-v">' + highlightSearchText(hitValue, query) + '</span>';
+    isHit = true;
+  } else if (row.activity_snippet || row.activity_kind) {
+    snippet = escapeHtml([row.activity_kind, row.activity_snippet].filter(Boolean).join(' · '));
+  } else if (!window.trosaDesktop?.isDesktop) {
+    snippet = '尚无沟通记录';
+  }
   var next = row.next_task_date
     ? '<span class="ld-nx ' + (due.cls === 'over' ? 'is-over' : '') + '"><em>' +
-        (due.cls === 'over' ? statusGlyph('alert', due.text, (-row.next_task_days) + ' 天') : escapeHtml(due.text)) +
-        '</em> · ' + escapeHtml(row.next_task_title || '已安排') + '</span>'
+        (due.cls === 'over' ? statusGlyph('alert', due.text, due.text) : escapeHtml(due.text)) +
+        '</em><span class="ld-nx-t" title="' + escapeHtml(row.next_task_title || '') + '">' + escapeHtml(row.next_task_title || '已安排') + '</span></span>'
     : '<span class="ld-nx is-none">' + statusGlyph('none', '尚无下一步') + '</span>';
   return '<i class="ld-lit"></i>' +
-    '<div class="ld-l1"><span class="ld-co" title="' + escapeHtml(company) + '">' + highlightSearchText(company, query) + '</span>' + dup + '<i class="ld-lead"></i>' +
+    '<div class="ld-l1"><span class="ld-name"><span class="ld-co" title="' + escapeHtml(company) + '">' + highlightSearchText(company, query) + '</span>' + LEDGER_INK + '</span>' + dup +
+    (cf ? '<span class="ld-cf"' + cfTitle + '>' + highlightSearchText(cf, query) + '</span>' : '') +
+    '<i class="ld-lead"></i>' +
     '<span class="ld-wh" title="' + escapeHtml(row.event_date || '尚无沟通记录') + '">' + (window.trosaDesktop?.isDesktop && row.days == null ? '' : escapeHtml(ledgerRelative(row.days))) + (what ? '<i>' + what + '</i>' : '') + '</span></div>' +
-    '<div class="ld-l2"><span class="ld-cf"' + cfTitle + '>' + highlightSearchText(cf, query) + '</span><span class="ld-sn">' + snippet + '</span>' + next + '</div>' +
+    '<div class="ld-l2">' + (snippet ? '<span class="ld-sn' + (isHit ? ' is-hit' : '') + '">' + snippet + '</span>' : '') + next + '</div>' +
     '<div class="ld-row-acts"><button class="ld-open" type="button" tabindex="-1" data-ld-open="' + row.id + '">打开 <kbd>↵</kbd></button>' +
     '<button class="ld-quiet" type="button" tabindex="-1" aria-label="归档客户" data-tip="归档客户" data-ld-archive="' + row.id + '">' + rowGlyph('archive', '归档') + '</button></div>';
 }
@@ -668,7 +847,7 @@ function ledgerFillRow(node, id) {
   var hint = LD.hints[row.id];
   node.setAttribute('aria-label', [row.company,
     hint && hint.count ? '另有 ' + hint.count + ' 条同名记录' : '',
-    countryDisplayName(row.country), ledgerRelative(row.days), due.text].filter(Boolean).join('，'));
+    countryDisplayName(row.country), ledgerRelative(row.days), due.text, row.next_task_title].filter(Boolean).join('，'));
   node.innerHTML = ledgerRowHtml(row);
 }
 
@@ -680,7 +859,7 @@ function ledgerNotice(message, withRetry) {
 }
 
 function ledgerEnsureRows() {
-  if (!LD.items.length) return;
+  if (!LD.items.length || LD.refreshing) return;
   var scroll = ledgerEl('ledgerScroll');
   var top = scroll.scrollTop, height = scroll.clientHeight;
   var first = ledgerFind(Math.max(0, top - 200)), last = ledgerFind(top + height + 200);
@@ -693,7 +872,7 @@ function ledgerEnsureRows() {
 }
 
 async function ledgerLoadBlock(block) {
-  if (LD.blocks[block]) return;
+  if (LD.refreshing || LD.blocks[block]) return;
   var ids = LD.order.slice(block * LEDGER_BLOCK, (block + 1) * LEDGER_BLOCK);
   if (!ids.length) return;
   LD.blocks[block] = 'loading';
@@ -701,7 +880,7 @@ async function ledgerLoadBlock(block) {
   var params = new URLSearchParams({ ids: ids.join(',') });
   if (LD.query) params.set('search', LD.query);
   try {
-    var data = await api('/api/customers/ledger/rows?' + params.toString(), { silentError: true });
+    var data = await api('/api/customers/ledger/rows?' + params.toString(), { silentError: true, signal: ledgerController?.signal });
     if (token !== LD.token) return;
     var rows = (data && data.rows) || [];
     rows.forEach(function(row) { LD.rows[row.id] = row; });
@@ -747,11 +926,23 @@ function ledgerSetCursor(id, options) {
       node.setAttribute('aria-selected', value === id ? 'true' : 'false');
     }
   });
+  if (previous !== id) ledgerInkCursor(ledgerEl('ld-e-' + id));
   if (!options.noReveal) ledgerReveal(LD.itemOfPos[LD.pos[id]]);
   ledgerSyncActive();
   ledgerRunning();
   drawLedgerRuler();
   ledgerDockUpdate();
+}
+
+// 选中移动时，公司名下的那一笔从左到右重新写一遍；快速连按只保留最后一笔，滚动重建的条目直接是写好的终态。
+function ledgerInkCursor(node) {
+  if (!node) return;
+  var scroll = ledgerEl('ledgerScroll');
+  if (scroll) scroll.querySelectorAll('.ld-ink.is-inking').forEach(function(ink) { ink.classList.remove('is-inking'); });
+  var ink = node.querySelector('.ld-ink');
+  if (!ink || !shouldAnimateLists()) return;
+  void ink.getBoundingClientRect();
+  ink.classList.add('is-inking');
 }
 
 function ledgerReveal(itemIndex) {
@@ -772,6 +963,7 @@ function ledgerOpen(id) {
       (contactEditIsDirty() || customerModalIsDirty('customerEditModal'))) {
     ledgerSetCursor(Number(_customerDetailCache.id), { noReveal: true });
   }
+  if (!reader.classList.contains('show') && LD.ready && LD.state === 'ok') ledgerRememberReturn(Number(id));
   openEditModal(id);
 }
 
@@ -788,9 +980,24 @@ async function ledgerArchive(id) {
 }
 
 function ledgerKeydown(event) {
+  // ⌘F / Ctrl+F 与桌面搜索框同义：直接把光标放进列表内的搜索，不抢全局搜索的 / 和 ⌘K。
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+    var box = ledgerEl('ledgerSearch');
+    if (box) { event.preventDefault(); box.focus(); box.select(); }
+    return;
+  }
   if (event.metaKey || event.ctrlKey || event.altKey) return;
-  if (!LD.items.length) return;
   var scroll = ledgerEl('ledgerScroll');
+  if (event.key === 'Escape') {
+    var search = ledgerEl('ledgerSearch');
+    if (search && search.value) {
+      event.preventDefault();
+      search.value = '';
+      search.dispatchEvent(new Event('input'));
+    }
+    return;
+  }
+  if (!LD.items.length) return;
   var perPage = Math.max(4, Math.floor(scroll.clientHeight / LD.erow) - 1);
   var at = LD.cur != null ? LD.pos[LD.cur] : 0;
   var to = null;
@@ -817,8 +1024,12 @@ function ledgerRenderViews() {
   if (!nav) return;
   nav.innerHTML = LEDGER_VIEWS.map(function(view, index) {
     var count = LD.counts && LD.counts[view.id] != null ? LD.counts[view.id] : '–';
-    return '<button type="button" data-view="' + view.id + '" aria-pressed="' + (view.id === customerView ? 'true' : 'false') + '" title="按 ' + (index + 1) + '">' +
-      escapeHtml(view.label) + ' <i>' + count + '</i></button>';
+    // 空视图不占位置；当前选中的视图即使为空也留着，让人看得见筛选停在哪。
+    var zero = (count === 0 || count === '–') && view.id !== customerView;
+    var duplicate = window.trosaDesktop?.isDesktop && (count === '–' ||
+      (LD.segments.length === 1 && count === LD.total && (view.id === customerView || count === LD.counts?.all)));
+    return '<button type="button" data-view="' + view.id + '" aria-pressed="' + (view.id === customerView ? 'true' : 'false') + '" title="' + escapeHtml(view.label) + ' · 按 ' + (index + 1) + '"' + (zero ? ' hidden' : '') + '>' +
+      escapeHtml(view.label) + (duplicate ? '' : ' <i>' + count + '</i>') + '</button>';
   }).join('');
 }
 
@@ -993,6 +1204,20 @@ function ledgerShowState(kind) {
     html = '<div class="ld-st" role="status">' + emptyIllustration('search') + '<h3>' + subject + '</h3>' +
       '<div class="ld-acts">' + (query ? '<button type="button" class="ld-ghost" data-ld-act="clear-search">清除搜索</button>' : '') +
       (Object.keys(customerFilters || {}).some(function(key) { return customerFilters[key] !== ''; }) ? '<button type="button" class="ld-ghost" data-ld-act="clear-filters">清空筛选</button>' : '') + '</div></div>';
+  }
+  if (window.trosaDesktop?.isDesktop) {
+    if (kind === 'loading') {
+      html = '<div class="ld-st ld-st-wait">' + waitHtml('正在读取客户…', 'block') + '</div>';
+    } else if (kind === 'error') {
+      var message = error.title === '客户列表暂时无法加载' ? '加载失败' : error.title;
+      var reason = error.code.replace(/^服务 · 服务/, '服务').replace(/^登录 · 登录/, '登录');
+      html = '<div class="ld-st ld-st-error" role="alert" title="' + escapeHtml(error.code) + '"><h3>' + escapeHtml(message) + '</h3>' +
+        '<p class="ld-code">' + escapeHtml(reason) + '</p>' +
+        '<button type="button" class="ld-retry" data-ld-act="retry">' + uiIcon('refresh') + '<span>重新加载</span></button></div>';
+    } else if (kind === 'empty') {
+      html = '<div class="ld-st">' + emptyIllustration('customers') + '<h3>暂无客户</h3>' +
+        '<button type="button" class="ld-retry" data-ld-act="add">' + uiIcon('plus') + '<span>添加客户</span></button></div>';
+    }
   }
   state.innerHTML = html;
   scroll.scrollTop = 0;

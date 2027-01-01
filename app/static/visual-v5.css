@@ -1224,6 +1224,19 @@ html.performance-priority #trosa #customerEditModal .cw-pool { display: none; }
 /* ---- the focal: the next step ---- */
 #trosa #customerEditModal .cw-focus { position: absolute; left: 50%; top: 44%; transform: translateY(-50%); width: min(640px, 45vw); }
 #trosa #customerEditModal .cw-k { display: block; font-size: .6em; font-weight: 500; letter-spacing: .3em; text-transform: uppercase; color: var(--dl-gold); }
+/* 当前等待单独一行放在最前，下一步在它下面 */
+#trosa #customerEditModal .cw-waitrow { display: flex; align-items: baseline; flex-wrap: wrap; gap: .3rem .9rem; }
+#trosa #customerEditModal .cw-waitrow > .cw-k { margin: 0; flex: 0 0 auto; }
+#trosa #customerEditModal .cw-nextstep { margin-top: 1.1rem; }
+#trosa #customerEditModal .cw-waitrow .cw-waitv {
+  display: inline-flex; align-items: baseline; gap: .45rem;
+  max-width: 100%; min-height: 0; padding: 0; overflow: visible;
+  font-family: var(--room-serif); font-size: 1.05em; line-height: 1.45;
+  white-space: normal; text-align: left; text-overflow: clip;
+}
+#trosa #customerEditModal .cw-waitrow .cw-waitv.is-empty { font-family: var(--dl-sans); font-size: .82em; }
+#trosa #customerEditModal .cw-waitv .cw-wait-ic { width: 14px; height: 14px; flex: none; align-self: center; color: var(--dl-mut); opacity: .85; }
+#trosa #customerEditModal .cw-waitv:hover .cw-wait-ic { color: var(--dl-ink); opacity: 1; }
 #trosa #customerEditModal .cw-h2 {
   margin: .8rem 0 0;
   color: var(--dl-ink);
@@ -1377,7 +1390,8 @@ html.performance-priority #trosa #customerEditModal .cw-pool { display: none; }
 #trosa #customerEditModal .cw-rows { display: flex; flex: 1 1 auto; flex-direction: column; }
 #trosa #customerEditModal .cw-section.is-form > .cw-list,
 #trosa #customerEditModal .cw-section.is-form > .cw-more,
-#trosa #customerEditModal .cw-section.is-form > .cw-foot { display: none; }
+#trosa #customerEditModal .cw-section.is-form > .cw-foot,
+#trosa #customerEditModal .cw-section.is-form > .customer-traits-panel { display: none; }
 
 /* a record row: dim by default, the lit row reads at full contrast */
 #trosa #customerEditModal .cw-row {
@@ -1586,6 +1600,15 @@ html.performance-priority #trosa #customerEditModal .cw-pool { display: none; }
 #trosa #customerEditModal .cw-subk { display: block; margin-bottom: .4rem; font-size: .6em; letter-spacing: .14em; text-transform: uppercase; color: var(--dl-mut); }
 #trosa #customerEditModal .cw-gaps { display: flex; flex-wrap: wrap; gap: .3rem .9rem; font-size: .74em; color: var(--dl-ink-2); }
 #trosa #customerEditModal .cw-gaps .cw-link { border-bottom: 1px solid var(--dl-hair); }
+#trosa #customerEditModal .cw-fill { display: flex; align-items: baseline; flex-wrap: wrap; gap: .3rem .7rem; margin-top: .9rem; padding-top: .7rem; border-top: 1px solid var(--dl-hair-2); }
+#trosa #customerEditModal .cw-fill > .cw-subk { margin: 0; }
+#trosa #customerEditModal .cw-fill .cw-link { font-size: .78em; color: var(--dl-ink-2); border-bottom: 1px solid var(--dl-hair); }
+#trosa #customerEditModal .cw-checks { margin-top: .9rem; color: var(--dl-mut); }
+#trosa #customerEditModal .cw-checks > summary { display: inline-flex; align-items: center; gap: .4rem; min-height: 28px; cursor: pointer; list-style: none; font-size: .78em; color: var(--dl-mut); }
+#trosa #customerEditModal .cw-checks > summary::-webkit-details-marker { display: none; }
+#trosa #customerEditModal .cw-checks > summary::before { content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(-45deg); }
+#trosa #customerEditModal .cw-checks[open] > summary::before { transform: rotate(45deg); }
+#trosa #customerEditModal .cw-checks > .cw-gaps { margin-top: .3rem; padding-left: .9rem; }
 #trosa #customerEditModal .cw-subp { margin: 0; font-size: .76em; line-height: 1.55; color: var(--dl-ink-2); }
 #trosa #customerEditModal .cw-subs { margin: .35rem 0 0; font-size: .68em; line-height: 1.5; color: var(--dl-mut); }
 #trosa #customerEditModal .cw-subs .cw-link { margin-left: .5rem; color: var(--dl-ink-2); border-bottom: 1px solid var(--dl-hair); }

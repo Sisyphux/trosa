@@ -1,17 +1,54 @@
 /* Loaded only by the native shell. */
 #trosa #roomBot, #trosa #roomIndex .room-index-nav, #trosa #roomIndexTitle { display:none !important }
-#trosa #roomTop { min-height:48px; padding-inline:14px; gap:8px }
-#trosa #roomTop .room-key, #trosa #desktopMore {
-  font:inherit; background:none; border:0; border-radius:5px; padding:7px 9px; color:var(--dl-ink); cursor:pointer;
+/* Type and work surfaces shared by the installed desktop views. */
+
+html[data-desktop] #trosa .desktop-nav { display:flex; align-items:center; gap:3px; min-width:0 }
+html[data-desktop] #trosa :is(button,a,input:not(#globalPageSearch),select,textarea:not(#dialogueReplyInput),[tabindex]:not(#globalPageSearch,#dialogueReplyInput)):focus-visible { outline:2px solid var(--dl-ink); outline-offset:2px }
+html[data-desktop] #trosa :is(.room-page,.room-brand) { display:none }
+@media(max-width:700px) {
+  html[data-desktop] #trosa .room-who { display:none !important }
+  html[data-desktop] #trosa #roomTop {gap:3px;padding-inline:8px}
 }
-#trosa #roomTop :is(.room-key,#desktopMore):hover,
-#trosa #desktopTools button:hover { background:#f3f3f1 }
+html[data-desktop] #trosa {
+ --desk-text:14.7px; --desk-note:11.7px; --desk-rule:1px solid #e5e5e5;
+ font-family:var(--sw-font); -webkit-font-smoothing:antialiased; font-variant-numeric:tabular-nums lining-nums;
+}
+html[data-desktop] #trosa #roomTop {
+ min-height:48px;background:var(--dl-paper); padding-inline:var(--room-gut); border-bottom:var(--desk-rule);
+ font:400 14px/1.45 var(--sw-font); gap:9px;
+}
+html[data-desktop] #trosa #roomTop :is(.desktop-nav button,.room-key,#desktopCapture,#desktopMore) {
+ background:none; color:var(--dl-ink-2); padding:7px 9px; min-height:34px; font:inherit; letter-spacing:0;
+ border:0; border-radius:2px; position:relative; white-space:nowrap;cursor:pointer;
+}
+html[data-desktop] #trosa #roomTop .desktop-nav button[aria-current],
+html[data-desktop] #trosa #roomTop button:hover {color:var(--dl-ink); background:none; font-weight:600}
+#trosa #roomTop .desktop-nav button[aria-current]::after {
+ content:""; position:absolute; bottom:1px; left:12%; width:76%; height:3px;
+ border-radius:70% 35% 60% 40%; background:var(--dl-ink); transform:rotate(-2deg); transform-origin:left;
+}
+#trosa #roomTop #desktopInboxCount:not(:empty):not([hidden]) {color:var(--dl-ink);background:none;font-size:11px;margin-left:4px;vertical-align:3px}
+#trosa #roomTop .room-key kbd {display:none}
+#trosa #desktopCapture svg {vertical-align:-4px;}
+#trosa #roomTop #desktopCapture {order:1}
+#trosa #roomTop #desktopMore {order:2}
+@media(max-width:570px) {
+ html[data-desktop] #trosa #roomTop :is(.desktop-nav button,.room-key,#desktopCapture,#desktopMore) {padding-inline:5px}
+
+}
+@media(prefers-reduced-motion:no-preference){
+ #trosa #roomTop .desktop-nav button[aria-current]::after {animation:deskInk .28s ease-out}
+ #trosa #desktopCapture:hover path {stroke-dasharray:1;animation:deskStroke .45s ease-out}
+}
+@keyframes deskInk{from{transform:scaleX(0) rotate(-2deg)}}
+@keyframes deskStroke{from{stroke-dashoffset:1}}
+#trosa #desktopTools button:hover { background:var(--dl-paper-3) }
 #trosa #desktopTools:not(:popover-open) { display:none !important }
 #trosa #desktopTools:popover-open {
   display:flex; flex-direction:column; align-items:stretch; gap:1px; position:fixed;
   inset:46px 10px auto auto !important; width:184px; max-height:calc(100vh - 60px); overflow:auto;
-  margin:0; padding:6px; border:1px solid #ddd; border-radius:8px; background:white;
-  box-shadow:0 8px 26px #0002;
+  margin:0; padding:6px; border:1px solid #ddd; border-radius:var(--dl-r-xs); background:white;
+  box-shadow:none;
 }
 #trosa #desktopTools :is(button:not([hidden]),#sidebarIdentity) {
   display:flex !important; align-items:center; justify-content:flex-start; gap:10px;
@@ -20,44 +57,56 @@
 #trosa #desktopTools #sidebarIdentity { color:#666; border-bottom:1px solid #eee }
 #trosa #desktopTools .ui-icon { width:16px; height:16px }
 #trosa #desktopTools button[hidden] { display:none !important }
-#trosa #roomIndex {
-  z-index:10000; background:rgb(24 26 30 / 14%) !important; padding:0; animation:none;
-}
+/* Search */
+#trosa #roomIndex {background:rgb(0 0 0 / 18%)!important;padding:0;animation:none}
 #trosa #roomIndex .room-index-inner {
-  position:relative; width:min(520px,calc(100% - 44px)); margin:12vh auto 0; padding:0;
-  border:1px solid #0002; border-radius:10px; background:#fff; box-shadow:0 14px 50px #0002;
-  animation:none; overflow:hidden;
+ position:relative;width:min(690px,calc(100% - 36px));margin:11vh auto 0;padding:0 24px 0;
+ background:var(--dl-paper);border:1px solid var(--dl-hair-strong);border-top:2px solid var(--dl-ink);
+ border-radius:var(--dl-r-xs);box-shadow:none;overflow:hidden;animation:none;
 }
-#trosa #roomIndex .room-index-head { position:absolute; z-index:10; right:10px; top:10px; margin:0 }
-html[data-desktop] #trosa #roomIndex .global-page-search.global-page-search.global-page-search {
-  padding:0 !important; border:0 !important;
-}
+#trosa #roomIndex .room-index-head {position:absolute;right:18px;top:17px;margin:0;z-index:1}
+html[data-desktop] #trosa #roomIndex .global-page-search.global-page-search.global-page-search {position:relative;--dl-recents-space:0px!important;padding:0!important;border:0!important}
+#trosa #roomIndex .global-page-search > .ui-icon {position:absolute;left:0;top:23px;width:22px;height:22px}
 #trosa #roomIndex #globalPageSearch {
-  font:inherit !important; font-size:16px !important; padding:0 68px 0 18px !important;
-  height:54px !important; min-height:0 !important; outline:none; letter-spacing:normal; box-shadow:none !important;
+ font:500 20px/1.4 var(--sw-font)!important;padding:0 58px 0 36px!important;
+ height:68px!important;min-height:0!important;outline:none!important;letter-spacing:normal;box-shadow:none!important;
 }
 html[data-desktop] #trosa #roomIndex #globalSearchPreview.show {
-  position:static !important; margin:0 !important; border:0 !important; border-top:1px solid #eee !important;
-  max-height:min(56vh,420px); overflow-y:auto; padding:6px 12px !important;
+ position:static!important;margin:0!important;border:0!important;border-top:1px solid var(--dl-ink)!important;
+ max-height:min(60vh,490px);overflow-y:auto;padding:6px 0 16px!important;
 }
-#trosa #todayRoom .day-title h1, #trosa #todayRoom .tide-keys,
-#trosa #todayRoom .day-action:not([aria-label="整理逾期"]),
-#trosa #todayRoom:not(.has-overdue) .day-tools,
-#trosa #todayRoom:not(.has-batch) .tide-chart-tools,
-#trosa #todayRoom.is-clear .tide-chart-head,
-#trosa #todayRoom .no-upcoming :is(.tide-later-head,#todayScheduleGrid,#todayScheduleDetail),
-#trosa #todayRoom .today-clear svg { display:none !important }
-#trosa #todayRoom .day-heading { justify-content:flex-start; gap:16px }
-#trosa #todayRoom .today-clear { padding:18px 0; min-height:0; gap:6px }
-#trosa #todayRoom .today-clear strong { font-size:15px; font-weight:500 }
-#trosa #todayRoom .day-tools { justify-content:start }
-#trosa #loginOverlay .v3-title { font-size:clamp(34px, 3.4vw, 46px); margin-bottom:24px }
-
+#trosa #roomIndex .global-search-recent-title {font:600 12px/1.4 var(--sw-font);padding:14px 12px 6px;color:var(--dl-ink-3)}
+#trosa #roomIndex .global-search-result {
+ display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 18px;
+ padding:11px 12px!important;min-height:42px;text-align:left;align-items:baseline;
+ border:0;border-bottom:1px solid var(--dl-hair-2);border-radius:0;
+}
+#trosa #roomIndex .global-search-result strong {font:600 15px/1.4 var(--sw-font);overflow-wrap:anywhere}
+#trosa #roomIndex .global-search-result > span { background:none!important; padding:0; color:var(--dl-ink-3); font-size:13px }
+#trosa #roomIndex .global-search-result small {grid-column:1/-1;color:var(--dl-ink-3);font-size:13px}
+#trosa #roomIndex .global-search-result.is-active {background:var(--dl-paper-3)!important;box-shadow:inset 2px 0 var(--dl-ink)!important}
+#trosa #roomIndex .global-search-result :is(span,small):empty {display:none}
+#trosa #roomIndex button.global-search-preview-summary {display:block;width:100%;padding:12px 0;border:0;background:none;text-align:left;cursor:pointer}
 #trosa #settings-section-personal details { border-top:1px solid var(--dl-hair); padding:12px 0 }
 #trosa #settings-section-personal summary { cursor:pointer; font-weight:500 }
 #trosa #settings-section-personal details > .settings-group { padding-top:12px }
 
 #trosa #roomTop.account-free :is(.desktop-nav,.room-key,#desktopCapture) { display:none !important }
+
+#trosa #roomTop .room-top-spacer {display:flex;flex:1 1 0;justify-content:center;min-width:0;gap:12px;overflow:hidden}
+#trosa #roomTop .desk-receipt {
+  display:flex;align-items:center;gap:8px;min-width:0;color:var(--dl-ink-2);
+  font-size:13px;white-space:nowrap;
+}
+#trosa #roomTop .desk-receipt span {overflow:hidden;text-overflow:ellipsis}
+#trosa #roomTop .desk-receipt button {
+  color:var(--dl-ink);font:inherit;text-decoration:underline;text-underline-offset:3px;
+  padding:6px 4px;background:none;border:0;cursor:pointer;
+}
+@media(prefers-reduced-motion:no-preference) {
+  #trosa #roomTop .desk-receipt {animation:deskReceipt .15s ease-out}
+}
+@keyframes deskReceipt {from {opacity:0}}
 
 /* The native toolbar already occupies the top of the viewport. */
 html[data-desktop] #trosa #roomMain,
@@ -67,78 +116,18 @@ html[data-desktop] #trosa #roomMain > .page-section.active {
 html[data-desktop] #trosa #roomMain #page-dialogue .dialogue-page-body { padding-bottom:12px !important }
 #trosa #roomMain #page-settings .page-body { padding-bottom:16px !important }
 #trosa #settings-section-personal > .card-header p { display:none }
-#trosa #todayRoom.is-clear .tide-body:has(.no-upcoming) { display:block }
-#trosa #todayRoom .no-upcoming .today-more { margin-top:0 !important; padding-top:0 !important }
-#trosa #todayRoom .today-more > summary { cursor:pointer; font-size:14px }
-#trosa #roomIndex .global-search-result.is-active { background:#f1f2f2 !important; box-shadow:inset 3px 0 #222 }
-#trosa #roomIndex .global-search-result span:empty { display:none }
-#trosa #roomIndex button.global-search-preview-summary {
-  width:100%; border:0; background:white; cursor:pointer; text-align:left; padding:10px;
-}
-#trosa #todayRoom.no-timezones :is(.tide-chart-cell,.tide-grid-head,#todayTideCaption,
-  .tide-nowline,.tide-previewline,.tide-ghostline,.tide-track,.tide-c3,#todayDockClock) { display:none !important }
-#trosa #todayRoom.no-timezones .tide-row { grid-template-columns:minmax(0,1fr); min-height:0 }
-#trosa #todayRoom.no-timezones .tide-c1 { grid-column:1/-1 }
-
-/* A single toolbar for the whole window, including secondary destinations. */
-#trosa #roomTop { gap:3px; font-size:14px }
-#trosa #roomTop :where(.desktop-nav button,[data-desktop-page="calendar"],#desktopMore) {
-  min-height:34px; padding:6px 10px; font:inherit; color:var(--dl-ink-2);
-  border:0; border-radius:5px; background:none; white-space:nowrap; cursor:pointer;
-}
-#trosa #roomTop :is(.desktop-nav button,[data-desktop-page="calendar"]):hover { background:var(--dl-hair-2) }
-html[data-desktop] #trosa #roomTop :is(.desktop-nav button,[data-desktop-page="calendar"])[aria-current],
 #trosa #roomTop #desktopMore.is-current, #trosa #desktopTools button[aria-current] {
   background:var(--dl-hair-2); color:var(--dl-ink); font-weight:600;
 }
-#trosa #desktopMore::after { content:""; display:inline-block; width:5px; height:5px; margin:0 2px 3px 7px; border:solid currentColor; border-width:0 1px 1px 0; transform:rotate(45deg) }
-#trosa #desktopInboxCount:not(:empty):not([hidden]) { display:inline-block; margin-left:5px; padding:1px 5px; border-radius:10px; font-size:12px; line-height:16px; color:var(--dl-paper); background:var(--dl-ink) }
-html[data-desktop] #trosa #roomTop #desktopCapture { min-height:30px; background:var(--dl-ink); color:var(--dl-paper); border-radius:5px; margin-right:5px }
-html[data-desktop] #trosa #roomTop #desktopCapture:hover { background:var(--dl-ink-2) }
+#trosa #desktopMore .ui-icon { width:18px;height:18px;vertical-align:middle }
 #trosa #desktopTools #accountButton { border-top:1px solid var(--dl-hair); margin-top:3px }
-#trosa #roomTop.account-free > [data-desktop-page] { display:none }
-#trosa #roomIndex .global-search-result small:empty { display:none }
-#trosa #roomIndex .global-search-result { min-height:42px; padding:8px 10px !important; align-content:center }
-#trosa #roomIndex #globalSearchPreview button.global-search-preview-summary { display:block; min-height:38px; padding:8px 10px !important; font-size:14px; color:var(--dl-ink) }
-#trosa #roomIndex #globalSearchPreview button.global-search-preview-summary:hover { background:var(--dl-hair-2) }
-#trosa #todayRoom .today-more > summary { display:flex; align-items:center; gap:8px; font-weight:600; padding:12px 0 }
-#trosa #todayRoom .today-more > summary::before { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 1px 1px 0; transform:rotate(-45deg) }
-#trosa #todayRoom .today-more[open] > summary::before { transform:rotate(45deg) }
-#trosa #todayRoom .today-more-grid { gap:20px; margin:0 }
-#trosa #todayRoom .today-more-grid > div { min-width:0 }
-#trosa #todayRoom .today-more-grid .log-item { padding:8px 0; overflow-wrap:anywhere }
-#trosa #todayRoom .tide-later.no-upcoming { margin-top:10px }
-#trosa #todayRoom .tide-dock { margin-bottom:12px; padding-bottom:12px }
-@media(max-width:760px) {
-  #trosa #roomTop :where(.desktop-nav button,[data-desktop-page="calendar"],#desktopMore) { padding-inline:7px }
-  #trosa #roomTop .room-key kbd { display:none }
-}
 @media(prefers-reduced-motion:no-preference) {
   #trosa #roomIndex.is-open .room-index-inner, #trosa #desktopTools:popover-open,
   #trosa .desktop-actions:popover-open { animation:desktopReveal 130ms ease-out }
   #trosa #roomTop button { transition:background-color 110ms ease-out }
-  #trosa #todayRoom .today-more > summary::before { transition:transform 130ms ease-out }
 }
 @keyframes desktopReveal { from { opacity:0; transform:translateY(-4px) } to { opacity:1; transform:translateY(0) } }
 
-#trosa #todayRoom :is(#weeklyFollowList,#recentActivity) { max-height:none; overflow:visible }
-#trosa #todayRoom .dash-wl-item { background:none; border:0; border-bottom:1px solid var(--dl-hair); border-radius:0; margin:0; padding:10px 0; box-shadow:none }
-#trosa #todayRoom .dash-wl-info { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:3px 12px }
-#trosa #todayRoom .dash-wl-text { grid-column:1/-1; color:var(--dl-ink-2); margin:0; font-size:14px }
-#trosa #todayRoom .dash-wl-date { grid-area:1/2; margin:0 }
-#trosa #todayRoom .dash-wl-cust { overflow-wrap:anywhere }
-#trosa #todayRoom .tide-later { container-type:inline-size }
-#trosa #todayRoom .today-more-grid { grid-template-columns:minmax(0,1fr) }
-@container (min-width:900px) {
-  #trosa #todayRoom .today-more-grid { grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) }
-  #trosa #todayRoom .today-more-grid > div:first-child { grid-column:auto }
-}
-@container (max-width:420px) {
-  #trosa #todayRoom #recentActivity .log-item { grid-template-columns:auto 1fr !important; gap:4px 10px }
-  #trosa #todayRoom #recentActivity .log-detail { grid-column:1/-1 }
-}
-#trosa #todayRoom.is-clear .tide-main { min-height:0; margin-bottom:0; padding-bottom:0 }
-#trosa #todayRoom.is-clear .tide-grid { min-height:0; padding-bottom:0 }
 #trosa #roomTop #desktopInboxCount[hidden] { display:none }
 @media(prefers-reduced-motion:no-preference) {
   html[data-desktop][data-effective-performance="full"] #trosa #roomMain > .page-section.active { animation:desktopPageIn 110ms ease-out }
@@ -154,8 +143,6 @@ html[data-desktop] #trosa .modal-overlay:not(#customerEditModal) > .modal {
 #trosa .modal-overlay:not(#customerEditModal) .modal-header h3 { font-size:19px !important; line-height:1.3 }
 #trosa .modal-overlay:not(#customerEditModal) > .modal > .modal-footer { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; padding-block:12px }
 #trosa :is(#appDialogModal,#unsavedChangesModal) .modal-footer button { width:auto !important; flex:0 1 auto !important; min-width:76px }
-#trosa #todayRoom .today-clear > span:empty { display:none }
-#trosa #todayRoom.is-clear .today-clear { padding:8px 0 }
 /* Sign-in: the 01B V3 sheet, tightened for a 1100x780 or 640x900 window. */
 #trosa #loginOverlay .v3-shell { width:min(calc(100vw - 96px), 980px); gap:clamp(32px, 5vw, 72px); padding-block:24px 40px }
 #trosa #loginOverlay .v3-panel { max-width:400px }
@@ -182,3 +169,128 @@ html[data-desktop] #trosa .modal-overlay:not(#customerEditModal) > .modal {
 }
 #trosa #todayQuickEditModal .modal { width:min(540px,94vw); max-width:calc(100vw - 36px) !important }
 #trosa #todayQuickEditModal textarea { min-height:60px !important }
+html[data-desktop] #trosa :is(#ledgerRoom .ld-co,#page-customers #ledgerSearch){
+ font:400 var(--desk-text)/1.25 var(--sw-font)!important;letter-spacing:normal!important;
+}
+html[data-desktop] #trosa :is(#ledgerRoom .ld-l2,#ledgerRoom .ld-wh,#customerEditModal .cw-k) {
+ font:400 var(--desk-note)/1.4 var(--sw-font)!important;letter-spacing:normal!important;color:#555;
+}
+html[data-desktop] #trosa :is(#customerEditModal .cw-company,.modal-overlay>.modal .modal-header h3) {
+ font:500 19px/1.32 var(--sw-font)!important;letter-spacing:-.01em!important
+}
+html[data-desktop] #trosa #customerEditModal :is(.cw-nav button,.cw-tab,.cw-meta,.cw-clock-item,.cw-acts button),
+html[data-desktop] #trosa #page-customers :is(.ld-views-row button,.desktop-actions-trigger){font-size:12.5px;font-weight:400;letter-spacing:0}
+
+/* A status message must not block navigation. Keep undo/update actions clickable. */
+html[data-desktop] #trosa #toastContainer { top:calc(var(--room-bar,48px) + 10px)!important; pointer-events:none!important }
+html[data-desktop] #trosa:has(#roomIndex.is-open) #toastContainer { top:auto!important;bottom:16px!important }
+html[data-desktop] #trosa #toastContainer .toast:not(:has(button,a)) { pointer-events:none!important }
+html[data-desktop] #trosa #toastContainer :is(button,a) { pointer-events:auto }
+
+#trosa #roomIndex #globalSearchPreview .global-search-empty,
+#trosa #roomIndex #globalSearchPreview > .wait {
+ display:flex;align-items:center;gap:8px;padding:10px 0 0;color:var(--dl-ink-3);font-size:14px;
+}
+#trosa #roomIndex .global-search-error button {
+ display:grid;place-items:center;width:30px;height:30px;color:var(--dl-ink);background:none;border:0;cursor:pointer;
+}
+#trosa #roomIndex .global-search-error button:hover {background:var(--dl-ink-wash)}
+#trosa #roomIndex .global-search-result small {min-width:0;overflow-wrap:anywhere}
+#trosa #roomIndex .global-search-result > span {max-width:12em;white-space:normal;overflow-wrap:anywhere}
+#trosa #roomIndex #globalSearchPreview .global-search-recent-term {min-height:36px;padding-block:8px!important}
+#trosa #roomIndex #globalSearchPreview .global-search-result mark {background:none;color:inherit;text-decoration:underline;text-underline-offset:3px}
+/* Shared desktop sheets */
+html[data-desktop] #trosa .modal-overlay:not(#customerEditModal) > .modal > :is(.modal-header,.modal-footer) {
+ flex:none;border-color:var(--dl-hair);padding-block:14px;
+}
+html[data-desktop] #trosa .modal-overlay:not(#customerEditModal) > .modal > .modal-footer .btn {
+ flex:0 0 auto!important;width:auto!important;min-width:70px;min-height:36px;padding-inline:15px;
+}
+html[data-desktop] #trosa .modal-overlay:not(#customerEditModal) .form-label {
+ color:var(--dl-ink-2);font-size:13px;line-height:1.45;letter-spacing:0;
+}
+html[data-desktop] #trosa .modal-overlay:not(#customerEditModal) .form-group {min-width:0}
+html[data-desktop] #trosa .modal-overlay:not(#customerEditModal) .form-control {max-width:100%;font-size:14px}
+#trosa #smartFillPreviewModal .smart-preview-status {border:0;border-bottom:1px solid var(--dl-hair);background:var(--dl-paper);color:var(--dl-ink);padding-inline:0}
+#trosa #smartFillPreviewModal .smart-preview-status.success :is(strong,span) {color:var(--dl-ink-2)}
+html[data-desktop] #trosa #addCustomerModal .draft-contacts-section {margin-top:16px;padding-top:14px}
+html[data-desktop] #trosa #addCustomerModal .draft-contacts-header {margin-bottom:10px}
+#trosa #addCustomerModal .draft-contacts-header strong {font:600 15px var(--sw-font)}
+#trosa #addCustomerModal :is(.manual-contact-entry,.draft-email-import) summary {font-size:13px}
+#trosa #addCustomerModal .add-more-toggle {font-size:13px}
+#trosa #addCustomerModal .add-more-toggle::before {content:'+';margin-right:6px}
+#trosa #addCustomerModal .add-more-toggle[aria-expanded=true]::before {content:'−'}
+html[data-desktop] #trosa #inboxReplyModal #inboxReplyDirectionHint:empty {display:none}
+html[data-desktop] #trosa #inboxReplyModal .auto-direction-row {display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;font-size:13px}
+html[data-desktop] #trosa #inboxReplyModal .auto-direction-row details[open] {flex:auto}
+html[data-desktop] #trosa #inboxReplyModal #inboxReplyContent {min-height:100px}
+@media(min-width:480px) {
+ html[data-desktop] #trosa #followEditModal .modal-body {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 20px}
+ html[data-desktop] #trosa #followEditModal .modal-body > .form-group {margin:0}
+ #trosa #followEditModal .modal-body > :has(.rich-text-area) {grid-column:1/-1}
+ #trosa #followEditModal .rich-text-area {min-height:68px}
+}
+@media(max-width:540px) {
+ html[data-desktop] #trosa .modal-overlay:not(#customerEditModal) > .modal > .modal-footer .btn {min-width:56px;padding-inline:10px}
+}
+html[data-desktop] #trosa #roomIndex #globalSearchPreview .global-search-error {
+  background:transparent!important; color:var(--dl-ink)!important; margin:0!important; border:0!important;
+  box-shadow:none!important; min-height:0!important; padding:10px 0!important;
+}
+html[data-desktop] #trosa .lit-row.is-lit {background:var(--dl-paper-3);box-shadow:none}
+html[data-desktop] #trosa .lit-group--focus.has-lit .lit-row:not(.is-lit) {opacity:1}
+html[data-desktop] #trosa #toastContainer .toast.success {border-left-color:var(--dl-ink)!important}
+html[data-desktop] #trosa :is(#todayDashboardError,#todayStaleBanner,#todayUpcomingError):not([hidden]) {
+  grid-column:1/-1;background:none!important;padding:0;border:0!important;color:var(--dl-ink);
+}
+html[data-desktop] #trosa .desk-load-error {
+  display:flex;align-items:center;gap:6px;grid-column:1/-1;padding:12px 0;margin:0;
+  border:0!important;background:none!important;box-shadow:none!important;
+  color:var(--dl-ink-2)!important;font:500 13px/1.6 var(--sw-font);
+}
+html[data-desktop] #trosa .desk-load-error button {
+  display:inline-grid;place-items:center;width:32px;height:32px;color:var(--dl-ink);
+  border:0;cursor:pointer;background:none;
+}
+html[data-desktop] #trosa .desk-load-error button:hover {background:var(--dl-ink-wash)}
+html[data-desktop] #trosa .desk-load-error button svg {width:16px;height:16px}
+html[data-desktop] #trosa .modal-overlay :is(input,select,textarea).form-control:focus-visible {
+  outline:1px solid var(--dl-ink)!important;outline-offset:-1px;box-shadow:none!important;
+}
+html[data-desktop] #trosa #addNewCustomerModal .add-more-toggle {margin-left:14px}
+html[data-desktop] #trosa #addNewCustomerModal .draft-contacts-section {margin-top:16px;padding-top:12px}
+@media(min-width:480px) {
+  html[data-desktop] #trosa #addNewCustomerModal .draft-contact-card .form-row {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;
+  }
+  html[data-desktop] #trosa #addNewCustomerModal .draft-contact-card .form-group {min-width:0;margin-bottom:10px}
+}
+html[data-desktop] #trosa #customerTaskModal .task-date-choices button[aria-pressed=true] {
+  color:var(--dl-paper)!important;background:var(--dl-ink)!important;border-color:var(--dl-ink)!important
+}
+html[data-desktop] #trosa .version-notice {
+  top:calc(var(--room-bar,48px) + 8px);padding:6px 8px 6px 14px;gap:6px;
+  border:1px solid var(--dl-hair-strong);border-radius:2px;box-shadow:none;backdrop-filter:none;
+  background:var(--dl-paper);color:var(--dl-ink);white-space:nowrap;font:500 13px var(--sw-font);
+}
+html[data-desktop] #trosa .version-notice button {border:0;border-radius:2px;min-height:32px;cursor:pointer}
+html[data-desktop] #trosa .version-notice .version-update {background:var(--dl-ink);color:var(--dl-paper)}
+/* Keep the settings picker and title clear when checking from a narrow window. */
+html[data-desktop] #trosa:has(#page-settings.active) .version-notice {top:auto;bottom:18px}
+
+/* 桌面 App 新版就绪：底部一条，不挡页面、不抢焦点。 */
+.update-bar {
+  position:fixed;left:50%;bottom:18px;z-index:2600;
+  display:flex;align-items:center;gap:8px;
+  padding:6px 8px 6px 14px;border:1px solid var(--dl-hair-strong);border-radius:2px;
+  background:var(--dl-paper);color:var(--dl-ink);white-space:nowrap;
+  font:500 13px var(--sw-font);
+  opacity:0;transform:translate(-50%,8px);transition:opacity .18s ease,transform .18s ease;
+  -webkit-app-region:no-drag;
+}
+.update-bar.show {opacity:1;transform:translate(-50%,0)}
+.update-bar button {border:0;border-radius:2px;min-height:32px;padding:0 12px;font:inherit;cursor:pointer}
+.update-bar .update-bar-later {background:transparent;color:var(--dl-ink-2)}
+.update-bar .update-bar-later:hover {background:var(--dl-ink-wash)}
+.update-bar .update-bar-restart {background:var(--dl-ink);color:var(--dl-paper)}
+.update-bar button:disabled {opacity:.5;cursor:default}

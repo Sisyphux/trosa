@@ -219,19 +219,23 @@ async function login(page) {
   // ---- 快速记录 ----
   await win.evaluate((id) => { window.trosaDesktop.openQuickCapture({ customerId: id }); }, CUSTOMER_ID);
   await win.waitForTimeout(3500);
-  const quick = app.windows().find((page) => page !== win);
+  const quick = app.windows().find((page) => page !== win && page.url().includes('view=quick-capture'));
   if (quick) {
     await quick.waitForTimeout(1500);
     await quick.screenshot({ path: path.join(SHOTS, '06-quick-capture.png') });
     const chip = await quick.locator('#chipName').textContent().catch(() => '');
     check('快速记录窗预置了客户', Boolean(chip && chip.trim()), chip);
+    await quick.locator('#manualMode').click();
+    await quick.locator('#content').waitFor({ state: 'visible', timeout: 5000 });
+    check('快速记录可切换手动模式', await quick.locator('#content').isVisible());
     await quick.fill('#content', 'E2E：客户说下周一给报价反馈，需要再确认运费。');
     const draftLabels = await app.evaluate(() => global.__trosa.unsavedWindows().then((list) => list.map((item) => item.label)));
     check('快速记录里打了字也算未保存内容', draftLabels.includes('快速记录'), JSON.stringify(draftLabels));
     await quick.locator('#saveBtn').click();
-    await quick.waitForTimeout(4000);
-    await quick.screenshot({ path: path.join(SHOTS, '07-quick-saved.png') });
-    check('快速记录保存成功', await quick.locator('#done').isVisible().catch(() => false));
+    await quick.waitForFunction(() => !document.getElementById('warning').hidden || !document.getElementById('content').value);
+    if (await quick.locator('#warning').isVisible()) await quick.locator('#saveBtn').click();
+    await quick.waitForFunction(() => !document.getElementById('content').value);
+    check('快速记录保存后收起', await app.evaluate(() => !global.__trosa.state.quick.win.isVisible()));
     const savedLabels = await app.evaluate(() => global.__trosa.unsavedWindows().then((list) => list.map((item) => item.label)));
     check('保存后快速记录不再算草稿', !savedLabels.includes('快速记录'), JSON.stringify(savedLabels));
     await quick.evaluate(() => window.trosaCapture.close()).catch(() => {});

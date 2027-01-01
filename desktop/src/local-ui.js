@@ -101,7 +101,7 @@ function contentType(file) {
  * @param {string} options.baseUrl    正式服务地址（如 https://app.trosa.space）
  * @param {(msg: string) => void} [options.log]
  */
-function installLocalUi({ session, staticDir, baseUrl, log }) {
+function installLocalUi({ session, staticDir, baseUrl, log, preview = false }) {
   const base = new URL(baseUrl);
   const root = path.resolve(staticDir);
   const fallbackVersion = localVersion(root);
@@ -173,8 +173,10 @@ function installLocalUi({ session, staticDir, baseUrl, log }) {
       const reading = request.method === 'GET' || request.method === 'HEAD';
       if (url.origin === base.origin && reading) {
         if (isPagePath(url.pathname)) {
-          const page = localPage(await upstreamVersion());
+          // Source previews use the current local files, even when the server version is unchanged.
+          const page = localPage(preview ? localVersion(root) : await upstreamVersion());
           if (page) return page;
+          if (preview) return new Response('本机页面暂时不可读，请刷新重试。', { status: 503 });
         } else {
           const file = resolveAsset(root, url.pathname);
           if (file) {

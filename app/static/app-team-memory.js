@@ -2,6 +2,7 @@
 // ========== 团队记忆：客户特点（共享）与个人写作习惯（私有） ==========
 var memberHabits = [];
 var memberHabitsLoaded = false;
+var memberHabitsRequest = 0;
 
 function teamMemoryKindLabel(kind) {
   return kind === 'customer_trait' ? '客户特点' : kind === 'member_habit' ? '写作习惯' : '记忆';
@@ -10,7 +11,7 @@ function teamMemoryKindLabel(kind) {
 function teamMemorySourceText(item) {
   var source = item.source_kind === 'human_correction' ? '你纠正过'
     : item.source_kind === 'customer_committed' ? '客户来信里说过'
-    : item.source_kind === 'suggestion_confirmed' ? '确认过助手建议'
+    : item.source_kind === 'suggestion_confirmed' ? '已确认的 AI 建议'
     : item.source_kind === 'system_observed' ? '系统观察'
     : '你记下的';
   return source;
@@ -32,11 +33,18 @@ function teamMemoryEvidenceText(item) {
 async function loadCustomerTraits(customerId) {
   var list = document.getElementById('customerTraitsList');
   if (!list || !customerId) return;
-  if (!list.dataset.loaded) setHtmlIfChanged(list, waitHtml('正在读取客户特点…', 'block'), { silent: true });
+  var scope = beginCustomerScope(customerId);
+  var count = document.getElementById('customerTraitsCount');
+  if (!list.dataset.loaded) {
+    if (count) count.textContent = '';
+    setHtmlIfChanged(list, waitHtml('正在读取客户特点…', 'block'), { silent: true });
+  }
   try {
     var data = await api('/api/team-memory/traits?customer_id=' + encodeURIComponent(customerId) + '&status=all');
-    renderCustomerTraits(data.traits || []);
+    if (liveCustomerCache(scope)) renderCustomerTraits(data.traits || []);
   } catch (error) {
+    if (!liveCustomerCache(scope)) return;
+    if (count) count.textContent = '';
     setHtmlIfChanged(list, '<p class="cw-empty cw-error">客户特点暂时无法加载。<button class="cw-link" type="button" onclick="loadCustomerTraits(' + Number(customerId) + ')">重新加载</button></p>', { silent: true });
   }
 }
@@ -59,7 +67,9 @@ function renderCustomerTraits(traits) {
         '<button type="button" class="cw-link" onclick="correctCustomerTrait(\'' + id + '\')">纠正</button>' +
         '<button type="button" class="cw-link" onclick="deleteCustomerTrait(\'' + id + '\')">删除</button>' +
       '</div></div>';
-  }).join('') : '<p class="cw-none">还没有客户特点。在客户对话里说一句「客户主要做透明板」，下次写信会自动用上。</p>';
+  }).join('') : '';
+  var count = document.getElementById('customerTraitsCount');
+  if (count) count.textContent = active.length ? active.length + ' 条' : '';
   if (history.length) {
     html += '<details class="customer-trait-history"><summary>历史版本 ' + history.length + '</summary>' +
       history.map(function(item) {
@@ -174,15 +184,24 @@ async function saveHabit() {
 async function loadMemberHabits() {
   var list = document.getElementById('habitList');
   if (!list) return;
-  if (!memberHabitsLoaded) setHtmlIfChanged(list, waitHtml('正在读取写作习惯…', 'block'), { silent: true });
   var status = (document.getElementById('habitFilterStatus') || {}).value || 'active';
   try {
-    var data = await api('/api/team-memory/habits?status=' + encodeURIComponent(status));
+    var token = ++memberHabitsRequest;
+    if (!memberHabitsLoaded || list.dataset.status !== status) {
+      list.dataset.status = status;
+      document.getElementById('habitListStatus').textContent = '';
+      setHtmlIfChanged(list, waitHtml('加载中…', 'inline'), { silent: true });
+    }
+    var data = await api('/api/team-memory/habits?status=' + encodeURIComponent(status), { silentError: true });
+    if (token !== memberHabitsRequest) return;
+    if (!data) throw loadAuthError();
     memberHabits = (data && data.habits) || [];
     memberHabitsLoaded = true;
     renderMemberHabits();
   } catch (error) {
-    setHtmlIfChanged(list, '<p class="cw-empty cw-error">写作习惯暂时无法加载。<button class="cw-link" type="button" onclick="loadMemberHabits()">重新加载</button></p>', { silent: true });
+    if (token !== memberHabitsRequest) return;
+    document.getElementById('habitListStatus').textContent = '';
+    setHtmlIfChanged(list, loadFailureHtml(error, '写作习惯', 'loadMemberHabits()'), { silent: true });
   }
 }
 
@@ -190,23 +209,22 @@ function renderMemberHabits() {
   var list = document.getElementById('habitList');
   if (!list) return;
   var statusEl = document.getElementById('habitListStatus');
-  var activeCount = memberHabits.filter(function(item) { return item.status === 'active'; }).length;
-  if (statusEl) statusEl.textContent = '只有你自己能看到这些习惯 · 共 ' + memberHabits.length + ' 条，生效中 ' + activeCount + ' 条';
+  if (statusEl) statusEl.textContent = memberHabits.length ? memberHabits.length + ' 条' : '';
   if (!memberHabits.length) {
-    setHtmlIfChanged(list, '<p class="cw-none">还没有写作习惯。在客户对话里说「以后别用 Following 开头」，或在这里添加。</p>', { silent: true });
+    setHtmlIfChanged(list, emptyStateHtml('memory', '暂无习惯', ''), { silent: true });
     return;
   }
   var scopeNames = {any: '所有写作', writer: '开发信', reply: '客户回信', inbox: 'Inbox', followup: '跟进', quote: '报价'};
   var html = memberHabits.map(function(item) {
     var id = escapeHtml(item.id);
-    var meta = [scopeNames[item.task_scope] || item.task_scope, item.strength === 'observed' ? '弱偏好' : '你明确要求',
+    var meta = [scopeNames[item.task_scope] || item.task_scope, item.strength === 'observed' ? (item.status === 'candidate' ? '' : '弱偏好') : '已指定',
       item.customer_id || item.account_id ? '只对一位客户' : '', teamMemoryStatusLabel(item.status),
       item.observation_count > 1 ? '出现 ' + item.observation_count + ' 次' : ''].filter(Boolean).join(' · ');
     return '<div class="habit-row" data-habit-id="' + id + '">' +
       '<div><div class="habit-text">' + escapeHtml(item.content) + '</div>' +
       '<div class="settings-help">' + escapeHtml(meta) + '</div></div>' +
       '<div class="habit-actions">' +
-        (item.status === 'active' ? '<button type="button" class="cw-link" onclick="deleteHabit(\'' + id + '\')">删除</button>' : '') +
+        (item.status === 'active' ? '<button type="button" class="cw-link" title="删除" aria-label="删除" onclick="deleteHabit(\'' + id + '\')">' + uiIcon('trash') + '</button>' : '') +
       '</div></div>';
   }).join('');
   setHtmlIfChanged(list, html, { silent: true });
@@ -262,6 +280,8 @@ function openDialogueCustomerMemoryPanel() {
     openCustomerAddress(customerId, { fromRoute: true }).then(function() {
       switchCustomerSection('editTabBasic');
       var panel = document.getElementById('customerTraitsPanel');
+      var details = panel && panel.querySelector('details.cw-traits-details');
+      if (details) details.open = true;
       if (panel && panel.scrollIntoView) panel.scrollIntoView({ block: 'nearest' });
     }).catch(function() {});
     return;

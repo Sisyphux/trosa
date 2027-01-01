@@ -286,6 +286,7 @@ function gateNavigation(targetUrl, actionUrl) {
 
 const UNSAVED_CHECK = `(() => {
   try {
+    if (window.deskAgenda?.dirty() || (typeof dialogueDrafts !== 'undefined' && Object.keys(dialogueDrafts).length)) return true;
     if (typeof modalNeedsUnsavedGuard !== 'function' || typeof customerModalIsDirty !== 'function') return false;
     return Array.from(document.querySelectorAll('.modal-overlay.show')).some(
       (modal) => modalNeedsUnsavedGuard(modal.id) && customerModalIsDirty(modal.id)
@@ -769,7 +770,7 @@ function navigate(route) {
       ? `/customers/${route.customerId}`
       : (route && route.url) || '/today';
     win.webContents.executeJavaScript(
-      `(() => { try { history.pushState({ trosaRoute: true }, '', ${JSON.stringify(relative)}); ` +
+      `(() => { try { history.pushState({ trosaRoute: true, reminderId: ${Number(route?.reminderId) || 0} }, '', ${JSON.stringify(relative)}); ` +
       'window.dispatchEvent(new PopStateEvent("popstate", { state: { trosaRoute: true } })); } ' +
       `catch (error) { location.href = ${JSON.stringify(target)}; } })();`
     ).catch(() => win.loadURL(target).catch(() => {}));
@@ -817,6 +818,11 @@ async function pollOnce(options) {
     if (poll.loggedIn && state.lastPoll?.loggedIn) {
       if (poll.countsStatus !== 200) poll.counts = state.lastPoll.counts;
       if (poll.reminderStatus !== 200) poll.reminders = state.lastPoll.reminders;
+    }
+    if (!state.lastPoll && state.localUi) {
+      diagnostics.info('local ui ready, session=' + (poll.loggedIn ? 'in' : 'out') +
+        ', reminders=' + poll.reminderStatus + ', inbox=' + poll.countsStatus +
+        ', shortcut=' + (state.shortcutRegistered ? state.captureAccelerator : 'unavailable'));
     }
     state.lastPoll = poll;
     if (!poll.loggedIn && state.loginKey === 'in') {
@@ -936,6 +942,19 @@ function clearCaptureOnLogout() {
   state.quick = null;
 }
 
+function broadcastCustomersChanged(id, token, completed, label) {
+  for (const win of [state.win, ...state.customerWindows.values()]) {
+    if (win && !win.isDestroyed()) win.webContents.send('capture:saved', id, token, win === state.win ? completed : null, label || '');
+  }
+  // The quick capture window already removes its own card; echo the event so
+  // it can re-read pending suggestions without reloading from scratch.
+  const quick = state.quick?.win;
+  if (quick && !quick.isDestroyed()) {
+    quick.webContents.send('capture:saved', Number(id), token || '', null, label || '');
+  }
+  setTimeout(pollOnce, 1200);
+}
+
 function quickCaptureItem(seed) {
   state.lastActiveAt = Date.now();
   if (!state.quick) {
@@ -945,10 +964,7 @@ function quickCaptureItem(seed) {
       dataDir: userDataDir,
       icon: appIcon(),
       openExternal: openTarget,
-      onSaved: () => {
-        if (state.win && !state.win.isDestroyed()) state.win.webContents.send('capture:saved');
-        setTimeout(pollOnce, 1200);
-      },
+      onSaved: (id, token, completed) => broadcastCustomersChanged(id, token, completed, '已记录'),
       navigate,
       wireContextMenu,
     });
@@ -1010,7 +1026,7 @@ function buildTrayMenu() {
     checked: openAtLoginStatus(),
     click: (item) => setOpenAtLogin(item.checked),
   });
-  template.push({ label: '检查更新…', click: () => checkUpdatesFromMenu() });
+  template.push(updateMenuState());
   template.push({ type: 'separator' });
   template.push({ label: '退出操作台', click: () => quitApp() });
   return Menu.buildFromTemplate(template);
@@ -1035,6 +1051,9 @@ function traySignature() {
     return date && date < today;
   }).length;
   const recent = ((state.downloads && state.downloads.recent) || []).slice(0, 5).map((entry) => entry.path);
+  const updateReady = state.updater && typeof state.updater.readyInfo === 'function'
+    ? state.updater.readyInfo()
+    : { ready: false };
   return JSON.stringify({
     due,
     overdue,
@@ -1043,6 +1062,7 @@ function traySignature() {
     recent,
     login: openAtLoginStatus(),
     shortcut: state.captureAccelerator,
+    update: updateReady.ready ? updateReady.version : '',
   });
 }
 
@@ -1160,14 +1180,21 @@ function pinMenuItems() {
   return items;
 }
 
-/** 在主窗口里弹一条提示；installAction 为 true 时带「立即重启更新」按钮。 */
-function injectToast(body, type = 'info', installAction = false) {
+/** 在主窗口里弹一条提示。 */
+function injectToast(body, type = 'info') {
   if (!state.win || state.win.isDestroyed()) return;
   const text = JSON.stringify(String(body || ''));
-  const script = installAction
-    ? `window.showToastAction && window.showToastAction(${text}, 'info', '立即重启更新', function () { window.trosaDesktop && window.trosaDesktop.installUpdate && window.trosaDesktop.installUpdate(); }); true;`
-    : `window.showToast && window.showToast(${text}, ${JSON.stringify(type)}); true;`;
+  const script = `window.showToast && window.showToast(${text}, ${JSON.stringify(type)}); true;`;
   state.win.webContents.executeJavaScript(script).catch(() => {});
+}
+
+/** 下载好的新版落成页面底部一条，带版本号；页面没开就等下次打开时再出现。 */
+function showUpdateReadyBar(version) {
+  if (!state.win || state.win.isDestroyed()) return;
+  const text = JSON.stringify(String(version || ''));
+  state.win.webContents
+    .executeJavaScript(`window.showDesktopUpdateBar && window.showDesktopUpdateBar(${text}); true;`)
+    .catch(() => {});
 }
 
 async function checkUpdatesFromMenu() {
@@ -1176,12 +1203,30 @@ async function checkUpdatesFromMenu() {
     const result = await state.updater.checkManually();
     if (!result) return;
     if (!result.ok) injectToast(result.message || '暂时无法检查更新', 'error');
-    else if (result.ready) injectToast(result.message || '新版本已就绪', 'info', true);
+    else if (result.ready) showUpdateReadyBar(result.version);
     else if (result.message) injectToast(result.message, 'info');
   } catch (error) {
     log(`check updates failed ${error && error.message}`);
     injectToast('检查更新失败，稍后再试', 'error');
   }
+}
+
+/** 菜单里常显当前版本；新版就绪时这一项直接变成「重启并更新到 X」。 */
+function updateMenuState() {
+  const info = state.updater && typeof state.updater.readyInfo === 'function'
+    ? state.updater.readyInfo()
+    : { ready: false };
+  if (info.ready) {
+    return {
+      label: `重启并更新到 ${info.version}…`,
+      click: () => {
+        installReadyUpdate().then((result) => {
+          if (result && !result.ok && result.message) injectToast(result.message, 'error');
+        }).catch(() => injectToast('启动更新失败，请稍后再试', 'error'));
+      },
+    };
+  }
+  return { label: `检查更新…（当前 ${app.getVersion()}）`, click: () => checkUpdatesFromMenu() };
 }
 
 function buildApplicationMenu() {
@@ -1191,7 +1236,7 @@ function buildApplicationMenu() {
       label: DISPLAY_NAME,
       submenu: [
         { role: 'about', label: `关于 ${DISPLAY_NAME}` },
-        { label: '检查更新…', click: () => checkUpdatesFromMenu() },
+        updateMenuState(),
         { type: 'separator' },
         { label: '设置…', accelerator: 'Command+,', click: () => navigate({ kind: 'page', page: 'settings' }) },
         { type: 'separator' },
@@ -1205,7 +1250,7 @@ function buildApplicationMenu() {
       label: '文件',
       submenu: [
         { label: '记录…', accelerator: state.captureAccelerator, click: () => quickCaptureItem({}) },
-        { label: '检查更新…', click: () => checkUpdatesFromMenu() },
+        updateMenuState(),
         { type: 'separator' },
         { label: `退出 ${DISPLAY_NAME}`, click: () => quitApp() },
       ],
@@ -1225,7 +1270,7 @@ function buildApplicationMenu() {
     {
       label: '转到',
       submenu: [
-        { label: '今天', accelerator: 'CommandOrControl+1', click: () => navigate({ page: 'dashboard', url: '/today' }) },
+        { label: '今日', accelerator: 'CommandOrControl+1', click: () => navigate({ page: 'dashboard', url: '/today' }) },
         { label: 'Inbox', accelerator: 'CommandOrControl+2', click: () => navigate({ page: 'dialogue', url: '/inbox?tab=dialogue' }) },
         { label: '客户', accelerator: 'CommandOrControl+3', click: () => navigate({ page: 'customers', url: '/customers' }) },
         { label: '日历', accelerator: 'CommandOrControl+5', click: () => navigate({ page: 'calendar', url: '/calendar' }) },
@@ -1319,6 +1364,36 @@ function registerIpc() {
   });
   ipcMain.handle('capture:customers', (event, term) => service.fetchCustomers(ses, BASE_URL, term));
   ipcMain.handle('capture:customers-by-ids', (event, ids) => service.customersByIds(ses, BASE_URL, ids));
+  // Bind the chat and its retry cache to this capture window only. Logout destroys it.
+  ipcMain.handle('capture:chat', async (event, op, args) => {
+    const quick = state.quick;
+    if (!quick || event.sender !== quick.win?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return { ok:false, code:'forbidden', error:'请在记录小窗打开客户对话' };
+    }
+    quick.chat ||= require('./capture-chat').createCaptureChat(ses, BASE_URL);
+    const result = await quick.chat(op, args);
+    if (op === 'decide' && result?.ok) {
+      broadcastCustomersChanged(Number(args.customerId), result.undo_token || '', null,
+        args?.action === 'ignore' ? 'AI 建议已忽略' : 'AI 建议已保存');
+    }
+    return result;
+  });
+  ipcMain.handle('capture:read', async (event, id, section) => {
+    if (event.sender !== state.quick?.win?.webContents || !Number.isSafeInteger(id) || id <= 0) return null;
+    const suffix = { facts: '', tasks: '/tasks', mail: '/outreach' };
+    if (!Object.hasOwn(suffix, section)) return null;
+    const response = await service.requestJson(ses, BASE_URL + '/api/customers/' + id + suffix[section], { cache: 'no-store' });
+    if (!response.ok || !response.payload) throw new Error(response.status === 401 ? '请先登录' : '读取失败');
+    const data = response.payload;
+    if (section !== 'facts') return data;
+    if (Number(data.id) !== id) throw new Error('客户不匹配');
+    const { name, company, country, website, profile, follow_history, outreach_emails, reminders, files, contacts } = data;
+    return { id, name, company, country, website, profile, follow_history, outreach_emails, reminders, files, contacts };
+  });
+  ipcMain.handle('capture:preview', (event, id, fileId) => {
+    if (event.sender !== state.quick?.win?.webContents || ![id,fileId].every(n => Number.isSafeInteger(n) && n > 0)) return;
+    state.quick.preview(id, fileId);
+  });
   ipcMain.handle('capture:analyze', (event, body) => service.analyzeReply(ses, BASE_URL, body));
   ipcMain.handle('capture:save', (event, payload) => {
     const body = payload || {};
@@ -1332,8 +1407,10 @@ function registerIpc() {
     }
     const saved = service.saveFollow(ses, BASE_URL, customerId, follow);
     return saved.then((result) => {
-      if (result && result.ok !== false && state.quick && typeof state.quick.notifySaved === 'function') {
-        state.quick.notifySaved();
+      if (result?.ok && event.sender === state.quick?.win?.webContents) {
+        state.quick.notifySaved(customerId, result.result.undo_token, {
+          id: result.result.completed_task?.id, content: result.result.activity?.content,
+        });
       }
       return result;
     });
@@ -1349,7 +1426,18 @@ function registerIpc() {
     }
     return image.toDataURL();
   });
-  ipcMain.on('page:injected', () => log('page injected'));
+  ipcMain.on('page:injected', (event) => {
+    log('page injected');
+    if (state.localUi && event.sender === state.win?.webContents) {
+      event.sender.executeJavaScript("Boolean(window.deskAgenda && document.querySelector('#desktopCapture'))")
+        .then(loaded => diagnostics.info('desktop agenda loaded=' + loaded)).catch(() => {});
+    }
+    // 页面重新加载后把已下载好的更新条补回来。
+    if (state.updater && event.sender === state.win?.webContents) {
+      const ready = state.updater.readyInfo ? state.updater.readyInfo() : { ready: false };
+      if (ready.ready) showUpdateReadyBar(ready.version);
+    }
+  });
   ipcMain.on('app:session-changed', (event, loggedIn) => {
     log(`session ${loggedIn ? 'in' : 'out'}`);
     if (!loggedIn && event.sender === state.win?.webContents) {
@@ -1652,15 +1740,20 @@ async function bootstrap() {
   // 其他请求照常走正式服务。未指定目录、或打包时没带前端时什么都不做。
   const localUiDir = resolveLocalUiDir();
   if (localUiDir) {
+    const preview = !app.isPackaged && !!process.env.TROSA_LOCAL_UI;
     try {
       state.localUi = installLocalUi({
         session: appSession(),
         staticDir: localUiDir,
+        preview,
         baseUrl: BASE_URL,
         log,
       });
     } catch (error) {
       log(`local ui install failed: ${error && error.message}`);
+    }
+    if (preview && !state.localUi) {
+      throw new Error('本机页面加载失败。请检查 desktop-ui 的 app/static 目录，未切换到线上页面。');
     }
   }
 
@@ -1717,7 +1810,14 @@ async function bootstrap() {
     app,
     log,
     notify: (title, body, options) => {
-      injectToast(body, 'info', Boolean(options && options.action === 'install'));
+      if (options && options.action === 'install') {
+        showUpdateReadyBar(options.version);
+        showQuietNotification(title, body, () => showMainWindow());
+        rebuildApplicationMenu();
+        rebuildTrayMenu();
+        return;
+      }
+      injectToast(body, 'info');
     },
   });
   setTimeout(() => state.updater.start(), 8000);

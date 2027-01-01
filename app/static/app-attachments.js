@@ -57,8 +57,6 @@ function renderCustomerFiles(files) {
 function openCustomerFilePicker() {
   var input = document.getElementById('customerFileInput');
   if (!input) return;
-  input.value = '';
-  renderCustomerFilePickList();
   input.click();
 }
 
@@ -93,7 +91,7 @@ function handleCustomerFileDrop(event) {
   var dt = event.dataTransfer;
   if (!dt || !dt.files || !dt.files.length) return;
   setCustomerFileInputFiles(dt.files);
-  showToast('已加入 ' + dt.files.length + ' 个文件，点击“上传所选文件”', 'info');
+  if (!window.trosaDesktop?.isDesktop) showToast('已加入 ' + dt.files.length + ' 个文件，点击“上传所选文件”', 'info');
 }
 
 function initCustomerFileInput() {
@@ -306,6 +304,7 @@ async function refreshCustomerTimeline(options) {
   _customerTimelinePage = 1;
   renderFollowTimeline(cache.follow_history, cache.outreach_emails);
   renderCustomerTimelineMore(cache.timeline_pagination);
+  window.desktopCompany?.refresh();
 }
 
 // ---------- 写后即时回显（local echo） ----------
@@ -553,10 +552,13 @@ function timelineItemHtml(item) {
   if (isEmail) tail = CW_REPLY_LABELS[item.reply_status] || '';
   else if (item.meta_text) tail = '结果 — <span data-rich-log-id="' + item.id + '" data-rich-field="result">' + renderRichText(item.meta_text) + '</span>';
   else if (item.activity_type !== 'task_completed') tail = escapeHtml(CW_DIRECTION_LABELS[item.direction] || communicationDirectionLabel(item.direction));
+  if (window.trosaDesktop?.isDesktop && item.direction === 'unknown' && !item.meta_text && !isEmail) tail = '';
   var richAttrs = !isEmail && !item.collapsed ? ' data-rich-log-id="' + item.id + '" data-rich-field="' + (item.content ? 'content' : 'result') + '"' : '';
   var acts = '<span class="cw-row-acts">' +
     (!isEmail ? '<button type="button" class="cw-link" onclick="openFollowEditModal(' + item.id + ')" data-tip="编辑沟通记录" aria-label="编辑沟通记录">' + rowGlyph('edit', '编辑') + '</button>' : '') +
-    '<button type="button" class="cw-link" onclick="toggleReport(\'' + reportType + '\',' + item.id + ')" aria-pressed="' + (item.is_reported ? 'true' : 'false') + '">' + reportLabel + '</button>' +
+    '<button type="button" class="cw-link" onclick="toggleReport(\'' + reportType + '\',' + item.id + ')" aria-pressed="' + (item.is_reported ? 'true' : 'false') +
+      '" data-tip="' + reportLabel + '" aria-label="' + reportLabel + '">' +
+      (window.trosaDesktop?.isDesktop ? uiIcon('week') : reportLabel) + '</button>' +
     '<button type="button" class="cw-link" onclick="' + (isEmail ? 'deleteOutreach(' : 'deleteFollowLog(') + item.id + ')" data-tip="删除记录" aria-label="删除记录">' + rowGlyph('trash', '删除') + '</button></span>';
   return '<div class="cw-row lit-row" tabindex="0">' +
     '<span class="cw-dt tnum">' + escapeHtml(cwMonthDay(item.date)) + '</span>' +
@@ -589,7 +591,9 @@ function renderCustomerTimelineEmpty(el) {
   delete el.dataset.timelineEmptyToken;
   el.innerHTML = CW_TIMELINE_EMPTY;
 }
-var CW_TIMELINE_EMPTY = '<div class="cw-empty">' + emptyStateHtml('timeline', '还没有沟通记录', '第一次沟通发生后，会先出现在这里。',
+var CW_TIMELINE_EMPTY = window.trosaDesktop?.isDesktop
+  ? emptyStateHtml('timeline', '暂无记录', '', '', { compact: true })
+  : '<div class="cw-empty">' + emptyStateHtml('timeline', '还没有沟通记录', '第一次沟通发生后，会先出现在这里。',
   '<button type="button" class="cw-link" onclick="openCustomerFollowComposer()">记录第一条沟通</button>', { compact: true }) + '</div>';
 
 // The timeline is reconciled by record identity instead of being replaced as a

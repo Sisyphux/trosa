@@ -79,13 +79,18 @@ async function login(page) {
   const app = await launch();
   const win = await app.firstWindow({ timeout: 45000 });
   await login(win);
-  await win.getByText('知道了', { exact: true }).first().click({ timeout: 1200 }).catch(() => {});
+  const whatsNewDismiss = win.locator('#whatsNewDismissButton');
+  if (await whatsNewDismiss.isVisible().catch(() => false)) {
+    await whatsNewDismiss.click({ timeout: 1200 });
+  }
   const boundsBeforeSearch = await app.evaluate(() => global.__trosa.state.win.getBounds());
   await app.evaluate(() => global.__trosa.state.win.setSize(600, 740));
   await win.waitForFunction(() => innerWidth === 600);
   check('半屏工具栏不溢出', await win.evaluate(() => {
     const toolbar = document.getElementById('roomTop');
-    return toolbar.scrollWidth <= innerWidth && document.getElementById('desktopCapture').innerText === '记录';
+    const capture = document.getElementById('desktopCapture');
+    return toolbar.scrollWidth <= innerWidth && !capture.hidden &&
+      capture.getAttribute('aria-label') === '记录' && capture.title === '记录';
   }));
   await win.focus('#roomTop .room-key');
   await win.keyboard.press('Meta+k');
@@ -117,8 +122,35 @@ async function login(page) {
       zoneRects: document.getElementById('customerFileDropzone').getClientRects().length,
     };
   });
-  check('拖文件到任意位置自动切到文件分区', dropped.section === 'editTabFiles' && dropped.formOpen && dropped.zoneRects > 0,
-    `起始分区 ${startSection} → ${dropped.section}`);
+  await win.waitForFunction(() => {
+    const modal = document.getElementById('customerEditModal');
+    const form = document.getElementById('customerFileCompose');
+    const zone = document.getElementById('customerFileDropzone');
+    const input = document.getElementById('customerFileInput');
+    return modal?.dataset.section === 'editTabFiles' && form && !form.hidden &&
+      zone?.getClientRects().length > 0 && input?.files?.length === 1;
+  }, null, { timeout: 3000 }).catch(() => {});
+  const dropState = await win.evaluate(() => {
+    const modal = document.getElementById('customerEditModal');
+    const form = document.getElementById('customerFileCompose');
+    const zone = document.getElementById('customerFileDropzone');
+    const section = document.getElementById('editTabFiles');
+    const styleState = (element) => element && ({
+      className: element.className,
+      display: getComputedStyle(element).display,
+      visibility: getComputedStyle(element).visibility,
+      rects: element.getClientRects().length,
+    });
+    return {
+      section: modal.dataset.section, formOpen: !form.hidden, zoneRects: zone.getClientRects().length,
+      modalShown: modal.classList.contains('show'), setCwForm: typeof window.setCwForm,
+      fileSection: styleState(section), fileForm: styleState(form), dropzone: styleState(zone),
+      panel: styleState(section.closest('.cw-panel')), pbody: styleState(section.closest('.cw-pbody')),
+      activeTabs: Array.from(modal.querySelectorAll('.cw-tab.active')).map((tab) => tab.dataset.customerTab),
+    };
+  });
+  check('拖文件到任意位置自动切到文件分区', dropState.section === 'editTabFiles' && dropState.formOpen && dropState.zoneRects > 0,
+    `起始分区 ${startSection} → ${JSON.stringify(dropState)}`);
   check('拖文件后进入上传框', dropped.files === 1, JSON.stringify(dropped.names));
 
   const uploadBtn = win.locator('#customerFileUploadBtn');
@@ -145,25 +177,26 @@ async function login(page) {
   const pinnedRows = fs.existsSync(pinnedFile) ? JSON.parse(fs.readFileSync(pinnedFile, 'utf8')).customers : [];
   check('固定客户写入本地', pinned.ok && pinnedRows.some((row) => row.id === CUSTOMER_ID), JSON.stringify(pinned));
 
+  const pinnedName = pinnedRows.find((row) => row.id === CUSTOMER_ID)?.name || '';
   const trayLabels = await app.evaluate(() => (global.__trosa.state.pins.list() || []).map((row) => row.name));
-  check('托盘里列出固定客户', trayLabels.length === 1 && /测试客户/.test(trayLabels[0]), JSON.stringify(trayLabels));
+  check('托盘里列出固定客户', trayLabels.length === 1 && trayLabels[0] === pinnedName, JSON.stringify(trayLabels));
 
   // 托盘菜单里真的带上了「固定客户」，点它会开对应的客户窗。
   // 只回传基本类型：MenuItem / BrowserWindow 互相引用，JSON 序列化会成环。
-  const trayPin = await app.evaluate(async () => {
+  const trayPin = await app.evaluate(async (_, expectedName) => {
     const menu = global.__trosa.trayMenu();
     const group = menu.items.find((item) => item.label === '固定客户');
     const labels = group && group.submenu ? group.submenu.items.map((item) => String(item.label)).join('|') : '';
     const entry = group && group.submenu
-      ? group.submenu.items.find((item) => item.label === '测试客户 甲')
+      ? group.submenu.items.find((item) => item.label === expectedName)
       : null;
     const before = global.__trosa.windowCount();
     if (entry) entry.click();
     await new Promise((resolve) => setTimeout(resolve, 2500));
     return { labels, before, after: global.__trosa.windowCount() };
-  });
+  }, pinnedName);
   check('托盘里的固定客户能直接开窗',
-    trayPin.labels === '测试客户 甲' && trayPin.after > trayPin.before,
+    trayPin.labels === pinnedName && trayPin.after > trayPin.before,
     JSON.stringify(trayPin));
   await app.evaluate(() => global.__trosa.closeExtraWindows());
   await win.waitForTimeout(1000);

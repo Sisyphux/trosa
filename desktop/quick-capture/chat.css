@@ -1,0 +1,173 @@
+.is-chat :is(.editor,#thumb,#reminder,#morePanel,#aiError,#clipNote,#saveBtn,.tools) { display:none }
+#chatLog { flex:1; min-height:0; overflow:auto; scrollbar-width:thin; overflow-wrap:anywhere; padding:3px 0 12px; overscroll-behavior:contain }
+#chatLog article { margin:12px 0 20px; line-height:1.68 }
+#chatLog article:last-child { margin-bottom:4px }
+#chatLog article b { display:block; font-size:12px; margin-bottom:2px; color:var(--dl-ink-3) }
+#chatLog .message,.suggestion div { white-space:pre-wrap }
+#chatLog blockquote,#chatQuote span { margin:4px 0; padding-left:9px; border-left:2px solid var(--dl-hair); color:var(--dl-ink-3); font-size:13px; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+#chatLog:has(.starters) { display:flex; align-items:flex-end }
+.starters { display:flex; align-items:flex-start; flex-direction:column; padding-bottom:7px }
+.starters small { margin-bottom:6px }
+.starters button { margin-left:-7px; font-size:15px }
+#chatComposer { flex:none; border-top:1px solid var(--dl-hair); margin-top:auto; padding-top:8px }
+#chatComposer:focus-within { border-color:var(--dl-ink) }
+#chatInput { display:block; resize:none; width:100%; height:70px; padding:4px 0; line-height:1.55; font-size:15px; outline:none }
+#chatQuote,#chatImage,#chatStatus { display:flex; align-items:center; justify-content:space-between; gap:6px; overflow-wrap:anywhere }
+#chatImage img { height:48px; max-width:75%; object-fit:contain }
+#chatQuote button,#chatImage button { font-size:18px; color:var(--dl-ink-3) }
+.is-chat footer { border-top-color:transparent }
+#manualMode,#chatPaste,#chatStatus { font-size:12px; color:var(--dl-ink-3) }
+#manualMode { margin-left:-7px; font-size:13px }
+#chatPaste { display:grid; place-items:center }
+#chatStatus { padding:4px var(--inset); max-height:16vh; overflow:auto }
+#chatSend,.suggestion button:first-of-type { background:var(--dl-ink); color:white; font-weight:600; padding-inline:15px }
+#chatSend { display:flex; align-items:center; gap:8px; margin-left:auto }
+#chatSend:disabled { opacity:1; background:var(--dl-ink-wash); color:var(--dl-ink-3) }
+#chatSend:focus-visible,.suggestion button:focus-visible { outline-color:var(--dl-ink); outline-offset:2px }
+.cite { font-size:13px; margin:0 0 8px -6px; font-weight:600 }
+.suggestion { padding:10px 0 4px; border-top:1px solid var(--dl-hair) }
+.suggestion small,.suggestion label { display:block; margin:3px 0 6px }
+.suggestion label input { width:15px; height:15px; margin:0 6px 0 0; vertical-align:middle; accent-color:var(--dl-ink) }
+.suggestion button { margin-right:4px; font-size:13px }
+body:not(.is-chat) #manualMode:not([hidden]) ~ .tools { margin-left:0 }
+@media(max-width:450px) {
+
+  body:not(.is-chat) #manualMode:not([hidden]) ~ .tools { flex:1 }
+}
+@media(max-height:480px) { #chatInput { height:56px } }
+
+#chatLog[data-composing] .starters { display:none }
+#chatLog .message::selection { color:white; background:var(--dl-ink) }
+@media(max-height:380px) {
+
+  #chatInput { height:36px }
+  #chatQuote span { -webkit-line-clamp:1 }
+}
+
+/* The transcript and the customer record have independent scroll positions.
+   On narrow panels the same control switches between them. */
+.one-to-one { --side:clamp(264px,40vw,345px); --inset:20px }
+#contextToggle { right:42px; display:grid; place-items:center; color:var(--dl-ink-3) }
+body:not(.mac) #contextToggle { right:30px }
+#contextToggle[aria-expanded=true] { color:var(--dl-ink) }
+#contextToggle[aria-expanded=true] svg { background:linear-gradient(to right, transparent 58%,#e4e4e2 58% 86%,transparent 86%) center / 100% 65% no-repeat }
+.one-to-one #chipName { max-width:calc(100% - 160px) }
+.one-to-one:not(.show-context) #reader { display:none }
+.one-to-one.show-context:has(#reader:not([hidden])) form { margin-right:var(--side) }
+.one-to-one.show-context #reader:not([hidden]) {
+  position:absolute; top:var(--bar); right:0; bottom:0; width:var(--side); padding:0 var(--inset);
+  border-left:1px solid var(--dl-hair); min-height:0; max-height:none; background:var(--dl-paper);
+}
+.one-to-one #reader:not([hidden]) ~ .editor { border-top:0 }
+#profile { flex:none; overflow:auto; overflow-wrap:anywhere; max-height:35%; padding:16px 0 10px; border-bottom:1px solid var(--dl-hair); scrollbar-width:thin }
+#companyMeta { display:flex; align-items:baseline; flex-wrap:wrap; column-gap:10px }
+#companyName { font-size:16px; font-weight:650 }
+#companyBio { margin:5px 0 2px; line-height:1.6; font-size:13px; white-space:pre-line }
+#website { font-size:13px; display:block; margin-left:-6px; padding:0 6px; min-height:30px; max-width:100%; overflow:hidden; text-overflow:ellipsis; text-decoration:underline; text-underline-offset:3px; text-decoration-color:#999 }
+.one-to-one nav { margin:2px -8px 0 0; min-height:40px }
+.one-to-one #evidence { flex:1; padding-bottom:14px; overflow-x:hidden }
+.one-to-one #evidence .event { margin-bottom:10px }
+.event-meta { display:flex; align-items:center; gap:10px; font-size:12px; color:var(--dl-ink-3); min-height:29px }
+.event-meta b { font-weight:550; color:var(--dl-ink) }
+.event-meta button.cite { font-size:17px; font-weight:400; margin:0 0 0 auto; min-height:28px; min-width:30px; opacity:0 }
+.event:hover .cite,.event:focus-within .cite { opacity:1 }
+@media(pointer:coarse) { .event-meta button.cite { opacity:1 } }
+.one-to-one #evidence .original { font-size:13px; padding:0; cursor:text }
+.original.short { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4; overflow:hidden }
+.event > button { margin-left:-7px; min-height:28px; color:var(--dl-ink-3); font-size:12px }
+.one-to-one #evidence .file { grid-template-columns:68px minmax(0,1fr) auto; gap:7px; padding:5px 0 }
+.one-to-one #chatLog { padding:6px 0 16px; font-size:15px; flex:1 0 70px }
+.one-to-one #chatLog article { margin:12px 0 24px }
+.one-to-one #chatLog article b { font-size:13px; font-weight:600; color:var(--dl-ink); margin-bottom:4px }
+.one-to-one #chatLog article blockquote { margin-bottom:8px }
+.one-to-one #chatSend { width:36px; padding:0; justify-content:center }
+.one-to-one #chatSend svg { width:20px; height:20px }
+.one-to-one .tools { flex:1 }
+@media(max-width:750px) {
+  .one-to-one { --inset:15px }
+  .one-to-one #kbdHint { display:none }
+}
+@media(max-width:619px) {
+  .one-to-one.show-context:has(#reader:not([hidden])) form { margin-right:0 }
+  .one-to-one.show-context #reader:not([hidden]) { width:100%; border-left:none; z-index:2 }
+  .one-to-one.show-context:has(#reader:not([hidden])) form :is(#chatComposer,#chatLog,footer,.editor) { visibility:hidden }
+}
+
+#companyName {
+  text-align:left; white-space:normal; overflow-wrap:anywhere; min-height:24px; padding:0;
+  background:none; text-decoration:underline; text-decoration-color:transparent; text-underline-offset:3px;
+}
+#companyName:enabled:is(:hover,:focus-visible) { text-decoration-color:currentColor }
+#companyName:disabled { opacity:1 }
+#companyError { color:var(--dl-danger) }
+#columnDivider { display:none }
+@media(min-width:620px) {
+  #readerBack { display:none }
+  #fold { display:inline-flex }
+  .one-to-one nav { gap:5px }
+  .one-to-one nav small, .one-to-one #find span { display:none }
+  .one-to-one #columnDivider {
+    display:block; position:absolute; inset:0 auto 0 -7px; width:13px; cursor:col-resize;
+    outline:none; touch-action:none; user-select:none;
+  }
+  #columnDivider::before {
+    content:""; position:absolute; left:5px; top:calc(50% - 14px); height:28px; width:3px;
+    background:#bdbdb9; border-radius:2px;
+  }
+  #columnDivider:is(:hover,:focus-visible)::before, .resizing-columns #columnDivider::before {
+    background:var(--dl-ink); height:40px; top:calc(50% - 20px);
+  }
+  .resizing-columns { user-select:none; cursor:col-resize }
+}
+
+/* 小窗。正文、资料和引用共用左边距。 */
+body.one-to-one {--inset:clamp(15px,4.6vw,22px);--bar:50px;--dl-hair:#e6e6e3}
+header {border:0;box-shadow:0 1px 0 var(--dl-hair)}
+.one-to-one #chipName {font-size:15px;letter-spacing:-.012em}
+#chipName .person {font-weight:400;color:#60605d}
+#closeBtn {font-size:19px;color:#575753}
+#chipClear {font-size:12px}
+#customerRow {gap:10px;min-height:48px}
+#customerRow label {font-weight:500;color:#53534f}
+#customerSearch {font-size:14px}
+.caption {min-height:46px}
+.caption label {font-size:13px;gap:6px}
+.caption label > svg {width:15px;height:15px}
+.editor:has(#content:focus-visible) label {text-decoration:none}
+.caption .pen-label {position:relative}
+.pen-label svg {position:absolute;left:-1px;bottom:-4px;width:calc(100% + 3px);height:5px;fill:none;stroke:#171715;stroke-width:2.6;stroke-linecap:round;stroke-dasharray:100;stroke-dashoffset:100}
+.editor:focus-within .pen-label svg {stroke-dashoffset:0}
+@media(prefers-reduced-motion:no-preference){
+  .pen-label svg {transition:stroke-dashoffset .28s cubic-bezier(.22,.72,.25,1)}
+  button {transition:background-color .12s ease,color .12s ease}
+}
+#content {line-height:1.78;padding-top:6px;font-size:16px;caret-color:#bb462d}
+#chatInput {line-height:1.7;caret-color:#bb462d}
+footer {gap:8px;padding-block:12px}
+footer :is(button,#saveBtn) {border-radius:5px}
+footer .tools {gap:1px;margin-left:0;font-size:13px;align-items:center}
+footer #manualMode {margin-left:-7px;min-height:32px;font-size:13px;font-weight:550;color:#242423}
+footer #manualMode:not([hidden]) + #chatPaste[hidden] ~ .tools::before {content:"";height:14px;width:1px;background:#ddd;margin-right:3px}
+footer #saveBtn {padding-inline:18px;min-height:34px;font-size:14px;font-weight:550}
+footer .tools svg {height:17px;width:17px}
+#profile {padding:13px 0 10px}
+#companyBio {color:#43433f;font-size:13px;line-height:1.65;margin:4px 0}
+#website {min-height:25px;color:#595954;font-size:12px}
+.one-to-one nav {min-height:46px}
+.one-to-one #evidence .event {margin:0;padding:9px 0 13px}
+.one-to-one #evidence .event + .event {border-top:1px solid var(--dl-hair)}
+.one-to-one #evidence .event-meta {gap:10px;min-height:28px}
+.event-meta time {order:-1;font-variant-numeric:tabular-nums}
+.event-meta b {font-size:13px}
+.one-to-one #evidence .original {font-size:14px;line-height:1.68}
+.one-to-one #evidence .original strong {font-weight:620}
+.event-meta button.cite {font-size:12px;color:#575753;margin-right:-6px}
+#chatQuote span {color:#454541;line-height:1.65;border-color:#aaa9a5}
+#chatComposer {padding-top:10px;border-top:1px solid var(--dl-hair)}
+@media(max-width:400px){
+  footer {gap:4px}
+  footer #saveBtn {padding-inline:12px}
+  footer .tools button {padding-inline:4px;min-width:30px}
+  footer #manualMode:not([hidden]) + #chatPaste[hidden] ~ .tools::before {display:none}
+}
+footer #saveBtn, .one-to-one footer #chatSend {height:36px;min-height:36px}

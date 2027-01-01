@@ -2,7 +2,7 @@
 // ========== 客户跟进提醒系统 - 应用逻辑 ==========
 if (window.trosaDesktop?.isDesktop) {
   document.documentElement.dataset.desktop = window.trosaDesktop.platform || 'desktop';
-  ['desktop', 'desktop-customers', 'desktop-inbox', 'desktop-secondary', 'desktop-refined'].forEach(function(name) {
+  ['desktop', 'desktop-customers', 'desktop-inbox', 'desktop-secondary', 'desktop-today'].forEach(function(name) {
     var style = document.createElement('link');
     style.rel = 'stylesheet';
     style.href = '/' + name + '.css' + new URL(document.currentScript.getAttribute('src'), document.baseURI).search;
@@ -1311,7 +1311,7 @@ function keyedRowPlacer(container, selector) {
 function reconcileKeyedElements(container, records, options) {
   if (!container) return Promise.resolve([]);
   var selector = options.selector;
-  var shouldAnimate = shouldAnimateLists();
+  var shouldAnimate = options.reflow !== false && shouldAnimateLists();
   var previousRects = new Map();
   var existing = new Map();
   Array.from(container.querySelectorAll(selector)).forEach(function(node) {
@@ -1371,7 +1371,7 @@ function reconcileKeyedElements(container, records, options) {
       node = createElementFromHtml(html);
       node.dataset.motionKey = key;
       node._motionHtml = html;
-      playListEnter(node);
+      if (shouldAnimate) playListEnter(node);
       if (options.changed) options.changed(record, node, true);
     }
     existing.delete(key);
@@ -1395,7 +1395,7 @@ function reconcileKeyedElements(container, records, options) {
     nextNodes.forEach(function(node) { fragment.appendChild(node); });
     container.appendChild(fragment);
   }
-  animateKeyedReflow(nextNodes, previousRects);
+  if (shouldAnimate) animateKeyedReflow(nextNodes, previousRects);
   return Promise.resolve(nextNodes);
 }
 
@@ -1455,6 +1455,11 @@ function showToast(message, type) {
 }
 
 function showToastAction(message, type, label, action) {
+  // 旧版外壳仍会通过 toast 桥把「更新已就绪」送进来；统一落到桌面更新条。
+  if (window.trosaDesktop?.isDesktop && label === '立即重启更新') {
+    showDesktopUpdateBar('');
+    return;
+  }
   var container = document.getElementById('toastContainer');
   var toast = document.createElement('div');
   toast.className = 'toast ' + (type || 'info');
@@ -1753,7 +1758,7 @@ function renderGlobalSearchPreview(customers, total) {
     var all = document.createElement('button');
     all.type = 'submit';
     all.className = 'global-search-preview-summary';
-    all.textContent = '查看全部 ' + _globalSearchTotal + ' 位客户';
+    all.textContent = '全部客户 · ' + _globalSearchTotal;
     preview.appendChild(all);
   } else if (!window.trosaDesktop?.isDesktop && _globalSearchResults.length) {
     var summary = document.createElement('div');
@@ -1842,8 +1847,6 @@ function renderSearchRecents(data, rowsById, options) {
   // Shown as soon as the index opens (from the remembered shell) and refreshed
   // with ledger rows; when both describe the same rows, keep the drawn list.
   var recentsSig = JSON.stringify(items);
-  var recentsForm = preview.closest('.global-page-search');
-  if (recentsForm) recentsForm.classList.remove('has-query');
   if (preview._recentsSig === recentsSig && preview.classList.contains('show') && preview.classList.contains('is-recents')) {
     input.setAttribute('aria-expanded', 'true');
     setSearchRecentActive(_searchRecentActiveIndex);
@@ -1910,14 +1913,14 @@ function renderSearchRecents(data, rowsById, options) {
     });
     preview.appendChild(group);
   };
-  appendGroup('最近访问的客户', items.filter(function(item) { return item.type === 'customer'; }));
-  appendGroup('最近搜过的词', items.filter(function(item) { return item.type === 'term'; }));
+  appendGroup(window.trosaDesktop?.isDesktop ? '最近客户' : '最近访问的客户', items.filter(function(item) { return item.type === 'customer'; }));
+  appendGroup(window.trosaDesktop?.isDesktop ? '搜索历史' : '最近搜过的词', items.filter(function(item) { return item.type === 'term'; }));
   preview._recentsSig = recentsSig;
   preview.classList.add('show', 'is-recents');
   // Remember how much room the in-flow recents take, so starting a typed query
   // (which floats results over the nav) keeps the nav exactly where it was.
   var form = recentsForm;
-  if (form) {
+  if (form && !window.trosaDesktop?.isDesktop) {
     var marginTop = parseFloat(getComputedStyle(preview).marginTop) || 0;
     form.style.setProperty('--dl-recents-space', Math.max(0, Math.round(preview.offsetHeight + marginTop)) + 'px');
   }
@@ -2024,6 +2027,13 @@ async function loadGlobalSearchPreview(query) {
   }
   resetSearchRecentsState();
   _globalSearchPreviewController = typeof AbortController === 'function' ? new AbortController() : null;
+  var loadingTimer = window.trosaDesktop?.isDesktop && setTimeout(function() {
+    if (token !== _globalSearchPreviewToken) return;
+    var preview = document.getElementById('globalSearchPreview');
+    preview.innerHTML = waitHtml('搜索中…', 'inline');
+    preview.classList.add('show');
+    document.getElementById('globalPageSearch').setAttribute('aria-expanded', 'true');
+  }, 300);
   try {
     var params = new URLSearchParams({ search: query, view: 'all', page: '1', per_page: '5', sort: 'updated_at', order: 'desc' });
     var data = await api('/api/customers?' + params.toString(), {
@@ -2035,6 +2045,8 @@ async function loadGlobalSearchPreview(query) {
     renderGlobalSearchPreview((data && data.customers) || [], data && data.total);
   } catch (error) {
     if (token === _globalSearchPreviewToken && (!error || error.name !== 'AbortError')) renderGlobalSearchFailure(error);
+  } finally {
+    if (loadingTimer) clearTimeout(loadingTimer);
   }
 }
 
@@ -2062,7 +2074,22 @@ function renderGlobalSearchFailure(error) {
   box.setAttribute('role', 'alert');
   box.dataset.state = 'error';
   box.dataset.stateKind = kind;
-  box.textContent = messages[kind] || messages.service;
+  if (window.trosaDesktop?.isDesktop) {
+    box.textContent = kind === 'auth' ? '登录已过期' : kind === 'permission' ? '无搜索权限' : '搜索失败';
+    if (kind !== 'auth' && kind !== 'permission') {
+      var retry = document.createElement('button');
+      retry.type = 'button';
+      retry.title = '重试';
+      retry.setAttribute('aria-label', '重试');
+      retry.innerHTML = uiIcon('refresh');
+      retry.onclick = function() {
+        input.focus({preventScroll:true});
+        clearTimeout(_globalSearchPreviewTimer);
+        loadGlobalSearchPreview(input.value.trim());
+      };
+      box.appendChild(retry);
+    }
+  } else box.textContent = messages[kind] || messages.service;
   preview.appendChild(box);
   preview.classList.remove('is-recents');
   preview.classList.add('show');
@@ -2099,7 +2126,7 @@ function openGlobalSearchResult(customerId) {
     rememberRecentSearchTerm(getCustomerSearchQuery());
     closeRoomIndex();
     if (currentPage === 'customers' && LD.pos[customerId] != null) ledgerSetCursor(Number(customerId));
-    openEditModal(customerId);
+    openEditModal(customerId, currentPage === 'dashboard' ? { returnTo: 'dashboard' } : {});
     return;
   }
   hideGlobalSearchPreview();
@@ -2192,7 +2219,7 @@ function initGlobalPageTools() {
         } else if (window.trosaDesktop?.isDesktop) {
           // Enter can beat the debounce. Only open the matching, current query.
           var term = searchInput.value.trim();
-          if (!term || document.querySelector('#globalSearchPreview.show .global-search-empty')) return;
+          if (!term || document.querySelector('#globalSearchPreview.show .global-search-empty:not(.global-search-error)')) return;
           clearTimeout(_globalSearchPreviewTimer);
           var pending = loadGlobalSearchPreview(term);
           var token = _globalSearchPreviewToken;
@@ -2209,7 +2236,8 @@ function initGlobalPageTools() {
   }
   document.addEventListener('click', function(event) {
     var form = document.querySelector('.global-page-search');
-    if (!form || (event.target instanceof Node && form.contains(event.target))) return;
+    // Retrying focuses the field and replaces the button before this click bubbles.
+    if (!form || event.composedPath().includes(form)) return;
     // The two buttons that summon the index open the overlay in the same click;
     // when that click bubbles here it must not clear what opening just showed.
     if (event.target && event.target.closest && event.target.closest('#roomBrand, .room-key')) return;
@@ -2218,11 +2246,13 @@ function initGlobalPageTools() {
 }
 
 function switchPage(page, options) {
+  if (window.trosaDesktop?.isDesktop && page === 'inbox') page = 'dialogue';
   options = options || {};
   if (!options.fromRoute && document.querySelector('#customerEditModal.desktop-customer-reader.show')) {
     if (!closeModal('customerEditModal') || page === 'customers') return;
   }
   if (currentPage && !options.fromRoute) saveAppScrollNow();
+  cancelAppScrollRestore();
   if (_cancelTodayTaskDrag) _cancelTodayTaskDrag();
   if (currentUser && page === 'overview' && userPreferences && userPreferences.modules && userPreferences.modules.weekly_overview === false) page = 'dashboard';
   var nextPage = page;
@@ -2262,14 +2292,22 @@ function switchPage(page, options) {
   switch(nextPage) {
     case 'dashboard': loadDashboard(); break;
     case 'inbox': loadInbox(); break;
-    case 'dialogue': loadDialogue(); break;
-    case 'customers': loadCustomers(); break;
+    case 'dialogue': loadDialogue(options.dialogue); break;
+    case 'customers':
+      loadCustomers(isLedgerView(customerView) && LD.state === 'ok' ? { preservePosition: true } : undefined);
+      break;
     case 'calendar': loadCalendar(); break;
     case 'logs': loadLogs(_logsAction); break;
     case 'settings': loadSettings(); break;
     case 'overview': loadOverview(); break;
   }
-  if (!options.fromRoute || options.restoreScroll) setTimeout(restoreAppScroll, 80);
+  if (!options.fromRoute || options.restoreScroll) {
+    _appPageRestoreTimer = setTimeout(function() {
+      _appPageRestoreTimer = null;
+      if (navigationToken !== _pageNavigationToken || currentPage !== nextPage) return;
+      restoreAppScroll();
+    }, 80);
+  }
   // 切换页面后定位筛选器指示器（延迟确保布局完成）
   setTimeout(function() {
     if (nextPage === 'inbox') updateFilterIndicator(document.getElementById('inboxFilters'));
@@ -2341,6 +2379,9 @@ var _logsAction = 'all';
 // starts the personal workbench at 今天 instead of replaying the board.
 var _loginFromOverviewBoard = false;
 var _routeScrollSaveTimer = null;
+var _appScrollRestoreTimer = null;
+var _appPageRestoreTimer = null;
+var _appScrollRestoreToken = 0;
 
 if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
 
@@ -2459,13 +2500,37 @@ function readSavedAppScroll() {
   } catch (e) { return null; }
 }
 
+function cancelAppScrollRestore() {
+  if (_appScrollRestoreTimer) clearTimeout(_appScrollRestoreTimer);
+  if (_appPageRestoreTimer) clearTimeout(_appPageRestoreTimer);
+  _appScrollRestoreTimer = null;
+  _appPageRestoreTimer = null;
+  _appScrollRestoreToken++;
+}
+
 function restoreAppScroll() {
   var saved = readSavedAppScroll();
+  if (_appScrollRestoreTimer) clearTimeout(_appScrollRestoreTimer);
+  _appScrollRestoreTimer = null;
+  var restoreToken = ++_appScrollRestoreToken;
+  var restoreKey = appScrollKey();
   if (saved === null || !isFinite(saved)) return;
   window.scrollTo({ top: saved, behavior: 'auto' });
-  // Two late passes cover lists that render after the first frame.
-  setTimeout(function() { window.scrollTo({ top: saved, behavior: 'auto' }); }, 320);
+  // Lists may finish rendering after the first frame; don't undo a newer scroll
+  // position or a navigation that happened while that render was in flight.
+  _appScrollRestoreTimer = setTimeout(function() {
+    _appScrollRestoreTimer = null;
+    if (restoreToken !== _appScrollRestoreToken || restoreKey !== appScrollKey() || readSavedAppScroll() !== saved) return;
+    window.scrollTo({ top: saved, behavior: 'auto' });
+  }, 320);
 }
+
+window.addEventListener('wheel', cancelAppScrollRestore, { passive: true });
+window.addEventListener('touchstart', cancelAppScrollRestore, { passive: true });
+window.addEventListener('pointerdown', cancelAppScrollRestore, { passive: true });
+window.addEventListener('keydown', function(event) {
+  if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) cancelAppScrollRestore();
+}, true);
 
 // The address bar follows the page unless a page already owns it.
 function syncAddressForPage(page) {
@@ -2555,6 +2620,12 @@ window.addEventListener('popstate', function() {
   try {
     var customerModal = document.getElementById('customerEditModal');
     var modalOpen = !!(customerModal && customerModal.classList.contains('show'));
+    if (route.page === 'dashboard' && history.state?.reminderId && window.deskAgenda) {
+      if (modalOpen && !closeModal('customerEditModal')) return;
+      window.deskAgenda.locate(history.state.reminderId);
+      switchPage('dashboard',{fromRoute:true});
+      return;
+    }
     if (route.customerRef) {
       applyRouteQuery(route);
       switchPage('customers', { fromRoute: true, restoreScroll: true });
@@ -2576,16 +2647,15 @@ window.addEventListener('scroll', function() {
   }, 200);
 }, { passive: true });
 
-// Inbox is one room with two tabs: sela's dialogue and everything else.
+// The web view keeps separate tabs. Desktop displays both sources together.
 var _inboxOtherCount = 0;
 
 function syncInboxTabs(page) {
   var strip = document.getElementById('inboxTabs');
   if (!strip) return;
   var inInbox = page === 'inbox' || page === 'dialogue';
-  // Keep the reply entry point available even when the native queue is empty.
-  strip.hidden = !inInbox || (!window.trosaDesktop?.isDesktop && !_inboxOtherCount);
-  if (!inInbox) return;
+  strip.hidden = !!window.trosaDesktop?.isDesktop || !inInbox || !_inboxOtherCount;
+  if (strip.hidden) return;
   strip.querySelectorAll('[data-inbox-tab]').forEach(function(tab) {
     var on = tab.dataset.inboxTab === page;
     tab.classList.toggle('active', on);
@@ -2594,7 +2664,12 @@ function syncInboxTabs(page) {
 }
 
 function setInboxOtherCount(count) {
+  var previous = _inboxOtherCount;
   _inboxOtherCount = Number(count || 0);
+  if (window.trosaDesktop?.isDesktop && previous !== _inboxOtherCount) {
+    renderDialogueOverview();
+    updateTodayDialogueEntry();
+  }
   var tabCount = document.getElementById('inboxOtherCount');
   if (tabCount) tabCount.textContent = _inboxOtherCount ? String(_inboxOtherCount) : '';
   syncInboxTabs(currentPage);
@@ -2786,6 +2861,7 @@ function initSettingsSectionNav(requested) {
     if (!button.hidden) choices.push(new Option(button.textContent.trim(), key));
     if (panel) button.setAttribute('aria-controls', panel.id);
   });
+  if (typeof updateSettingsNavGroups === 'function') updateSettingsNavGroups();
   if (!choices.some(function(option) { return option.value === selected; })) selected = 'personal';
   picker.replaceChildren(...choices);
   picker.value = selected;
@@ -2803,7 +2879,7 @@ function scrollToSettingsSection(id) {
 }
 
 function markPreferenceChange() {
-  document.querySelector('#settings-section-personal .btn-primary').textContent = '保存更改';
+  document.querySelector('#settings-section-personal .btn-primary').textContent = window.trosaDesktop?.isDesktop ? '保存' : '保存更改';
 }
 
 function openGlobalSearch() {
@@ -3053,6 +3129,9 @@ document.addEventListener('visibilitychange', function() {
 });
 
 async function checkVersion() {
+  // 桌面 App 自带软件更新（检查→下载→重启替换），页面里的「有新版本」只是
+  // 刷新网页壳子，在桌面端没有意义，还会压住页面标题。只在网页端保留。
+  if (window.trosaDesktop?.isDesktop) return;
   var now = Date.now();
   if (now - _lastVersionCheck < 5000) return;
   _lastVersionCheck = now;
@@ -3111,6 +3190,60 @@ function showVersionNotice() {
 
 function maybeShowVersionRefresh() {
   showVersionNotice();
+}
+
+// 桌面 App 自身的新版：只有下载好、可以立刻装上时才出现。底部一条，说清版本和
+// 后果——「重启更新」重开后回到这一页；「退出时更新」不再打扰，正常退出时换上。
+var _desktopUpdateVersion = '';
+
+function showDesktopUpdateBar(version) {
+  if (!window.trosaDesktop?.isDesktop || !document.body) return;
+  var label = String(version || '').trim();
+  if (label) _desktopUpdateVersion = label;
+  var copy = _desktopUpdateVersion
+    ? '新版 ' + _desktopUpdateVersion + ' 已就绪，重启后回到这一页。'
+    : '新版已下载好，重启后回到这一页。';
+  var bar = document.getElementById('desktopUpdateBar');
+  if (bar) {
+    bar.querySelector('.update-bar-copy').textContent = copy;
+    bar.classList.add('show');
+    return;
+  }
+  bar = document.createElement('div');
+  bar.id = 'desktopUpdateBar';
+  bar.className = 'update-bar';
+  bar.setAttribute('role', 'status');
+  var text = document.createElement('span');
+  text.className = 'update-bar-copy';
+  text.textContent = copy;
+  var later = document.createElement('button');
+  later.type = 'button';
+  later.className = 'update-bar-later';
+  later.textContent = '退出时更新';
+  var restart = document.createElement('button');
+  restart.type = 'button';
+  restart.className = 'update-bar-restart';
+  restart.textContent = '重启更新';
+  restart.addEventListener('click', async function() {
+    if (restart.disabled) return;
+    restart.disabled = later.disabled = true;
+    try {
+      var result = await window.trosaDesktop.installUpdate();
+      if (result?.ok) bar.classList.remove('show');
+      else showToast(result?.message || '启动更新失败', 'error');
+    } catch (error) {
+      showToast('启动更新失败', 'error');
+    } finally { restart.disabled = later.disabled = false; }
+  });
+  later.addEventListener('click', function() {
+    bar.classList.remove('show');
+    showToast('关掉 App 时自动换上新版', 'info');
+  });
+  bar.appendChild(text);
+  bar.appendChild(later);
+  bar.appendChild(restart);
+  document.body.appendChild(bar);
+  requestAnimationFrame(function() { bar.classList.add('show'); });
 }
 
 function isTransientApiStatus(status) {
@@ -3362,6 +3495,15 @@ function loadAuthError() {
 function loadFailureHtml(error, what, retryExpr) {
   var kind = loadFailureKind(error);
   var title = (what || '内容') + '加载失败';
+  if (window.trosaDesktop?.isDesktop) {
+    if (kind === 'auth') title = '登录已过期';
+    if (kind === 'permission') title = '无访问权限';
+    if (kind === 'network') title = '网络断开';
+    return '<div class="desk-load-error" data-state="error" data-state-kind="' + kind + '" role="alert">' +
+      '<span>' + escapeHtml(title) + '</span>' +
+      (retryExpr ? '<button type="button" title="重试" aria-label="重试" onclick="' + escapeHtml(retryExpr) + '">' + uiIcon('refresh') + '</button>' : '') +
+      '</div>';
+  }
   return '<div class="empty-state list-error-state" data-state="error" data-state-kind="' + kind + '" role="alert">' +
     '<strong>' + escapeHtml(title) + '</strong>' +
     '<p>' + escapeHtml(_LOAD_FAILURE_TEXT[kind] || _LOAD_FAILURE_TEXT.service) + '</p>' +
@@ -3610,7 +3752,9 @@ function desktopActionMenu(parent, buttons, id, label) {
   trigger.type = 'button';
   trigger.className = 'desktop-actions-trigger';
   trigger.setAttribute('popovertarget', id);
-  trigger.textContent = label;
+  trigger.title = label;
+  trigger.setAttribute('aria-label', label);
+  trigger.innerHTML = uiIcon('more');
   var menu = document.createElement('div');
   menu.id = id;
   menu.className = 'desktop-actions';
@@ -3636,13 +3780,20 @@ function desktopActionMenu(parent, buttons, id, label) {
 // Keep the desktop toolbar aligned with the page chosen through any route.
 if (window.trosaDesktop?.isDesktop) {
   document.querySelector('.desktop-nav [data-desktop-page="dashboard"]').textContent = '今日';
-  document.querySelector('.desktop-nav [data-desktop-page="dialogue"]').textContent = '收件箱';
-  var noteButton = document.querySelector('.dialogue-note-btn[onclick="startDialogueNote()"]');
-  noteButton.append('问助手');
-  noteButton.setAttribute('aria-label', '问助手');
-  noteButton.removeAttribute('title');
-  noteButton.removeAttribute('data-tip');
-  document.querySelector('#todayRoom .today-more summary').textContent = '本周记录与动态';
+  document.getElementById('dialogueSearchInput').placeholder = '搜索';
+  document.querySelector('[data-dialogue-filter=awaiting]').textContent = '待处理';
+  document.getElementById('dialogueSearchInput').setAttribute('aria-label', '搜索公司、对话或事项');
+  document.querySelector('#page-dialogue h1').textContent = 'Inbox';
+  document.querySelector('.dialogue-list-pane').setAttribute('aria-label', 'Inbox 列表');
+  document.getElementById('dialogueFilters').setAttribute('aria-label', '筛选状态');
+  document.getElementById('dialogueThreadPane').setAttribute('aria-label', '详情');
+  var queue = document.getElementById('dialogueList');
+  queue.insertAdjacentHTML('beforebegin', '<div id="desktopInboxError" role="status" hidden></div>');
+  queue.before(document.getElementById('inboxSelaRuns'));
+  queue.after(document.getElementById('inboxLower'));
+  document.querySelector('#todayRoom .today-more summary').textContent = '本周记录';
+  // Only the weekly recap belongs here; activity logs stay out of today's room.
+  document.getElementById('recentActivity')?.parentElement?.remove();
   document.querySelector('#todayRoom .tide-later-head [data-module="calendar_sync"]').remove();
   var shelf = document.querySelector('.customer-command-shelf');
   desktopActionMenu(shelf, document.querySelectorAll('.ld-tools button, .customer-command-shelf .command-icon:not([onclick="openGlobalSearch()"])'), 'desktopListActions', '列表操作');
@@ -3657,19 +3808,14 @@ if (window.trosaDesktop?.isDesktop) {
   var more = document.createElement('button');
   more.id = 'desktopMore';
   more.type = 'button';
-  more.textContent = '更多';
+  more.innerHTML = uiIcon('more');
+  more.title = '更多';
   toolsMenu.id = 'desktopTools';
   toolsMenu.setAttribute('popover', 'auto');
   ['settings', 'overview', 'logs', 'calendar'].forEach(function(key) {
     toolsMenu.querySelector('[onclick*="' + key + '"]').dataset.desktopPage = key;
   });
-  var calendarKey = toolsMenu.querySelector('[data-desktop-page="calendar"]');
-  calendarKey.textContent = '日历';
-  calendarKey.setAttribute('aria-label', '日历');
-  calendarKey.removeAttribute('title');
-  document.querySelector('.desktop-nav').after(calendarKey);
-  var primaryNav = document.querySelector('.desktop-nav');
-  primaryNav.insertBefore(primaryNav.querySelector('[data-desktop-page="customers"]'), primaryNav.querySelector('[data-desktop-page="dialogue"]'));
+  // Calendar remains available under More, not as a fourth primary destination.
   var inboxBadge = document.createElement('span');
   inboxBadge.id = 'desktopInboxCount';
   document.querySelector('.desktop-nav [data-desktop-page="dialogue"]').append(inboxBadge);
@@ -3680,12 +3826,13 @@ if (window.trosaDesktop?.isDesktop) {
   toolsMenu.addEventListener('click', function(event) {
     if (event.target.closest('button')) toolsMenu.hidePopover();
   });
-  document.getElementById('globalPageSearch').setAttribute('placeholder', '搜索客户、沟通或待办');
-  searchKey.insertAdjacentHTML('beforeend', '<span class="desk-search-label">搜索</span>');
+  document.getElementById('globalPageSearch').placeholder = '搜索';
+  document.getElementById('globalPageSearch').insertAdjacentHTML('beforebegin', uiIcon('search'));
   searchKey.title = window.trosaDesktop.platform === 'darwin' ? '搜索 (⌘K)' : '搜索 (Ctrl+K)';
   searchKey.setAttribute('aria-label', '搜索');
   document.getElementById('roomIndexTitle').textContent = '搜索';
   document.querySelector('.room-index-close').setAttribute('aria-label', '关闭搜索');
+  document.querySelector('#preferenceDefaultPage option[value=dashboard]').textContent = '今日';
   document.querySelectorAll('#settings-section-personal .settings-group > h4').forEach(function(title) {
     var group = title.parentElement;
     var fold = document.createElement('details');

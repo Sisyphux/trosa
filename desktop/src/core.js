@@ -194,7 +194,7 @@ function reminderNotification(reminder, kind) {
     key: `reminder:${kind}:${item.id}:${date}`,
     title: `${head} · ${customer || '待办'}`,
     body: title.length > 120 ? `${title.slice(0, 117)}…` : title,
-    route: { kind: 'page', page: 'dashboard', url: PAGE_PATHS.dashboard },
+    route: { kind: 'page', page: 'dashboard', url: PAGE_PATHS.dashboard, reminderId: Number(item.id) },
   };
 }
 

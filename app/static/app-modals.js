@@ -22,7 +22,7 @@ function customerModalState(id) {
   var modal = document.getElementById(id);
   if (!modal) return '';
   var fields = Array.from(modal.querySelectorAll('input, select, textarea, [contenteditable="true"]')).filter(function(field) {
-    return field.type !== 'hidden' && field.type !== 'button' && field.type !== 'submit' && !field.disabled &&
+    return field.id !== 'companyFind' && field.type !== 'hidden' && field.type !== 'button' && field.type !== 'submit' && !field.disabled &&
       !(field.closest && field.closest('.contact-edit-form'));
   });
   return JSON.stringify(fields.map(function(field) {
@@ -320,6 +320,7 @@ function closeModal(id, force) {
     return false;
   }
   if (id === 'customerEditModal') {
+    window.desktopCompany?.leaving();
     if (!_applyingPopState) closeCustomerRouteToList();
     if (window.trosaDesktop?.isDesktop) document.title = (ROOM_PAGE_NAMES[currentPage] || '工作台') + ' - 操作台';
     _customerWorkspaceReturn = null;
@@ -339,6 +340,10 @@ function closeModal(id, force) {
   if (!_motionReduced) modal.classList.add('is-closing');
   delete _modalCleanStates[id];
   syncModalBodyLock();
+  if (id === 'customerEditModal' && window.trosaDesktop?.isDesktop &&
+      modalTopOverlay()?.id === 'inboxReplyModal') {
+    document.getElementById('inboxReplyContent')?.focus({preventScroll:true});
+  }
   // Leaving the workspace hands the light back to the page underneath.
   if (id === 'customerEditModal' && window.refreshDaylightRest) window.refreshDaylightRest(true);
   var finishClose = function() {
@@ -497,7 +502,11 @@ function showCustomerSection(tabId) {
   var title = document.getElementById('cwPanelTitle');
   if (title) title.textContent = section.title;
   var action = document.getElementById('cwPanelAction');
-  if (action) action.innerHTML = '<button type="button" class="cw-link" onclick="' + section.run + '">' + section.action + '</button>';
+  if (action && window.trosaDesktop?.isDesktop) {
+    var label = section.action.replace(/^\+ /, '');
+    action.innerHTML = '<button type="button" class="cw-link" aria-label="' + label + '" data-tip="' + label +
+      '" onclick="' + section.run + '">' + uiIcon(tabId === 'editTabBasic' ? 'edit' : 'plus') + '</button>';
+  } else if (action) action.innerHTML = '<button type="button" class="cw-link" onclick="' + section.run + '">' + section.action + '</button>';
   renderCustomerRoomCounts();
   positionCustomerSectionIndicator();
 }
@@ -509,6 +518,10 @@ function switchCustomerSection(tabId, options) {
   armCustomerSectionIndicator(!(options && options.instant));
   loadCustomerSection(tabId);
   showCustomerSection(tabId);
+  if (window.trosaDesktop?.isDesktop) {
+    modal.scrollTop = 0;
+    modal.querySelector('.cw-pbody').scrollTop = 0;
+  }
   rememberCustomerSection(tabId);
   if (window.refreshDaylightRest) window.refreshDaylightRest();
 }
@@ -548,7 +561,10 @@ function cancelCustomerProfileEdit() {
 
 async function saveCustomerProfile() {
   var saved = await saveCustomer();
-  if (saved) setCwForm('cwProfileForm', false);
+  if (saved) {
+    // 保存期间又写的新内容还留着（表单仍是未保存状态），表单就别关，让人接着改、接着保存。
+    if (!customerModalIsDirty('customerEditModal')) setCwForm('cwProfileForm', false);
+  }
   return saved;
 }
 
@@ -605,20 +621,54 @@ function settleCustomerSection(section) {
   playContentReveal(target);
 }
 
-async function loadCustomerSection(tabId) {
+async function loadCustomerSection(tabId, prefetched) {
   var customer = _customerDetailCache;
   var customerId = customer && customer.id;
   if (!customerId || _customerSectionLoads[tabId]) return;
-  if (tabId === 'editTabContacts' && Array.isArray(customer.contacts)) return;
-  if (tabId === 'editTabFiles' && Array.isArray(customer.files)) return;
-  if (tabId === 'editTabTasks' && Array.isArray(customer.tasks)) return;
+  if (tabId === 'editTabBasic' && window.desktopCompany) {
+    if (document.getElementById('customerTraitsList')?.dataset.loaded) return;
+    var traitsScope = beginCustomerScope(customerId);
+    _customerSectionLoads[tabId] = true;
+    try { await loadCustomerTraits(customerId); }
+    finally { if (liveCustomerCache(traitsScope)) _customerSectionLoads[tabId] = false; }
+    return;
+  }
+  if (tabId === 'editTabContacts' && Array.isArray(customer.contacts)) {
+    var contactsList = document.getElementById('contactsList');
+    if (contactsList && (!contactsList.childElementCount || contactsList.dataset.waiting === '1')) {
+      renderContacts(customer.contacts);
+      settleCustomerSection(tabId);
+      renderCustomerFactsBrief(customer);
+    }
+    return;
+  }
+  if (tabId === 'editTabFiles' && Array.isArray(customer.files)) {
+    var filesList = document.getElementById('customerFilesList');
+    if (filesList && (!filesList.childElementCount || filesList.dataset.waiting === '1')) {
+      renderCustomerFiles(customer.files);
+      settleCustomerSection(tabId);
+      renderCustomerRoomCounts();
+    }
+    return;
+  }
+  if (tabId === 'editTabTasks' && Array.isArray(customer.tasks)) {
+    var tasksList = document.getElementById('customerTasksList');
+    if (tasksList && (!tasksList.childElementCount || tasksList.dataset.waiting === '1')) {
+      renderCustomerTasks(customer.tasks);
+      renderCustomerNextTask(customer.tasks);
+      renderCustomerFactsBrief(customer);
+    }
+    return;
+  }
 
   var scope = beginCustomerScope(customerId);
   _customerSectionLoads[tabId] = true;
   setCustomerSectionLoading(tabId, tabId === 'editTabContacts' ? '正在读取联系人…' : tabId === 'editTabFiles' ? '正在读取文件清单…' : '正在读取待办…');
   try {
+    var ready = prefetched && await prefetched;
+    if (ready?.error) throw ready.error;
     if (tabId === 'editTabContacts') {
-      var contacts = await api('/api/customers/' + customerId + '/contacts');
+      var contacts = ready ? ready.data : await api('/api/customers/' + customerId + '/contacts', { silentError: true });
       var contactsCache = liveCustomerCache(scope);
       if (contactsCache) {
         contactsCache.contacts = (contacts && (contacts.contacts || contacts)) || [];
@@ -630,7 +680,7 @@ async function loadCustomerSection(tabId) {
         if (window.refreshDaylightRest) window.refreshDaylightRest();
       }
     } else if (tabId === 'editTabFiles') {
-      var files = await api('/api/customers/' + customerId + '/files');
+      var files = ready ? ready.data : await api('/api/customers/' + customerId + '/files', { silentError: true });
       var filesCache = liveCustomerCache(scope);
       if (filesCache) {
         filesCache.files = (files && (files.files || files)) || [];
@@ -640,7 +690,7 @@ async function loadCustomerSection(tabId) {
         renderCustomerRoomCounts();
       }
     } else if (tabId === 'editTabTasks') {
-      var tasks = await api('/api/customers/' + customerId + '/tasks');
+      var tasks = ready ? ready.data : await api('/api/customers/' + customerId + '/tasks', { silentError: true });
       var tasksCache = liveCustomerCache(scope);
       if (tasksCache) {
         tasksCache.tasks = (tasks && tasks.tasks) || [];
@@ -661,11 +711,11 @@ async function loadCustomerSection(tabId) {
     var targets = { editTabContacts: 'contactsList', editTabFiles: 'customerFilesList', editTabTasks: 'customerTasksList' };
     var target = document.getElementById(targets[tabId]);
     if (target) {
-      setHtmlIfChanged(target, '<p class="cw-empty cw-error">这部分内容暂时无法加载。<button class="cw-link" type="button" onclick="loadCustomerSection(\'' + tabId + '\')">重新加载</button></p>', { silent: true });
+      setHtmlIfChanged(target, '<p class="cw-empty cw-error">加载失败 <button class="cw-link" aria-label="重试" title="重试" type="button" onclick="loadCustomerSection(\'' + tabId + '\')">' + uiIcon('refresh') + '</button></p>', { silent: true });
       settleCustomerSection(tabId);
     }
   } finally {
-    _customerSectionLoads[tabId] = false;
+    if (liveCustomerCache(scope)) _customerSectionLoads[tabId] = false;
   }
 }
 

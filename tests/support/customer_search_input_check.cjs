@@ -48,9 +48,10 @@ win.eval(script);
     loadLedger = function() {
       __searches.push(getCustomerSearchQuery());
       LD.query = getCustomerSearchQuery();
+      LD.appliedToken = ++LD.token;
       LD.state = 'ok';
       LD.order = [901, 902];
-      return Promise.resolve();
+      return Promise.resolve(LD.order[0]);
     };
     ledgerOpen = function(id) { __opened.push(id); };
   `);
@@ -111,6 +112,27 @@ win.eval(script);
   await wait(30);
   assert.deepEqual(opened(), [901, 901]);
   assert.equal(searches().length, searchesBeforeEmpty, 'empty box does not search');
+
+  // Resolve an old Enter during the next debounce, including a return to the
+  // same text. Neither matching text nor the current first row is permission.
+  win.eval(`
+    loadLedger = function() {
+      LD.query = getCustomerSearchQuery();
+      LD.refreshing = true;
+      return new Promise(resolve => { window.finishSearch = () => resolve(903); });
+    };
+  `);
+  input.focus();
+  input.value = 'Ben';
+  fire('input');
+  key({key:'Enter'});
+  input.value = 'Leo';
+  fire('input');
+  input.value = 'Ben';
+  fire('input');
+  win.finishSearch();
+  await wait(10);
+  assert.deepEqual(opened(), [901, 901], 'editing cancels Enter even after retyping the same query');
 
   // Highlighting: lone letters are noise when the query has real words.
   assert.equal(win.highlightSearchText('Delta Silver GmbH', 'a si ta'),

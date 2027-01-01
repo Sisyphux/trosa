@@ -373,10 +373,12 @@ function loginDots() {
   var canvas = document.getElementById('loginDots');
   var art = canvas && canvas.parentElement;
   if (!canvas || !art || !canvas.getContext) return null;
+  var ctx = canvas.getContext('2d');
+  if (!ctx) return null;
   var state = {
     canvas: canvas,
     art: art,
-    ctx: canvas.getContext('2d'),
+    ctx: ctx,
     motion: window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null,
     beads: [],
     orange: { X: 0, Y: 0, r: 0, sx: 0, sy: 0, sr: 0, tx: 0, ty: 0, tr: 0, t: 0 },
@@ -942,6 +944,7 @@ function resetUserScopedState() {
   inboxState.tray = [];
   inboxState.questionIndex = null;
   inboxState.loadError = '';
+  desktopInboxLoading = false;
   dialogueThreads = [];
   dialogueCounts = { awaiting_human: 0, awaiting_sela: 0, open: 0 };
   dialogueSelectedId = null;
@@ -963,6 +966,11 @@ function resetUserScopedState() {
   dialogueSearchQuery = '';
   dialogueFilter = 'all';
   dialogueNextCursor = null;
+  _dialoguePageCacheAt = 0;
+  _dialoguePageCacheMutationAt = -1;
+  _dialoguePageCacheOwner = '';
+  _dialoguePageCacheQuery = '';
+  _dialoguePageCacheFilter = 'all';
   dialogueLoadingMore = false;
   dialogueSeen = null;
   dialogueReadMap = null;
@@ -982,6 +990,32 @@ function resetUserScopedState() {
   if (searchClear) searchClear.hidden = true;
   try { syncDialogueFilterButtons(); } catch (ignore) {}
   syncDialogueNotifyButton();
+  window.deskAgenda?.reset();
+  _deskDate = '';
+  _tidePreview = null;
+  _todayRendered = false;
+  _dashboardLoadToken++;
+  _dashboardLoadInFlight = null;
+  _dashboardCacheAt = 0;
+  _dashboardCacheMutationAt = -1;
+  _dashboardCacheOwner = '';
+  _dashboardCacheDay = '';
+  resetDashboardExtras();
+  if (window.trosaDesktop?.isDesktop) {
+    closeDeskContext();
+    setInboxOtherCount(0);
+    renderSelaInboxRuns([]);
+    renderInboxLower();
+    var detailPane = document.getElementById('dialogueThreadPane');
+    delete detailPane._htmlSig;
+    detailPane.replaceChildren();
+    document.getElementById('dialogueList').replaceChildren();
+    document.getElementById('desktopInboxError').hidden = true;
+    ['todayScheduleGrid', 'todayReminders', 'todayWideDetail', 'todayFocus', 'weeklyFollowList', 'recentActivity'].forEach(function(id) {
+      document.getElementById(id)?.replaceChildren();
+    });
+    clearTodayStale();
+  }
   dashboardReminders = [];
   todayScheduleData = {};
   calendarData = {};
@@ -1295,6 +1329,6 @@ async function showApp() {
   refreshInboxBadge();
   startInboxAutoRefresh();
   refreshDialogueBadge();
-  if (!window.trosaDesktop?.isDesktop || !initialRoute.customerRef) checkWhatsNew();
+  if (!window.trosaDesktop?.isDesktop) checkWhatsNew();
 }
 

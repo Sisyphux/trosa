@@ -31,7 +31,7 @@ async function loadCalendar(options) {
     grid._htmlSig = undefined;
   }
   try {
-    var results = await Promise.all([api('/api/reminders/today'), api('/api/reminders/upcoming')]);
+    var results = await Promise.all([api('/api/reminders/today', { silentError: !!window.trosaDesktop?.isDesktop }), api('/api/reminders/upcoming', { silentError: !!window.trosaDesktop?.isDesktop })]);
     // GET 命中 401 时 apiOnce 返回 null；那是登录过期，不是“这个月没有安排”。
     if (results[0] === null || results[1] === null) throw loadAuthError();
     var reminders = results[0] || [];
@@ -469,9 +469,9 @@ var _LOG_ACTION_LABELS = {
   UPDATE_WAITING: '更新等待', REORDER_TODAY_TASKS: '调整今日顺序', UPLOAD_EXCEL: '导入表格',
   RECOVER_EXCEL_HISTORY: '恢复历史表格', EMPTY_RECYCLE_BIN: '清空回收站',
   INBOX_DECISION: '处理收件', CREATE_INBOX_REPLY: '记录回复', AUTO_LINK_INBOX: '自动关联收件',
-  CREATE_AGENT_PROPOSAL: '助手提议', CONFIRM_AGENT_PROPOSAL: '确认提议', CANCEL_AGENT_PROPOSAL: '取消提议',
-  CREATE_AGENT_GATEWAY_PROPOSAL: '助手提议', AGENT_GATEWAY_WRITE: '助手写入', UNDO_AGENT_GATEWAY_WRITE: '撤销助手写入',
-  CREATE_AGENT_GATEWAY_TOKEN: '创建助手令牌', REVOKE_AGENT_GATEWAY_TOKEN: '撤销助手令牌',
+  CREATE_AGENT_PROPOSAL: 'AI 提议', CONFIRM_AGENT_PROPOSAL: '确认提议', CANCEL_AGENT_PROPOSAL: '取消提议',
+  CREATE_AGENT_GATEWAY_PROPOSAL: 'AI 提议', AGENT_GATEWAY_WRITE: 'AI 写入', UNDO_AGENT_GATEWAY_WRITE: '撤销AI 写入',
+  CREATE_AGENT_GATEWAY_TOKEN: '创建AI 令牌', REVOKE_AGENT_GATEWAY_TOKEN: '撤销AI 令牌',
   REVOKE: '撤销', ROTATE: '更换', ACCEPT: '接受', CONNECT: '连接', DISCONNECT: '断开', DISABLE: '停用'
 };
 function logActionLabel(action) {
@@ -528,7 +528,7 @@ async function loadLogs(action) {
   try {
     var url = '/api/logs?limit=100';
     if (currentAction !== 'all') url += '&action=' + encodeURIComponent(currentAction);
-    var logs = await api(url);
+    var logs = await api(url, { silentError: !!window.trosaDesktop?.isDesktop });
     // 快速切换筛选时，先发后到的响应不能覆盖新结果。
     if (token !== _logsLoadToken) return;
     // GET 命中 401 时 apiOnce 返回 null：那是登录过期，不是“暂无操作日志”。
@@ -563,6 +563,32 @@ async function loadLogs(action) {
 }
 
 // ========== SETTINGS ==========
+// Desktop maintenance and mail sync are reserved for the session account used by
+// the server's WorkBuddy routing. The server remains responsible for authorization.
+function desktopSettingsPrivileged() {
+  return !window.trosaDesktop?.isDesktop || !!(currentUser && currentUser.id === 'hamid');
+}
+
+function applyDesktopSettingsAccess() {
+  if (!window.trosaDesktop?.isDesktop) return;
+  document.getElementById('aiIntegrationSettingsCard').style.display = currentUser?.role === 'admin' ? '' : 'none';
+  var allowed = desktopSettingsPrivileged();
+  ['gmail', 'server', 'health', 'system'].forEach(function(key) {
+    var panel = document.querySelector('[data-settings-section="' + key + '"]');
+    if (panel) panel.style.display = allowed ? '' : 'none';
+  });
+}
+
+function updateSettingsNavGroups() {
+  if (!window.trosaDesktop?.isDesktop) return;
+  var groups = document.querySelectorAll('#page-settings .settings-nav-group');
+  groups.forEach(function(group) {
+    group.hidden = !Array.prototype.some.call(group.querySelectorAll('[data-settings-target]'), function(button) {
+      return !button.hidden;
+    });
+  });
+}
+
 function renderGmailIntegrationStatus(status) {
   var container = document.getElementById('gmailIntegrationStatus');
   if (!container) return;
@@ -570,8 +596,8 @@ function renderGmailIntegrationStatus(status) {
   var state = status.status || (status.connected ? 'connected' : 'not_connected');
   var html = '';
   if (!status.configured) {
-    var message = window.trosaDesktop?.isDesktop ? '请联系管理员配置 Gmail。' : status.configuration_message;
-    html = '<div class="gmail-integration-state gmail-integration-unavailable"><strong>尚未配置</strong><span>' + escapeHtml(message || '请联系管理员完成 Gmail 配置。') + '</span></div>';
+    var message = status.configuration_message;
+    html = window.trosaDesktop?.isDesktop ? '<div class="gmail-integration-state">Gmail 未配置</div>' : '<div class="gmail-integration-state gmail-integration-unavailable"><strong>尚未配置</strong><span>' + escapeHtml(message || '请联系管理员完成 Gmail 配置。') + '</span></div>';
   } else if (!status.connected) {
     html = '<div class="gmail-integration-state"><strong>尚未连接 Gmail</strong><span>首次连接会同步最近 90 天的邮件，之后同步新邮件。</span><button class="btn btn-sm btn-primary" type="button" onclick="connectGmailIntegration()">连接 Gmail</button></div>';
   } else {
@@ -597,6 +623,7 @@ function renderGmailIntegrationStatus(status) {
 }
 
 async function loadGmailIntegrationStatus() {
+  if (!desktopSettingsPrivileged()) return;
   try {
     var status = await api('/api/integrations/gmail/status', { skipGlobalSync: true, silentError: true, retryAttempts: 1 });
     if (status) renderGmailIntegrationStatus(status);
@@ -668,6 +695,7 @@ function serverAgeText(seconds) {
 }
 
 async function loadServerStatus() {
+  if (!desktopSettingsPrivileged()) return;
   var panel = document.getElementById('serverStatusPanel');
   if (!panel) return;
   if (!panel.firstChild) panel.innerHTML = waitHtml('正在读取服务器状态…', 'block');
@@ -739,12 +767,8 @@ async function runDesktopAction(button, action) {
     } else if (action === 'updates') {
       var result = await desktop.checkForUpdates();
       if (!result?.ok) showToast(result?.message || '暂时无法检查更新', 'error');
-      else if (result.ready) {
-        showToastAction(result.message || '新版本已就绪', 'info', '重启并更新', async function() {
-          var started = await desktop.installUpdate?.();
-          if (started && !started.ok) showToast(started.message || '启动更新失败，请稍后再试', 'error');
-        });
-      } else if (result.message) showToast(result.message, 'info');
+      else if (result.ready) showDesktopUpdateBar(result.version);
+      else if (result.message) showToast(result.message, 'info');
     } else if (action === 'refresh') {
       var snapshot = await desktop.refreshNow();
       var status = document.getElementById('desktopNotificationStatus');
@@ -764,7 +788,12 @@ async function loadSettings() {
   if (desktopPanel && window.trosaDesktop?.isDesktop) {
     desktopPanel.style.display = '';
     updateDesktopStartup(false);
+    Promise.resolve(window.trosaDesktop.version?.()).then(function(version) {
+      var label = document.getElementById('desktopAppVersion');
+      if (label && version) label.textContent = '应用版本 ' + version;
+    }).catch(function() {});
   }
+  applyDesktopSettingsAccess();
   if (!userPreferences) await loadUserPreferences();
   renderPersonalSettings();
   loadWhatsNewHistory();
@@ -772,16 +801,19 @@ async function loadSettings() {
   if (teamCard) teamCard.style.display = currentUser && currentUser.role === 'admin' ? '' : 'none';
   if (typeof initSettingsSectionNav === 'function') initSettingsSectionNav();
   if (currentUser && currentUser.role === 'admin') loadTeamMembers();
-  loadAiConfig();
-  loadGmailIntegrationStatus();
-  loadServerStatus();
+  if (!window.trosaDesktop?.isDesktop || currentUser?.role === 'admin') loadAiConfig();
+  if (desktopSettingsPrivileged()) {
+    loadGmailIntegrationStatus();
+    loadServerStatus();
+  }
   loadCompanyMemories();
   loadMemberHabits();
   setHtmlIfChanged(document.getElementById('excelUploadResult'), '', { silent: true });
-  await loadSystemInfo();
+  if (desktopSettingsPrivileged()) await loadSystemInfo();
 }
 
 async function loadSystemInfo() {
+  if (!desktopSettingsPrivileged()) return;
   var panel = document.getElementById('systemInfo');
   try {
     var sys = await api('/api/system');
@@ -857,7 +889,7 @@ async function loadCompanyMemories() {
     delete list._htmlSig;
   }
   try {
-    var data = await api('/api/memories');
+    var data = await api('/api/memories', { silentError: true });
     if (!data) {
       setHtmlIfChanged(list, '<div class="empty-state"><p>登录后查看业务记忆。</p></div>');
       return;
@@ -867,8 +899,7 @@ async function loadCompanyMemories() {
     companyMemoriesToday = data.today || '';
     renderCompanyMemories();
   } catch (error) {
-    setHtmlIfChanged(list, '<div class="empty-state"><p>' + escapeHtml(error.message || '业务记忆暂时无法加载') +
-      '</p><button class="btn btn-sm" type="button" onclick="loadCompanyMemories()">重试</button></div>');
+    setHtmlIfChanged(list, loadFailureHtml(error, '业务记忆', 'loadCompanyMemories()'));
   }
 }
 
@@ -884,9 +915,9 @@ function renderCompanyMemories() {
   if (filters) filters.hidden = !companyMemories.length;
   var statusEl = document.getElementById('memoryListStatus');
   if (statusEl) {
-    statusEl.textContent = '生效中 ' + counts.active + ' · 草案 ' + counts.draft + ' · 已停用 ' + counts.retired +
-      (counts.superseded ? ' · 已被取代 ' + counts.superseded : '') +
-      (companyMemoriesCanEdit ? '' : ' · 只有管理员可以修改公司业务记忆');
+    statusEl.textContent = (companyMemories.length ? '生效中 ' + counts.active + ' · 草案 ' + counts.draft + ' · 已停用 ' + counts.retired +
+      (counts.superseded ? ' · 已被取代 ' + counts.superseded : '') : '') +
+      (companyMemoriesCanEdit ? '' : (companyMemories.length ? ' · ' : '') + '只读');
   }
   var newButton = document.getElementById('memoryNewButton');
   if (newButton) {
@@ -918,7 +949,7 @@ function renderCompanyMemories() {
     return;
   }
   if (!filtered.length) {
-    setHtmlIfChanged(list, emptyStateHtml('log', '没有符合条件的记忆', '调整筛选条件，或新建一条公司规则。'));
+    setHtmlIfChanged(list, emptyStateHtml('log', '未找到记忆', ''));
     return;
   }
   var taskNames = {};
@@ -1237,9 +1268,10 @@ async function loadTeamMembers() {
     delete list._htmlSig;
   }
   try {
-    var data = await api('/api/team/members');
-    var html = '<div class="settings-row team-heading"><span>成员</span><span>状态</span><span>操作</span></div>' +
-      (data.members || []).map(function(member) {
+    var data = await api('/api/team/members', { silentError: !!window.trosaDesktop?.isDesktop });
+    var members = data.members || [];
+    var html = (members.length ? '<div class="settings-row team-heading"><span>成员</span><span>状态</span><span>操作</span></div>' : '<p class="settings-help">暂无成员</p>') +
+      members.map(function(member) {
         var active = Number(member.active) === 1 || member.active === true;
         return '<div class="settings-row"><span class="label">' + escapeHtml(member.name || member.username) +
           (member.username === currentUser.id ? '（你）' : '') + '</span><span class="value">' +
@@ -1259,7 +1291,11 @@ async function loadTeamMembers() {
     } catch (ignore) {}
     setHtmlIfChanged(list, html, { silent: hadRows });
   } catch (error) {
-    setHtmlIfChanged(list, error.message || '成员列表暂时无法加载', { silent: true });
+    var previousError = list.querySelector('.team-load-error');
+    if (previousError) previousError.remove();
+    if (!hadRows) list.innerHTML = '';
+    list.insertAdjacentHTML('beforeend', '<div class="team-load-error">' + loadFailureHtml(error, '成员列表', 'loadTeamMembers()') + '</div>');
+    delete list._htmlSig;
   }
 }
 
@@ -1370,6 +1406,7 @@ async function recoverExcelHistory() {
 }
 
 async function runHealthCheck() {
+  if (!desktopSettingsPrivileged()) return;
   var panel = document.getElementById('healthCheckPanel');
   var button = document.querySelector('#settings-section-health .card-header button');
   button.disabled = true;

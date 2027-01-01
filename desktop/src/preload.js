@@ -36,7 +36,7 @@ const api = {
 
   // 快速记录
   openQuickCapture: (seed) => invoke('quick:open', seed || {}),
-  onCaptureSaved: (handler) => { ipcRenderer.on('capture:saved', () => handler()); },
+  onCaptureSaved: (handler) => { ipcRenderer.on('capture:saved', (_, id, token, completed, label) => handler(id, token, completed, label)); },
   closeQuickCapture: () => invoke('quick:close'),
 
   // 轮询 / 设置
@@ -57,6 +57,10 @@ const captureApi = {
   baseUrl: () => invoke('app:base-url'),
   customers: (term) => invoke('capture:customers', term),
   customersByIds: (ids) => invoke('capture:customers-by-ids', ids),
+  read: (id, section) => invoke('capture:read', id, section),
+  chat: (op, args) => invoke('capture:chat', op, args),
+  openCustomerWindow: (id) => invoke('customer:open-window', id),
+  preview: (id, fileId) => invoke('capture:preview', id, fileId),
   analyze: (body) => invoke('capture:analyze', body),
   save: (payload) => invoke('capture:save', payload),
   readClipboardText: () => invoke('capture:read-clipboard-text'),
@@ -67,6 +71,11 @@ const captureApi = {
     const listener = (event, seed) => handler(seed || {});
     ipcRenderer.on('quick:seed', listener);
     return () => ipcRenderer.removeListener('quick:seed', listener);
+  },
+  onCaptureSaved: (handler) => {
+    const listener = (event, id, token, completed, label) => handler(id, token, completed, label);
+    ipcRenderer.on('capture:saved', listener);
+    return () => ipcRenderer.removeListener('capture:saved', listener);
   },
 };
 

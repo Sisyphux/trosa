@@ -1,9 +1,9 @@
-// 今天页待办先到先显示：待办接口返回后立即渲染，不等统计 / 未来 14 天 / 日志 / 周报。
+// 今天页待办先到先显示：待办接口返回后立即渲染；折叠的日志与周报不参与首次读取。
 //
 // 通过真实 loadDashboard 数据流驱动（api 桩），覆盖：
-//   * 待办成功而其余四个请求还挂着时，待办行已经出现，加载中提示消失。
-//   * 其余请求全部失败时，待办照常显示，统计与未来 14 天各自出现错误块。
-//   * 待办自己失败时显示错误块，不显示成“今天已经处理完了”；随后统计失败也不覆盖待办错误。
+//   * 待办成功而未来 14 天仍挂起时，待办行已经出现，加载中提示消失。
+//   * 未来 14 天失败时，待办照常显示并显示独立错误块。
+//   * 待办自己失败时显示错误块，不显示成“今天已经处理完了”。
 //
 // Run standalone (needs node + jsdom):
 //   node tests/support/today_todos_first_check.cjs
@@ -61,7 +61,7 @@ function reminder() {
   };
 }
 
-// 挂起每一次 api 调用，由测试决定什么时候返回；loadDashboard 会同步发出五个请求。
+// 挂起每一次 api 调用，由测试决定什么时候返回；首次读取只请求两路核心数据。
 function installDeferredApi() {
   const pending = [];
   win.api = function (url) {
@@ -100,10 +100,10 @@ function rowText() {
 }
 
 (async () => {
-  // 1) 待办接口先返回，其余四个请求仍挂着：待办必须已经显示。
+  // 1) 待办接口先返回，未来 14 天仍挂着：待办必须已经显示。
   let pending = installDeferredApi();
   let loading = win.loadDashboard();
-  assert.equal(pending.length, 5, '一次今天页加载发出五个请求');
+  assert.equal(pending.length, 2, '一次今天页加载只请求待办与未来 14 天');
   settle(pending, '/api/reminders/today', [reminder()]);
   await wait(5);
 
@@ -113,30 +113,23 @@ function rowText() {
   assert.ok(!rowText().includes('正在加载今日跟进'), '待办不能停在加载中');
   assert.equal(list.querySelector('.today-load-error'), null, '待办成功时不能出现错误块');
   assert.equal(list.querySelector('.today-clear'), null, '待办成功时不能显示成空日');
-  // 渲染焦点卡片还会顺带读取客户最近沟通；这里只确认四个非待办面板仍未返回。
-  for (const prefix of ['/api/stats', '/api/reminders/upcoming', '/api/logs', '/api/my-weekly-logs']) {
-    assert.ok(pending.some((item) => item.url.indexOf(prefix) === 0 && !item.done),
-      `其余面板此时仍未返回：${prefix}`);
-  }
+  assert.ok(pending.some((item) => item.url.indexOf('/api/reminders/upcoming') === 0 && !item.done),
+    '未来安排仍可独立加载');
+  assert.equal(pending.some((item) => item.url.indexOf('/api/logs') === 0 || item.url.indexOf('/api/my-weekly-logs') === 0), false,
+    '折叠面板不会随首次 Today 读取');
 
-  // 放行其余请求，加载正常收尾。
+  // 放行未来安排，加载正常收尾。
   settle(pending, '/api/reminders/upcoming', []);
-  settle(pending, '/api/stats', { pending: 3, total: 1, stage_counts: { '未标记': 1 } });
-  settle(pending, '/api/logs', []);
-  settle(pending, '/api/my-weekly-logs', { follow_logs: [], outreach_logs: [] });
   await loading;
   await wait(5);
-  assert.ok(doc.getElementById('dashDate').textContent.trim().length > 0, '统计返回后日期正常更新');
+  assert.ok(doc.getElementById('dashDate').textContent.trim().length > 0, '客户端日期立即显示');
   assert.equal(doc.querySelectorAll('#todayScheduleGrid .today-schedule-day').length, 14, '未来 14 天正常渲染');
 
-  // 2) 另外四个请求失败：待办照常显示，失败显示为错误块而不是空。
+  // 2) 未来安排失败：待办照常显示，失败显示为错误块而不是空。
   pending = installDeferredApi();
   loading = win.loadDashboard();
   settle(pending, '/api/reminders/today', [reminder()]);
-  fail(pending, '/api/stats');
   fail(pending, '/api/reminders/upcoming');
-  fail(pending, '/api/logs');
-  fail(pending, '/api/my-weekly-logs');
   await loading;
   await wait(5);
 
@@ -145,11 +138,11 @@ function rowText() {
   assert.ok(!rowText().includes('今天已经处理完了'), '其他请求失败不能把待办区显示成空日');
   assert.equal(list.querySelector('.today-load-error'), null, '待办本身成功时不显示待办错误块');
   const dashboardError = doc.getElementById('todayDashboardError');
-  assert.ok(dashboardError && !dashboardError.hidden && dashboardError.textContent.includes('统计'), '统计失败显示错误块');
+  assert.ok(dashboardError && dashboardError.hidden, '没有统计请求时不应出现无关错误提示');
   const upcomingError = doc.getElementById('todayUpcomingError');
   assert.ok(upcomingError && !upcomingError.hidden && upcomingError.textContent.includes('未来 14 天'), '未来 14 天失败显示错误块');
 
-  // 3) 待办自己失败：显示错误块，不显示成空；之后再来的统计失败不覆盖待办错误说明。
+  // 3) 待办自己失败：显示错误块，不显示成空。
   // 模拟首次进入今天页（之前没有成功渲染过），否则会走“保留旧数据 + 刷新失败提示”。
   win._todayRendered = false;
   pending = installDeferredApi();
@@ -160,13 +153,10 @@ function rowText() {
   assert.equal(list.querySelectorAll('.today-task-row').length, 0, '待办失败时不显示旧行');
   assert.ok(list.querySelector('.today-load-error'), '待办失败时显示错误块');
   assert.equal(list.querySelector('.today-clear'), null, '待办失败不能显示成“今天已经处理完了”');
-  fail(pending, '/api/stats');
   settle(pending, '/api/reminders/upcoming', []);
-  settle(pending, '/api/logs', []);
-  settle(pending, '/api/my-weekly-logs', { follow_logs: [], outreach_logs: [] });
   await loading;
   await wait(5);
-  assert.ok(dashboardError.textContent.includes('今日跟进'), '待办错误说明保留，不被统计错误覆盖');
+  assert.ok(dashboardError.textContent.includes('今日跟进'), '待办错误说明应保留在页面顶部');
   assert.ok(upcomingError && upcomingError.hidden, '未来 14 天成功后清掉上一次的错误块');
 
   // 4) 空日时“下一件”文案要等未来 14 天返回后更新到最新结果。
@@ -174,9 +164,6 @@ function rowText() {
   pending = installDeferredApi();
   loading = win.loadDashboard();
   settle(pending, '/api/reminders/today', []);
-  settle(pending, '/api/stats', {});
-  settle(pending, '/api/logs', []);
-  settle(pending, '/api/my-weekly-logs', { follow_logs: [], outreach_logs: [] });
   await wait(5);
   assert.ok(rowText().includes('今天已经处理完了'), '待办为空时立即显示空日状态');
   settle(pending, '/api/reminders/upcoming', [

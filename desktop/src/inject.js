@@ -145,7 +145,8 @@ function injectSource() {
     }
     // 不管当前停在哪个分区，拖进来都直接切到"文件"并打开上传表单。
     try {
-      if (typeof window.setCwForm === 'function') window.setCwForm('customerFileCompose', true);
+      if (typeof window.desktopCompany?.openFilesForm === 'function') window.desktopCompany.openFilesForm();
+      else if (typeof window.setCwForm === 'function') window.setCwForm('customerFileCompose', true);
       const transfer = new DataTransfer();
       Array.prototype.forEach.call(event.dataTransfer.files || [], (file) => transfer.items.add(file));
       input.files = transfer.files;

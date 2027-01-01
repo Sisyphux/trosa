@@ -330,8 +330,8 @@ class Updater {
   notifyReady(version) {
     this.notify(
       '更新已就绪',
-      `新版本 ${version} 已下载好，点这里立即重启更新，或下次打开时自动生效。`,
-      { action: 'install' }
+      `新版 ${version} 已下载好，重启更新，或关掉 App 时自动换上。`,
+      { action: 'install', version }
     );
   }
 
@@ -370,7 +370,6 @@ class Updater {
     autoUpdater.on('update-available', (info) => {
       const version = normalizeVersion(info && info.version);
       this.log(`update available ${version}`);
-      this.notify('发现新版本', `${version} 正在后台下载，装好后会提示你重启。`);
     });
     autoUpdater.on('update-not-available', () => this.log('update not available'));
     autoUpdater.on('update-downloaded', (info) => {
@@ -465,7 +464,7 @@ class Updater {
     const current = normalizeVersion(this.app.getVersion());
     if (compareVersions(manifest.version, current) <= 0) {
       this.log(`update not available (${current})`);
-      return { ok: true, message: '已是最新版本' };
+      return { ok: true, message: `已是最新版本（${current}）` };
     }
     if (!this.canInstallInPlace()) {
       this.log('update available but current location is not writable');
@@ -483,10 +482,6 @@ class Updater {
       return { ok: true, version: manifest.version, message: `发现 ${manifest.version}` };
     }
     this.downloading = manifest.version;
-    if (!manual && this.availableNotified !== manifest.version) {
-      this.availableNotified = manifest.version;
-      this.notify('发现新版本', `${manifest.version} 正在后台下载更新。`);
-    }
     this.log(`update available ${manifest.version}`);
     this.downloadMacUpdate(manifest)
       .catch((error) => {
@@ -609,7 +604,7 @@ class Updater {
   /** 菜单/托盘里点了"检查更新"：有就提示，没有也明确说一句。 */
   async checkManually() {
     if (!this.app || !this.app.isPackaged) {
-      return { ok: false, message: '开发模式不检查更新' };
+      return { ok: true, message: `当前 ${this.app ? this.app.getVersion() : ''}（开发模式不检查更新）` };
     }
     if (this.platform === 'win32') return this.checkWindowsManual();
     if (this.platform === 'darwin') return this.checkMac({ manual: true });

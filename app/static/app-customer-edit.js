@@ -14,6 +14,10 @@ var _customerWorkspaceCache = {};
 var _customerWorkspaceCacheTtl = 15000;
 // 从今天页打开客户详情时记住返回位置：关闭后回到今天页原来的选中客户和滚动。
 var _customerWorkspaceReturn = null;
+// 从阅读页的概况/联系人入口进入编辑时，保存或取消后回到原阅读位置。
+var _cwOverviewReturn = null;
+var _cwProfileBaseline = null;
+var _cwProfileSaving = false;
 
 // ---- 客户工作区 scope ----
 // “哪个客户的工作区正开着”用 generation 表达：openEditModal 每次装载（新开或
@@ -297,7 +301,10 @@ function syncCustomerWorkspaceBrand() {
   var brand = document.querySelector('#customerEditModal .cw-brand');
   if (!brand) return;
   var label = customerWorkspaceReturnsToday() ? '返回今天' : '返回客户列表';
-  brand.textContent = label;
+  if (window.trosaDesktop?.isDesktop) {
+    brand.innerHTML = uiIcon('back');
+    brand.setAttribute('aria-label', label);
+  } else brand.textContent = label;
   brand.title = label;
 }
 
@@ -368,7 +375,7 @@ function persistCustomerDraftNow() {
   if (!id || !modal || !modal.classList.contains('show')) return;
   var key = customerDraftStorageKey(id);
   if (!key) return;
-  try { sessionStorage.setItem(key, JSON.stringify(collectCustomerProfileValues())); } catch (e) {}
+  try { sessionStorage.setItem(key, JSON.stringify({...collectCustomerProfileValues(), _before:_cwProfileBaseline, _server:_cwServerBaseline})); } catch (e) {}
 }
 
 function scheduleCustomerDraftSave() {
@@ -381,6 +388,12 @@ function applyCustomerDraft(customerId) {
   if (!draft) return;
   CUSTOMER_DRAFT_FIELDS.forEach(function(fieldId) {
     if (!Object.prototype.hasOwnProperty.call(draft, fieldId)) return;
+    var key = CW_PROFILE_FIELDS.find(pair=>pair[1]===fieldId)?.[0];
+    if (key && draft._before && _cwProfileBaseline) {
+      if (String(draft[fieldId]).trim() === String(draft._before[key] ?? '').trim()) return;
+      _cwProfileBaseline[key] = draft._before[key];
+      if (draft._server && _cwServerBaseline) _cwServerBaseline[key] = draft._server[key];
+    }
     var field = document.getElementById(fieldId);
     if (field) field.value = draft[fieldId];
   });
@@ -400,6 +413,7 @@ document.addEventListener('change', function(event) {
 }, true);
 
 function fillCustomerProfileForm(c) {
+  _cwServerBaseline = c?.edit_baseline ? {...c.edit_baseline} : null;
   c = c || {};
   document.getElementById('editName').value = c.name || '';
   document.getElementById('editCompany').value = c.company || '';
@@ -415,6 +429,171 @@ function fillCustomerProfileForm(c) {
   document.getElementById('editTags').value = c.tags || '';
   document.getElementById('editProfile').value = c.profile || '';
   document.getElementById('editNotes').value = c.notes || '';
+  _cwProfileBaseline = collectCustomerProfilePayload();
+}
+
+var CW_PROFILE_FIELDS = [
+  ['name', 'editName'], ['company', 'editCompany'], ['country', 'editCountry'], ['level', 'editLevel'],
+  ['business_role', 'editBusinessRole'], ['field', 'editField'], ['business_stage', 'editBusinessStage'],
+  ['source', 'editSource'], ['source_detail', 'editSourceDetail'], ['website', 'editWebsite'],
+  ['tags', 'editTags'], ['profile', 'editProfile'], ['notes', 'editNotes']
+];
+
+function collectCustomerProfilePayload() {
+  var values = {};
+  CW_PROFILE_FIELDS.forEach(function(pair) {
+    var field = document.getElementById(pair[1]);
+    values[pair[0]] = field ? String(field.value || '').trim() : '';
+  });
+  if (!window.trosaDesktop?.isDesktop) {
+    var next = document.getElementById('editNextFollowUp');
+    values.next_follow_up = next ? String(next.value || '').trim() : '';
+  }
+  return values;
+}
+
+function buildCustomerProfileSaveData() {
+  var baseline = _cwProfileBaseline || {};
+  var current = collectCustomerProfilePayload();
+  var data = {};
+  Object.keys(current).forEach(function(key) {
+    var before = baseline[key] === undefined ? '' : String(baseline[key]).trim();
+    if (current[key] !== before) data[key] = current[key];
+  });
+  return data;
+}
+
+// 一次保存只清掉“已经发出去的那份”。保存期间继续打的字要留着，作为下一份草稿；
+// 长备注在保存前后都被改过时按字拼接，已经保存的前缀不丢、也不重复。
+function settleCustomerProfileSave(id, snapshot, saved, scope) {
+  clearTimeout(_customerDraftTimer);
+  if (!scope || !customerScopeIsActive(scope)) {
+    // 已经换到别的客户：不回写界面，只清掉这位客户自己那份旧草稿。
+    clearCustomerDraft(id);
+    return;
+  }
+  var pending = false;
+  CW_PROFILE_FIELDS.forEach(function(pair) {
+    var key = pair[0], field = document.getElementById(pair[1]);
+    if (!field) return;
+    var before = snapshot[key] === undefined ? '' : String(snapshot[key]);
+    var now = String(field.value || '');
+    if (now === before) return;
+    if ((key === 'profile' || key === 'notes') && before && now.indexOf(before) === 0) {
+      // 保存期间接着往后写：已保存的一段照旧，新写的一段接在后面。服务端会去掉
+      // 首尾空白，原来结尾的换行要补回来，否则新段落会粘在上一段末尾。
+      var tail = now.slice(before.length);
+      field.value = String(saved[key] || '') + (tail && /\s$/.test(before) ? '\n' : '') + tail;
+    }
+    pending = true;
+  });
+  _cwProfileBaseline = saved;
+  if (!pending) {
+    markModalClean('customerEditModal');
+    clearCustomerDraft(id);
+    return;
+  }
+  // 干净状态对应“已保存的内容”，新输入仍算未保存：先把字段换成已保存的值记下
+  // 干净快照，再换回带新内容的当前值。
+  var live = {};
+  CW_PROFILE_FIELDS.forEach(function(pair) {
+    var field = document.getElementById(pair[1]);
+    if (field) live[pair[1]] = field.value;
+  });
+  CW_PROFILE_FIELDS.forEach(function(pair) {
+    var field = document.getElementById(pair[1]);
+    if (field) field.value = saved[pair[0]] === undefined ? '' : String(saved[pair[0]]);
+  });
+  markModalClean('customerEditModal');
+  CW_PROFILE_FIELDS.forEach(function(pair) {
+    var field = document.getElementById(pair[1]);
+    if (field) field.value = live[pair[1]];
+  });
+  persistCustomerDraftNow();
+  setProfileEditStatus('已保存，保存时新写的内容还没保存', false);
+}
+
+function cwOverviewReturnMatches(tab) {
+  return !!(_cwOverviewReturn && _cwOverviewReturn.tab === tab);
+}
+
+function returnToOverviewAfterEdit(focusTitle) {
+  var state = _cwOverviewReturn;
+  _cwOverviewReturn = null;
+  var modal = document.getElementById('customerEditModal');
+  if (!state || !modal || !modal.classList.contains('show')) return false;
+  var currentId = Number(document.getElementById('editCustomerId').value);
+  if (state.customerId && currentId !== state.customerId) return false;
+  var home = modal.querySelector('.co-home');
+  if (!home || home.hidden) return false;
+  home.click();
+  if (focusTitle) {
+    var titles = focusTitle === '管理概况' ? ['管理概况', '管理补充资料'] : [focusTitle];
+    for (var i = 0; i < titles.length; i++) {
+      var button = modal.querySelector('#companyInfo .co-subhead button[aria-label="' + titles[i] + '"]');
+      if (button) { button.focus({ preventScroll: true }); break; }
+    }
+  }
+  return true;
+}
+
+function scheduleReturnToOverview(focusTitle) {
+  setTimeout(function() { returnToOverviewAfterEdit(focusTitle); }, 0);
+}
+
+function setProfileEditStatus(message, isError) {
+  var status = document.getElementById('cwProfileStatus');
+  if (!status) return;
+  status.textContent = message || '';
+  status.classList.toggle('is-error', !!isError);
+}
+
+function autosizeCustomerTextarea(field) {
+  if (!field) return;
+  field.style.height = 'auto';
+  var next = field.scrollHeight;
+  if (next > 0) field.style.height = next + 'px';
+}
+
+function autosizeProfileFields() {
+  var form = document.getElementById('cwProfileForm');
+  if (!form || form.hidden) return;
+  autosizeCustomerTextarea(document.getElementById('editProfile'));
+  autosizeCustomerTextarea(document.getElementById('editNotes'));
+}
+
+function revealProfileTarget(target) {
+  if (!target) return;
+  var form = document.getElementById('cwProfileForm');
+  var actions = form && form.querySelector('.cw-form-actions');
+  var scroller = target.parentElement;
+  while (scroller && scroller !== document.body) {
+    var style = window.getComputedStyle(scroller);
+    if (/(auto|scroll)/.test(style.overflowY) && scroller.scrollHeight > scroller.clientHeight + 1) break;
+    scroller = scroller.parentElement;
+  }
+  if (!scroller || scroller === document.body) return;
+  var targetBox = target.getBoundingClientRect();
+  var box = scroller.getBoundingClientRect();
+  var limit = box.bottom;
+  if (actions) {
+    var actionBox = actions.getBoundingClientRect();
+    if (actionBox.height && actionBox.top >= box.top && actionBox.top < box.bottom) limit = Math.min(limit, actionBox.top);
+  }
+  if (targetBox.bottom > limit - 8) scroller.scrollTop += targetBox.bottom - limit + 16;
+}
+
+function focusProfileEditor() {
+  var notes = document.getElementById('editNotes');
+  var profile = document.getElementById('editProfile');
+  var target = notes && notes.value.trim() ? notes : profile;
+  if (!target || target.offsetParent === null) return;
+  try {
+    target.focus({ preventScroll: true });
+    var end = target.value.length;
+    target.setSelectionRange(end, end);
+  } catch (e) { try { target.focus(); } catch (e2) {} }
+  if (target === notes && notes.value.trim()) revealProfileTarget(target);
 }
 
 // Before a customer's data arrives the room keeps its shape but holds nothing
@@ -424,14 +603,14 @@ function resetCustomerWorkspaceRoom() {
   if (aiButton) aiButton.hidden = true;
   var who = document.getElementById('cwWho');
   if (who) who.textContent = currentUser && (currentUser.name || currentUser.label || currentUser.id) || '';
-  ['customerNextTask', 'cwFocusActions', 'cwProfileView', 'contactsList', 'customerFilesList', 'customerTasksList', 'cwWaiting', 'cwDate'].forEach(function(id) {
+  ['customerNextTask', 'customerTraitsList', 'customerTraitsCount', 'cwFocusActions', 'cwProfileView', 'contactsList', 'customerFilesList', 'customerTasksList', 'cwWaiting', 'cwDate'].forEach(function(id) {
     var el = document.getElementById(id);
     if (el) {
       if (window.trosaDesktop?.isDesktop) delete el._htmlSig;
       el.innerHTML = '';
     }
   });
-  ['contactsList', 'customerFilesList', 'customerTasksList'].forEach(function(id) {
+  ['contactsList', 'customerFilesList', 'customerTasksList', 'customerTraitsList'].forEach(function(id) {
     var el = document.getElementById(id);
     if (el) delete el.dataset.loaded;
   });
@@ -441,6 +620,10 @@ function resetCustomerWorkspaceRoom() {
   if (list) list.innerHTML = '<div class="cw-empty cw-wait">' + waitHtml('正在读取沟通记录…', 'block') + '</div>';
   var more = document.getElementById('customerTimelineMore');
   if (more) { more.hidden = true; more.innerHTML = ''; }
+  _cwOverviewReturn = null;
+  _cwProfileBaseline = null;
+  _cwProfileSaving = false;
+  setProfileEditStatus('', false);
   ['cwCountTimeline', 'cwCountTasks', 'cwCountFiles', 'cwCountContacts'].forEach(function(id) {
     var el = document.getElementById(id);
     if (el) el.textContent = '—';
@@ -463,12 +646,10 @@ async function runDesktopCustomerAction(action, customerId) {
       var result = await desktop.togglePin(id, name);
       if (!result?.ok || typeof result.pinned !== 'boolean') throw new Error();
       showToast(result.pinned ? '已固定到桌面托盘' : '已取消托盘固定', 'success');
-    } else if (action === 'capture') {
-      if (await desktop.openQuickCapture({ customerId: id }) === false) throw new Error();
     } else if (await desktop.openCustomerWindow(id) === false) throw new Error();
   } catch (error) {
     showToast(action === 'pin' ? '未能切换托盘固定状态' :
-      action === 'capture' ? '无法打开记录窗口' : '未能打开客户窗口', 'error');
+      '未能打开客户窗口', 'error');
   }
 }
 
@@ -486,8 +667,8 @@ if (window.trosaDesktop?.isDesktop) {
   if (desktopTools) {
     desktopTools.classList.add('cw-desktop-tools');
     desktopActionMenu(desktopTools, desktopTools.querySelectorAll('button'), 'desktopCustomerActions', '客户操作');
-    [['open', 'external', '在独立窗口打开'], ['pin', 'bookmark', '固定到托盘或取消固定'], ['capture', 'edit', '记录']].forEach(function(item) {
-      if (!(item[0] === 'pin' ? window.trosaDesktop.togglePin : item[0] === 'capture' ? window.trosaDesktop.openQuickCapture : window.trosaDesktop.openCustomerWindow)) return;
+    [['open', 'external', '在独立窗口打开'], ['pin', 'bookmark', '固定到托盘或取消固定']].forEach(function(item) {
+      if (!(item[0] === 'pin' ? window.trosaDesktop.togglePin : window.trosaDesktop.openCustomerWindow)) return;
       var button = document.createElement('button');
       button.type = 'button';
       button.className = 'cw-link cw-link-ic cw-desktop-action';
@@ -519,7 +700,12 @@ async function openEditModal(id, options) {
     closeModal('customerEditModal');
     return;
   }
-  if (desktopList) {
+  if (desktopList && window.desktopCompany) {
+    // The overview already has two panes. Keep the list mounted underneath.
+    modal.classList.remove('desktop-customer-reader');
+    modal.setAttribute('aria-modal', 'true');
+    if (workspaceAlreadyOpen) persistCustomerDraftNow();
+  } else if (desktopList) {
     modal.classList.add('desktop-customer-reader');
     modal.setAttribute('aria-modal', window.innerWidth >= 1100 ? 'false' : 'true');
     if (workspaceAlreadyOpen) persistCustomerDraftNow();
@@ -528,9 +714,9 @@ async function openEditModal(id, options) {
     modal.setAttribute('aria-modal', 'true');
   }
   // A direct route must render here, otherwise the child window opens itself.
-  // Timeline jumps need the in-page reader to locate the exact record.
+  // Today and timeline jumps keep their position under the in-page reader.
   if (window.trosaDesktop?.isDesktop && window.trosaDesktop.openCustomerWindow &&
-      !desktopList && !options.fromRoute && !locateKey && !workspaceAlreadyOpen) {
+      !desktopList && options.returnTo !== 'dashboard' && !options.fromRoute && !locateKey && !workspaceAlreadyOpen) {
     return runDesktopCustomerAction('open', id);
   }
   if (!workspaceAlreadyOpen) {
@@ -561,6 +747,7 @@ async function openEditModal(id, options) {
 
   var requestToken = ++_customerDetailLoadToken;
   _customerDetailLoadingId = id;
+  window.desktopCompany?.reset();
   // A new workspace load supersedes every in-flight echo of the previous one —
   // including a reload of the same customer, whose id would be identical.
   _customerScopeGeneration++;
@@ -603,10 +790,16 @@ async function openEditModal(id, options) {
     };
     var cachedWorkspace = _customerWorkspaceCache[id];
     var useCachedWorkspace = cachedWorkspace && (Date.now() - cachedWorkspace.savedAt < _customerWorkspaceCacheTtl);
-    var parts = await Promise.all([
+    if (window.desktopCompany) _customerTimelinePerPage = 20;
+    var primary = Promise.all([
       useCachedWorkspace ? Promise.resolve(cachedWorkspace.summary) : api('/api/customers/' + id + '/summary', requestOptions),
       useCachedWorkspace ? Promise.resolve(cachedWorkspace.timeline) : api('/api/customers/' + id + '/timeline?page=1&per_page=' + _customerTimelinePerPage, requestOptions)
     ]);
+    // The desktop reader always shows these sections. Start them now, but
+    // only the scoped section renderer may apply their results or retry.
+    var sections = window.desktopCompany?.prefetch(id, requestOptions.signal);
+    var parts = await primary;
+    if (requestToken !== _customerDetailLoadToken) return;
     if (locateKey) {
       // The clicked record can be older than the workspace's first page (which
       // holds 3 records by default). Widen the first page until it is included,
@@ -631,8 +824,9 @@ async function openEditModal(id, options) {
         _customerWorkspaceCache[id].savedAt = Date.now();
       }
     }
+    if (!parts[0] || Number(parts[0].id) !== id) throw new Error('客户资料不匹配');
     if (!useCachedWorkspace) _customerWorkspaceCache[id] = { savedAt: Date.now(), summary: parts[0], timeline: parts[1] };
-    var c = parts[0] || {};
+    var c = parts[0];
     var timelineItems = normalizeCustomerTimelineItems((parts[1] && parts[1].items) || []);
     if (!Array.isArray(c.recent_facts)) {
       c.recent_facts = timelineItems.slice(0, 3).map(function(item) {
@@ -648,14 +842,13 @@ async function openEditModal(id, options) {
     c.outreach_emails = timelineItems.filter(function(item) { return item.type === 'outreach'; });
     c.timeline_items = timelineItems;
     c.timeline_pagination = (parts[1] && parts[1].pagination) || {};
-    // The summary contains only the nearest task.  The complete task and
-    // automatic-node lists are fetched only when their tab is opened.
+    // Only the nearest task is part of the summary. Never reuse a previous
+    // opening's section data as the result of a new read.
     c.reminders = c.next_task ? [c.next_task] : [];
     c.tasks = null;
     c.contacts = null;
-    c.files = null;
+    if (sections || !Array.isArray(c.files)) c.files = null;
     if (requestToken !== _customerDetailLoadToken) return;
-    if (!c || !c.id) throw new Error('客户资料为空');
     writeCustomerWorkspaceShell(c);
     rememberRecentCustomer(c.id);
     // Keep the numeric address in Electron for deep links and notifications.
@@ -691,20 +884,22 @@ async function openEditModal(id, options) {
     _customerSectionLoads = {};
     renderCustomerTimelineMore(c.timeline_pagination);
     showCustomerSection('editTabOutreach');
-    loadCustomerTraits(c.id);
-    if (!locateKey) restoreCustomerSection(c.id);
+    if (!window.desktopCompany) loadCustomerTraits(c.id);
+    if (!locateKey && !window.desktopCompany) restoreCustomerSection(c.id);
 
-    // 基础资料到达后立即显示详情；文件、联系人和待办等次级区块按需加载。
+    // 摘要和往来到达后即可阅读，其他区块独立更新。
     setCustomerWorkspaceState('ready');
+    window.desktopCompany?.open(c, locateKey, sections);
     markModalClean('customerEditModal');
     if (window.refreshDaylightRest) window.refreshDaylightRest(true);
-    if (locateKey) {
+    if (locateKey && !window.desktopCompany) {
       window.requestAnimationFrame(function() {
         if (requestToken === _customerDetailLoadToken) locateCustomerTimelineRecord(locateKey);
       });
     }
   } catch(e) {
     if (requestToken !== _customerDetailLoadToken || ((e && e.name === 'AbortError') && !detailTimedOut)) return;
+    _customerDetailController?.abort();
     var detailErrorMessage = '网络或本地服务响应较慢。请点击“重新加载”再试一次。';
     if (detailTimedOut) detailErrorMessage = '服务响应超过 15 秒。请点击“重新加载”再试一次。';
     else if (e && e.status === 404) detailErrorMessage = '这条客户资料可能已被删除或当前数据源已变化。请刷新客户列表后再试。';
@@ -722,7 +917,8 @@ async function openEditModal(id, options) {
   } finally {
     clearTimeout(detailSlowNotice);
     clearTimeout(detailTimeout);
-    if (requestToken === _customerDetailLoadToken) _customerDetailController = null;
+    // Desktop sections can still be in flight. Close/switch aborts the same controller.
+    if (!sections && requestToken === _customerDetailLoadToken) _customerDetailController = null;
   }
 }
 
@@ -798,13 +994,22 @@ async function openCustomerAiInbox() {
   var customerId = (document.getElementById('editCustomerId') || {}).value || '';
   if (!customerId) return;
   var button = document.getElementById('customerAiInboxButton');
+  if (button?.getAttribute('aria-busy') === 'true') return;
+  var scope = beginCustomerScope(customerId);
   if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
   try {
     var opened = await api('/api/inbox/customers/' + encodeURIComponent(customerId) + '/thread', {
       method: 'POST', body: '{}'
     });
+    if (!customerScopeIsActive(scope)) return;
     var threadId = opened && opened.thread && opened.thread.id;
     if (!threadId) throw new Error('没有打开客户对话');
+    if (window.trosaDesktop?.isDesktop) {
+      if (!closeModal('customerEditModal')) return;
+      captureDialogueDraftFromInput();
+      switchPage('dialogue', { dialogue:{ taskThread:opened.thread, taskText:'' } });
+      return;
+    }
     captureDialogueDraftFromInput();
     dialogueStoreDraft();
     dialogueNoteMode = false;
@@ -820,6 +1025,9 @@ async function openCustomerAiInbox() {
 }
 
 function openCustomerFollowComposer() {
+  if (window.trosaDesktop?.isDesktop && _customerDetailCache?.id) {
+    return window.trosaDesktop.openQuickCapture({customerId:Number(_customerDetailCache.id)});
+  }
   var customerId = (document.getElementById('editCustomerId') || {}).value || '';
   var customerName = (document.getElementById('customerEditTitle') || {}).textContent || '当前客户';
   if (!customerId) { showToast('请先打开客户', 'warning'); return; }
@@ -834,7 +1042,7 @@ function openCustomerTaskModal(mode, taskId) {
   var isEditing = !!(currentTask && currentTask.id);
   document.getElementById('customerTaskModalCustomer').textContent = customerName;
   document.getElementById('customerTaskModalTitle').textContent = isEditing ? '调整下一步' : '安排下一步';
-  document.getElementById('customerTaskTitle').value = isEditing ? (currentTask.title || currentTask.content || '') : '';
+  document.getElementById('customerTaskTitle').value = isEditing ? (currentTask.title || currentTask.task_title || currentTask.content || '') : '';
   document.getElementById('customerTaskDate').value = isEditing ? (currentTask.remind_date || '').substring(0, 10) : '';
   // Bind this dialog to the customer it was opened for. The submit handler must
   // write to this captured id, never re-read editCustomerId at submit time —
@@ -846,13 +1054,10 @@ function openCustomerTaskModal(mode, taskId) {
   }
   var submit = document.getElementById('customerTaskSubmit');
   if (submit) {
-    submit.textContent = isEditing ? '保存下一步' : '创建下一步';
+    submit.textContent = window.trosaDesktop?.isDesktop ? (isEditing ? '保存' : '创建') : (isEditing ? '保存下一步' : '创建下一步');
     submit.dataset.editTaskId = isEditing ? String(currentTask.id) : '';
   }
-  document.querySelectorAll('#customerTaskModal .task-date-choices button').forEach(function(choice) {
-    choice.classList.remove('is-selected');
-    choice.setAttribute('aria-pressed', 'false');
-  });
+  markCustomerTaskDate(null);
   setFieldInlineError('customerTaskTitle', 'customerTaskTitleError', '');
   setFieldInlineError('customerTaskDate', 'customerTaskDateError', '');
   openModal('customerTaskModal');
@@ -862,19 +1067,17 @@ function openCustomerTaskModal(mode, taskId) {
 function setCustomerTaskDate(days, button) {
   var date = new Date();
   date.setDate(date.getDate() + days);
-  var value = date.toISOString().slice(0, 10);
+  var value = localDateString(date);
   document.getElementById('customerTaskDate').value = value;
   setFieldInlineError('customerTaskDate', 'customerTaskDateError', '');
+  markCustomerTaskDate(button);
+}
+
+function markCustomerTaskDate(button) {
   document.querySelectorAll('#customerTaskModal .task-date-choices button').forEach(function(choice) {
     choice.classList.toggle('is-selected', choice === button);
     choice.setAttribute('aria-pressed', choice === button ? 'true' : 'false');
   });
-  if (button) {
-    var original = button.dataset.actionLabel || button.textContent.trim();
-    button.dataset.actionLabel = original;
-    button.textContent = '已选 ' + formatChineseDate(value);
-    setTimeout(function() { if (button.classList.contains('is-selected')) button.textContent = original; }, 1100);
-  }
 }
 
 // ---- 客户工作区：日期与计数 ----
@@ -950,6 +1153,11 @@ function customerClockHtml() {
   } catch (err) { return ''; }
 }
 
+function customerActionLabel(icon, label) {
+  if (!window.trosaDesktop?.isDesktop) return label;
+  return uiIcon(icon) + '<span class="sr-only">' + label + '</span>';
+}
+
 function renderCustomerNextTask(reminders) {
   var el = document.getElementById('customerNextTask');
   var quickActions = document.getElementById('customerTaskQuickActions');
@@ -961,20 +1169,20 @@ function renderCustomerNextTask(reminders) {
     // A record without a next step is a normal state, not a warning.
     setHtmlIfChanged(el, '<h2 class="cw-h2 is-empty">尚无下一步</h2>' + customerFollowHintHtml() + customerClockHtml(), { silent: true });
     if (actions) setHtmlIfChanged(actions,
-      '<button type="button" class="cw-act cw-primary" id="customerTaskActionButton" onclick="openCustomerTaskModal(\'create\')">安排下一步</button>' +
-      '<button type="button" class="cw-act" onclick="openCustomerFollowComposer()">记录沟通</button>', { silent: true });
+      '<button type="button" class="cw-act cw-primary" id="customerTaskActionButton" onclick="openCustomerTaskModal(\'create\')" title="添加待办" data-tip="添加待办">' + customerActionLabel('plus', '安排下一步') + '</button>' +
+      '<button type="button" class="cw-act" onclick="openCustomerFollowComposer()" title="记录" data-tip="记录">' + customerActionLabel('edit', '记录沟通') + '</button>', { silent: true });
     if (quickActions) quickActions.hidden = true;
     renderCustomerRoomCounts();
     return;
   }
-  var title = next.title || next.content || '联系客户';
-  setHtmlIfChanged(el, '<h2 class="cw-h2">' + handUnderlined(escapeHtml(title)) + '</h2>' +
+  var title = next.task_title || next.title || next.content || '联系客户';
+  setHtmlIfChanged(el, '<h2 class="cw-h2">' + (window.trosaDesktop?.isDesktop && title.length > 14 ? escapeHtml(title) : handUnderlined(escapeHtml(title))) + '</h2>' +
     '<p class="cw-when tnum">' + escapeHtml(cwWhen(next.remind_date)) + '</p>' +
     (next.reason ? '<p class="cw-reason">' + escapeHtml(next.reason) + '</p>' : '') + customerClockHtml(), { silent: true });
   if (actions) setHtmlIfChanged(actions,
-    '<button type="button" class="cw-act cw-primary" onclick="openCustomerFollowComposer()">记录沟通</button>' +
-    '<button type="button" class="cw-act" id="customerTaskActionButton" onclick="openCustomerTaskModal()">调整</button>' +
-    '<button type="button" class="cw-act" onclick="completeCustomerNextTask(this)">标记完成</button>', { silent: true });
+    '<button type="button" class="cw-act cw-primary" onclick="openCustomerFollowComposer()" title="记录" data-tip="记录">' + customerActionLabel('edit', '记录沟通') + '</button>' +
+    '<button type="button" class="cw-act" id="customerTaskActionButton" onclick="openCustomerTaskModal()" title="调整" data-tip="调整">' + customerActionLabel('calendar', '调整') + '</button>' +
+    '<button type="button" class="cw-act" onclick="completeCustomerNextTask(this)" title="完成" data-tip="完成">' + customerActionLabel('check', '标记完成') + '</button>', { silent: true });
   if (quickActions) quickActions.hidden = false;
   renderCustomerRoomCounts();
 }
@@ -1005,7 +1213,7 @@ function renderCustomerRoomCounts() {
   var section = modal && modal.dataset.section;
   var meta = {
     editTabOutreach: timelineCount + ' 条记录',
-    editTabBasic: '客户身份',
+    editTabBasic: window.trosaDesktop?.isDesktop ? '' : '客户身份',
     editTabContacts: contactCount + ' 位',
     editTabFiles: fileCount + ' 个',
     editTabTasks: taskCount + ' 未完成'
@@ -1030,7 +1238,7 @@ function customerTaskHtml(task) {
     '<button type="button" class="cw-link" onclick="postponeCustomerNextTask(1, this, ' + id + ')">明天</button>' +
     '<button type="button" class="cw-link" onclick="openCustomerTaskModal(\'edit\', ' + id + ')" data-tip="编辑待办" aria-label="编辑待办">' + rowGlyph('edit', '编辑') + '</button></span>';
   return '<div class="cw-prow lit-row' + (done ? ' is-done' : '') + (overdue ? ' is-overdue' : '') + '" tabindex="0">' +
-    '<div class="cw-pmain"><b>' + escapeHtml(task.title || task.content || '待办') + '</b>' +
+    '<div class="cw-pmain"><b>' + escapeHtml(task.title || task.task_title || task.content || '待办') + '</b>' +
     '<span class="cw-sm">' + sub + '</span>' +
     (task.reason ? '<span class="cw-sm2">' + escapeHtml(task.reason) + '</span>' : '') + acts + '</div>' +
     '<time class="tnum">' + escapeHtml(cwMonthDay(date)) + '</time></div>';
@@ -1102,7 +1310,9 @@ function renderCustomerFactsBrief(customer) {
   var waitingText = customer.customer_judgment || '';
   var waitEl = document.getElementById('cwWaiting');
   if (waitEl) {
-    waitEl.textContent = waitingText || (window.trosaDesktop?.isDesktop ? '填写等待事项' : '还没写在等什么，点此填写');
+    var waitLabel = waitingText || (window.trosaDesktop?.isDesktop ? '等待' : '还没写在等什么，点此填写');
+    var waitIcon = typeof handIcon === 'function' ? handIcon('edit', { cls: 'cw-wait-ic' }) : '';
+    setHtmlIfChanged(waitEl, '<span class="cw-wait-text">' + escapeHtml(waitLabel) + '</span>' + waitIcon, { silent: true });
     waitEl.classList.toggle('is-empty', !waitingText);
   }
   var dateEl = document.getElementById('cwDate');
@@ -1277,8 +1487,8 @@ function openCustomerTimezonePicker(trigger) {
     .sort(function(a, b) { return a.now.off - b.now.off; });
   var pop = document.createElement('div');
   pop.className = 'cw-tz-pop';
-  pop.innerHTML = '<input type="search" class="cw-tz-search" placeholder="搜国家、城市或 UTC+4" aria-label="搜索时区" autocomplete="off" spellcheck="false">' +
-    '<ul class="cw-tz-list" role="listbox" aria-label="客户时区"></ul>';
+  pop.innerHTML = '<input type="search" class="cw-tz-search" role="combobox" aria-expanded="true" aria-controls="customerTzOptions" aria-autocomplete="list" placeholder="国家、城市、UTC" aria-label="搜索时区" autocomplete="off" spellcheck="false">' +
+    '<ul class="cw-tz-list" id="customerTzOptions" role="listbox" aria-label="客户时区"></ul>';
   var input = pop.querySelector('.cw-tz-search');
   var list = pop.querySelector('.cw-tz-list');
   var shown = [];
@@ -1286,8 +1496,10 @@ function openCustomerTimezonePicker(trigger) {
   function norm(s) { return String(s || '').toLowerCase().replace(/[\s·_\/]+/g, ' ').trim(); }
   function mark(i) {
     var items = list.querySelectorAll('.cw-tz-opt');
-    if (!items.length) return;
+    if (!items.length) { input.removeAttribute('aria-activedescendant'); return; }
     active = Math.max(0, Math.min(items.length - 1, i));
+    items[active].id = 'customerTzOpt' + active;
+    input.setAttribute('aria-activedescendant', items[active].id);
     for (var k = 0; k < items.length; k++) items[k].classList.toggle('is-active', k === active);
     items[active].scrollIntoView({ block: 'nearest' });
   }
@@ -1328,6 +1540,7 @@ function openCustomerTimezonePicker(trigger) {
   });
   input.addEventListener('input', render);
   input.addEventListener('keydown', function(e) {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); mark(active + 1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); mark(active - 1); }
     else if (e.key === 'Enter') { e.preventDefault(); choose(list.querySelectorAll('.cw-tz-opt')[active]); }
@@ -1369,25 +1582,36 @@ function customerProfileHtml(customer) {
   var gaps = customer.information_gaps || [];
   function row(label, value) { return '<dt>' + label + '</dt><dd>' + value + '</dd>'; }
   function text(value) { return value ? escapeHtml(value) : '<span class="cw-none">—</span>'; }
+  var industry = customer.industry || customer.field || '';
+  var sourceText = [customerSourceLabel(customer.source), customer.source_detail].filter(Boolean).join(' · ');
+  var missing = [];
+  if (!customer.country) missing.push('国家 / 地区');
+  if (!industry) missing.push('行业领域');
+  if (!sourceText) missing.push('客户来源');
+  if (!site.url) missing.push('网站');
+  if (!customer.profile) missing.push('简介');
+  // 只铺有值的资料行，缺的收成一行轻量补资料入口；当前等待只在顶部显示一处。
   var html = '<dl class="cw-dlg">' +
     row('公司', text(customer.company || customer.name) + (customer.name && customer.company && customer.name !== customer.company ? '<span class="cw-none"> · ' + escapeHtml(customer.name) + '</span>' : '')) +
-    row('国家 / 地区', text(customer.country)) +
+    (customer.country ? row('国家 / 地区', text(customer.country)) : '') +
     row('时区', customerTimezoneControl(customer)) +
-    row('一般什么时候回', '<input type="text" class="cw-habit-input" maxlength="200" aria-label="这个客户一般什么时候回复，自己写一句" value="' + escapeHtml(customer.reply_habit || '') + '" onchange="saveCustomerReplyHabit(this)">') +
-    row('行业领域', text(customer.industry || customer.field)) +
-    row('客户来源', text([customerSourceLabel(customer.source), customer.source_detail].filter(Boolean).join(' · '))) +
-    row('网站', site.url ? '<a href="' + escapeHtml(site.url) + '" target="_blank" rel="noopener">' + escapeHtml(site.host) + '</a>' : text('')) +
-    row('当前等待', '<button type="button" class="cw-link cw-inline" onclick="editCustomerWaiting()">' + text(customer.customer_judgment) + '</button>') +
-    row('简介', text(customer.profile)) +
+    row(window.trosaDesktop?.isDesktop ? '回复习惯' : '一般什么时候回', '<input type="text" class="cw-habit-input" maxlength="200" aria-label="这个客户一般什么时候回复，自己写一句" value="' + escapeHtml(customer.reply_habit || '') + '" onchange="saveCustomerReplyHabit(this)">') +
+    (industry ? row('行业领域', text(industry)) : '') +
+    (sourceText ? row('客户来源', text(sourceText)) : '') +
+    (site.url ? row('网站', '<a href="' + escapeHtml(site.url) + '" target="_blank" rel="noopener">' + escapeHtml(site.host) + '</a>') : '') +
+    (customer.profile ? row('简介', text(customer.profile)) : '') +
     (customer.notes ? row('备注', escapeHtml(customer.notes)) : '') +
     (customer.tags ? row('标签', escapeHtml(customer.tags)) : '') +
   '</dl>';
+  if (missing.length) {
+    html += '<div class="cw-sub cw-fill"><span class="cw-subk">补资料</span><button type="button" class="cw-link cw-inline" onclick="openCustomerProfileEdit()" title="打开资料编辑补上">' + missing.map(escapeHtml).join(' · ') + '</button></div>';
+  }
   if (gaps.length) {
-    html += '<div class="cw-sub"><span class="cw-subk">资料需检查</span><div class="cw-gaps">' + gaps.map(function(gap) {
+    html += '<details class="cw-checks"><summary class="cw-subk">资料需检查 · ' + gaps.length + ' 项</summary><div class="cw-gaps">' + gaps.map(function(gap) {
       var gapLabel = gap.label || '资料待确认';
       var gapDetail = gap.detail || '需要人工确认';
       return '<button type="button" class="cw-link" title="' + escapeHtml(gapDetail) + '" aria-label="' + escapeHtml(gapLabel + '：' + gapDetail) + '" onclick="focusCustomerGap(\'' + escapeHtml(gap.target || 'editTabBasic') + '\')">' + escapeHtml(gapLabel) + '</button>';
-    }).join('') + '</div></div>';
+    }).join('') + '</div></details>';
   }
   var agentProspect = customer.agent_prospect || null;
   if (agentProspect) {
@@ -1498,6 +1722,7 @@ async function refreshCustomerWorkspace() {
   _customerReplyHabit = customer.reply_habit || '';
   renderCustomerNextTask(customer.reminders || []);
   renderCustomerTasks(customer.tasks);
+  window.desktopCompany?.refresh();
   document.getElementById('editNextFollowUp').value = customer.next_follow_up || '';
   if (_customerWorkspaceCache[customerId]) {
     _customerWorkspaceCache[customerId].summary = summary;
@@ -1795,6 +2020,7 @@ async function postponeCustomerNextTask(days, button, taskId) {
   // 旧日期被划掉，新日期稍后写上去；保存失败则撤回划线。
   var undoPostponeStrike = strikeThrough(document.querySelector('#customerNextTask .cw-when'));
   try {
+    if (window.deskAgenda) await window.deskAgenda.check(scope.customerId,localDateString(due),next.id);
     var saved = await api('/api/reminders/' + next.id + '/reschedule', { method: 'POST', body: JSON.stringify({ remind_date: localDateString(due) }) });
     var cache = liveCustomerCache(scope);
     if (cache) {
@@ -1819,7 +2045,7 @@ async function postponeCustomerNextTask(days, button, taskId) {
   } catch (e) {
     undoPostponeStrike();
     setActionFeedback(button, 'error', '保存失败');
-    showToast('日期没有保存，请检查网络后重试', 'error');
+    showToast(escapeHtml(e.message || '日期没有保存，请检查网络后重试'), 'error');
     reset(1800);
   }
 }
@@ -1859,6 +2085,7 @@ async function createCustomerTask(button) {
   var editTaskId = Number((button && button.dataset.editTaskId) || (modal && modal.dataset.editTaskId) || 0);
   var reset = setActionFeedback(button, 'pending', editTaskId ? '正在保存…' : '正在创建…');
   try {
+    if (window.deskAgenda) await window.deskAgenda.check(customerId,dueDate,editTaskId);
     var created;
     if (editTaskId) {
       created = await api('/api/reminders/' + editTaskId, {
@@ -1915,68 +2142,143 @@ async function createCustomerTask(button) {
     reset();
   } catch(e) {
     setActionFeedback(button, 'error', '创建失败');
-    showToast('下一步没有创建，请重试', 'error');
+    showToast(escapeHtml(e.message || '下一步没有创建，请重试'), 'error');
     reset(1800);
   } finally {
     endWrite('customerTask');
   }
 }
 
-async function saveCustomer() {
-  var id = document.getElementById('editCustomerId').value;
-  var name = document.getElementById('editName').value.trim();
-  if (!name) { showToast('客户名称不能为空', 'warning'); return false; }
-  
-  var country = document.getElementById('editCountry').value.trim();
-  
-  var businessStage = document.getElementById('editBusinessStage').value;
-  var data = {
-    name: name,
-    company: document.getElementById('editCompany').value.trim(),
-    country: country,
-    level: document.getElementById('editLevel').value,
-    business_role: document.getElementById('editBusinessRole').value,
-    field: document.getElementById('editField').value.trim(),
-    business_stage: businessStage,
-    source: document.getElementById('editSource').value,
-    source_detail: document.getElementById('editSourceDetail').value.trim(),
-    next_follow_up: document.getElementById('editNextFollowUp').value,
-    website: document.getElementById('editWebsite').value.trim(),
-    tags: document.getElementById('editTags').value.trim(),
-    profile: document.getElementById('editProfile').value.trim(),
-    notes: document.getElementById('editNotes').value.trim()
+var _cwServerBaseline = null;
+async function reviewProfileConflict(scope, fields) {
+  var latest = await api('/api/customers/' + scope.customerId + '/summary', {silentError:true, cache:'no-store'});
+  if (!customerScopeIsActive(scope) || !latest?.edit_baseline) return;
+  var dlg = document.createElement('dialog');
+  dlg.id = 'cwReviewChanges';
+  dlg.style.cssText = 'margin:auto;width:min(560px,90vw);max-height:82vh;overflow:auto;padding:24px;border:1px solid #ddd;border-radius:12px;color:#171717;background:white;box-shadow:0 12px 54px #0002';
+  dlg.innerHTML = '<h3 style="margin:0 0 16px;font-size:17px">资料有更新</h3><div></div><footer style="display:flex;gap:12px;justify-content:flex-end;margin-top:18px"><button type="button" style="background:transparent;border:0;color:#444;padding:9px 10px;cursor:pointer;font-size:14px">返回编辑</button><button type="button" style="font-size:14px;background:#171717;color:white;padding:9px 16px;border:0;border-radius:5px;cursor:pointer">核对后继续</button></footer>';
+  var choices = [];
+  CW_PROFILE_FIELDS.forEach(function(pair) {
+    var key = pair[0], field = document.getElementById(pair[1]);
+    if (!field || !fields.includes(key)) return;
+    var box = document.createElement('div');
+    box.innerHTML = '<strong></strong><div style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:21vh;overflow:auto;background:#f6f6f5;padding:10px;margin:6px 0 12px;font-size:14px"></div><label>我的草稿<textarea style="display:block;width:100%;height:110px;margin:6px 0 14px;padding:10px;line-height:1.6;font-size:14px;border:1px solid #ccc;border-radius:4px"></textarea></label>';
+    var value = String(latest.edit_baseline[key] ?? '');
+    var label = document.querySelector('label[for="'+pair[1]+'"]')?.textContent.trim();
+    box.querySelector('strong').textContent = (label || ({notes:'备注',profile:'简介',name:'名称',company:'公司'})[key] || key)+' · 最新内容';
+    box.querySelector('div').textContent = value || '（空）';
+    var edit = box.querySelector('textarea');
+    edit.value = field.value;
+    edit.oninput = function(){
+      if (!customerScopeIsActive(scope)) return;
+      field.value = edit.value;
+      persistCustomerDraftNow();
+      autosizeProfileFields();
+    };
+    if (field.tagName === 'SELECT') edit.readOnly = true;
+    choices.push({key,field,edit,value});
+    dlg.querySelector('div').append(box);
+  });
+  if (!choices.length) return;
+  var buttons = dlg.querySelectorAll('button');
+  buttons[0].onclick = function(){dlg.close()};
+  buttons[1].onclick = function(){
+    if (customerScopeIsActive(scope)) {
+      choices.forEach(function(c) {
+        _cwServerBaseline[c.key] = latest.edit_baseline[c.key];
+        _cwProfileBaseline[c.key] = c.value;
+        c.field.value = c.edit.value;
+        if (_customerDetailCache) _customerDetailCache[c.key] = c.value;
+      });
+      delete _customerWorkspaceCache[scope.customerId];
+      persistCustomerDraftNow();
+      autosizeProfileFields();
+      setProfileEditStatus('已核对，点保存后生效', false);
+    }
+    dlg.close();
   };
+  dlg.onclose = function(){dlg.remove()};
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+async function saveCustomer() {
+  if (_cwProfileSaving) return false;
+  var id = document.getElementById('editCustomerId').value;
+  var data = buildCustomerProfileSaveData();
+  if (Object.prototype.hasOwnProperty.call(data, 'name') && !data.name) {
+    var more = document.getElementById('cwProfileMore');
+    if (more) more.open = true;
+    var nameField = document.getElementById('editName');
+    if (nameField) nameField.focus({ preventScroll: true });
+    showToast('名称不能为空', 'warning');
+    return false;
+  }
+  if (!Object.keys(data).length) {
+    clearTimeout(_customerDraftTimer);
+    clearCustomerDraft(id);
+    markModalClean('customerEditModal');
+    if (cwOverviewReturnMatches('editTabBasic')) scheduleReturnToOverview('管理概况');
+    return true;
+  }
   var scope = beginCustomerScope(id);
   var button = document.getElementById('saveCustomerFooterBtn');
+  // 发出去的是此刻的这份；保存期间继续输入的另算下一份。
+  var snapshot = collectCustomerProfilePayload();
+  _cwProfileSaving = true;
+  setProfileEditStatus('正在保存…', false);
   var reset = setActionFeedback(button, 'pending', '保存中…');
-  var actionId = beginActionStatus('customer-save-' + id, '正在保存客户资料…');
   try {
     var previousNextFollowUp = _customerDetailCache && _customerDetailCache.next_follow_up;
-    await api('/api/customers/' + id, { method: 'PUT', body: JSON.stringify(data), silentError: true });
+    var payload = _cwServerBaseline ? {...data, edit_baseline:{..._cwServerBaseline}} : data;
+    await api('/api/customers/' + id, {method:'PUT', body:JSON.stringify(payload), silentError:true});
+    if (!customerScopeIsActive(scope)) {
+      delete _customerWorkspaceCache[id];
+      return true;
+    }
+    if (_cwServerBaseline) Object.assign(_cwServerBaseline, data);
+    clearTimeout(_customerDraftTimer);
     var cache = liveCustomerCache(scope);
     if (cache) {
       Object.keys(data).forEach(function(key) { cache[key] = data[key]; });
+      if (_cwServerBaseline) cache.edit_baseline = {..._cwServerBaseline};
       updateCustomerWorkspaceIdentity(cache);
       // Renaming a customer renames the address that opens it.
       if (cache.name) replaceAppRoute(customerAddressUrl(cache));
       renderCustomerFactsBrief(cache);
-      if (previousNextFollowUp !== data.next_follow_up) await refreshCustomerWorkspace();
+      var workspace = _customerWorkspaceCache[id];
+      if (workspace && workspace.summary) {
+        Object.keys(data).forEach(function(key) { workspace.summary[key] = data[key]; });
+        workspace.savedAt = Date.now();
+      }
+      window.desktopCompany?.refresh();
+      if ('next_follow_up' in data && previousNextFollowUp !== data.next_follow_up) await refreshCustomerWorkspace();
     }
-    var msg = '客户更新成功';
-    showToast(msg, 'success');
-    finishActionStatus(actionId, 'success', '客户资料已保存');
-    setActionFeedback(button, 'success', '已保存');
-    clearCustomerDraft(id);
-    markModalClean('customerEditModal');
+    showToast('已保存', 'success');
+    reset(0);
+    settleCustomerProfileSave(id, snapshot, {..._cwProfileBaseline, ...data}, scope);
     if (currentPage === 'customers') loadCustomers({ preservePosition: true });
-    else loadDashboard();
+    else if (currentPage === 'dashboard') loadDashboard();
+    // 保存期间又写了新内容：表单还停在编辑状态，人要继续能看见、接着改。
+    if (!customerModalIsDirty('customerEditModal') && cwOverviewReturnMatches('editTabBasic')) scheduleReturnToOverview('管理概况');
     return true;
   } catch(e) {
-    showToast('客户资料未保存，请重试', 'error');
-    finishActionStatus(actionId, 'error', '客户资料未保存', function() { saveCustomer(); });
-    setActionFeedback(button, 'error', '保存失败');
-    reset(1800);
+    reset(0);
+    if (!customerScopeIsActive(scope)) return false;
+    if (e.status === 409 && e.conflicting_fields?.length) {
+      persistCustomerDraftNow();
+      setProfileEditStatus('资料有更新，草稿已保留',true);
+      try { await reviewProfileConflict(scope,e.conflicting_fields); }
+      catch (_) { if (customerScopeIsActive(scope)) setProfileEditStatus('未取到最新内容，草稿已保留',true); }
+      return false;
+    }
+    setProfileEditStatus('未保存，请重试', true);
+    setTimeout(function() {
+      if (button && !button.disabled) button.focus({ preventScroll: true });
+    }, 0);
     return false;
+  } finally {
+    _cwProfileSaving = false;
   }
 }
 
@@ -1990,7 +2292,7 @@ async function deleteCustomer(id) {
     await api('/api/customers/' + id, { method: 'DELETE' });
     showToast('客户已归档', 'success');
     if (currentPage === 'customers') loadCustomers({ preservePosition: true });
-    else loadDashboard();
+    else if (currentPage === 'dashboard') loadDashboard();
     return true;
   } catch(e) { undoArchiveStrike(); return false; }
 }
@@ -2013,6 +2315,12 @@ var CONTACT_EDIT_FIELDS = [
   { key: 'linkedin', label: '领英', type: 'text' }
 ];
 
+function contactFieldValue(contact, field) {
+  if (!contact) return '';
+  if (field.key === 'title') return contact.title || contact.role || contact.position || '';
+  return contact[field.key] || '';
+}
+
 function contactEditCard(contactId) {
   var id = Number(contactId);
   return Array.from(document.querySelectorAll('#contactsList [data-contact-id]')).find(function(card) {
@@ -2023,7 +2331,7 @@ function contactEditCard(contactId) {
 function contactEditInputHtml(contact, contactId, field) {
   var inputId = 'contactEdit' + field.key.charAt(0).toUpperCase() + field.key.slice(1) + contactId;
   return '<div class="form-group contact-edit-field"><label class="form-label" for="' + inputId + '">' + field.label + '</label>' +
-    '<input class="form-control" id="' + inputId + '" type="' + field.type + '" autocomplete="off" data-contact-field="' + field.key + '" value="' + escapeHtml(contact[field.key] || '') + '"></div>';
+    '<input class="form-control" id="' + inputId + '" type="' + field.type + '" autocomplete="off" data-contact-field="' + field.key + '" value="' + escapeHtml(contactFieldValue(contact, field)) + '"></div>';
 }
 
 function contactEditFormHtml(contact) {
@@ -2033,11 +2341,11 @@ function contactEditFormHtml(contact) {
   var thirdRow = CONTACT_EDIT_FIELDS.slice(4, 6).map(function(field) { return contactEditInputHtml(contact, contactId, field); }).join('');
   return '<div class="cw-contact-edit" data-contact-id="' + contactId + '">' +
     '<form class="contact-edit-form" autocomplete="off" onsubmit="return saveContact(event,' + contactId + ')">' +
-      '<div class="contact-edit-header"><div><strong>编辑联系人</strong><span>修改后会立即同步到客户资料</span></div><button class="cw-link contact-edit-cancel" type="button" onclick="cancelContactEdit(' + contactId + ')">取消编辑</button></div>' +
+      '<div class="contact-edit-header"><div><strong>编辑联系人</strong></div></div>' +
       '<div class="form-row">' + firstRow + '</div>' +
       '<div class="form-row">' + secondRow + '</div>' +
       '<div class="form-row">' + thirdRow + '</div>' +
-      '<div class="contact-edit-actions"><button class="btn btn-primary cw-act cw-primary btn-sm" type="submit">保存修改</button><span class="contact-edit-status" role="status" aria-live="polite"></span></div>' +
+      '<div class="contact-edit-actions"><button class="cw-link contact-edit-cancel" type="button" onclick="cancelContactEdit(' + contactId + ')">取消</button><button class="btn btn-primary cw-act cw-primary btn-sm" type="submit">保存</button><span class="contact-edit-status" role="status" aria-live="polite"></span></div>' +
   '</form>' +
   '</div>';
 }
@@ -2048,7 +2356,7 @@ function syncContactEditInputValues(contact) {
   if (!card) return;
   CONTACT_EDIT_FIELDS.forEach(function(field) {
     var input = card.querySelector('[data-contact-field="' + field.key + '"]');
-    if (input) input.value = contact[field.key] || '';
+    if (input) input.value = contactFieldValue(contact, field);
   });
 }
 
@@ -2149,7 +2457,7 @@ function renderContacts(contacts) {
       return;
     }
     var displayName = escapeHtml(c.name || c.email || '(未命名)');
-    var sub = [c.title, c.is_primary ? '主要联系人' : ''].filter(Boolean).map(escapeHtml).join(' · ');
+    var sub = [contactFieldValue(c, { key: 'title' }), c.is_primary ? '主要联系人' : ''].filter(Boolean).map(escapeHtml).join(' · ');
     var whatsappDigits = whatsappLinkDigits(c.whatsapp);
     var whatsappHtml = c.whatsapp
       ? (whatsappDigits
@@ -2165,7 +2473,7 @@ function renderContacts(contacts) {
     var linkedinUrl = linkedinLinkUrl(c.linkedin);
     var linkedinHtml = c.linkedin
       ? (linkedinUrl
-          ? '<a class="cw-contact-linkedin" href="' + escapeHtml(linkedinUrl) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(c.linkedin) + '</a>'
+          ? '<a class="cw-contact-linkedin" href="' + escapeHtml(linkedinUrl) + '" target="_blank" rel="noopener noreferrer">' + (window.trosaDesktop?.isDesktop ? 'LinkedIn' : escapeHtml(c.linkedin)) + '</a>'
           : escapeHtml(c.linkedin))
       : '';
     var channels = [phoneHtml, whatsappHtml, linkedinHtml].filter(Boolean).join(' · ');
@@ -2199,7 +2507,7 @@ function contactEditIsDirty() {
   if (!card) return false;
   return CONTACT_EDIT_FIELDS.some(function(field) {
     var input = card.querySelector('[data-contact-field="' + field.key + '"]');
-    return input && input.value !== String(_editingContactOriginal[field.key] || '');
+    return input && input.value.trim() !== String(contactFieldValue(_editingContactOriginal, field)).trim();
   });
 }
 
@@ -2225,53 +2533,80 @@ function startContactEdit(contactId) {
 function cancelContactEdit(contactId) {
   var id = Number(contactId);
   if (!_editingContactId || Number(_editingContactId) !== id) return;
+  var card = contactEditCard(id);
+  if (card && card.classList.contains('is-saving')) return;
   _editingContactId = null;
   _editingContactOriginal = null;
   if (_customerDetailCache && Array.isArray(_customerDetailCache.contacts)) renderContacts(_customerDetailCache.contacts);
+  if (cwOverviewReturnMatches('editTabContacts')) scheduleReturnToOverview('管理联系人');
 }
 
 async function saveContact(event, contactId) {
   if (event && event.preventDefault) event.preventDefault();
   var id = Number(contactId);
   var card = contactEditCard(id);
-  if (!id || !card || Number(_editingContactId) !== id) return false;
+  if (!id || !card || Number(_editingContactId) !== id || card.classList.contains('is-saving')) return false;
+  var original = _editingContactOriginal || {};
   var data = {};
+  var nextValues = {};
   CONTACT_EDIT_FIELDS.forEach(function(field) {
     var input = card.querySelector('[data-contact-field="' + field.key + '"]');
-    data[field.key] = input ? input.value.trim() : '';
+    var next = input ? input.value.trim() : '';
+    nextValues[field.key] = next;
+    if (next !== String(contactFieldValue(original, field)).trim()) data[field.key] = next;
   });
-  if (!data.name && !data.email) {
+  if (!nextValues.name && !nextValues.email) {
     setContactEditStatus(card, '姓名和邮箱至少填一项', true);
     showToast('姓名和邮箱至少填一项', 'warning');
     var nameInput = card.querySelector('[data-contact-field="name"]');
     if (nameInput) nameInput.focus();
     return false;
   }
+  if (!Object.keys(data).length) {
+    _editingContactId = null;
+    _editingContactOriginal = null;
+    if (_customerDetailCache && Array.isArray(_customerDetailCache.contacts)) renderContacts(_customerDetailCache.contacts);
+    if (cwOverviewReturnMatches('editTabContacts')) scheduleReturnToOverview('管理联系人');
+    return false;
+  }
   var customerId = document.getElementById('editCustomerId').value;
   var scope = beginCustomerScope(customerId);
   var saveButton = card.querySelector('button[type="submit"]');
   card.classList.add('is-saving');
+  card.setAttribute('aria-busy', 'true');
   if (saveButton) { saveButton.disabled = true; saveButton.textContent = '保存中…'; }
-  card.querySelectorAll('input').forEach(function(input) { input.disabled = true; });
-  setContactEditStatus(card, '正在保存联系人资料…', false);
+  card.querySelectorAll('input, button').forEach(function(control) { control.disabled = true; });
+  setContactEditStatus(card, '正在保存…', false);
   try {
     var saved = await api('/api/contacts/' + id, { method: 'PUT', body: JSON.stringify(data) });
-    if (!saved) throw new Error('联系人资料未保存，请重新登录');
+    if (!saved) throw new Error('未保存，请重试');
     _editingContactId = null;
     _editingContactOriginal = null;
     var cache = liveCustomerCache(scope);
-    if (!cache) { showToast('联系人资料已保存', 'success'); return false; }
+    if (!cache) { showToast('联系人已保存', 'success'); return false; }
     var current = Array.isArray(cache.contacts)
       ? cache.contacts.find(function(item) { return Number(item.id) === id; }) : null;
     var updated = Object.assign({}, current || {}, data, { id: id });
     if (saved && saved.contact) updated = saved.contact;
     patchCustomerWorkspaceContact(updated);
-    showToast('联系人资料已保存', 'success');
+    var workspace = _customerWorkspaceCache[cache.id];
+    if (workspace && workspace.summary) {
+      workspace.summary.contacts = cache.contacts;
+      workspace.summary.contact_count = cache.contact_count;
+      workspace.summary.primary_contact = cache.primary_contact;
+      workspace.savedAt = Date.now();
+    }
+    showToast('联系人已保存', 'success');
+    if (cwOverviewReturnMatches('editTabContacts')) scheduleReturnToOverview('管理联系人');
   } catch (e) {
     card.classList.remove('is-saving');
-    if (saveButton) { saveButton.disabled = false; saveButton.textContent = '保存修改'; }
-    card.querySelectorAll('input').forEach(function(input) { input.disabled = false; });
-    setContactEditStatus(card, e.message || '保存失败，请检查后重试', true);
+    card.removeAttribute('aria-busy');
+    card.querySelectorAll('input, button').forEach(function(control) { control.disabled = false; });
+    if (saveButton) { saveButton.textContent = '保存'; }
+    setContactEditStatus(card, e.message || '未保存，请重试', true);
+    setTimeout(function() {
+      if (saveButton && !saveButton.disabled) saveButton.focus({ preventScroll: true });
+    }, 0);
   }
   return false;
 }
@@ -2394,6 +2729,121 @@ async function deleteContact(contactId) {
     finishActionStatus(actionId, 'error', '联系人未删除', function() { deleteContact(id); });
   }
 }
+
+(function initCustomerEditPolish() {
+  function init() {
+    var modal = document.getElementById('customerEditModal');
+    var form = document.getElementById('cwProfileForm');
+    if (!modal || !form) return;
+    ['editProfile', 'editNotes'].forEach(function(id) {
+      var field = document.getElementById(id);
+      if (!field) return;
+      field.addEventListener('input', function() {
+        autosizeCustomerTextarea(field);
+        if (document.activeElement === field) revealProfileTarget(field);
+      });
+    });
+    window.addEventListener('resize', function() {
+      if (!form.hidden) autosizeProfileFields();
+    });
+    var wasHidden = form.hidden;
+    new MutationObserver(function() {
+      if (form.hidden) {
+        wasHidden = true;
+        if (!_cwProfileSaving) _cwProfileBaseline = null;
+        setProfileEditStatus('', false);
+        return;
+      }
+      if (!wasHidden) return;
+      wasHidden = false;
+      const owner = form.querySelector('.cw-form-owner');
+      if (owner) owner.textContent = document.getElementById('customerEditTitle').textContent.trim();
+      if (!_cwProfileBaseline) _cwProfileBaseline = collectCustomerProfilePayload();
+      setProfileEditStatus('', false);
+      setTimeout(function() {
+        if (form.hidden) return;
+        autosizeProfileFields();
+        focusProfileEditor();
+      }, 0);
+    }).observe(form, { attributes: true, attributeFilter: ['hidden'] });
+    new MutationObserver(function() {
+      if (modal.classList.contains('show')) return;
+      _cwOverviewReturn = null;
+      _cwProfileBaseline = null;
+      _cwProfileSaving = false;
+      setProfileEditStatus('', false);
+    }).observe(modal, { attributes: true, attributeFilter: ['class'] });
+
+    document.addEventListener('click', function(event) {
+      var target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      var manageButton = target.closest('#companyInfo .co-subhead button:not(.co-read-note)');
+      if (manageButton) {
+        var label = String(manageButton.getAttribute('aria-label') || manageButton.getAttribute('data-tip') || manageButton.getAttribute('title') || '').replace(/^管理/, '');
+        var tab = /概况|补充资料|资料/.test(label) ? 'editTabBasic' : /联系人/.test(label) ? 'editTabContacts' : '';
+        if (!tab) return;
+        _cwOverviewReturn = {
+          customerId: (_customerDetailCache && _customerDetailCache.id) || Number(document.getElementById('editCustomerId').value) || 0,
+          tab: tab
+        };
+        if (tab === 'editTabBasic') {
+          setTimeout(function() {
+            if (!modal.classList.contains('show') || modal.dataset.section !== 'editTabBasic') return;
+            if (!cwOverviewReturnMatches('editTabBasic')) return;
+            openCustomerProfileEdit();
+          }, 0);
+        }
+        return;
+      }
+      if (target.closest('#customerEditModal .cw-nav .cw-tab, #customerEditModal .co-home, #companyBack')) {
+        _cwOverviewReturn = null;
+      }
+    }, true);
+
+    document.addEventListener('click', function(event) {
+      var target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      if (!target.closest('#cwProfileForm .cw-form-actions .cw-link, #cwProfileForm .cw-back')) return;
+      clearTimeout(_customerDraftTimer);
+      _cwProfileBaseline = null;
+      setProfileEditStatus('', false);
+      if (cwOverviewReturnMatches('editTabBasic')) scheduleReturnToOverview('管理概况');
+    });
+
+    document.addEventListener('keydown', function(event) {
+      if (event.defaultPrevented || !modal.classList.contains('show')) return;
+      var openModals = document.querySelectorAll('.modal-overlay.show');
+      if (openModals[openModals.length - 1] !== modal) return;
+      var profileOpen = !form.hidden;
+      var contactId = _editingContactId;
+      var contactCard = contactId ? contactEditCard(contactId) : null;
+      if (!profileOpen && !contactCard) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (profileOpen) {
+          if (_cwProfileSaving) return;
+          cancelCustomerProfileEdit();
+          clearTimeout(_customerDraftTimer);
+          _cwProfileBaseline = null;
+          setProfileEditStatus('', false);
+          if (cwOverviewReturnMatches('editTabBasic')) scheduleReturnToOverview('管理概况');
+        } else if (contactCard) {
+          cancelContactEdit(contactId);
+        }
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (profileOpen) { if (!_cwProfileSaving) saveCustomerProfile(); }
+        else if (contactCard && !contactCard.classList.contains('is-saving')) saveContact(null, contactId);
+      }
+    }, true);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
 
 if (window.trosaDesktop?.isDesktop) {
   window.matchMedia('(min-width: 1100px)').addEventListener('change', function(event) {

@@ -420,20 +420,19 @@ async function run() {
 
     installDeferredApi();
     // A read that started before the user acted, plus the fresh read the write
-    // handler triggers. Each loadDashboard issues stats + today + upcoming +
-    // logs + weekly.
+    // handler triggers. Each loadDashboard issues today's tasks and upcoming
+    // reminders; folded history panels are not part of this core refresh.
     const stale = win.loadDashboard();
     const staleEntries = win.__pendingApi.slice();
-    assert.equal(staleEntries.length, 5, 'one Today read issues five requests');
+    assert.equal(staleEntries.length, 2, 'one Today read issues two core requests');
     const fresh = win.loadDashboard();
-    const freshEntries = win.__pendingApi.slice(5);
-    assert.equal(freshEntries.length, 5, 'the second Today read issues its own five requests');
+    const freshEntries = win.__pendingApi.slice(2);
+    assert.equal(freshEntries.length, 2, 'the second Today read issues its own two core requests');
 
     const resolveSet = (entries, todayValue) => {
       entries.forEach((entry) => {
         entry.done = true;
-        if (entry.url.indexOf('/api/stats') === 0) entry.resolve({ pending: 0, total: 0 });
-        else if (entry.url.indexOf('/api/reminders/today') === 0) entry.resolve(todayValue);
+        if (entry.url.indexOf('/api/reminders/today') === 0) entry.resolve(todayValue);
         else entry.resolve([]);
       });
     };
@@ -626,6 +625,21 @@ async function run() {
     win.inboxState.questions = [{ id: 'q1' }];
     win.inboxState.draftResponses = { q1: '草稿' };
     win._todayFactsCache = { a: 1 };
+    win._dashboardCacheAt = Date.now();
+    win._dashboardCacheMutationAt = 12;
+    win._dashboardCacheOwner = '901';
+    win._dashboardCacheDay = '2026-12-29';
+    win._dashboardLoadInFlight = { key: 'old-user', token: 1, promise: Promise.resolve() };
+    win._dashboardExtrasState = {
+      key: 'old-user',
+      logs: { loadedAt: Date.now(), failed: false, promise: Promise.resolve() },
+      weekly: { loadedAt: Date.now(), failed: false, promise: Promise.resolve() },
+    };
+    win._dialoguePageCacheAt = Date.now();
+    win._dialoguePageCacheMutationAt = 12;
+    win._dialoguePageCacheOwner = '901';
+    win._dialoguePageCacheQuery = 'private query';
+    win._dialoguePageCacheFilter = 'done';
     win.LD.ready = true;
     win.LD.rows = { 0: { name: 'Hamid 的客户' } };
     win.LD.blocks = { 0: true };
@@ -641,6 +655,13 @@ async function run() {
     assert.equal(win.inboxState.questions.length, 0, 'inbox questions must be dropped');
     assert.equal(Object.keys(win.inboxState.draftResponses).length, 0, 'unsent inbox drafts of the old identity must be dropped');
     assert.equal(Object.keys(win._todayFactsCache).length, 0, 'Today facts cache must be dropped');
+    assert.equal(win._dashboardCacheAt, 0, 'Today page cache must be dropped');
+    assert.equal(win._dashboardCacheOwner, '', 'Today cache owner must be cleared');
+    assert.equal(win._dashboardLoadInFlight, null, 'old-identity Today reads must not be reused');
+    assert.equal(win._dashboardExtrasState.key, '', 'collapsed Today panel cache must not survive an identity change');
+    assert.equal(win._dialoguePageCacheAt, 0, 'Inbox page cache must be dropped');
+    assert.equal(win._dialoguePageCacheOwner, '', 'Inbox cache owner must be cleared');
+    assert.equal(win._dialoguePageCacheQuery, '', 'Inbox search state must be cleared');
     assert.equal(Object.keys(win.LD.rows).length + Object.keys(win.LD.blocks).length, 0, 'customer ledger row cache must be dropped');
     assert.ok(win.LD.token > tokenBefore, 'an in-flight ledger read from the old identity must be invalidated');
     assert.equal(win.LD.items.length, 0, 'ledger must not keep showing the old identity customers');

@@ -1,7 +1,15 @@
 // @ts-check
 // ========== INBOX ==========
 var _inboxLoadToken = 0;
+var _inboxLoadInFlight = null;
 var _dashboardLoadToken = 0;
+var _dashboardLoadInFlight = null;
+var _dashboardCacheAt = 0;
+var _dashboardCacheMutationAt = -1;
+var _dashboardCacheOwner = '';
+var _dashboardCacheDay = '';
+var _dashboardExtrasState = { key: '', logs: { loadedAt: 0, failed: false, promise: null }, weekly: { loadedAt: 0, failed: false, promise: null } };
+var _DASHBOARD_CACHE_TTL_MS = 10000;
 var _listPendingTimers = {};
 
 function setListPending(element, pending) {
@@ -19,50 +27,62 @@ function setListPending(element, pending) {
 
 async function loadInbox() {
   _pageDataLoadedAt = Date.now();
+  var mutationAt = _lastMutationAt;
+  if (_inboxLoadInFlight && _inboxLoadInFlight.mutationAt === mutationAt) return _inboxLoadInFlight.promise;
   var token = ++_inboxLoadToken;
   var list = document.getElementById('inboxList');
   setListPending(list, true);
+  var loadPromise = (async function() {
+    try {
+      if (new URLSearchParams(window.location.search).get('motion_state') === 'inbox_error') throw new Error('QA simulated Inbox failure');
+      var data = await api('/api/inbox', { silentError: !!window.trosaDesktop?.isDesktop });
+      if (token !== _inboxLoadToken) return;
+      inboxItems = data.items || [];
+      inboxQuestions = data.questions || [];
+      _inboxQuestionsContractLoaded = Array.isArray(data.questions);
+      inboxState.loadError = '';
+      inboxState.selaRuns = Array.isArray(data.sela_resume_runs) ? data.sela_resume_runs : [];
+      inboxState.selaRuns.forEach(function(run) {
+        if (run && (run.status === 'queued' || run.status === 'running')) startSelaInboxHandoffWatch(run.inbox_id);
+      });
+      _captureMatches = {};
+      // 服务端问题模型已带归属建议，直接种入行内一键归属，无需二次请求。
+      inboxQuestions.forEach(function(question) {
+        var suggested = question.suggested_customer;
+        if (suggested && suggested.customer_id && question.primary_item_id) {
+          _captureMatches[Number(question.primary_item_id)] = {
+            item_id: question.primary_item_id,
+            customer_id: suggested.customer_id,
+            company: suggested.company || '',
+            reason: suggested.reason || '',
+          };
+        }
+      });
+      renderInbox(data.counts || {});
+    } catch (e) {
+      if (token === _inboxLoadToken && list) {
+        if (window.trosaDesktop?.isDesktop || (inboxState.questions && inboxState.questions.length)) {
+          // 已经有可读内容：保留它，只在顶部显示可重试的错误横幅。
+          inboxState.loadError = (e && e.message) ? e.message : '刷新失败';
+          renderInboxQuestionWorkspace(inboxState.counts);
+        } else {
+          var pendingFilters = document.querySelector('#inboxFilters > .empty-state');
+          if (pendingFilters) pendingFilters.remove();
+          list.innerHTML = window.trosaDesktop?.isDesktop ? loadFailureHtml(e, 'Inbox', 'loadInbox()') : '<div class="empty-state list-error-state" role="status"><p>Inbox 暂时无法加载</p><button class="btn btn-sm" type="button" onclick="loadInbox()">重新加载</button></div>';
+        }
+      }
+    } finally {
+      if (token === _inboxLoadToken) {
+        setListPending(list, false);
+        setTimeout(function() { updateFilterIndicator(document.getElementById('inboxFilters')); }, 60);
+      }
+    }
+  })();
+  _inboxLoadInFlight = { mutationAt: mutationAt, promise: loadPromise };
   try {
-    if (new URLSearchParams(window.location.search).get('motion_state') === 'inbox_error') throw new Error('QA simulated Inbox failure');
-    var data = await api('/api/inbox');
-    if (token !== _inboxLoadToken) return;
-    inboxItems = data.items || [];
-    inboxQuestions = data.questions || [];
-    _inboxQuestionsContractLoaded = Array.isArray(data.questions);
-    inboxState.loadError = '';
-    inboxState.selaRuns = Array.isArray(data.sela_resume_runs) ? data.sela_resume_runs : [];
-    inboxState.selaRuns.forEach(function(run) {
-      if (run && (run.status === 'queued' || run.status === 'running')) startSelaInboxHandoffWatch(run.inbox_id);
-    });
-    _captureMatches = {};
-    // 服务端问题模型已带归属建议，直接种入行内一键归属，无需二次请求。
-    inboxQuestions.forEach(function(question) {
-      var suggested = question.suggested_customer;
-      if (suggested && suggested.customer_id && question.primary_item_id) {
-        _captureMatches[Number(question.primary_item_id)] = {
-          item_id: question.primary_item_id,
-          customer_id: suggested.customer_id,
-          company: suggested.company || '',
-          reason: suggested.reason || '',
-        };
-      }
-    });
-    renderInbox(data.counts || {});
-  } catch (e) {
-    if (token === _inboxLoadToken && list) {
-      if (inboxState.questions && inboxState.questions.length) {
-        // 已经有可读内容：保留它，只在顶部显示可重试的错误横幅。
-        inboxState.loadError = (e && e.message) ? e.message : '刷新失败';
-        renderInboxQuestionWorkspace(inboxState.counts);
-      } else {
-        list.innerHTML = '<div class="empty-state list-error-state" role="status"><p>Inbox 暂时无法加载</p><button class="btn btn-sm" type="button" onclick="loadInbox()">重新加载</button></div>';
-      }
-    }
+    return await loadPromise;
   } finally {
-    if (token === _inboxLoadToken) {
-      setListPending(list, false);
-      setTimeout(function() { updateFilterIndicator(document.getElementById('inboxFilters')); }, 60);
-    }
+    if (_inboxLoadInFlight && _inboxLoadInFlight.promise === loadPromise) _inboxLoadInFlight = null;
   }
 }
 
@@ -253,6 +273,10 @@ function renderInbox(counts) {
     return inboxFilter === 'all' || question.kind === inboxFilter;
   });
   if (!questions.length) {
+    if (window.trosaDesktop?.isDesktop) {
+      list.innerHTML = '<div class="inbox-empty"><strong>暂无待处理事项</strong></div>';
+      return;
+    }
     list.innerHTML = '<div class="inbox-empty"><strong>' +
       (inboxQuestions.length ? '这个分类已清空' : 'Inbox 已清空') +
       '</strong><span>' + (inboxFilter === 'all' ? '新回复或待确认归属会出现在这里。' : '当前分类没有待处理事项。') + '</span></div>';
@@ -355,7 +379,10 @@ function inboxQuestionFrameHtml(q, current) {
         '<strong>' + escapeHtml(titleText) + '</strong>' +
         subjectLine +
       '</span>' +
-      '<span class="inbox-question-side"><span class="inbox-question-evidence">' + (q.evidence_count || 0) + ' 条证据</span><time title="' + escapeHtml(formatDate(q.updated_at || q.created_at)) + '">' + escapeHtml(inboxDateLabel(q.updated_at || q.created_at)) + '</time><span class="inbox-question-go" aria-hidden="true">' + uiIcon('right') + '</span></span>' +
+      '<span class="inbox-question-side">' +
+        (q.evidence_count ? '<span class="inbox-question-evidence">' + Number(q.evidence_count) + ' 条证据</span>' : '') +
+        (q.updated_at || q.created_at ? '<time title="' + escapeHtml(formatDate(q.updated_at || q.created_at)) + '">' + escapeHtml(inboxDateLabel(q.updated_at || q.created_at)) + '</time>' : '') +
+        '<span class="inbox-question-go" aria-hidden="true">' + uiIcon('right') + '</span></span>' +
     '</button></article>';
 }
 
@@ -397,7 +424,7 @@ function undoInboxTray(index) {
 
 function centerInboxStrip() {
   var track = document.getElementById('inboxTrack');
-  if (!track) return;
+  if (!track || window.trosaDesktop?.isDesktop) return;
   var current = track.querySelector('.inbox-question-row.is-current');
   if (!current) { track.style.transform = ''; return; }
   var wrap = track.parentElement;
@@ -490,6 +517,11 @@ function renderInboxQuestionWorkspace(counts) {
   var activeCount = inboxState.questions.length - retiredCount;
   var actionableQuestions = inboxState.questions.filter(function(q) { return !isRetiredInboxSendApproval(q); });
   setInboxOtherCount(activeCount);
+  if (window.trosaDesktop?.isDesktop) {
+    renderInboxLower();
+    syncDesktopInboxQuestions();
+    return;
+  }
   if (overview) overview.innerHTML = '<strong>' + activeCount + '</strong><span>项待处理</span>';
   // Order the categories by the shared contract order first, then any kind the
   // server adds later, so the rail never reorders itself between refreshes.
@@ -589,6 +621,11 @@ function renderInboxLower() {
   // 收片盒（最近处理）与键盘提示放在 #inboxList 之外，避免污染队列文本判定。
   var lower = document.getElementById('inboxLower');
   if (!lower) return;
+  if (window.trosaDesktop?.isDesktop) {
+    lower.hidden = !inboxState.tray.length;
+    lower.innerHTML = lower.hidden ? '' : inboxTrayHtml();
+    return;
+  }
   if (!(inboxState.questions || []).length) { lower.innerHTML = ''; lower.hidden = true; return; }
   lower.hidden = false;
   lower.innerHTML = inboxFootHtml() + inboxTrayHtml();
@@ -616,14 +653,141 @@ function renderSelaInboxRuns(runs) {
   }
   section.innerHTML = '<div class="inbox-sela-runs-heading"><strong>需要处理</strong></div><ul>' + attentionRuns.map(renderRun).join('') + '</ul>';
 }
+function desktopInboxLetterInfo(q) {
+  var subject = (q && q.subject) || {};
+  var customer = (q && q.customer) || {};
+  var evidence = (q && Array.isArray(q.evidence)) ? q.evidence : [];
+  var first = evidence[0] || {};
+  var sourceLabel = String(first.source_label || q.source_label || '').trim();
+  var parts = sourceLabel.split(/\s*[·•]\s*/).filter(Boolean);
+  var channel = parts.length > 1 ? parts[0] : (q.source_type === 'gmail' ? '邮件' : (q.source_type === 'browser' ? '浏览器采集' : ''));
+  var sender = parts.length > 1 ? parts.slice(1).join(' · ') : '';
+  if (!sender) sender = first.identity || q.contact_name || customer.contact_name || subject.contact_name || '';
+  var company = subject.company || customer.company || '';
+  var customerId = Number(subject.customer_id || customer.id || 0) || 0;
+  var known = !!(customerId && q.kind !== 'identity');
+  if (!sender) sender = company || '未知发件人';
+  var text = '';
+  if (first.detail && !first.structured) text = String(first.detail);
+  else if (q.summary) text = String(q.summary);
+  else if (q.question) text = String(q.question);
+  else text = String(q.headline || '');
+  var preview = text.replace(/\s+/g, ' ').trim();
+  if (preview.length > 150) preview = preview.slice(0, 148) + '…';
+  var wait = typeof dialogueWaitShort === 'function' ? dialogueWaitShort(q.updated_at || q.created_at) : null;
+  return {
+    sender: sender, company: company, customerId: customerId, known: known,
+    channel: channel, sourceLabel: sourceLabel, date: first.date || q.created_at || '',
+    wait: wait, evidence: evidence, first: first, text: text, preview: preview,
+    headline: q.headline || q.question || ''
+  };
+}
+
+function isDesktopInboxLetter(q) {
+  if (!window.trosaDesktop?.isDesktop || !q) return false;
+  if (q.kind !== 'reply' && q.kind !== 'identity') return false;
+  var schema = q.response_schema || {};
+  if ((schema.fields || []).length) return false;
+  // A grouped decision can affect more than one message. Keep its full review controls.
+  if (q.evidence_count > 1 || (q.item_ids || []).length > 1 || (q.evidence || []).length > 1) return false;
+  if ((q.evidence || []).some(function(e) { return e && e.structured; })) return false;
+  var options = q.options || [];
+  if (options.length && !options.some(function(o) { return (o.action || o.key) === 'record'; })) return false;
+  return true;
+}
+
+// The postmark carries the received date. Keep it legible throughout the stroke.
+function inboxPostmark(dateText) {
+  if (!dateText) return '';
+  return '<span class="mail-postmark"><svg viewBox="0 0 116 62" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">' +
+    '<path pathLength="1" d="M77 5C40 6 38 55 79 56 121 57 124 7 81 5L74 5"/>' +
+    '<path pathLength="1" d="M60 19Q77 16 97 19M60 43Q77 41 97 43"/>' +
+    '<path pathLength="1" d="M3 25C19 15 31 33 47 23M2 32C18 22 32 40 46 30M5 39C20 29 32 46 48 37"/>' +
+    '</svg><time>' + escapeHtml(dateText) + '</time></span>';
+}
+
+function renderDesktopInboxLetter(q) {
+  var info = desktopInboxLetterInfo(q);
+  var qid = Number(q.primary_item_id);
+  var titleText = info.sender;
+  var isEmail = /@/.test(titleText);
+  var dateText = info.date ? formatChineseDate(info.date) : '';
+  var kickerParts = [];
+  if (info.channel && info.channel !== '邮件') kickerParts.push(info.channel);
+
+  var companyHtml = info.known && info.company && info.company !== info.sender
+    ? '<button type="button" class="inbox-company-link" onclick="openDialogueCustomerById(' + info.customerId + ')" title="查看客户资料与报价">' + escapeHtml(info.company) + ' ↗</button>'
+    : '';
+  var tag = info.known ? '' : '待归属';
+  var blocks = '<p class="inbox-letter-text">' + inboxPromiseHtml(info.text || '') + '</p>';
+  var primaryLabel = info.known ? '记录' : '选客户';
+  var back = typeof handIcon === 'function' ? handIcon('back') : uiIcon('back');
+  return '<article class="inbox-question-active inbox-letter" id="inbox-question-' + escapeHtml(q.id) + '" data-inbox-kind="' + escapeHtml(q.kind) + '">' +
+    '<header class="inbox-letter-head">' +
+      '<button type="button" class="inbox-letter-back" onclick="showDialogueList()" aria-label="返回列表" title="返回列表">' + back + '</button>' +
+      '<div class="inbox-letter-who">' +
+        '<div class="inbox-letter-kicker">' + kickerParts.map(function(p) { return '<span>' + escapeHtml(p) + '</span>'; }).join('') + '</div>' +
+        '<div class="inbox-letter-title-row">' +
+          '<h3 class="inbox-letter-sender' + (isEmail ? ' is-email' : '') + '">' + escapeHtml(titleText) + '</h3>' +
+          companyHtml +
+          (tag ? '<span class="inbox-letter-tag is-unknown">' + tag + '</span>' : '') +
+        '</div>' +
+      '</div>' + inboxPostmark(dateText) +
+    '</header>' +
+    '<div class="inbox-letter-body">' + blocks + '</div>' +
+    '<footer class="inbox-letter-decide">' +
+      '<div class="inbox-decide-actions">' +
+        '<button type="button" class="inbox-quiet-action" onclick="archiveInboxQuestion(' + qid + ')" title="不写入时间线">归档</button>' +
+        '<button type="button" class="inbox-record-btn" title="打开记录 · Enter" onclick="openDesktopInboxRecord(' + qid + ')">' + primaryLabel + '</button>' +
+      '</div>' +
+    '</footer>' +
+  '</article>';
+}
+
+function openDesktopInboxRecord(questionId) {
+  var q = (inboxQuestions || []).find(function(candidate) { return Number(candidate.primary_item_id) === Number(questionId); });
+  if (!q) { showToast('这条来信已处理，请刷新 Inbox', 'warning'); return; }
+  var item = (inboxItems || []).find(function(candidate) { return Number(candidate.id) === Number(questionId); });
+  if (q.kind === 'reply' && item && item.customer_id) return recordInboxReply(Number(questionId));
+  if (item && isInboxCommunicationCapture(item)) return recordInboxCapture(Number(questionId));
+  return recordInboxReply(Number(questionId));
+}
+
+function showMailReceipt(message) {
+  if (desktopReceipt(message)) return;
+  var container = document.getElementById('toastContainer');
+  container.querySelector('.mail-receipt')?.remove();
+  showToast(escapeHtml(message), 'success');
+  container.lastElementChild?.classList.add('mail-receipt');
+}
+
+async function archiveInboxQuestion(questionId) {
+  var question = (inboxQuestions || []).find(function(candidate) { return Number(candidate.primary_item_id) === Number(questionId); });
+  if (!question) { showToast('这条来信已处理，请刷新 Inbox', 'warning'); return; }
+  var ok = await showAppConfirm({
+    title: '归档这封信？',
+    message: '不会写入客户时间线。',
+    submitLabel: '归档'
+  });
+  if (!ok) return;
+  try {
+    await api('/api/inbox/' + Number(questionId) + '/decide', { method: 'POST', body: JSON.stringify({ decision: 'archive' }) });
+    showMailReceipt('已归档');
+    loadInbox();
+  } catch (e) {
+    showToast((e && e.message) ? ('处理失败：' + e.message) : '处理失败，请重试', 'error');
+  }
+}
+
 function renderInboxQuestionCard(q) {
+  if (isDesktopInboxLetter(q)) return renderDesktopInboxLetter(q);
   var open = inboxState.expandedQuestionId === q.id, subjectData = q.subject || {};
   var subject = subjectData.company || (q.kind === 'sela_request' ? '未命名潜在客户' : '待确认主体');
   var subjectLabel = subjectData.label || '';
   var humanReason = String(q.why_human || q.why || '').trim();
   if (humanReason === '系统缺少作出安全判断所需的信息。') humanReason = '';
   var subjectLine = subjectData.company
-    ? '<div class="inbox-question-subject"><span>' + escapeHtml(subjectLabel || '关联主体') + '</span><strong>' + escapeHtml(subjectData.company) + '</strong>' + (q.kind === 'sela_request' && !subjectData.customer_id ? '<small>尚未关联客户</small>' : '') + '</div>'
+    ? '<div class="inbox-question-subject"><span>' + escapeHtml(subjectLabel || (subjectData.customer_id ? '客户' : '关联')) + '</span><strong>' + escapeHtml(subjectData.company) + '</strong>' + (q.kind === 'sela_request' && !subjectData.customer_id ? '<small>尚未关联客户</small>' : '') + '</div>'
     : '';
   if (!open) {
     return inboxQuestionFrameHtml(q, false);
@@ -660,15 +824,35 @@ function renderInboxQuestionCard(q) {
   var aiSuggestion = suggested && suggested.company
     ? '<p class="inbox-ai-suggestion"><span class="ai-tag">AI 建议</span>可能归属 <strong>' + escapeHtml(suggested.company) + '</strong>' + (suggested.reason ? '（依据：' + escapeHtml(suggested.reason) + '）' : '') + '。归属需要你确认后才会记录。</p>'
     : '';
+  var desktop = window.trosaDesktop?.isDesktop;
   var effectsHtml = '<p class="inbox-effects"><b>会发生什么：</b>' + escapeHtml((q.completion_effects || []).join(' ')) + '<br><b>不会发生什么：</b>' + escapeHtml((q.will_not_do || []).join(' ')) + '</p>';
+  if (desktop) {
+    var effects = (q.completion_effects || []).concat(q.will_not_do || []);
+    effectsHtml = effects.length ? '<p class="inbox-effects">' + effects.map(function(item) { return escapeHtml(item); }).join('<br>') + '</p>' : '';
+  }
   var decision = transactional
     ? '<div class="inbox-options">' + optionsHtml + '</div>' + aiSuggestion + effectsHtml
     : (q.response_schema && q.response_schema.retired_send_approval
       ? '<div class="inbox-retired-request"><strong>旧发送审批类型已停用</strong><span>关闭这条旧请求不会发送邮件。</span></div>'
-      : fields + attachment + contactSaveHtml) + effectsHtml + '<p class="inbox-inline-error" aria-live="polite"></p><button class="btn btn-primary" onclick="submitInboxQuestion(\'' + escapeHtml(q.id) + '\')">' + (q.response_schema && q.response_schema.retired_send_approval ? '关闭旧请求（不发送）' : '保存回答') + '</button>';
+      : fields + attachment + contactSaveHtml) + effectsHtml + '<p class="inbox-inline-error" aria-live="polite"></p><button class="btn btn-primary" onclick="submitInboxQuestion(\'' + escapeHtml(q.id) + '\')">' + (q.response_schema && q.response_schema.retired_send_approval ? '关闭旧请求（不发送）' : desktop ? '保存' : '保存回答') + '</button>';
   var title = q.headline || q.question;
   var summary = q.summary && q.summary !== title ? '<p>' + escapeHtml(q.summary) + '</p>' : '';
-  return '<article class="inbox-question-active" id="inbox-question-' + escapeHtml(q.id) + '"><section class="inbox-question-queue"><button class="text-action" onclick="closeInboxQuestion()">返回队列</button><h3>' + escapeHtml(title) + '</h3>' + subjectLine + summary + (humanReason ? '<p><b>为什么需要你：</b>' + escapeHtml(humanReason) + '</p>' : '') + '</section><section class="inbox-question-evidence"><h4>相关证据</h4><ol>' + evidence + '</ol></section><section class="inbox-question-decision"><h4>请你提供</h4>' + decision + '</section></article>';
+  if (desktop && subjectData.company && Number.isSafeInteger(Number(subjectData.customer_id)) && Number(subjectData.customer_id) > 0) {
+    subjectLine = '<div class="inbox-question-subject"><button type="button" class="inbox-company-link" title="查看客户详情" onclick="openDialogueCustomerById(' +
+      Number(subjectData.customer_id) + ')">' + escapeHtml(subjectData.company) + ' ↗</button></div>';
+  }
+  var singleSource = desktop && q.evidence?.length === 1 && !q.evidence[0].structured && q.evidence[0].detail && q.evidence[0].detail === q.summary;
+  if (singleSource) {
+    summary = '<div class="inbox-original"><small>' + escapeHtml(q.evidence[0].source_label || '原文') + '</small><p>' + inboxPromiseHtml(q.summary) + '</p></div>';
+    evidence = '';
+  }
+  var back = desktop ? uiIcon('back') : '返回队列';
+  var reason = humanReason ? '<p>' + (desktop ? '' : '<b>为什么需要你：</b>') + escapeHtml(humanReason) + '</p>' : '';
+  return '<article class="inbox-question-active" id="inbox-question-' + escapeHtml(q.id) + '">' +
+    '<section class="inbox-question-queue"><button type="button" class="text-action" onclick="closeInboxQuestion()" aria-label="返回队列" title="返回队列">' +
+      back + '</button><h3>' + escapeHtml(title) + '</h3>' + subjectLine + summary + reason + '</section>' +
+    (desktop && !evidence ? '' : '<section class="inbox-question-evidence"><h4>' + (desktop ? '证据' : '相关证据') + '</h4><ol>' + evidence + '</ol></section>') +
+    '<section class="inbox-question-decision">' + (desktop ? '' : '<h4>请你提供</h4>') + decision + '</section></article>';
 }
 var INBOX_MATCH_BASIS_LABELS = {
   email: '邮箱完全一致',
@@ -823,7 +1007,7 @@ async function loadInboxCustomerPicker(select, query) {
   }
 }
 async function hydrateInboxPickers() {
-  var selects = document.querySelectorAll('#inboxList select[data-inbox-picker]');
+  var selects = document.querySelectorAll('.inbox-question-active select[data-inbox-picker]');
   for (var i = 0; i < selects.length; i++) {
     var select = selects[i];
     if (select.dataset.hydrated === '1') continue;
@@ -951,8 +1135,19 @@ async function saveInboxContactEmail(questionId) {
 }
 function inboxResponseAttempt(id) { var key = 'trosa-inbox-response-attempt-' + id; var saved = Number(sessionStorage.getItem(key) || 0); return Math.max(Number(inboxState.responseAttempts[id] || 0), saved); }
 function advanceInboxResponseAttempt(id) { var next = inboxResponseAttempt(id) + 1; inboxState.responseAttempts[id] = next; sessionStorage.setItem('trosa-inbox-response-attempt-' + id, String(next)); }
-function openInboxQuestion(id) { inboxState.expandedQuestionId = String(id); renderInboxQuestionWorkspace(inboxState.counts); }
-function closeInboxQuestion() { inboxState.expandedQuestionId = ''; renderInboxQuestionWorkspace(inboxState.counts); if (inboxState.analysisResolved) { inboxState.analysisResolved = false; loadInbox(); } }
+function openInboxQuestion(id) {
+  if (window.trosaDesktop?.isDesktop) return selectDialogueThread(desktopQuestionKey(id));
+  inboxState.expandedQuestionId = String(id);
+  renderInboxQuestionWorkspace(inboxState.counts);
+}
+function closeInboxQuestion() {
+  if (window.trosaDesktop?.isDesktop) showDialogueList();
+  else {
+    inboxState.expandedQuestionId = '';
+    renderInboxQuestionWorkspace(inboxState.counts);
+  }
+  if (inboxState.analysisResolved) { inboxState.analysisResolved = false; loadInbox(); }
+}
 var _selaInboxHandoffWatchers = {};
 function startSelaInboxHandoffWatch(questionId) {
   var id = String(questionId || '');
@@ -1289,7 +1484,7 @@ function showInboxTaskUndoToast(taskId) {
 async function archiveInboxItem(key, customerId, itemType) {
   try {
     await api('/api/inbox/archive', { method: 'POST', body: JSON.stringify({ dedupe_key: key, customer_id: customerId || null, item_type: itemType }) });
-    showToast('已归档', 'success');
+    showMailReceipt('已归档');
     loadInbox();
   } catch (e) {}
 }
@@ -1325,8 +1520,8 @@ async function recordInboxReply(itemId) {
     content: item.content || '', rawContent: item.content || '', followDate: item.follow_date || '',
     direction: item.direction || 'inbound', activityType: item.activity_type || 'customer_reply',
     sourceLabel: item.source_label || 'Inbox 客户回复',
-    autoAnalyze: true,
-    subtitle: 'AI 摘要与原文一并保存，请核对后确认。'
+    autoAnalyze: !window.trosaDesktop?.isDesktop,
+    subtitle: window.trosaDesktop?.isDesktop ? '' : 'AI 摘要与原文一并保存，请核对后确认。'
   });
 }
 
@@ -1340,12 +1535,13 @@ function recordInboxCapture(itemId) {
     // Keep that confirmed context; only genuinely unassigned captures need the picker.
     customerId: item.customer_id || '', customerName: item.customer_company || item.customer_name || '',
     contactId: item.contact_id || '', contactName: item.contact_name || '',
-    content: item.capture_content || '', rawContent: item.capture_content || '', followDate: item.capture_date || '',
+    content: item.capture_content || '', rawContent: item.capture_content || '', followDate: item.capture_date || item.follow_date || '',
     direction: item.capture_direction || 'unknown', activityType: item.capture_activity_type || 'follow_up',
     sourceLabel: item.capture_platform || item.capture_channel || (item.item_type === 'gmail_capture' ? 'Gmail' : '浏览器采集'),
     sourceDetail: item.capture_source_url || item.capture_identity || '',
-    autoAnalyze: true, autoPipeline: true, queueSize: remaining,
-    subtitle: 'AI 摘要与原文一并保存，请核对归属和内容。'
+    autoPipeline: true, queueSize: remaining,
+    autoAnalyze: !window.trosaDesktop?.isDesktop,
+    subtitle: window.trosaDesktop?.isDesktop ? '' : 'AI 摘要与原文一并保存，请核对归属和内容。'
   });
 }
 
@@ -1354,10 +1550,113 @@ async function openInboxCustomer(customerId) {
 }
 
 var _communicationConfirmContext = null;
+var _inboxReplyOriginal = '';
+var _inboxReplyAiSummary = '';
 
+function isInboxCommunicationSource(context) {
+  context = context || {};
+  return !!(context.inboxItemId || ['inbox', 'gmail', 'browser_extension'].indexOf(context.source) >= 0);
+}
+
+function revealInboxReplySection(el) {
+  if (!el || el.hidden || !el.scrollIntoView) return;
+  requestAnimationFrame(function() { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+}
+
+function setInboxReplySaveError(message) {
+  var box = document.getElementById('inboxReplySaveError');
+  if (!box) return;
+  box.textContent = message || '';
+  box.hidden = !message;
+}
+
+function autoGrowInboxReplyContent() {
+  var ta = document.getElementById('inboxReplyContent');
+  if (!ta) return;
+  ta.style.height = ta.closest('.mail-editor') ? '0px' : 'auto';
+  ta.style.height = Math.max(96, Math.min(220, ta.scrollHeight || 96)) + 'px';
+}
+
+function syncInboxReplyOriginal() {
+  var ta = document.getElementById('inboxReplyContent');
+  var ref = document.getElementById('inboxReplyOriginalRef');
+  var origText = document.getElementById('inboxReplyOriginalText');
+  var state = document.getElementById('inboxReplyContentState');
+  var text = ta ? ta.value : '';
+  var original = _inboxReplyOriginal || '';
+  var changed = !!original && text.trim() !== original.trim();
+  if (ref) ref.hidden = !changed;
+  if (origText && changed) origText.textContent = original;
+  if (state && window.trosaDesktop?.isDesktop && isInboxCommunicationSource(_communicationConfirmContext)) {
+    state.textContent = !changed ? '原话' : _inboxReplyAiSummary && text.trim() === _inboxReplyAiSummary.trim() ? 'AI 摘要' : '已编辑';
+  } else if (state) {
+    if (!changed) state.textContent = original ? '原话 · 可直接修改' : '';
+    else if (_inboxReplyAiSummary && text.trim() === _inboxReplyAiSummary.trim()) state.textContent = 'AI 摘要 · 可修改';
+    else state.textContent = '已改写 · 原话可核对';
+  }
+  var adopt = document.querySelector('#inboxReplyAnalysis [data-ai-action="summary"]');
+  if (adopt) adopt.textContent = (_inboxReplyAiSummary && text.trim() === _inboxReplyAiSummary.trim()) ? '已采用' : '采用摘要';
+}
+
+function syncCommunicationConfirmCustomerLink() {
+  var context = _communicationConfirmContext || {};
+  var link = document.getElementById('communicationConfirmCustomerLink');
+  var hidden = document.getElementById('inboxReplyCustomer');
+  var id = context.customerId || (hidden && hidden.value) || '';
+  var inbox = isInboxCommunicationSource(context);
+  if (link) link.hidden = !(id && inbox);
+  if (id) {
+    var noMatch = document.querySelector('#inboxReplyAnalysis .quick-analysis-no-match');
+    if (noMatch) noMatch.remove();
+  }
+  if (!context.customerId) {
+    var label = document.getElementById('communicationConfirmContextCustomer');
+    if (label && inbox) {
+      var state = _customerPickerRegistry.inboxReplyCustomerPicker;
+      var customer = id && state && state.customers.find(function(c) { return String(c.id) === String(id); });
+      label.textContent = customer ? customerPickerLabel(customer) : '待选择';
+    }
+  }
+  updateInboxReplySaveLabel();
+}
+
+function openCommunicationConfirmCustomer() {
+  var context = _communicationConfirmContext || {};
+  var id = context.customerId || (document.getElementById('inboxReplyCustomer') || {}).value;
+  if (!id) return;
+  if (typeof openEditModal === 'function') openEditModal(Number(id));
+}
+
+// Reuse modal focus trapping, dirty-state protection and the customer stack.
+function fitInboxEditor() {
+  var overlay = document.getElementById('inboxReplyModal');
+  if (!overlay?.classList.contains('mail-editor')) return;
+  var rect = document.getElementById('dialogueThreadPane').getBoundingClientRect();
+  overlay.classList.toggle('in-pane', rect.width > 340 && rect.height > 300);
+  for (var key of ['top', 'left', 'width', 'height']) overlay.style.setProperty('--mail-' + key, rect[key] + 'px');
+}
+var mailEditorObserver;
 async function openCommunicationConfirm(options) {
   var context = Object.assign({ source: 'manual', direction: 'unknown', activityType: 'follow_up' }, options || {});
   _communicationConfirmContext = context;
+  var desktop = !!window.trosaDesktop?.isDesktop;
+  var inboxSource = isInboxCommunicationSource(context);
+  var modal = document.querySelector('#inboxReplyModal .modal');
+  if (modal) modal.classList.toggle('is-inbox-mail', inboxSource);
+  var mail = desktop && inboxSource && currentPage === 'dialogue' && !!document.querySelector('#dialogueThreadPane .inbox-letter');
+  var overlay = document.getElementById('inboxReplyModal');
+  overlay.classList.toggle('mail-editor', mail);
+  overlay.classList.remove('in-pane');
+  if (mail) {
+    if (!mailEditorObserver) {
+      mailEditorObserver = new ResizeObserver(fitInboxEditor);
+      mailEditorObserver.observe(document.getElementById('dialogueThreadPane'));
+      window.addEventListener('resize', fitInboxEditor);
+    }
+    fitInboxEditor();
+  }
+  clearInboxReplyAnalysis();
+  overlay.querySelector('.auto-direction-row details').open = false;
   var knownCustomer = document.getElementById('communicationConfirmKnownCustomer');
   var knownCustomerName = document.getElementById('communicationConfirmKnownCustomerName');
   var pickerWrap = document.getElementById('communicationConfirmCustomerPicker');
@@ -1371,14 +1670,16 @@ async function openCommunicationConfirm(options) {
   var title = document.getElementById('communicationConfirmTitle');
   var subtitle = document.getElementById('communicationConfirmSubtitle');
   var contentLabel = document.getElementById('communicationConfirmContentLabel');
-  if (title) title.textContent = context.source === 'today' ? '完成并记录' : '记录沟通';
+  if (title) title.textContent = context.source === 'today' ? '完成并记录' : inboxSource ? '记录来信' : '记录';
   if (subtitle) {
     subtitle.textContent = context.subtitle || '';
     subtitle.hidden = !context.subtitle;
   }
-  if (contentLabel) contentLabel.innerHTML = '沟通内容 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span>';
+  if (contentLabel) contentLabel.innerHTML = (inboxSource ? '记录内容' : '沟通内容') + ' <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span>';
   document.getElementById('inboxReplyContent').value = context.content || '';
-  _inboxReplyRawContent = context.content || '';
+  _inboxReplyOriginal = context.rawContent || context.content || '';
+  _inboxReplyRawContent = context.rawContent || context.content || '';
+  _inboxReplyAiSummary = '';
   _inboxReplyAnalysis = null;
   document.getElementById('inboxReplyAnalysis').hidden = true;
   var directionSelect = document.getElementById('inboxReplyDirectionOverride');
@@ -1387,11 +1688,11 @@ async function openCommunicationConfirm(options) {
   }
   document.getElementById('inboxReplyDate').value = context.followDate || localDateString();
   document.getElementById('inboxReplyReport').checked = false;
-  updateInboxReplyReportHint();
   resetInboxReplyNextStep(true);
   if (rawDetails && rawText) {
-    var hasRaw = !!(context.rawContent && context.rawContent !== context.content);
+    var hasRaw = !!context.rawContent && !desktop && context.rawContent !== context.content;
     rawDetails.hidden = !hasRaw;
+    rawDetails.open = !!(desktop && hasRaw);
     rawText.textContent = context.rawContent || '';
   }
   var hasContext = context.source !== 'manual' || context.inboxItemId || context.contactId || context.sourceLabel || context.followDate;
@@ -1405,6 +1706,9 @@ async function openCommunicationConfirm(options) {
     var dateCell = contextDate && contextDate.parentElement;
     if (dateCell) dateCell.hidden = true;
     if (contextSource) contextSource.textContent = [context.sourceLabel || context.source || '手动记录', context.sourceDetail || ''].filter(Boolean).join(' · ');
+    if (mail && contextSource && context.contactName && contextSource.textContent.endsWith(' · ' + context.contactName)) {
+      contextSource.textContent = contextSource.textContent.slice(0, -(3 + context.contactName.length));
+    }
     if (contextDate) contextDate.textContent = context.followDate ? formatChineseDate(context.followDate) : '未记录';
   }
   if (context.customerId) {
@@ -1417,32 +1721,44 @@ async function openCommunicationConfirm(options) {
     if (knownCustomer) knownCustomer.hidden = true;
     if (pickerWrap) pickerWrap.hidden = false;
     document.getElementById('inboxReplyCustomer').value = '';
-    // 已有规则匹配建议时先用它，避免每次都重新拉全部客户。
-    var match = context.inboxItemId ? _captureMatches[Number(context.inboxItemId)] : null;
-    if (match && match.customer_id) {
-      try {
-        var state = _customerPickerRegistry.inboxReplyCustomerPicker;
-        if (state && state.customers) {
-          var suggested = state.customers.find(function(entry) { return Number(entry.id) === Number(match.customer_id); });
-          if (suggested) chooseInboxReplyCandidate(suggested.id);
-        }
-      } catch (e) {}
-    }
     try {
       var data = await api('/api/customers?view=all&sort=updated_at&order=desc');
+      if (context !== _communicationConfirmContext) return;
+      if (mail && (currentPage !== 'dialogue' || Number(desktopSelectedQuestion()?.primary_item_id) !== Number(context.inboxItemId) || (desktopInboxNarrow() && dialogueMobileView === 'list'))) return;
       initializeCustomerPicker('inboxReplyCustomerPicker', data.customers || []);
-      if (match && match.customer_id && !document.getElementById('inboxReplyCustomer').value) {
-        var customers2 = (_customerPickerRegistry.inboxReplyCustomerPicker || {}).customers || [];
-        var suggested2 = customers2.find(function(entry) { return Number(entry.id) === Number(match.customer_id); });
-        if (suggested2) chooseInboxReplyCandidate(suggested2.id);
+      if (!desktop && context.inboxItemId) {
+        var match = _captureMatches[Number(context.inboxItemId)];
+        var suggested = match && (data.customers || []).find(function(c) { return Number(c.id) === Number(match.customer_id); });
+        if (suggested) chooseInboxReplyCandidate(suggested.id);
       }
-    } catch (e) { return; }
+    } catch (e) { showToast('客户列表加载失败，请重试', 'warning'); return; }
   }
   setFieldInlineError('inboxReplyContent', 'inboxReplyContentError', '');
   setFieldInlineError('inboxReplyCustomerSearch', 'inboxReplyCustomerError', '');
+  setInboxReplySaveError('');
+  updateInboxReplyReportHint();
+  var note = document.getElementById('inboxReplyModalNote');
+  if (note) note.textContent = mail ? '仅记录，不发邮件' : inboxSource ? '只记时间线，不发信' : '';
+  syncCommunicationConfirmCustomerLink();
+  syncInboxReplyOriginal();
   updateInboxReplyDirectionPreview();
+  updateInboxReplySaveLabel();
+  if (_communicationConfirmContext !== context) return;
   openModal('inboxReplyModal');
-  setTimeout(function() { document.getElementById('inboxReplyContent').focus(); }, 0);
+  overlay.querySelector('.modal-body').scrollTop = 0;
+  requestAnimationFrame(autoGrowInboxReplyContent);
+  setTimeout(function() {
+    var ta = document.getElementById('inboxReplyContent');
+    if (!ta) return;
+    if (_communicationConfirmContext !== context) return;
+    if (mail && !context.customerId) {
+      document.getElementById('inboxReplyCustomerSearch').focus();
+      return;
+    }
+    ta.focus();
+    ta.setSelectionRange(0, 0);
+    ta.scrollTop = 0;
+  }, 0);
   if (context.autoAnalyze && context.content) analyzeInboxReply(true, { autoFillSummary: true });
 }
 
@@ -1474,18 +1790,65 @@ function updateInboxReplyDirectionPreview() {
   if (!hint) return;
   var override = inboxReplyDirectionValue();
   var direction = resolvedInboxReplyDirection();
-  if (override !== 'auto') hint.textContent = '手动指定：' + communicationDirectionLabel(override);
+  if (hint.closest('.mail-editor')) {
+    hint.textContent = '';
+    hint.nextElementSibling.querySelector('summary').textContent = ({ inbound:'来信', outbound:'发出', two_way:'双向' })[direction] || '方向';
+  } else if (window.trosaDesktop?.isDesktop) {
+    hint.nextElementSibling.querySelector('summary').textContent = '方向';
+    hint.textContent = direction === 'unknown' ? '' : communicationDirectionLabel(direction);
+  }
+  else if (override !== 'auto') hint.textContent = '手动指定：' + communicationDirectionLabel(override);
   else if (direction !== 'unknown') hint.textContent = '系统识别：' + communicationDirectionLabel(direction);
-  else hint.textContent = '沟通方向会在 AI 整理后自动判断';
+  else hint.textContent = window.trosaDesktop?.isDesktop ? '' : '沟通方向会在 AI 整理后自动判断';
 }
 
 function clearInboxReplyAnalysis() {
   clearTimeout(_inboxReplyAnalysisTimer);
+  _inboxReplyAnalysisToken++;
   _inboxReplyAnalysis = null;
   var panel = document.getElementById('inboxReplyAnalysis');
   if (panel) panel.hidden = true;
+  var button = document.querySelector('#inboxReplyModal .inbox-ai-action');
+  if (button) { button.disabled = false; button.textContent = 'AI 整理'; button.removeAttribute('aria-busy'); }
   setFieldInlineError('inboxReplyContent', 'inboxReplyContentError', '');
   updateInboxReplyDirectionPreview();
+}
+
+function onInboxReplyContentInput() {
+  clearInboxReplyAnalysis();
+  syncInboxReplyOriginal();
+  updateInboxReplyDirectionPreview();
+  autoGrowInboxReplyContent();
+}
+
+function restoreInboxReplyOriginal() {
+  var ta = document.getElementById('inboxReplyContent');
+  if (!ta) return;
+  ta.value = _inboxReplyOriginal || '';
+  _inboxReplyAiSummary = '';
+  clearInboxReplyAnalysis();
+  syncInboxReplyOriginal();
+  updateInboxReplyDirectionPreview();
+  autoGrowInboxReplyContent();
+  ta.focus();
+}
+
+function applyInboxReplyAnalysis(field) {
+  var analysis = _inboxReplyAnalysis || {};
+  if (field === 'summary') {
+    var summary = String(analysis.summary || '').trim();
+    if (!summary) return;
+    var ta = document.getElementById('inboxReplyContent');
+    ta.value = summary;
+    _inboxReplyAiSummary = summary;
+    setFieldInlineError('inboxReplyContent', 'inboxReplyContentError', '');
+    syncInboxReplyOriginal();
+    updateInboxReplyDirectionPreview();
+    autoGrowInboxReplyContent();
+    ta.focus();
+  } else if (field === 'next') {
+    applyInboxReplyNextSuggestion();
+  }
 }
 
 function extractInboxReplyImage(input) {
@@ -1515,13 +1878,16 @@ function extractInboxReplyImage(input) {
 async function analyzeInboxReply(force, options) {
   var autoOptions = options || {};
   clearTimeout(_inboxReplyAnalysisTimer);
+  var desktop = !!window.trosaDesktop?.isDesktop;
   var content = document.getElementById('inboxReplyContent').value.trim();
   if (!content) { if (force) showToast('请先粘贴客户回复', 'warning'); return; }
   var panel = document.getElementById('inboxReplyAnalysis');
   var token = ++_inboxReplyAnalysisToken;
+  var button = document.querySelector('#inboxReplyModal .inbox-ai-action');
   panel.hidden = false;
-  if (!autoOptions.autoFillSummary) panel.innerHTML = '<div class="quick-analysis-loading">' + waitHtml('AI 正在识别客户和关键信息…', 'block') + '</div>';
-  else panel.innerHTML = '<div class="quick-analysis-loading">' + waitHtml('AI 正在整理这次沟通的摘要…', 'block') + '</div>';
+  if (button) { button.disabled = true; button.textContent = '整理中…'; button.setAttribute('aria-busy', 'true'); }
+  panel.innerHTML = '<div class="quick-analysis-loading">' + waitHtml('AI 正在整理这封来信…', 'block') + '</div>';
+  revealInboxReplySection(panel);
   try {
     var context = _communicationConfirmContext || {};
     var directionOverride = inboxReplyDirectionValue();
@@ -1534,7 +1900,7 @@ async function analyzeInboxReply(force, options) {
     _inboxReplyAnalysis = result.analysis || null;
     renderInboxReplyAnalysis(result);
     var candidates = result.candidates || [];
-    if (candidates.length && candidates[0].score >= 70 && !context.customerId && !document.getElementById('inboxReplyCustomer').value) {
+    if (!desktop && candidates.length && candidates[0].score >= 70 && !context.customerId && !document.getElementById('inboxReplyCustomer').value) {
       chooseInboxReplyCandidate(candidates[0].id);
     }
     var analysis = result.analysis || {};
@@ -1542,40 +1908,61 @@ async function analyzeInboxReply(force, options) {
       document.getElementById('inboxReplyDate').value = analysis.message_date;
       updateInboxReplyReportHint();
     }
-    // 摘要直接进记录框（可编辑），原始文本保留在下方“原始记录”里。
     var summary = String(analysis.summary || '').trim();
     var textarea = document.getElementById('inboxReplyContent');
-    if (autoOptions.autoFillSummary && summary && textarea.value.trim() === _inboxReplyRawContent.trim()) {
+    if (!desktop && autoOptions.autoFillSummary && summary && textarea.value.trim() === _inboxReplyRawContent.trim()) {
       textarea.value = summary;
       _inboxReplyRawContent = context.rawContent || _inboxReplyRawContent;
     }
     updateInboxReplyDirectionPreview();
+    if (desktop) syncInboxReplyOriginal();
   } catch(e) {
-    panel.innerHTML = '<div class="quick-analysis-error">暂时无法使用 AI 分析，仍可手动选择客户并保存原文。</div>';
+    if (token !== _inboxReplyAnalysisToken) return;
+    panel.innerHTML = '<div class="quick-analysis-error">AI 整理暂不可用，原话已保留，可直接记录。</div>';
+  } finally {
+    if (token === _inboxReplyAnalysisToken && button) {
+      button.disabled = false;
+      button.textContent = 'AI 整理';
+      button.removeAttribute('aria-busy');
+    }
   }
 }
 
 function renderInboxReplyAnalysis(result) {
   var panel = document.getElementById('inboxReplyAnalysis');
   var analysis = result.analysis || {};
+  var desktop = !!window.trosaDesktop?.isDesktop;
   var facts = communicationAnalysisFacts(analysis).slice(0, 12);
   var candidates = (_communicationConfirmContext && _communicationConfirmContext.customerId) ? [] : (result.candidates || []);
   var hasKnownCustomer = !!((_communicationConfirmContext && _communicationConfirmContext.customerId) ||
     (document.getElementById('inboxReplyCustomer') || {}).value);
   var html = '<div class="quick-analysis-head"><strong>AI 整理</strong>' + communicationIntentBadgeHtml(analysis.intent) + '</div>';
   html += '<p>' + escapeHtml(analysis.summary || '已读取原文') + '</p>';
-  if (facts.length) html += '<div class="quick-analysis-facts">' + facts.map(function(f) { return '<span>' + escapeHtml(f) + '</span>'; }).join('') + '</div>';
-  var nextSection = document.getElementById('communicationConfirmNext');
-  if (analysis.suggested_next_action && nextSection && !nextSection.hidden) {
-    html += '<div class="quick-analysis-next"><small>建议下一步</small><p>' + escapeHtml(analysis.suggested_next_action) + '</p>' +
-      '<button type="button" class="text-action" onclick="applyInboxReplyNextSuggestion()">填入下一步</button></div>';
+  if (facts.length) {
+    var factList = '<div class="quick-analysis-facts">' + facts.map(function(f) { return '<span>' + escapeHtml(f) + '</span>'; }).join('') + '</div>';
+    html += panel.closest('.mail-editor') ? '<details class="mail-facts"><summary>要点 · ' + facts.length + '</summary>' + factList + '</details>' : factList;
+  }
+  if (desktop) {
+    var actions = '';
+    if (analysis.summary) actions += '<button type="button" class="text-action" data-ai-action="summary" onclick="applyInboxReplyAnalysis(\'summary\')">采用摘要</button>';
+    if (analysis.suggested_next_action) actions += '<button type="button" class="text-action" data-ai-action="next" onclick="applyInboxReplyAnalysis(\'next\')">填入下一步</button>';
+    if (analysis.suggested_next_action) html += '<div class="quick-analysis-next"><small>建议下一步</small><p>' + escapeHtml(analysis.suggested_next_action) + '</p></div>';
+    if (actions) html += '<div class="quick-analysis-actions">' + actions + '</div>';
+  } else {
+    var nextSection = document.getElementById('communicationConfirmNext');
+    if (analysis.suggested_next_action && nextSection && !nextSection.hidden) {
+      html += '<div class="quick-analysis-next"><small>建议下一步</small><p>' + escapeHtml(analysis.suggested_next_action) + '</p>' +
+        '<button type="button" class="text-action" onclick="applyInboxReplyNextSuggestion()">填入下一步</button></div>';
+    }
   }
   if (candidates.length) {
     html += '<div class="quick-analysis-matches"><small>可能对应</small>' + candidates.map(function(c) {
       return '<button type="button" onclick="chooseInboxReplyCandidate(' + c.id + ')"><strong>' + escapeHtml(c.company || c.name) + '</strong><span>' + escapeHtml([c.contact_name, c.country, c.reason].filter(Boolean).join(' · ')) + '</span><em>' + c.score + '%</em></button>';
     }).join('') + '</div>';
-  } else if (!hasKnownCustomer) html += '<div class="quick-analysis-no-match">未从原文找到明确客户，请手动搜索确认。</div>';
+  } else if (!hasKnownCustomer) html += '<div class="quick-analysis-no-match">未匹配到客户</div>';
   panel.innerHTML = html;
+  if (desktop) syncInboxReplyOriginal();
+  revealInboxReplySection(panel);
 }
 
 var _communicationAnalyses = {};
@@ -1870,6 +2257,7 @@ function chooseInboxReplyCandidate(customerId) {
   picker.querySelector('input[type="search"]').value = customerPickerLabel(customer) + (customer.country ? ' · ' + customer.country : '');
   picker.querySelector('.customer-picker-results').classList.remove('show');
   setFieldInlineError('inboxReplyCustomerSearch', 'inboxReplyCustomerError', '');
+  syncCommunicationConfirmCustomerLink();
 }
 
 function setInboxReplyBusy(button, busy) {
@@ -1889,6 +2277,10 @@ function setInboxReplyBusy(button, busy) {
 function resetInboxReplyNextStep(available) {
   var section = document.getElementById('communicationConfirmNext');
   if (section) section.hidden = !available;
+  var panel = document.getElementById('inboxReplyNextPanel');
+  var toggle = document.getElementById('inboxReplyNextToggle');
+  if (panel) panel.hidden = true;
+  if (toggle) { toggle.setAttribute('aria-expanded', 'false'); toggle.classList.remove('is-open'); }
   document.getElementById('inboxReplyNextTask').value = '';
   document.getElementById('inboxReplyNextDate').value = '';
   setAiFieldTag('inboxReplyNextTask', 'inboxReplyNextTaskAi', false);
@@ -1904,9 +2296,72 @@ function markInboxReplyNextChip(button) {
   });
 }
 
+function markInboxReplyNextChipForDate() {
+  var dateInput = document.getElementById('inboxReplyNextDate');
+  var buttons = document.querySelectorAll('#communicationConfirmNext .task-date-choices button');
+  if (!dateInput || !buttons.length) return;
+  var val = dateInput.value;
+  var matched = null;
+  [7, 15, 30].forEach(function(days, index) {
+    var date = new Date();
+    date.setDate(date.getDate() + days);
+    if (val && localDateString(date) === val) matched = buttons[index];
+  });
+  markInboxReplyNextChip(matched || null);
+}
+
+function openInboxReplyNext(task, isAi) {
+  var panel = document.getElementById('inboxReplyNextPanel');
+  var toggle = document.getElementById('inboxReplyNextToggle');
+  if (!panel || !toggle) return;
+  panel.hidden = false;
+  toggle.setAttribute('aria-expanded', 'true');
+  toggle.classList.add('is-open');
+  if (task != null) {
+    document.getElementById('inboxReplyNextTask').value = task;
+    setAiFieldTag('inboxReplyNextTask', 'inboxReplyNextTaskAi', !!isAi);
+  }
+  setFieldInlineError('inboxReplyNextTask', 'inboxReplyNextError', '');
+  updateInboxReplySaveLabel();
+  revealInboxReplySection(panel);
+}
+
+function toggleInboxReplyNext() {
+  var panel = document.getElementById('inboxReplyNextPanel');
+  if (!panel) return;
+  if (panel.hidden) {
+    openInboxReplyNext();
+    var task = document.getElementById('inboxReplyNextTask');
+    if (task) task.focus();
+  } else {
+    if (panel.closest('.mail-editor')) {
+      panel.hidden = true;
+      var toggle = document.getElementById('inboxReplyNextToggle');
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.classList.remove('is-open');
+      updateInboxReplySaveLabel();
+    } else clearInboxReplyNext();
+  }
+}
+
+function clearInboxReplyNext() {
+  var panel = document.getElementById('inboxReplyNextPanel');
+  var toggle = document.getElementById('inboxReplyNextToggle');
+  if (panel) panel.hidden = true;
+  if (toggle) { toggle.setAttribute('aria-expanded', 'false'); toggle.classList.remove('is-open'); }
+  document.getElementById('inboxReplyNextTask').value = '';
+  document.getElementById('inboxReplyNextDate').value = '';
+  setAiFieldTag('inboxReplyNextTask', 'inboxReplyNextTaskAi', false);
+  markInboxReplyNextChip(null);
+  setFieldInlineError('inboxReplyNextTask', 'inboxReplyNextError', '');
+  updateInboxReplySaveLabel();
+}
+
 function setInboxReplyNextDate(days, button) {
   var date = new Date();
   date.setDate(date.getDate() + days);
+  var panel = document.getElementById('inboxReplyNextPanel');
+  if (panel && panel.hidden) openInboxReplyNext();
   document.getElementById('inboxReplyNextDate').value = localDateString(date);
   markInboxReplyNextChip(button);
   setFieldInlineError('inboxReplyNextTask', 'inboxReplyNextError', '');
@@ -1914,7 +2369,7 @@ function setInboxReplyNextDate(days, button) {
 }
 
 function onInboxReplyNextInput(fromDate) {
-  if (fromDate) markInboxReplyNextChip(null);
+  if (fromDate) markInboxReplyNextChipForDate();
   else setAiFieldTag('inboxReplyNextTask', 'inboxReplyNextTaskAi', false);
   setFieldInlineError('inboxReplyNextTask', 'inboxReplyNextError', '');
   updateInboxReplySaveLabel();
@@ -1922,7 +2377,8 @@ function onInboxReplyNextInput(fromDate) {
 
 function inboxReplyNextStep() {
   var section = document.getElementById('communicationConfirmNext');
-  if (!section || section.hidden) return { task: '', date: '' };
+  var panel = document.getElementById('inboxReplyNextPanel');
+  if (!section || section.hidden || !panel || (panel.hidden && !panel.closest('.mail-editor'))) return { task: '', date: '' };
   return {
     task: document.getElementById('inboxReplyNextTask').value.trim(),
     date: document.getElementById('inboxReplyNextDate').value
@@ -1933,27 +2389,48 @@ function updateInboxReplySaveLabel() {
   var button = document.getElementById('saveInboxReplyButton');
   if (!button || button.getAttribute('aria-busy') === 'true') return;
   var next = inboxReplyNextStep();
-  button.textContent = next.task && next.date ? '保存并安排下一步' : (window.trosaDesktop?.isDesktop ? '保存' : '保存沟通记录');
+  var context = _communicationConfirmContext || {};
+  var inbox = isInboxCommunicationSource(context);
+  var hasCustomer = !!(context.customerId || (document.getElementById('inboxReplyCustomer') || {}).value);
+  if (button.closest('.mail-editor')) {
+    var preview = document.querySelector('#inboxReplyNextToggle .inbox-next-preview');
+    preview.textContent = [next.date ? formatChineseDate(next.date) : '', next.task].filter(Boolean).join(' · ');
+    button.textContent = !hasCustomer ? '先选客户' : next.task && next.date ? '记录并安排' : '记入时间线';
+    return;
+  }
+  var label = context.reminderId ? '完成并记录' : inbox ? (hasCustomer ? '记录到时间线' : '选择归属并记录') : '保存';
+  if (!window.trosaDesktop?.isDesktop) {
+    button.textContent = next.task && next.date ? '保存并安排下一步' : '保存沟通记录';
+    return;
+  }
+  button.textContent = next.task && next.date ? (context.reminderId ? '保存并安排下一步' : '记录并安排下一步') : label;
 }
 
 function applyInboxReplyNextSuggestion() {
   var suggestion = String((_inboxReplyAnalysis && _inboxReplyAnalysis.suggested_next_action) || '').trim();
   var input = document.getElementById('inboxReplyNextTask');
   if (!suggestion || !input) return;
-  input.value = suggestion;
-  setAiFieldTag('inboxReplyNextTask', 'inboxReplyNextTaskAi', true);
-  setFieldInlineError('inboxReplyNextTask', 'inboxReplyNextError', '');
-  updateInboxReplySaveLabel();
-  if (!document.getElementById('inboxReplyNextDate').value) document.getElementById('inboxReplyNextDate').focus();
+  if (input.closest('.mail-editor') && input.value.trim() && input.value.trim() !== suggestion) {
+    var original = input.value, context = _communicationConfirmContext;
+    showAppConfirm({title:'替换下一步？', message: original, submitLabel:'替换'}).then(function(ok) {
+      if (ok && context === _communicationConfirmContext && input.value === original) openInboxReplyNext(suggestion, true);
+    });
+    return;
+  }
+  openInboxReplyNext(suggestion, true);
+  var dateInput = document.getElementById('inboxReplyNextDate');
+  if (dateInput && !dateInput.value) dateInput.focus();
 }
 
 async function saveInboxReply() {
   var context = _communicationConfirmContext || {};
+  var inbox = isInboxCommunicationSource(context);
   var customerId = context.customerId || document.getElementById('inboxReplyCustomer').value;
   var content = document.getElementById('inboxReplyContent').value.trim();
   var followDate = document.getElementById('inboxReplyDate').value || localDateString();
   var reportIt = document.getElementById('inboxReplyReport').checked;
   var savedDirection = resolvedInboxReplyDirection();
+  setInboxReplySaveError('');
   if (!content) {
     setFieldInlineError('inboxReplyContent', 'inboxReplyContentError', '请先记录沟通内容');
     document.getElementById('inboxReplyContent').focus();
@@ -1961,44 +2438,50 @@ async function saveInboxReply() {
   }
   setFieldInlineError('inboxReplyContent', 'inboxReplyContentError', '');
   if (!customerId) {
-    setFieldInlineError('inboxReplyCustomerSearch', 'inboxReplyCustomerError', '请搜索并选择客户');
+    setFieldInlineError('inboxReplyCustomerSearch', 'inboxReplyCustomerError', inbox ? '请先选择归属客户' : '请搜索并选择客户');
     document.getElementById('inboxReplyCustomerSearch').focus();
     return;
   }
   setFieldInlineError('inboxReplyCustomerSearch', 'inboxReplyCustomerError', '');
   var next = inboxReplyNextStep();
   if (!!next.task !== !!next.date) {
+    if (document.getElementById('inboxReplyNextPanel').hidden) openInboxReplyNext();
     setFieldInlineError('inboxReplyNextTask', 'inboxReplyNextError', next.task ? '请选择下一步日期' : '请写下一步要做什么');
     document.getElementById(next.task ? 'inboxReplyNextDate' : 'inboxReplyNextTask').focus();
     return;
   }
   var button = document.getElementById('saveInboxReplyButton');
+  if (button?.disabled) return;
   setInboxReplyBusy(button, true);
   try {
+    // An AI preview isn't a second customer record. Persist only what was approved.
+    var resultText = inbox && window.trosaDesktop?.isDesktop ? '' : (_inboxReplyAnalysis && _inboxReplyAnalysis.summary) || '';
     var saved = null;
     if (context.reminderId) {
       saved = await api('/api/reminders/' + context.reminderId, {
         method: 'PUT', body: JSON.stringify({
-          activity_content: content, activity_result: (_inboxReplyAnalysis && _inboxReplyAnalysis.summary) || '',
+          activity_content: content, activity_result: resultText,
           activity_type: context.activityType || 'follow_up', direction: savedDirection,
           next_task: next.task, next_follow_up: next.date, is_reported: reportIt ? 1 : 0,
         })
       });
     } else {
       saved = await api('/api/customers/' + customerId + '/follow_history', {
-        method: 'POST', body: JSON.stringify({
-          activity_content: content, activity_result: (_inboxReplyAnalysis && _inboxReplyAnalysis.summary) || '',
+        method: 'POST', silentError: !!(inbox && window.trosaDesktop?.isDesktop), body: JSON.stringify({
+          activity_content: content, activity_result: resultText,
           activity_type: context.activityType || 'follow_up', direction: savedDirection,
           follow_date: followDate, next_task: next.task, next_follow_up: next.date, is_reported: reportIt,
           source: context.source || 'manual', inbox_item_id: context.inboxItemId || '', contact_id: context.contactId || null,
         })
       });
     }
+    if (typeof _customerWorkspaceCache !== 'undefined') delete _customerWorkspaceCache[customerId];
+    if (typeof _todayFactsCache !== 'undefined') delete _todayFactsCache[customerId];
     if (liveCustomerCache(beginCustomerScope(customerId))) {
       var activity = saved && saved.activity ? Object.assign({ type: 'follow' }, saved.activity) : Object.assign({
         type: 'follow', id: saved && (saved.activity_id || saved.id),
         follow_date: followDate, content: content,
-        result: (_inboxReplyAnalysis && _inboxReplyAnalysis.summary) || '',
+        result: resultText,
         next_plan: next.task, activity_type: context.activityType || 'customer_reply',
         direction: savedDirection, is_reported: reportIt
       }, saved && saved.activity ? saved.activity : {});
@@ -2012,15 +2495,22 @@ async function saveInboxReply() {
       }
       reconcileCustomerTimeline({ includeSummary: true, ensureKey: changedKey }).catch(function() {});
     }
+    var pickerState = _customerPickerRegistry.inboxReplyCustomerPicker;
+    var pickedCustomer = pickerState && pickerState.customers.find(function(c) { return String(c.id) === String(customerId); });
+    var savedCustomerName = context.customerName || (pickedCustomer ? customerPickerLabel(pickedCustomer) : '') || '';
+    var nextNote = next.task ? ' · 下一步 ' + formatChineseDate(next.date) : '';
+    var savedMessage = inbox
+      ? ((savedCustomerName ? '已记录到 ' + savedCustomerName + ' 的时间线' : '已记录到时间线') + nextNote)
+      : ((next.task ? '沟通已保存' : '沟通已保存到时间线') + nextNote);
+    if (inbox && window.trosaDesktop?.isDesktop) savedMessage = (savedCustomerName ? savedCustomerName + ' · ' : '') + '已记录' + nextNote;
     // 待归属沟通流水线：确认一条后直接载入下一条，不回列表。
-    if (context.autoPipeline) {
+    if (context.autoPipeline && !(window.trosaDesktop?.isDesktop && currentPage === 'dialogue')) {
       loadInbox();
       if (currentPage === 'dashboard') loadDashboard();
       var nextItem = inboxItems.find(function(entry) {
         return isInboxCommunicationCapture(entry) && Number(entry.id) !== Number(context.inboxItemId);
       });
-      var total = context.queueSize || 1;
-      showToast('已记录，待归属沟通还剩 ' + (nextItem ? Math.max(total - 1, 1) : 0) + ' 条', 'success');
+      showToast(savedMessage, 'success');
       if (nextItem) {
         setInboxReplyBusy(button, false);
         recordInboxCapture(nextItem.id);
@@ -2031,18 +2521,23 @@ async function saveInboxReply() {
       return;
     }
     closeModal('inboxReplyModal', true);
-    var nextNote = next.task ? ' · 下一步 ' + formatChineseDate(next.date) : '';
     if (context.reminderId && saved && saved.undo_token) {
       // 来自 Today 的「完成并记录」：待办已完成，给出撤销入口并可恢复回今日待办。
       showCompleteUndoToast(saved, '沟通已保存，待办已完成' + nextNote);
+    } else if (inbox && window.trosaDesktop?.isDesktop) {
+      showMailReceipt(savedMessage);
     } else {
-      showToast((next.task ? '沟通已保存' : '沟通已保存到时间线') + nextNote, 'success');
+      showToast(savedMessage, 'success');
     }
     loadInbox();
     if (currentPage === 'dashboard') loadDashboard();
   } catch (e) {
+    var message = (e && e.message) ? e.message : '请稍后重试';
+    setInboxReplySaveError(message.includes('失败') ? message : '保存失败 · ' + message);
+    revealInboxReplySection(document.getElementById('inboxReplySaveError'));
+    if (context.autoPipeline) setInboxReplyBusy(button, false);
   } finally {
-    if (!context.autoPipeline) setInboxReplyBusy(button, false);
+    if (!context.autoPipeline || window.trosaDesktop?.isDesktop) setInboxReplyBusy(button, false);
   }
 }
 
@@ -2085,10 +2580,24 @@ function initializeCustomerPicker(pickerId, customers) {
   input.addEventListener('focus', function() { renderCustomerPicker(pickerId); });
   input.addEventListener('input', function() {
     hidden.value = '';
+    if (pickerId === 'inboxReplyCustomerPicker') syncCommunicationConfirmCustomerLink();
     renderCustomerPicker(pickerId);
   });
   input.addEventListener('keydown', function(event) {
     var state = _customerPickerRegistry[pickerId];
+    if (input.closest('.mail-editor')) {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === 'Escape' && results.classList.contains('show')) {
+        event.stopPropagation();
+        event.preventDefault();
+        closeCustomerPickerResults(results);
+        return;
+      }
+      if (event.key === 'Enter' && (!input.value.trim() || state?.filtered.length !== 1 || !results.classList.contains('show'))) {
+        event.preventDefault();
+        return;
+      }
+    }
     if (event.key === 'Enter' && state && state.filtered.length) {
       event.preventDefault();
       selectCustomerPicker(pickerId, 0);
@@ -2096,7 +2605,7 @@ function initializeCustomerPicker(pickerId, customers) {
     if (event.key === 'Escape') closeCustomerPickerResults(results);
   });
   input.addEventListener('blur', function() {
-    setTimeout(function() { closeCustomerPickerResults(results); }, 120);
+    setTimeout(function() { if (document.activeElement !== input) closeCustomerPickerResults(results); }, 120);
   });
 }
 
@@ -2136,7 +2645,10 @@ function selectCustomerPicker(pickerId, index) {
   picker.querySelector('input[type="hidden"]').value = customer.id;
   picker.querySelector('input[type="search"]').value = customerPickerLabel(customer) + (customer.country ? ' · ' + customer.country : '');
   closeCustomerPickerResults(picker.querySelector('.customer-picker-results'));
-  if (pickerId === 'inboxReplyCustomerPicker') setFieldInlineError('inboxReplyCustomerSearch', 'inboxReplyCustomerError', '');
+  if (pickerId === 'inboxReplyCustomerPicker') {
+    setFieldInlineError('inboxReplyCustomerSearch', 'inboxReplyCustomerError', '');
+    syncCommunicationConfirmCustomerLink();
+  }
 }
 
 /** @param {any} dateStr @returns {string} */

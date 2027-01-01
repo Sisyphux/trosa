@@ -269,7 +269,7 @@
           </button>
           <button class="command-primary" type="button" onclick="openInboxReplyModal()" aria-label="记录客户回复" title="记录客户回复">
             <svg class="hi" data-hand="message" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M6 16C.8 13 2 6 9.4 4.5C15.2 3.1 21.7 5.3 21 11.2C20.7 15.3 16.5 17.8 11.5 17.2Q9 19.9 5.1 20.7Q6.6 18 6 15.4"/></g><path class="s" pathLength="1" d="M6 16C.8 13 2 6 9.4 4.5C15.2 3.1 21.7 5.3 21 11.2C20.7 15.3 16.5 17.8 11.5 17.2Q9 19.9 5.1 20.7Q6.6 18 6 15.4"/><path class="s" pathLength="1" d="M7 9.7Q10.4 10 16.5 9"/><path class="s" pathLength="1" d="M8.2 13Q10 13.3 13.2 12.8"/></svg>
-            <span class="command-label">记录回复</span>
+            <span class="command-label">记录</span>
           </button>
         </div>
       </div>
@@ -296,7 +296,7 @@
             <div class="dialogue-wb-slot" id="dialogueWorkbuddySlot"></div>
             <div class="dialogue-stats-act">
               <button type="button" class="dialogue-note-btn dialogue-notify-btn" id="dialogueNotifyBtn" onclick="requestDialogueNotifications()" aria-label="开启桌面通知" title="开启桌面通知" hidden><span class="ui-icon ui-icon-message" aria-hidden="true"></span></button>
-              <button type="button" class="dialogue-note-btn" onclick="startDialogueNote()" aria-label="和助手说" data-tip="和助手说" title="和助手说今天的情况，或者要它帮你处理哪一家客户"><span class="ui-icon ui-icon-edit" aria-hidden="true"></span></button>
+              <button type="button" class="dialogue-note-btn" onclick="startDialogueNote()" aria-label="记录" data-tip="记录" title="记录"><span class="ui-icon ui-icon-edit" aria-hidden="true"></span></button>
             </div>
           </div>
           <div class="dialogue-body">
@@ -312,6 +312,7 @@
                   <button type="button" class="dialogue-filter-btn" data-dialogue-filter="awaiting" aria-pressed="false" onclick="dialogueSetFilter('awaiting')">等你</button>
                   <button type="button" class="dialogue-filter-btn" data-dialogue-filter="sela" aria-pressed="false" onclick="dialogueSetFilter('sela')">处理中</button>
                   <button type="button" class="dialogue-filter-btn" data-dialogue-filter="done" aria-pressed="false" onclick="dialogueSetFilter('done')">已归档</button>
+                  <button type="button" id="inboxWaitButton" hidden aria-label="等待时间" title="等待时间" aria-expanded="false" aria-controls="dialogueOverview" onclick="toggleInboxWait(this)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" aria-hidden="true"><path d="M13 3C1 2 0 20 11 21 24 22 24 4 12 3M12 7l-.1 5 4 2"/></svg></button>
                 </div>
               </div>
               <div class="dialogue-list" id="dialogueList"><span class="wait wait-in wait-block" role="status"><svg class="wait-paper" viewBox="0 0 38 46" aria-hidden="true"><path d="M4 3.5c10-.8 20-.8 30 0 .7 13 .7 26 0 39-10 .7-20 .7-30 0-.7-13-.7-26 0-39z"/><path class="ln ln1" pathLength="100" d="M10 14c3-2 6 2 9 0s6 2 9 0"/><path class="ln ln2" pathLength="100" d="M10 22c3-2 6 2 9 0s6 2 9 0"/><path class="ln ln3" pathLength="100" d="M10 30c3-2 6 2 9 0"/></svg><span class="wait-text">正在加载对话…</span></span></div>
@@ -331,19 +332,6 @@
       <h1 class="sr-only">客户</h1>
       <div class="page-header customer-page-workbar">
         <h2>客户</h2>
-        <div class="command-shelf is-collapsible customer-command-shelf" aria-label="快捷操作">
-          <button class="command-icon" type="button" onclick="openGlobalSearch()" aria-label="搜索客户" title="搜索客户">
-            <svg class="hi" data-hand="search" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M12.9 3.6C7.2 1.8 2.4 6.4 3.6 11.8C5.6 20.7 19.3 17.3 16.8 8.5Q15.8 4.3 11 3.8"/></g><path class="s" pathLength="1" d="M12.9 3.6C7.2 1.8 2.4 6.4 3.6 11.8C5.6 20.7 19.3 17.3 16.8 8.5Q15.8 4.3 11 3.8"/><path class="s" pathLength="1" d="M15 15Q16.8 17.9 21.1 20.5"/></svg>
-          </button>
-          <button class="command-icon" type="button" onclick="exportAllContacts()" aria-label="导出联系人" title="导出联系人">
-            <svg class="hi" data-hand="export" viewBox="0 0 24 24" aria-hidden="true"><path class="s" pathLength="1" d="M11.89 4.24C12.27 7.79 12.18 11.34 11.96 14.89"/><path class="s" pathLength="1" d="M7.42 10.63C9.1 11.97 10.54 13.54 11.97 15.14C13.25 13.4 14.75 11.87 16.36 10.45"/><path class="s" pathLength="1" d="M4.74 19.8C9.63 19.37 14.52 19.4 19.41 19.85"/></svg>
-          </button>
-          <button class="command-icon" id="emailVerifyShelfButton" type="button" onclick="openEmailVerifyPanel()" aria-label="邮箱核验" title="邮箱核验"><svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M3.45 6.11C9.18 6.58 14.91 6.28 20.64 5.96C19.99 10.2 20.11 14.45 20.42 18.71C14.84 17.95 9.26 17.88 3.67 18.49C3.15 14.42 2.91 10.34 3.35 6.25"/></g><path class="s" pathLength="1" d="M3.45 6.11C9.18 6.58 14.91 6.28 20.64 5.96C19.99 10.2 20.11 14.45 20.42 18.71C14.84 17.95 9.26 17.88 3.67 18.49C3.15 14.42 2.91 10.34 3.35 6.25"/><path class="s" pathLength="1" d="M4.12 6.91C6.92 8.73 9.5 10.82 11.81 13.23C14.68 11.33 17.4 9.24 19.79 6.75"/><path class="s" pathLength="1" d="M11.95 15.33C12.69 16.04 13.35 16.82 13.95 17.63C15.3 15.91 16.74 14.31 18.24 12.81"/></svg></button>
-          <button class="command-primary" type="button" onclick="openAddCustomerModal()" aria-label="添加客户" title="添加客户">
-            <svg class="hi" data-hand="plus" viewBox="0 0 24 24" aria-hidden="true"><path class="s" pathLength="1" d="M11.97 4.99C12.42 9.67 12.64 14.34 12.08 19.02"/><path class="s" pathLength="1" d="M5.16 11.83C9.75 12.42 14.34 12.24 18.93 11.82"/></svg>
-            <span class="command-label">添加客户</span>
-          </button>
-        </div>
       </div>
       <div class="page-body">
         <!-- Ledger room: one long scroll ordered by 最近发生 (design/rooms/customers.md).
@@ -356,6 +344,19 @@
               <input id="ledgerSearch" class="ld-q-input" type="search" autocomplete="off" placeholder="公司、联系人、国家、行业、邮箱…" aria-label="搜索客户">
               <button class="ld-clear" id="ledgerSearchClear" type="button" aria-label="清除搜索" data-tip="清除搜索"><span class="ui-icon ui-icon-close" aria-hidden="true"></span><span class="sr-only">清除</span></button>
             </label>
+            <div class="command-shelf is-collapsible customer-command-shelf" aria-label="快捷操作">
+              <button class="command-icon" type="button" onclick="openGlobalSearch()" aria-label="搜索客户" title="搜索客户">
+                <svg class="hi" data-hand="search" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M12.9 3.6C7.2 1.8 2.4 6.4 3.6 11.8C5.6 20.7 19.3 17.3 16.8 8.5Q15.8 4.3 11 3.8"/></g><path class="s" pathLength="1" d="M12.9 3.6C7.2 1.8 2.4 6.4 3.6 11.8C5.6 20.7 19.3 17.3 16.8 8.5Q15.8 4.3 11 3.8"/><path class="s" pathLength="1" d="M15 15Q16.8 17.9 21.1 20.5"/></svg>
+              </button>
+              <button class="command-icon" type="button" onclick="exportAllContacts()" aria-label="导出联系人" title="导出联系人">
+                <svg class="hi" data-hand="export" viewBox="0 0 24 24" aria-hidden="true"><path class="s" pathLength="1" d="M11.89 4.24C12.27 7.79 12.18 11.34 11.96 14.89"/><path class="s" pathLength="1" d="M7.42 10.63C9.1 11.97 10.54 13.54 11.97 15.14C13.25 13.4 14.75 11.87 16.36 10.45"/><path class="s" pathLength="1" d="M4.74 19.8C9.63 19.37 14.52 19.4 19.41 19.85"/></svg>
+              </button>
+              <button class="command-icon" id="emailVerifyShelfButton" type="button" onclick="openEmailVerifyPanel()" aria-label="邮箱核验" title="邮箱核验"><svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><g class="pt" transform="translate(1.5 1.7)"><path d="M3.45 6.11C9.18 6.58 14.91 6.28 20.64 5.96C19.99 10.2 20.11 14.45 20.42 18.71C14.84 17.95 9.26 17.88 3.67 18.49C3.15 14.42 2.91 10.34 3.35 6.25"/></g><path class="s" pathLength="1" d="M3.45 6.11C9.18 6.58 14.91 6.28 20.64 5.96C19.99 10.2 20.11 14.45 20.42 18.71C14.84 17.95 9.26 17.88 3.67 18.49C3.15 14.42 2.91 10.34 3.35 6.25"/><path class="s" pathLength="1" d="M4.12 6.91C6.92 8.73 9.5 10.82 11.81 13.23C14.68 11.33 17.4 9.24 19.79 6.75"/><path class="s" pathLength="1" d="M11.95 15.33C12.69 16.04 13.35 16.82 13.95 17.63C15.3 15.91 16.74 14.31 18.24 12.81"/></svg></button>
+              <button class="command-primary" type="button" onclick="openAddCustomerModal()" aria-label="添加客户" title="添加客户">
+                <svg class="hi" data-hand="plus" viewBox="0 0 24 24" aria-hidden="true"><path class="s" pathLength="1" d="M11.97 4.99C12.42 9.67 12.64 14.34 12.08 19.02"/><path class="s" pathLength="1" d="M5.16 11.83C9.75 12.42 14.34 12.24 18.93 11.82"/></svg>
+                <span class="command-label">添加客户</span>
+              </button>
+            </div>
             <div class="ld-views-row">
               <nav class="ld-views" id="ledgerViews" role="group" aria-label="动态视图"></nav>
               <div class="ld-tools">
@@ -405,7 +406,7 @@
         </div>
         </div>
         <div class="customer-shared-tools" id="customerSharedTools">
-        <div class="customer-advanced-filters" id="customerAdvancedFilters" hidden>
+        <div class="customer-advanced-filters" id="customerAdvancedFilters" onkeydown="customerFilterKeydown(event)" hidden>
           <div class="advanced-filter-grid">
             <label>国家 / 地区<input type="text" id="filterCountry"></label>
             <label>业务角色<select id="filterBusinessRole"><option value="">全部</option><option value="中间商">中间商</option><option value="终端">终端</option></select></label>
@@ -550,7 +551,7 @@
             <div class="settings-row"><span>开机自动启动</span><button type="button" class="btn btn-sm" id="desktopStartup" aria-label="开机自动启动" onclick="updateDesktopStartup(true)" disabled>正在读取…</button></div>
             <div class="settings-row"><span id="desktopNotificationStatus" role="status">待办与 Inbox 事项</span><button type="button" class="btn btn-sm" onclick="runDesktopAction(this, 'refresh')">刷新</button></div>
             <div class="settings-row"><span>下载文件</span><button type="button" class="btn btn-sm" onclick="runDesktopAction(this, 'downloads')">打开文件夹</button></div>
-            <div class="settings-row"><span>应用版本</span><button type="button" class="btn btn-sm" onclick="runDesktopAction(this, 'updates')">检查更新</button></div>
+            <div class="settings-row"><span id="desktopAppVersion">应用版本</span><button type="button" class="btn btn-sm" onclick="runDesktopAction(this, 'updates')">检查更新</button></div>
           </div>
         </div>
         <div class="card ai-integration-card" id="aiIntegrationSettingsCard" data-settings-section="ai" aria-labelledby="aiIntegrationTitle">
@@ -622,7 +623,7 @@
           </div>
         </div>
         <div class="card" data-settings-section="habits" id="settings-section-habits">
-          <div class="card-header"><div><h3>我的写作习惯</h3><p>只有你自己能看到，同事和管理员都读不到。你明确说过的偏好直接生效，观察到的只是弱偏好。</p></div>
+          <div class="card-header"><div><h3>我的写作习惯</h3><p>仅自己可见</p></div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button class="btn btn-sm btn-primary" type="button" onclick="openHabitForm()">添加习惯</button>
             </div>
@@ -632,7 +633,7 @@
             <div id="habitForm" hidden>
               <div class="memory-editor-head">
                 <h4>添加写作习惯</h4>
-                <button type="button" class="text-action" onclick="closeHabitForm()">取消</button>
+                <button type="button" class="text-action" onclick="closeHabitForm()" aria-label="取消" title="取消"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M5 5.5 19 19M18.7 5 5 18.5"/></svg></button>
               </div>
               <div class="memory-fields">
                 <label class="memory-field"><span>适用于</span>
@@ -645,8 +646,8 @@
                     <option value="quote">报价</option>
                   </select>
                 </label>
-                <label class="memory-field"><span>只对这位客户（可选）</span>
-                  <input class="form-control" id="habitCustomer" type="text" inputmode="numeric" placeholder="客户编号，留空表示所有客户">
+                <label class="memory-field"><span>客户（可选）</span>
+                  <input class="form-control" id="habitCustomer" type="text" inputmode="numeric" placeholder="客户编号">
                 </label>
                 <label class="memory-field memory-wide"><span>习惯内容</span>
                   <textarea class="form-control" id="habitContent" rows="3" maxlength="1000" placeholder="例如：回信控制在 100 词以内，不用 Following 开头"></textarea>
@@ -667,9 +668,9 @@
               </div>
             </div>
             <div class="memory-filters">
-              <select class="form-control" id="habitFilterStatus" aria-label="按状态筛选" onchange="renderMemberHabits()">
+              <select class="form-control" id="habitFilterStatus" aria-label="按状态筛选" onchange="loadMemberHabits()">
                 <option value="active">生效中</option>
-                <option value="candidate">弱偏好（待出现）</option>
+                <option value="candidate">弱偏好</option>
                 <option value="retired">已删除</option>
                 <option value="all">全部</option>
               </select>
@@ -680,7 +681,7 @@
 
         <div class="card" data-settings-section="memories" id="settings-section-memories">
           <div class="card-header">
-            <div><h3>业务记忆</h3><p>写信、回信和 Inbox 共用已生效的规则。</p></div>
+            <div><h3>业务记忆</h3><p>团队共享</p></div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button class="btn btn-sm" type="button" id="memoryImportDraftsButton" onclick="importMemoryDrafts()" hidden>生成迁移草案</button>
               <button class="btn btn-sm btn-primary" type="button" id="memoryNewButton" hidden onclick="openMemoryForm()">新建记忆</button>
@@ -692,7 +693,7 @@
             <div id="memoryForm" hidden>
               <div class="memory-editor-head">
                 <h4 id="memoryFormTitle">新建记忆</h4>
-                <button type="button" class="text-action" onclick="closeMemoryForm()">取消编辑</button>
+                <button type="button" class="text-action" onclick="closeMemoryForm()" aria-label="取消" title="取消"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M5 5.5 19 19M18.7 5 5 18.5"/></svg></button>
               </div>
               <div class="memory-fields">
                 <input type="hidden" id="memoryEditId">
@@ -845,21 +846,27 @@
         <p class="cw-lines" id="customerWorkspaceMeta"></p>
       </div>
 
-      <section class="cw-focus lit-anchor" aria-label="下一步">
-        <span class="cw-k">下一步</span>
-        <div class="cw-state" id="customerWorkspaceLoading" hidden role="status" aria-live="polite">
-          <span class="cw-state-art" aria-hidden="true"></span>
-          <strong id="customerWorkspaceLoadingTitle">正在读取…</strong>
-          <p id="customerWorkspaceLoadingMessage"></p>
-          <button class="cw-act" id="customerWorkspaceRetryButton" type="button" onclick="retryCustomerDetail()" hidden>重新加载</button>
+      <section class="cw-focus lit-anchor" aria-label="当前等待与下一步">
+        <div class="cw-waitrow">
+          <span class="cw-k">当前等待</span>
+          <button type="button" class="cw-waitv" id="cwWaiting" onclick="editCustomerWaiting()" title="调整当前等待"></button>
         </div>
-        <div class="cw-next" id="customerNextTask" aria-live="polite"></div>
-        <div class="cw-acts" id="cwFocusActions"></div>
-        <div class="cw-quick" id="customerTaskQuickActions" hidden>
-          <span>顺延</span>
-          <button type="button" class="cw-link" onclick="postponeCustomerNextTask(1, this)">明天</button>
-          <span aria-hidden="true">·</span>
-          <button type="button" class="cw-link" onclick="postponeCustomerNextTask(3, this)">3 天后</button>
+        <div class="cw-nextstep">
+          <span class="cw-k">下一步</span>
+          <div class="cw-state" id="customerWorkspaceLoading" hidden role="status" aria-live="polite">
+            <span class="cw-state-art" aria-hidden="true"></span>
+            <strong id="customerWorkspaceLoadingTitle">正在读取…</strong>
+            <p id="customerWorkspaceLoadingMessage"></p>
+            <button class="cw-act" id="customerWorkspaceRetryButton" type="button" onclick="retryCustomerDetail()" hidden>重新加载</button>
+          </div>
+          <div class="cw-next" id="customerNextTask" aria-live="polite"></div>
+          <div class="cw-acts" id="cwFocusActions"></div>
+          <div class="cw-quick" id="customerTaskQuickActions" hidden>
+            <span>顺延</span>
+            <button type="button" class="cw-link" onclick="postponeCustomerNextTask(1, this)">明天</button>
+            <span aria-hidden="true">·</span>
+            <button type="button" class="cw-link" onclick="postponeCustomerNextTask(3, this)">3 天后</button>
+          </div>
         </div>
       </section>
 
@@ -882,7 +889,7 @@
               <div class="cw-compose-panel" data-compose-panel="history">
                 <div class="form-group"><label class="form-label" for="followHistoryType">沟通方式</label><select class="form-control" id="followHistoryType"><option value="WhatsApp">WhatsApp</option><option value="邮件">邮件</option><option value="电话">电话</option><option value="会议">会议</option><option value="报价">报价</option><option value="寄样">寄样</option><option value="展会现场">展会现场</option><option value="微信">微信</option><option value="视频会议">视频会议</option><option value="客户来访">客户来访</option><option value="其他跟进">其他跟进</option></select></div>
                 <div class="form-group"><label class="form-label" for="followHistoryDate">沟通日期</label><input type="date" class="form-control" id="followHistoryDate" onchange="updateFollowHistoryReportHint()"></div>
-                <div class="form-group"><div class="form-label-row"><label class="form-label">沟通内容 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label><button type="button" class="text-action" onclick="analyzeCommunication('history')">AI 帮我整理</button></div><div class="rich-text-area" id="followHistoryContent" contenteditable="true" data-placeholder="可直接粘贴完整邮件、WhatsApp 对话或会议内容" role="textbox" aria-multiline="true" aria-label="这次发生了什么" oninput="updateAutoDirectionPreview('history')"></div><div class="auto-direction-row"><span id="historyDirectionHint">系统会根据发言人自动区分双方</span><details><summary>识别有误？</summary><select class="form-control" id="followHistoryDirectionOverride" onchange="updateAutoDirectionPreview('history')"><option value="auto">自动识别</option><option value="outbound">我发给客户</option><option value="inbound">客户发给我</option><option value="two_way">双方沟通</option></select></details></div></div>
+                <div class="form-group"><div class="form-label-row"><label class="form-label">沟通内容 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label><button type="button" class="text-action" onclick="analyzeCommunication('history')">AI 帮我整理</button></div><div class="rich-text-area" id="followHistoryContent" contenteditable="true" data-placeholder="可直接粘贴完整邮件、WhatsApp 对话或会议内容" role="textbox" aria-multiline="true" aria-label="这次发生了什么" oninput="updateAutoDirectionPreview('history')"></div><div class="auto-direction-row"><span id="historyDirectionHint">系统会根据发言人自动区分双方</span><details><summary>方向</summary><select class="form-control" id="followHistoryDirectionOverride" onchange="updateAutoDirectionPreview('history')"><option value="auto">自动识别</option><option value="outbound">我发给客户</option><option value="inbound">客户发给我</option><option value="two_way">双方沟通</option></select></details></div></div>
                 <div class="quick-reply-analysis" id="followHistoryAnalysis" hidden></div>
                 <div class="form-group"><label class="form-label">结果或判断</label><div class="rich-text-area rich-text-area-compact" id="followHistoryResult" contenteditable="true" data-placeholder="例如：客户接受交期，准备内部确认数量" role="textbox" aria-multiline="true" aria-label="结果或判断"></div></div>
                 <div class="form-group"><div class="form-label-row"><label class="form-label" for="followHistoryNextTask">下一步</label><span class="ai-tag ai-field-tag" id="followHistoryNextTaskAi" hidden>AI 建议</span></div><input type="text" class="form-control" id="followHistoryNextTask" placeholder="可留空，例如：发送再生料方案报价" oninput="onFollowHistoryNextTaskInput()"></div>
@@ -904,27 +911,48 @@
           <div class="tab-content cw-section" id="editTabBasic" role="tabpanel" aria-label="资料">
             <div class="cw-list" id="cwProfileView"></div>
             <section class="cw-sub customer-traits-panel" id="customerTraitsPanel" aria-label="客户特点">
-              <div class="cw-subk">客户特点 <span class="settings-help">同事看到的同一位客户也适用；来源可查，可以纠正或删除。</span></div>
-              <div id="customerTraitsList" class="customer-traits-list"><p class="cw-none">正在读取…</p></div>
-              <div class="customer-trait-new">
-                <input class="form-control" id="newCustomerTrait" type="text" maxlength="2000" aria-label="新客户特点" placeholder="例如：主要做透明板，只做超市渠道">
-                <button class="btn btn-sm" type="button" onclick="createCustomerTrait()">记住</button>
-              </div>
+              <details class="cw-traits-details">
+                <summary class="cw-traits-summary">
+                  <span class="cw-subk">客户特点</span>
+                  <span class="cw-traits-count" id="customerTraitsCount"></span>
+                </summary>
+                <div class="cw-traits-body">
+                  <p class="cw-traits-hint settings-help">团队共享</p>
+                  <div id="customerTraitsList" class="customer-traits-list"><p class="cw-none">正在读取…</p></div>
+                  <div class="customer-trait-new">
+                    <input class="form-control" id="newCustomerTrait" type="text" maxlength="2000" aria-label="新客户特点" placeholder="例如：主要做透明板，只做超市渠道">
+                    <button class="btn btn-sm" type="button" onclick="createCustomerTrait()">记住</button>
+                  </div>
+                </div>
+              </details>
             </section>
-            <div class="cw-form" id="cwProfileForm" hidden>
-              <button type="button" class="cw-link cw-back" onclick="cancelCustomerProfileEdit()" aria-label="返回" data-tip="返回"><span class="ui-icon ui-icon-back" aria-hidden="true"></span></button>
-              <div class="form-row"><div class="form-group"><label class="form-label" for="editName">名称 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label><input type="text" class="form-control" id="editName" required></div><div class="form-group"><label class="form-label" for="editCompany">公司</label><input type="text" class="form-control" id="editCompany"></div></div>
-            <div class="form-group"><label class="form-label" for="editCountry">国家 / 地区</label><input type="text" class="form-control" id="editCountry" placeholder="自由填写，例如：美国、阿联酋、加拿大"></div>
-            <div class="form-row"><div class="form-group legacy-classification"><label class="form-label" for="editLevel">等级（旧数据，可选）</label><select class="form-control" id="editLevel"><option value="A">A</option><option value="B">B</option><option value="C" selected>C</option><option value="D">D</option><option value="A+">A+</option><option value="A-">A-</option><option value="B+">B+</option><option value="B-">B-</option><option value="C+">C+</option><option value="C-">C-</option><option value="D+">D+</option><option value="D-">D-</option></select></div><div class="form-group"><label class="form-label" for="editBusinessRole">业务角色</label><select class="form-control" id="editBusinessRole"><option value="">--</option><option value="中间商">中间商</option><option value="终端">终端</option></select></div></div>
-            <div class="form-row"><div class="form-group"><label class="form-label" for="editField">行业领域</label><input type="text" class="form-control" id="editField" list="industryFieldOptions" placeholder="选择建议或自由填写"></div><div class="form-group"><label class="form-label" for="editBusinessStage">业务阶段</label><select class="form-control" id="editBusinessStage"><option value="">未标记</option><option value="回复过">回复过</option><option value="寄过样品">寄过样品</option><option value="报过价">报过价</option><option value="成交">成交</option><option value="流失">流失</option></select></div></div>
-            <div class="form-row"><div class="form-group"><label class="form-label" for="editSource">客户来源</label><select class="form-control" id="editSource"><option value="">未记录</option><option>展会</option><option>海关数据</option><option>LinkedIn</option><option>Google / 官网搜索</option><option>客户转介绍</option><option>老客户 / 已有资源</option><option>Excel / 历史导入</option><option>其他</option></select></div><div class="form-group"><label class="form-label" for="editSourceDetail">来源补充说明</label><input type="text" class="form-control" id="editSourceDetail" placeholder="可选，例如：SIGN CHINA 2026 / ImportGenius"></div></div>
-            <div class="form-group"><label class="form-label" for="editWebsite">网站</label><input type="text" class="form-control" id="editWebsite"></div>
-            <div class="form-group"><label class="form-label" for="editTags">标签</label><input type="text" class="form-control" id="editTags" placeholder="自由填写，用逗号分隔，例如：中东, 展会客户, 亚克力"></div>
-            <div class="form-group"><label class="form-label" for="editProfile">简介</label><textarea class="form-control" id="editProfile" rows="3"></textarea></div>
-            <div class="form-group"><label class="form-label" for="editNotes">备注</label><textarea class="form-control" id="editNotes" rows="3"></textarea></div>
+            <div class="cw-form" id="cwProfileForm" hidden aria-labelledby="cwProfileFormTitle">
+              <div class="cw-form-head">
+                <button type="button" class="cw-link cw-back" onclick="cancelCustomerProfileEdit()" aria-label="返回" data-tip="返回"><span class="ui-icon ui-icon-back" aria-hidden="true"></span></button>
+                <strong class="cw-form-title" id="cwProfileFormTitle">编辑资料</strong><span class="cw-form-owner"></span>
+
+              </div>
+              <div class="cw-overview-edit">
+
+                <div class="form-group"><label class="form-label" for="editProfile">简介</label><textarea class="form-control cw-autogrow" id="editProfile" rows="1" placeholder="公司简介"></textarea></div>
+                <div class="form-group"><label class="form-label" for="editNotes">备注</label><textarea class="form-control cw-autogrow" id="editNotes" rows="2" placeholder="补充笔记…"></textarea></div>
+              </div>
+              <details class="cw-more-fields" id="cwProfileMore">
+                <summary><span>其他资料</span></summary>
+                <div class="cw-more-body">
+                  <div class="form-row"><div class="form-group"><label class="form-label" for="editName">名称 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label><input type="text" class="form-control" id="editName" required></div><div class="form-group"><label class="form-label" for="editCompany">公司</label><input type="text" class="form-control" id="editCompany"></div></div>
+                  <div class="form-group"><label class="form-label" for="editCountry">国家 / 地区</label><input type="text" class="form-control" id="editCountry" placeholder="自由填写，例如：美国、阿联酋、加拿大"></div>
+                  <div class="form-row"><div class="form-group legacy-classification"><label class="form-label" for="editLevel">等级（旧数据，可选）</label><select class="form-control" id="editLevel"><option value="A">A</option><option value="B">B</option><option value="C" selected>C</option><option value="D">D</option><option value="A+">A+</option><option value="A-">A-</option><option value="B+">B+</option><option value="B-">B-</option><option value="C+">C+</option><option value="C-">C-</option><option value="D+">D+</option><option value="D-">D-</option></select></div><div class="form-group"><label class="form-label" for="editBusinessRole">业务角色</label><select class="form-control" id="editBusinessRole"><option value="">--</option><option value="中间商">中间商</option><option value="终端">终端</option></select></div></div>
+                  <div class="form-row"><div class="form-group"><label class="form-label" for="editField">行业领域</label><input type="text" class="form-control" id="editField" list="industryFieldOptions" placeholder="选择建议或自由填写"></div><div class="form-group"><label class="form-label" for="editBusinessStage">业务阶段</label><select class="form-control" id="editBusinessStage"><option value="">未标记</option><option value="回复过">回复过</option><option value="寄过样品">寄过样品</option><option value="报过价">报过价</option><option value="成交">成交</option><option value="流失">流失</option></select></div></div>
+                  <div class="form-row"><div class="form-group"><label class="form-label" for="editSource">客户来源</label><select class="form-control" id="editSource"><option value="">未记录</option><option>展会</option><option>海关数据</option><option>LinkedIn</option><option>Google / 官网搜索</option><option>客户转介绍</option><option>老客户 / 已有资源</option><option>Excel / 历史导入</option><option>其他</option></select></div><div class="form-group"><label class="form-label" for="editSourceDetail">来源补充说明</label><input type="text" class="form-control" id="editSourceDetail" placeholder="可选，例如：SIGN CHINA 2026 / ImportGenius"></div></div>
+                  <div class="form-group"><label class="form-label" for="editWebsite">网站</label><input type="text" class="form-control" id="editWebsite"></div>
+                  <div class="form-group"><label class="form-label" for="editTags">标签</label><input type="text" class="form-control" id="editTags" placeholder="自由填写，用逗号分隔，例如：中东, 展会客户, 亚克力"></div>
+                </div>
+              </details>
               <div class="cw-form-actions">
-                <button class="btn btn-primary cw-act cw-primary btn-sm" id="saveCustomerFooterBtn" type="button" onclick="saveCustomerProfile()">保存修改</button>
+                <button class="btn btn-primary cw-act cw-primary btn-sm" id="saveCustomerFooterBtn" type="button" onclick="saveCustomerProfile()">保存</button>
                 <button class="cw-link" type="button" onclick="cancelCustomerProfileEdit()">取消</button>
+                <span class="cw-form-status" id="cwProfileStatus" role="status" aria-live="polite"></span>
               </div>
             </div>
           </div>
@@ -944,7 +972,7 @@
             </div>
             <div class="cw-form" id="cwBulkContactForm" data-module="email_validation" hidden>
               <button type="button" class="cw-link cw-back" onclick="setCwForm('cwBulkContactForm', false)" aria-label="返回" data-tip="返回"><span class="ui-icon ui-icon-back" aria-hidden="true"></span></button>
-              <div class="form-group"><label class="form-label" for="bulkContactEmails">粘贴邮箱后自动检查</label><textarea class="form-control" id="bulkContactEmails" rows="3" onpaste="scheduleEmailImport('bulk')" placeholder="pete@gloryetp.com.au&#10;info@example.com"></textarea></div><div class="email-validation-result" id="bulkContactEmailValidation" hidden></div><button class="btn btn-primary cw-act cw-primary btn-sm" onclick="addBulkContacts()">导入联系人</button>
+              <div class="form-group"><label class="form-label" for="bulkContactEmails">邮箱</label><textarea class="form-control" id="bulkContactEmails" rows="3" onpaste="scheduleEmailImport('bulk')" placeholder="pete@gloryetp.com.au&#10;info@example.com"></textarea></div><div class="email-validation-result" id="bulkContactEmailValidation" hidden></div><button class="btn btn-primary cw-act cw-primary btn-sm" onclick="addBulkContacts()">导入联系人</button>
             </div>
           </div>
 
@@ -953,10 +981,10 @@
             <div class="cw-form" id="customerFileCompose" hidden>
               <button type="button" class="cw-link cw-back" onclick="setCwForm('customerFileCompose', false)" aria-label="返回" data-tip="返回"><span class="ui-icon ui-icon-back" aria-hidden="true"></span></button>
               <div class="form-group">
-                  <label class="form-label">选择文件（可多选）</label>
+                  <label class="form-label">文件</label>
                   <div class="customer-file-dropzone" id="customerFileDropzone" role="button" tabindex="0" onclick="openCustomerFilePicker()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openCustomerFilePicker();}" ondrop="handleCustomerFileDrop(event)" ondragover="event.preventDefault();this.classList.add('is-dragover')" ondragleave="this.classList.remove('is-dragover')">
-                    <span>点击选择，或把文件拖到这里</span>
-                    <small>支持 Excel、Word、PPT、PDF、图片、邮件、文本、压缩包等；单个文件不超过 25MB，每次最多 10 个（总量不超过 250MB）</small>
+                    <span>选择或拖入文件</span>
+                    <small>最多 10 个 · 每个 25 MB · 共 250 MB</small>
                   </div>
                   <input type="file" id="customerFileInput" multiple hidden>
                   <div class="customer-file-pick-list" id="customerFilePickList"></div>
@@ -970,7 +998,7 @@
                     </datalist>
                   </div>
                 </div>
-                <button class="btn btn-primary cw-act cw-primary btn-sm" id="customerFileUploadBtn" type="button" onclick="uploadCustomerFiles()">上传所选文件</button>
+                <button class="btn btn-primary cw-act cw-primary btn-sm" id="customerFileUploadBtn" type="button" onclick="uploadCustomerFiles()">上传</button>
             </div>
           </div>
 
@@ -989,11 +1017,7 @@
       <span class="cw-vig" aria-hidden="true"></span>
     </main>
 
-    <footer class="cw-bot">
-      <span class="micro">当前等待</span>
-      <button type="button" class="cw-waitv" id="cwWaiting" onclick="editCustomerWaiting()" title="调整当前等待"></button>
-      <span class="cw-date tnum" id="cwDate"></span>
-    </footer>
+    <span class="cw-date tnum" id="cwDate" hidden></span>
   </div>
 </div>
 
@@ -1012,7 +1036,7 @@
       <input type="hidden" id="completeReminderId">
       <!-- 第一句：今天的 [方式] 沟通，发生了什么？方式是句中的一个词，值仍写入 completeActivityType -->
       <div class="complete-line" id="completeMethodLabel">
-        <span>今天的</span>
+        <span>方式</span>
         <div class="ui-menu ui-menu-word" id="completeActivityMenu">
           <button type="button" class="ui-menu-trigger" id="completeActivityTrigger"
                   aria-haspopup="listbox" aria-expanded="false" aria-labelledby="completeMethodLabel completeActivityTriggerValue"
@@ -1025,7 +1049,7 @@
           <div class="ui-menu-list" id="completeActivityMenuList" role="listbox" aria-label="沟通方式" tabindex="-1" hidden
                onclick="uiMenuListClick(event, 'completeActivity')" onkeydown="uiMenuListKeydown(event, 'completeActivity')"></div>
         </div>
-        <span>沟通，发生了什么？<span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></span>
+        <span><span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></span>
       </div>
       <label class="sr-only" for="completeResult">这次发生了什么？（必填）</label>
       <textarea class="form-control complete-pad" id="completeResult" rows="4" oninput="onCompleteResultInput()" onkeydown="onCompleteResultKeydown(event)" placeholder="可以直接粘贴邮件、WhatsApp 或会议记录"></textarea>
@@ -1037,7 +1061,7 @@
 
       <!-- 第二句：接下来。先不安排 / 7 / 15 / 30 天后 / 选日期；勾选框仍是事实来源，但不再露出 -->
       <div class="complete-next" id="completeNext">
-        <div class="complete-line complete-line-next">接下来</div>
+        <div class="complete-line complete-line-next">下次跟进</div>
         <input type="checkbox" class="sr-only" id="completeHasNext" onchange="toggleCompleteNext()" aria-label="安排下一步" tabindex="-1">
         <div class="next-date-choices complete-seg" id="completeDateChoices" role="group" aria-label="下一步时间">
           <button type="button" class="complete-seg-none active" id="completeNoNextBtn" onclick="clearCompleteNext()">先不安排</button>
@@ -1135,9 +1159,9 @@
       </div>
       <div class="form-group add-customer-advanced new-customer-advanced"><label class="form-label" for="newCustomerField">行业领域</label><input type="text" class="form-control" id="newCustomerField" list="industryFieldOptions" placeholder="选择建议或自由填写更细的行业"></div>
       <div class="form-row add-customer-advanced new-customer-advanced"><div class="form-group"><label class="form-label" for="newCustomerSource">客户来源</label><select class="form-control" id="newCustomerSource"><option value="">未记录</option><option>展会</option><option>海关数据</option><option>LinkedIn</option><option>Google / 官网搜索</option><option>客户转介绍</option><option>老客户 / 已有资源</option><option>Excel / 历史导入</option><option>其他</option></select></div><div class="form-group"><label class="form-label" for="newCustomerSourceDetail">来源补充说明</label><input type="text" class="form-control" id="newCustomerSourceDetail" placeholder="可选，例如：SIGN CHINA 2026"></div></div>
-      <div class="form-group"><label class="form-label" for="newCustomerWebsite">网站</label><input type="text" class="form-control" id="newCustomerWebsite" placeholder="https://example.com"><button type="button" class="btn" id="newSmartFillButton" style="margin-top:8px;" onclick="smartFillCustomer('new')"><span class="ui-icon ui-icon-sparkle" aria-hidden="true"></span>从网站识别</button><button type="button" class="text-action add-more-toggle" onclick="toggleAddCustomerAdvanced('new')">更多公司资料</button><div class="smart-fill-review" id="newSmartFillReview" hidden></div></div>
+      <div class="form-group"><label class="form-label" for="newCustomerWebsite">网站</label><input type="text" class="form-control" id="newCustomerWebsite" placeholder="https://example.com"><button type="button" class="btn" id="newSmartFillButton" style="margin-top:8px;" onclick="smartFillCustomer('new')"><span class="ui-icon ui-icon-sparkle" aria-hidden="true"></span>识别</button><button type="button" class="text-action add-more-toggle" onclick="toggleAddCustomerAdvanced('new')">更多资料</button><div class="smart-fill-review" id="newSmartFillReview" hidden></div></div>
       <section class="draft-contacts-section">
-        <div class="draft-contacts-header"><div><strong>联系人</strong><span>第一位将作为主要联系人</span></div><button type="button" class="text-action" onclick="addDraftContact('new')">＋ 添加联系人</button></div>
+        <div class="draft-contacts-header"><div><strong>联系人</strong></div><button type="button" class="text-action" onclick="addDraftContact('new')">＋ 添加联系人</button></div>
         <div id="newDraftContacts"></div>
         <details class="draft-email-import"><summary>批量导入邮箱</summary><div><textarea class="form-control" id="newDraftEmailImport" aria-label="批量导入邮箱" rows="3" onpaste="scheduleEmailImport('new')" placeholder="每行一个邮箱，也支持逗号或分号"></textarea><div class="email-validation-result" id="newEmailValidation" hidden></div><button type="button" class="text-action" onclick="importDraftEmails('new')">导入邮箱</button></div></details>
       </section>
@@ -1162,7 +1186,7 @@
       <div class="add-customer-basics">
         <div class="form-group">
           <label class="form-label" for="addExistWebsite">客户官网</label>
-          <div class="website-entry"><input type="text" class="form-control" id="addExistWebsite" onpaste="scheduleSmartFillCustomer('add')" placeholder="粘贴官网网址"><button type="button" class="btn" id="existSmartFillButton" onclick="smartFillCustomer('add')"><span class="ui-icon ui-icon-sparkle" aria-hidden="true"></span>从网站识别</button></div>
+          <div class="website-entry"><input type="text" class="form-control" id="addExistWebsite" onpaste="scheduleSmartFillCustomer('add')" placeholder="粘贴官网网址"><button type="button" class="btn" id="existSmartFillButton" onclick="smartFillCustomer('add')"><span class="ui-icon ui-icon-sparkle" aria-hidden="true"></span>识别</button></div>
         </div>
         <div class="form-group">
           <label class="form-label" for="addExistName">公司 / 客户名称 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label>
@@ -1195,9 +1219,9 @@
       <section class="draft-contacts-section">
         <div class="draft-contacts-header"><div><strong>联系人</strong></div></div>
         <details class="draft-email-import" open><summary>粘贴邮箱</summary><div><textarea class="form-control" id="existDraftEmailImport" aria-label="粘贴邮箱" rows="2" onpaste="scheduleEmailImport('exist')" placeholder="多个邮箱用换行、逗号或分号分隔"></textarea><div class="email-validation-result" id="existEmailValidation" hidden></div><button type="button" class="text-action" onclick="importDraftEmails('exist')">添加到联系人</button></div></details>
-        <details class="manual-contact-entry"><summary>手动填写联系人</summary><div id="existDraftContacts"></div><button type="button" class="text-action" onclick="addDraftContact('exist')">＋ 添加联系人</button></details>
+        <details class="manual-contact-entry"><summary>手动添加</summary><div id="existDraftContacts"></div><button type="button" class="text-action" onclick="addDraftContact('exist')">＋ 添加联系人</button></details>
       </section>
-      <button type="button" class="text-action add-more-toggle" onclick="toggleAddCustomerAdvanced('exist')">更多公司资料</button>
+      <button type="button" class="text-action add-more-toggle" onclick="toggleAddCustomerAdvanced('exist')">更多资料</button>
       <div class="form-group add-customer-advanced exist-customer-advanced"><label class="form-label" for="addExistNextFollow">下次跟进</label><input type="date" class="form-control" id="addExistNextFollow"></div>
       <div class="form-group add-customer-advanced exist-customer-advanced"><label class="form-label" for="addExistProfile">简介</label><textarea class="form-control" id="addExistProfile" rows="2"></textarea></div>
       <div class="form-group add-customer-advanced exist-customer-advanced"><label class="form-label" for="addExistNotes">备注</label><textarea class="form-control" id="addExistNotes" rows="2"></textarea></div>
@@ -1365,7 +1389,7 @@
       <div class="wn-wb-scene" data-wn-scene="1">
         <div class="wn-wb-working" data-wn-progress="read:正在看你的消息|think:已处理完一步，正在想下一步|write:正在写回复">
           <div class="wn-wb-msg is-ai">
-            <span class="wn-wb-who">助手</span>
+            <span class="wn-wb-who">AI</span>
             <div class="wn-wb-progress">
               <svg class="wait-pen dialogue-ink" data-ink="read" viewBox="0 0 50 34" aria-hidden="true"><path d="M23 10Q16 6 5 7L5.5 26Q16 25 23 29Q32 25 41 26L41.5 7Q31 6 23 10L23 28"/><path class="ink-faint" d="M9 13L19 14M9 18L17 19M27 14L37 13M27 19L35 18"/><path class="ink-accent ink-read" pathLength="100" d="M9 16Q14 16 19 17"/><path class="ink-accent ink-read ink-next" pathLength="100" d="M27 21Q32 20 36 20"/></svg>
               <span class="wn-wb-progress-text" role="status"></span>
@@ -1378,7 +1402,7 @@
             <div class="wn-wb-text">acme-plastics.com 这家帮我做下背调，找一下采购负责人</div>
           </div>
           <div class="wn-wb-msg is-ai">
-            <span class="wn-wb-who">助手</span>
+            <span class="wn-wb-who">AI</span>
             <div class="wn-wb-text">我看了 acme-plastics.com 的 About / Team 页，也搜了公开资料：采购负责人是 <b>Jane Doe</b>（Purchasing Manager）；邮箱 jane@acme.com 是按域名推断的，未核实。</div>
           </div>
           <div class="wn-wb-suggest">
@@ -1400,7 +1424,7 @@
       <div class="wn-wb-scene" data-wn-scene="2">
         <div class="wn-wb-working" data-wn-progress="read:正在看你的消息|think:已处理完一步，正在想下一步|write:正在写回复">
           <div class="wn-wb-msg is-ai">
-            <span class="wn-wb-who">助手</span>
+            <span class="wn-wb-who">AI</span>
             <div class="wn-wb-progress">
               <svg class="wait-pen dialogue-ink" data-ink="read" viewBox="0 0 50 34" aria-hidden="true"><path d="M23 10Q16 6 5 7L5.5 26Q16 25 23 29Q32 25 41 26L41.5 7Q31 6 23 10L23 28"/><path class="ink-faint" d="M9 13L19 14M9 18L17 19M27 14L37 13M27 19L35 18"/><path class="ink-accent ink-read" pathLength="100" d="M9 16Q14 16 19 17"/><path class="ink-accent ink-read ink-next" pathLength="100" d="M27 21Q32 20 36 20"/></svg>
               <span class="wn-wb-progress-text" role="status"></span>
@@ -1413,7 +1437,7 @@
             <div class="wn-wb-text">这家最近聊到哪了？</div>
           </div>
           <div class="wn-wb-msg is-ai">
-            <span class="wn-wb-who">助手</span>
+            <span class="wn-wb-who">AI</span>
             <div class="wn-wb-text">我翻了沟通记录和 11-20 的 WhatsApp 聊天记录：11 月 28 日报价已发出，客户说样品测试结果下周出来；建议本周三前跟进。</div>
           </div>
         </div>
@@ -1421,7 +1445,7 @@
       <div class="wn-wb-scene" data-wn-scene="3">
         <div class="wn-wb-working" data-wn-progress="read:正在看你的消息|lookup:正在查客户记录|think:已查完客户记录，正在想下一步|write:正在写回复">
           <div class="wn-wb-msg is-ai">
-            <span class="wn-wb-who">助手</span>
+            <span class="wn-wb-who">AI</span>
             <div class="wn-wb-progress">
               <svg class="wait-pen dialogue-ink" data-ink="read" viewBox="0 0 50 34" aria-hidden="true"><path d="M23 10Q16 6 5 7L5.5 26Q16 25 23 29Q32 25 41 26L41.5 7Q31 6 23 10L23 28"/><path class="ink-faint" d="M9 13L19 14M9 18L17 19M27 14L37 13M27 19L35 18"/><path class="ink-accent ink-read" pathLength="100" d="M9 16Q14 16 19 17"/><path class="ink-accent ink-read ink-next" pathLength="100" d="M27 21Q32 20 36 20"/></svg>
               <span class="wn-wb-progress-text" role="status"></span>
@@ -1434,7 +1458,7 @@
             <div class="wn-wb-text">最近有什么值得跟进的？</div>
           </div>
           <div class="wn-wb-msg is-ai">
-            <span class="wn-wb-who">助手</span>
+            <span class="wn-wb-who">AI</span>
             <div class="wn-wb-text">
               <ul class="wn-list">
                 <li><b>Acme Acrylics</b> · 等样品测试结果，3 天前该跟进</li>
@@ -1448,7 +1472,7 @@
       <div class="wn-wb-scene" data-wn-scene="4">
         <div class="wn-wb-working" data-wn-progress="read:正在看你的消息|think:已处理完一步，正在想下一步|write:正在写回复">
           <div class="wn-wb-msg is-ai">
-            <span class="wn-wb-who">助手</span>
+            <span class="wn-wb-who">AI</span>
             <div class="wn-wb-progress">
               <svg class="wait-pen dialogue-ink" data-ink="read" viewBox="0 0 50 34" aria-hidden="true"><path d="M23 10Q16 6 5 7L5.5 26Q16 25 23 29Q32 25 41 26L41.5 7Q31 6 23 10L23 28"/><path class="ink-faint" d="M9 13L19 14M9 18L17 19M27 14L37 13M27 19L35 18"/><path class="ink-accent ink-read" pathLength="100" d="M9 16Q14 16 19 17"/><path class="ink-accent ink-read ink-next" pathLength="100" d="M27 21Q32 20 36 20"/></svg>
               <span class="wn-wb-progress-text" role="status"></span>
@@ -1461,7 +1485,7 @@
             <div class="wn-wb-text">下周三提醒我跟进样品测试结果</div>
           </div>
           <div class="wn-wb-msg is-ai">
-            <span class="wn-wb-who">助手</span>
+            <span class="wn-wb-who">AI</span>
             <div class="wn-wb-text">好，下周三提醒你跟进样品测试结果。</div>
           </div>
           <div class="wn-wb-suggest">
@@ -1480,7 +1504,7 @@
       <div class="wn-wb-scene" data-wn-scene="5">
         <div class="wn-wb-working" data-wn-progress="read:正在看你的消息|write:正在写回复|think:已写好回复，正在想下一步">
           <div class="wn-wb-msg is-ai">
-            <span class="wn-wb-who">助手</span>
+            <span class="wn-wb-who">AI</span>
             <div class="wn-wb-progress">
               <svg class="wait-pen dialogue-ink" data-ink="read" viewBox="0 0 50 34" aria-hidden="true"><path d="M23 10Q16 6 5 7L5.5 26Q16 25 23 29Q32 25 41 26L41.5 7Q31 6 23 10L23 28"/><path class="ink-faint" d="M9 13L19 14M9 18L17 19M27 14L37 13M27 19L35 18"/><path class="ink-accent ink-read" pathLength="100" d="M9 16Q14 16 19 17"/><path class="ink-accent ink-read ink-next" pathLength="100" d="M27 21Q32 20 36 20"/></svg>
               <span class="wn-wb-progress-text" role="status"></span>
@@ -1493,7 +1517,7 @@
             <div class="wn-wb-text">帮我写一封跟进邮件草稿</div>
           </div>
           <div class="wn-wb-msg is-ai">
-            <span class="wn-wb-who">助手</span>
+            <span class="wn-wb-who">AI</span>
             <div class="wn-wb-text">好，先回一封简短的跟进邮件。</div>
           </div>
           <div class="wn-draft">
@@ -1520,7 +1544,7 @@
       <span class="wn-demo-caption is-current" data-phase="0">点「登录 WorkBuddy」</span>
       <span class="wn-demo-caption" data-phase="1">发它一个官网，它会自己去查</span>
       <span class="wn-demo-caption" data-phase="2">问它这家最近聊到哪了</span>
-      <span class="wn-demo-caption" data-phase="3">在「和助手说」里问最近该跟进谁</span>
+      <span class="wn-demo-caption" data-phase="3">Inbox · 跟进</span>
       <span class="wn-demo-caption" data-phase="4">说一句「下周三提醒我」</span>
       <span class="wn-demo-caption" data-phase="5">让它写一封跟进邮件草稿</span>
       <button type="button" class="wn-demo-next" id="whatsNewDemoNext" onclick="whatsNewDemoNext()">下一步</button>
@@ -1540,18 +1564,18 @@
     </div>
     <div class="modal-body">
       <div class="form-group">
-        <label class="form-label" for="customerTaskTitle">具体动作 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label>
+        <label class="form-label" for="customerTaskTitle">待办 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label>
         <textarea class="form-control task-action-textarea" id="customerTaskTitle" rows="4" placeholder="例如：确认样品测试结果，并根据反馈准备报价" oninput="setFieldInlineError('customerTaskTitle','customerTaskTitleError','')"></textarea>
         <div class="field-inline-error" id="customerTaskTitleError" role="alert" hidden></div>
       </div>
       <div class="form-group">
-        <label class="form-label" for="customerTaskDate">什么时候做 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label>
+        <label class="form-label" for="customerTaskDate">日期 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label>
         <div class="next-date-choices task-date-choices">
           <button type="button" onclick="setCustomerTaskDate(7, this)">7 天</button>
           <button type="button" onclick="setCustomerTaskDate(15, this)">15 天</button>
           <button type="button" onclick="setCustomerTaskDate(30, this)">30 天</button>
         </div>
-        <input type="date" class="form-control" id="customerTaskDate" onchange="setFieldInlineError('customerTaskDate','customerTaskDateError','')">
+        <input type="date" class="form-control" id="customerTaskDate" onchange="markCustomerTaskDate(null);setFieldInlineError('customerTaskDate','customerTaskDateError','')">
         <div class="field-inline-error" id="customerTaskDateError" role="alert" hidden></div>
       </div>
     </div>
@@ -1565,38 +1589,55 @@
 <!-- Inbox Reply Modal -->
 <div class="modal-overlay" id="inboxReplyModal">
   <div class="modal inbox-reply-modal" role="dialog" aria-modal="true" aria-labelledby="communicationConfirmTitle">
-    <div class="modal-header"><div><h3 id="communicationConfirmTitle">记录沟通</h3><p class="modal-subtitle" id="communicationConfirmSubtitle" hidden></p></div><button class="modal-close" onclick="closeModal('inboxReplyModal')" aria-label="关闭"><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button></div>
+    <div class="modal-header"><div class="inbox-modal-heading"><h3 id="communicationConfirmTitle">记录来信</h3><p class="modal-subtitle" id="communicationConfirmSubtitle" hidden></p></div><button class="modal-close" onclick="closeModal('inboxReplyModal')" aria-label="关闭"><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button></div>
     <div class="modal-body">
-      <div class="communication-context-summary" id="communicationConfirmContext" hidden><div><span>客户</span><strong id="communicationConfirmContextCustomer">未选择</strong></div><div><span>联系人</span><strong id="communicationConfirmContextContact">未关联</strong></div><div><span>来源</span><strong id="communicationConfirmContextSource">手动记录</strong></div><div><span>日期</span><strong id="communicationConfirmContextDate">未记录</strong></div></div>
-      <div class="form-group"><div class="form-label-row"><label class="form-label" for="inboxReplyContent" id="communicationConfirmContentLabel">这次发生了什么 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label><div class="quick-reply-tools"><label class="text-action image-upload-action">识别截图<input type="file" id="inboxReplyImage" accept="image/png,image/jpeg,image/webp" aria-label="上传识别截图" onchange="extractInboxReplyImage(this)"></label><button type="button" class="text-action" onclick="analyzeInboxReply(true, { autoFillSummary: true })">AI 整理</button></div></div><textarea class="form-control inbox-reply-textarea" id="inboxReplyContent" rows="6" oninput="clearInboxReplyAnalysis(); updateInboxReplyDirectionPreview()" placeholder="邮件、聊天或会议记录"></textarea><div class="field-inline-error" id="inboxReplyContentError" role="alert" hidden></div><div class="auto-direction-row"><span id="inboxReplyDirectionHint">系统会结合发言人和内容自动区分沟通方向</span><details><summary>识别有误？</summary><select class="form-control" id="inboxReplyDirectionOverride" aria-label="沟通方向" onchange="updateInboxReplyDirectionPreview()"><option value="auto">自动识别</option><option value="outbound">我发给客户</option><option value="inbound">客户发给我</option><option value="two_way">双方沟通</option></select></details></div></div>
+      <div class="communication-context-summary" id="communicationConfirmContext" hidden>
+        <div class="inbox-context-cell"><span>客户</span><strong><span id="communicationConfirmContextCustomer">未选择</span><button type="button" class="inbox-context-link" id="communicationConfirmCustomerLink" onclick="openCommunicationConfirmCustomer()" title="查看客户资料与报价" hidden>查资料 ↗</button></strong></div>
+        <div id="communicationConfirmContactCell"><span>联系人</span><strong id="communicationConfirmContextContact">未关联</strong></div>
+        <div><span>来源</span><strong id="communicationConfirmContextSource">手动记录</strong></div>
+        <div><span>日期</span><strong id="communicationConfirmContextDate">未记录</strong></div>
+      </div>
+      <div class="form-group inbox-content-group">
+        <div class="form-label-row"><label class="form-label" for="inboxReplyContent" id="communicationConfirmContentLabel">记录内容 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label><div class="quick-reply-tools"><label class="text-action image-upload-action">识别截图<input type="file" id="inboxReplyImage" accept="image/png,image/jpeg,image/webp" aria-label="上传识别截图" onchange="extractInboxReplyImage(this)"></label><button type="button" class="text-action inbox-ai-action" onclick="analyzeInboxReply(true)">AI 整理</button></div></div>
+        <div class="inbox-original-ref" id="inboxReplyOriginalRef" hidden><div class="inbox-original-head"><span>原话</span><button type="button" class="text-action" id="inboxReplyRestoreOriginal" onclick="restoreInboxReplyOriginal()">还原原话</button></div><div class="inbox-original-text" id="inboxReplyOriginalText" tabindex="0"></div></div>
+        <textarea class="form-control inbox-reply-textarea" id="inboxReplyContent" rows="5" oninput="onInboxReplyContentInput()" placeholder="邮件、聊天或会议记录"></textarea>
+        <div class="field-inline-error" id="inboxReplyContentError" role="alert" hidden></div>
+        <div class="inbox-content-foot"><span class="inbox-content-state" id="inboxReplyContentState"></span><div class="auto-direction-row"><span id="inboxReplyDirectionHint">系统会结合发言人和内容自动区分沟通方向</span><details><summary title="修改沟通方向">方向</summary><select class="form-control" id="inboxReplyDirectionOverride" aria-label="沟通方向" onchange="updateInboxReplyDirectionPreview()"><option value="auto">自动识别</option><option value="outbound">我发给客户</option><option value="inbound">客户发给我</option><option value="two_way">双方沟通</option></select></details></div></div>
+      </div>
       <div class="quick-reply-analysis" id="inboxReplyAnalysis" hidden></div>
       <details class="communication-raw-source" id="inboxReplyRawSource" hidden><summary>原始记录</summary><pre id="inboxReplyRawSourceText"></pre></details>
       <div class="form-group" id="communicationConfirmKnownCustomer" hidden><span class="form-label">客户</span><p class="form-hint" id="communicationConfirmKnownCustomerName"></p></div>
-      <div class="form-group" id="communicationConfirmCustomerPicker"><label class="form-label" for="inboxReplyCustomerSearch">关联客户 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label>
+      <div class="form-group inbox-picker-group" id="communicationConfirmCustomerPicker"><label class="form-label" for="inboxReplyCustomerSearch">关联客户 <span class="required" aria-hidden="true">*</span><span class="sr-only">必填</span></label>
         <div class="customer-picker" id="inboxReplyCustomerPicker">
           <input type="hidden" id="inboxReplyCustomer">
           <input type="search" class="form-control customer-picker-input" id="inboxReplyCustomerSearch" placeholder="搜索公司、联系人、国家或业务领域" autocomplete="off" oninput="setFieldInlineError('inboxReplyCustomerSearch','inboxReplyCustomerError','')">
-          <div class="customer-picker-results" id="inboxReplyCustomerResults"></div>
           <div class="field-inline-error" id="inboxReplyCustomerError" role="alert" hidden></div>
+          <div class="customer-picker-results" id="inboxReplyCustomerResults"></div>
         </div>
       </div>
-      <div class="quick-reply-row">
+      <div class="inbox-meta-row">
         <div class="form-group"><label class="form-label" for="inboxReplyDate">沟通日期</label><input type="date" class="form-control" id="inboxReplyDate" onchange="updateInboxReplyReportHint()"></div>
         <div class="form-group cw-check"><label><input type="checkbox" id="inboxReplyReport" aria-label="加入周报" onchange="updateInboxReplyReportHint()"> 加入周报 <span class="cw-check-hint" id="inboxReplyReportHint"></span></label></div>
       </div>
-      <div class="form-group" id="communicationConfirmNext">
-        <div class="form-label-row"><label class="form-label" for="inboxReplyNextTask">下一步</label><span class="ai-tag ai-field-tag" id="inboxReplyNextTaskAi" hidden>AI 建议</span></div>
-        <input type="text" class="form-control" id="inboxReplyNextTask" placeholder="选填，如确认交期" oninput="onInboxReplyNextInput()">
-        <div class="next-date-choices task-date-choices">
-          <button type="button" aria-pressed="false" onclick="setInboxReplyNextDate(7, this)">7 天</button>
-          <button type="button" aria-pressed="false" onclick="setInboxReplyNextDate(15, this)">15 天</button>
-          <button type="button" aria-pressed="false" onclick="setInboxReplyNextDate(30, this)">30 天</button>
+      <div class="form-group inbox-next" id="communicationConfirmNext">
+        <button type="button" class="inbox-next-toggle" id="inboxReplyNextToggle" aria-expanded="false" aria-controls="inboxReplyNextPanel" title="添加下一步到今日待办" onclick="toggleInboxReplyNext()"><span class="inbox-next-plus" aria-hidden="true">＋</span>下一步<span class="inbox-next-preview"></span><span class="inbox-next-hint">选填</span></button>
+        <div class="inbox-next-panel" id="inboxReplyNextPanel" hidden>
+          <div class="form-label-row"><label class="form-label" for="inboxReplyNextTask">下一步</label><span class="ai-tag ai-field-tag" id="inboxReplyNextTaskAi" hidden>AI 建议</span><button type="button" class="text-action inbox-next-remove" onclick="clearInboxReplyNext()">移除</button></div>
+          <input type="text" class="form-control" id="inboxReplyNextTask" placeholder="要做什么，如：周五前发透光率" oninput="onInboxReplyNextInput()">
+          <div class="inbox-next-date-row">
+            <input type="date" class="form-control" id="inboxReplyNextDate" aria-label="下一步日期" onchange="onInboxReplyNextInput(true)">
+            <div class="next-date-choices task-date-choices">
+              <button type="button" aria-pressed="false" onclick="setInboxReplyNextDate(7, this)">7 天</button>
+              <button type="button" aria-pressed="false" onclick="setInboxReplyNextDate(15, this)">15 天</button>
+              <button type="button" aria-pressed="false" onclick="setInboxReplyNextDate(30, this)">30 天</button>
+            </div>
+          </div>
+          <div class="field-inline-error" id="inboxReplyNextError" role="alert" hidden></div>
         </div>
-        <input type="date" class="form-control" id="inboxReplyNextDate" aria-label="下一步日期" onchange="onInboxReplyNextInput(true)">
-        <div class="field-inline-error" id="inboxReplyNextError" role="alert" hidden></div>
       </div>
+      <div class="inbox-save-error" id="inboxReplySaveError" role="alert" hidden></div>
     </div>
-    <div class="modal-footer"><button class="btn cw-act" onclick="closeModal('inboxReplyModal')">取消</button><button class="btn btn-primary cw-act cw-primary" id="saveInboxReplyButton" onclick="saveInboxReply()">保存沟通记录</button></div>
+    <div class="modal-footer"><span class="inbox-modal-note" id="inboxReplyModalNote"></span><button class="btn cw-act" onclick="closeModal('inboxReplyModal')">取消</button><button class="btn btn-primary cw-act cw-primary" id="saveInboxReplyButton" onclick="saveInboxReply()">记录到时间线</button></div>
   </div>
 </div>
 
@@ -1614,7 +1655,7 @@
     </div>
     <div class="modal-footer">
       <button class="btn cw-act" onclick="closeModal('batchSetModal')">取消</button>
-      <button class="btn btn-primary cw-act cw-primary" id="batchSetSubmit" type="button" onclick="submitBatchSet()">更新所选客户</button>
+      <button class="btn btn-primary cw-act cw-primary" id="batchSetSubmit" type="button" onclick="submitBatchSet()">更新</button>
     </div>
   </div>
 </div>
@@ -1665,14 +1706,14 @@
       </div>
       <div class="form-row">
         <div class="form-group"><label class="form-label">沟通方式</label><select class="form-control" id="todayQuickEditActivityType"><option value="follow_up">其他跟进</option><option value="whatsapp">WhatsApp</option><option value="email">邮件</option><option value="phone">电话</option><option value="meeting">会议</option><option value="quote">报价</option><option value="sample">寄样</option></select></div>
-        <div class="form-group"><label class="form-label">信息方向</label><select class="form-control" id="todayQuickEditDirection"><option value="unknown">未标记</option><option value="outbound">我发给客户</option><option value="inbound">客户发给我</option><option value="two_way">双方沟通</option></select></div>
+        <div class="form-group"><label class="form-label">方向</label><select class="form-control" id="todayQuickEditDirection"><option value="unknown">未标记</option><option value="outbound">我发给客户</option><option value="inbound">客户发给我</option><option value="two_way">双方沟通</option></select></div>
       </div>
       <div class="form-group"><label class="form-label">跟进内容</label><textarea class="form-control" id="todayQuickEditContent" rows="3" placeholder="例如：发送产品目录并确认需求..."></textarea></div>
       <div class="form-group"><label class="form-label">结果或判断</label><textarea class="form-control" id="todayQuickEditResult" rows="2" placeholder="可留空"></textarea></div>
     </div>
     <div class="modal-footer">
       <button class="btn cw-act" onclick="closeModal('todayQuickEditModal')">取消</button>
-      <button class="btn btn-primary cw-act cw-primary" id="todayQuickEditSubmit" onclick="submitTodayQuickEdit()">保存到所选客户</button>
+      <button class="btn btn-primary cw-act cw-primary" id="todayQuickEditSubmit" onclick="submitTodayQuickEdit()">保存</button>
     </div>
   </div>
 </div>
@@ -1681,7 +1722,7 @@
 <div class="modal-overlay" id="followEditModal">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="followEditModalTitle" style="max-width:550px;">
     <div class="modal-header">
-      <h3 id="followEditModalTitle">编辑沟通记录</h3>
+      <h3 id="followEditModalTitle">编辑记录</h3>
       <button class="modal-close" onclick="closeModal('followEditModal')" aria-label="关闭"><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button>
     </div>
     <div class="modal-body">
@@ -1689,14 +1730,14 @@
       <div class="form-group"><label class="form-label">客户</label><input type="text" class="form-control" id="followEditCustomer" disabled></div>
       <div class="form-group"><label class="form-label">跟进日期</label><input type="date" class="form-control" id="followEditDate"></div>
       <div class="form-group"><label class="form-label" for="followEditType">沟通方式</label><input class="form-control" id="followEditType" list="communicationTypeOptions" placeholder="可自由填写"></div>
-      <div class="form-group"><label class="form-label">信息方向</label><select class="form-control" id="followEditDirection"><option value="unknown">未标记</option><option value="outbound">我发给客户</option><option value="inbound">客户发给我</option><option value="two_way">双方沟通</option></select></div>
+      <div class="form-group"><label class="form-label">方向</label><select class="form-control" id="followEditDirection"><option value="unknown">未标记</option><option value="outbound">我发给客户</option><option value="inbound">客户发给我</option><option value="two_way">双方沟通</option></select></div>
       <div class="form-group"><label class="form-label">跟进内容</label>
         <div class="rich-text-area" id="followEditContent" contenteditable="true" data-placeholder="沟通内容..." role="textbox" aria-multiline="true"></div>
       </div>
       <div class="form-group"><label class="form-label">结果</label>
         <div class="rich-text-area" id="followEditResult" contenteditable="true" data-placeholder="跟进的结果或客户反馈..." role="textbox" aria-multiline="true"></div>
       </div>
-      <div class="form-group"><label class="form-label">下一步计划</label>
+      <div class="form-group"><label class="form-label">下一步</label>
         <div class="rich-text-area" id="followEditNextPlan" contenteditable="true" data-placeholder="后续跟进计划..." role="textbox" aria-multiline="true"></div>
       </div>
     </div>
@@ -1737,6 +1778,8 @@
   <script src="/app-reminders.js?v={{VERSION}}-cw-room-20260928"></script>
   <script src="/app-settings.js?v={{VERSION}}-cw-room-20260928"></script>
   <script src="/app-modals.js?v={{VERSION}}-cw-room-20260928"></script>
+  <script src="/desktop-company.js?v={{VERSION}}"></script>
+  <script src="/desktop-agenda.js?v={{VERSION}}"></script>
   <script src="/app-auth.js?v={{VERSION}}-cw-room-20260928"></script>
   <script src="/app-overview.js?v={{VERSION}}-cw-room-20260928"></script>
   <script src="/app-dialogue.js?v={{VERSION}}-cw-room-20260928"></script>

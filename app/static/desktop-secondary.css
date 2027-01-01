@@ -14,6 +14,8 @@ html[data-desktop] #trosa .calendar-header h3 { font-size: 17px !important; }
 html[data-desktop] #trosa .calendar-detail { margin-top: 14px; padding-top: 12px; }
 html[data-desktop] #trosa .calendar-day { min-height: 68px; }
 html[data-desktop] #trosa .settings-layout { gap: 24px; }
+html[data-desktop] #trosa #page-settings .settings-nav {gap:12px}
+html[data-desktop] #trosa #page-settings .settings-nav-item {height:35px}
 html[data-desktop] #trosa .settings-sections.settings-sections > .card.card {
   padding-top: 12px !important;
 }
@@ -68,3 +70,53 @@ html[data-desktop] #trosa .wk-person-body { gap: 22px; padding-bottom: 22px; }
 #trosa .capture-viewer button { background:none; border:0; font:inherit; cursor:pointer; padding:6px 10px }
 #trosa .capture-viewer img { max-width:85vw; max-height:74vh; object-fit:contain }
 #trosa .capture-viewer p { padding:16px }
+
+/* Empty settings groups must stay hidden even where the compact nav uses flex. */
+html[data-desktop] #trosa .settings-nav.settings-nav .settings-nav-group[hidden] { display: none !important; }
+html[data-desktop] #trosa #page-settings .desktop-workbuddy-settings { margin-bottom:20px; border:0; border-bottom:1px solid var(--dl-hair); background:var(--dl-paper); padding-inline:0 }
+#trosa #page-settings .desktop-shared-ai summary { cursor:pointer; font-weight:500; padding:12px 0; border-top:var(--desk-rule) }
+
+/* Desktop uses the standard visual mode; keep the unsupported selector out of settings. */
+html[data-desktop] #trosa #page-settings details:has(#preferenceInterfacePerformance) { display:none !important; }
+
+/* Keep short settings fields together in compact desktop windows. */
+@media (min-width:480px) and (max-width:640px) {
+  html[data-desktop] #trosa :is(#habitForm,#memoryForm) .memory-fields,
+  html[data-desktop] #trosa #memoryForm .memory-fields.memory-scope {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+html[data-desktop] #trosa #page-settings .desktop-shared-ai .ai-config-status {
+  padding-inline:0; background:var(--dl-paper); border-bottom:1px solid var(--dl-hair);
+}
+html[data-desktop] #trosa #page-settings .desktop-shared-ai .ai-config-status-dot {
+  background:var(--dl-ink-3); box-shadow:none;
+}
+html[data-desktop] #trosa #settings-section-habits:has(#habitForm:not([hidden])) .habit-list { display:none; }
+/* Secondary page refinements for desktop: keep records readable in narrow windows. */
+@media (max-width: 900px) {
+  html[data-desktop] #trosa #page-overview .wk-person:has(.wk-record) .wk-person-name { margin-bottom: 12px; }
+}
+html[data-desktop] #trosa #logsList .log-item .badge {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  color: var(--dl-ink-2) !important;
+}
+html[data-desktop] #trosa #page-settings :is(input,textarea,select).form-control:focus-visible {
+  outline:1px solid var(--dl-ink)!important;outline-offset:-1px;box-shadow:none!important;border-color:var(--dl-ink)
+}
+html[data-desktop] #trosa #page-settings .memory-editor-head button {display:grid;place-items:center;width:32px;height:32px;padding:0;border:0}
+@media(min-width:480px) {
+  html[data-desktop] #trosa #navOrderSettings {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  html[data-desktop] #trosa #navOrderSettings .nav-order-item {width:auto;padding:0 2px 0 9px;gap:0}
+  html[data-desktop] #trosa #navOrderSettings .nav-order-item button {width:32px;min-width:0;height:36px}
+  html[data-desktop] #trosa #navOrderSettings .nav-order-item span:first-child {margin-right:auto}
+}
+html[data-desktop] #trosa #habitList .habit-actions button {
+  display:grid;place-items:center;width:32px;height:32px;border:0;background:transparent;color:var(--dl-ink-2);cursor:pointer;
+}
+html[data-desktop] #trosa #habitList .habit-actions button:hover {background:var(--dl-ink-wash);color:var(--dl-ink)}
+html[data-desktop] #trosa #habitList .habit-actions button svg {width:15px;height:15px}
+html[data-desktop] #trosa #habitListStatus:empty {display:none}

@@ -86,6 +86,10 @@ async function submitTodayQuickEdit() {
       setFieldInlineError('', 'todayQuickEditError', '请至少选择一项要修改的字段，或填写跟进内容');
       return;
     }
+    if (window.deskAgenda && (nextFollowUp || content)) {
+      const warning = nextFollowUp ? '将结束所选客户的所有普通跟进，并按新日期重新安排。' : '每位客户最近到期的一条普通跟进可能同时完成。';
+      if (!window.confirm(warning + '继续更新 ' + ids.length + ' 个客户？')) return;
+    }
     try {
       if (level) {
         await api('/api/customers/batch/level', { method: 'POST', body: JSON.stringify({ ids: ids, value: level }) });
@@ -188,10 +192,6 @@ function applyNavOrder(saved) {
   container.querySelectorAll('[data-nav-page]').forEach(function(el) { items[el.dataset.navPage] = el; });
   if (!_defaultNavOrder) {
     _defaultNavOrder = Object.keys(items);
-    if (window.trosaDesktop?.isDesktop && items.customers && items.inbox) {
-      _defaultNavOrder.splice(_defaultNavOrder.indexOf('customers'), 1);
-      _defaultNavOrder.splice(_defaultNavOrder.indexOf('inbox'), 0, 'customers');
-    }
   }
   var order = (saved || []).filter(function(page, i, all) { return items[page] && all.indexOf(page) === i; });
   _defaultNavOrder.forEach(function(page, index) {
@@ -272,9 +272,9 @@ function applyCustomerColumnVisibility() {
 
 function renderPersonalSettings() {
   var save = document.querySelector('#settings-section-personal .btn-primary');
-  if (save) save.textContent = '保存设置';
+  if (save) save.textContent = window.trosaDesktop?.isDesktop ? '保存' : '保存设置';
   if (!userPreferences) userPreferences = defaultUserPreferences();
-  var modules = userPreferences.modules || {};
+  var modules = userPreferences.modules || (userPreferences.modules = {});
   var moduleGrid = document.getElementById('moduleSettingsGrid');
   if (moduleGrid) moduleGrid.innerHTML = Object.keys(MODULE_LABELS).map(function(key) {
     return '<label class="module-setting"><span><strong>' + MODULE_LABELS[key][0] + '</strong></span><input type="checkbox" role="switch" data-setting-module="' + key + '" ' + (modules[key] !== false ? 'checked' : '') + '></label>';
@@ -298,13 +298,24 @@ function renderPersonalSettings() {
   if (modeHelp) modeHelp.textContent = performanceModeHelpText(configuredInterfacePerformanceMode());
 }
 
+// Desktop reorders only the three pinned entries. Keep web-only slots intact.
+function preferenceNavSlots() {
+  var order = userPreferences.nav_order;
+  if (!Array.isArray(order) || !order.length) order = userPreferences.nav_order = defaultUserPreferences().nav_order;
+  return order.map(function(_, i) { return i; }).filter(function(i) {
+    return !window.trosaDesktop?.isDesktop || ['dashboard','inbox','customers'].includes(order[i]);
+  });
+}
+
 function renderNavOrderSettings() {
   var container = document.getElementById('navOrderSettings');
   if (!container || !userPreferences) return;
-  container.innerHTML = (userPreferences.nav_order || []).map(function(page, index) {
-    var name = NAV_LABELS[page] || page;
+  var slots = preferenceNavSlots();
+  container.innerHTML = slots.map(function(slot, index) {
+    var page = userPreferences.nav_order[slot];
+    var name = window.trosaDesktop?.isDesktop && page === 'dashboard' ? '今日' : NAV_LABELS[page] || page;
     function arrow(delta, label, icon) {
-      var disabled = index + delta < 0 || index + delta >= userPreferences.nav_order.length;
+      var disabled = index + delta < 0 || index + delta >= slots.length;
       return '<button type="button" title="' + label + '" aria-label="' + label + name + '" ' +
         (disabled ? 'disabled ' : '') + 'onclick="movePreferenceNav(' + index + ',' + delta + ')">' + uiIcon(icon) + '</button>';
     }
@@ -314,10 +325,13 @@ function renderNavOrderSettings() {
 }
 
 function movePreferenceNav(index, delta) {
-  var order = (userPreferences.nav_order || []).slice();
+  var slots = preferenceNavSlots();
+  var order = userPreferences.nav_order.slice();
   var target = index + delta;
-  if (target < 0 || target >= order.length) return;
-  var item = order[index]; order[index] = order[target]; order[target] = item;
+  if (target < 0 || target >= slots.length || slots[index] == null) return;
+  var item = order[slots[index]];
+  order[slots[index]] = order[slots[target]];
+  order[slots[target]] = item;
   userPreferences.nav_order = order;
   markPreferenceChange();
   renderNavOrderSettings();
@@ -390,7 +404,7 @@ function renderAiConfigStatus(status) {
   var keyState = status.api_key_configured ? 'API Key 已保存（不会显示明文）' :
     (status.backend === 'auto' ? '当前共享连接无需显示 Key' : 'API Key 尚未配置');
   var visionState = status.vision_configured ? '截图识别复用当前模型（需支持图片）' : '截图识别等待共享接口';
-  container.innerHTML = '<div class="ai-config-status-main"><span class="ai-config-status-dot ' + stateClass + '" aria-hidden="true"></span><strong>当前接口：' + escapeHtml(provider) + '</strong><span>' + escapeHtml(state) + '</span></div>' +
+  container.innerHTML = '<div class="ai-config-status-main"><span class="ai-config-status-dot ' + stateClass + '" aria-hidden="true"></span><strong>' + (window.trosaDesktop?.isDesktop ? '共享接口：' : '当前接口：') + escapeHtml(provider) + '</strong><span>' + escapeHtml(state) + '</span></div>' +
     '<div class="ai-config-status-meta"><span>' + escapeHtml(keyState) + '</span><span>' + escapeHtml(visionState) + '</span><span>来源：' + escapeHtml(status.config_source || '环境变量') + '</span></div>' +
     (!status.can_edit ? '<p class="settings-help ai-config-admin-note">只有管理员可以修改共享 AI 接口配置。</p>' : '');
 }
@@ -540,7 +554,44 @@ function setAiConfigBusy(busy) {
   if (picker) picker.disabled = _aiConfigBusy || isAuto;
 }
 
+async function loadDesktopWorkbuddySettings() {
+  if (!window.trosaDesktop?.isDesktop) return;
+  var card = document.getElementById('aiIntegrationSettingsCard');
+  var legacy = document.getElementById('aiConfigStatus');
+  if (!card || !legacy) return;
+  var description = card.querySelector('.card-header p');
+  if (description) description.hidden = true;
+  var panel = document.getElementById('desktopWorkbuddySettings');
+  if (!panel) {
+    panel = document.createElement('div');
+    panel.id = 'desktopWorkbuddySettings';
+    panel.className = 'ai-config-status desktop-workbuddy-settings';
+    panel.setAttribute('aria-live', 'polite');
+    var other = document.createElement('details');
+    other.className = 'desktop-shared-ai';
+    other.innerHTML = '<summary>共享接口</summary>';
+    legacy.before(panel, other);
+    other.append(legacy, document.getElementById('aiConfigForm'));
+  }
+  panel.textContent = '读取中…';
+  var userId = currentUser && currentUser.id;
+  try {
+    var status = await api('/api/workbuddy/status', { silentError: true });
+    if (!currentUser || currentUser.id !== userId) return;
+    if (!status || !status.success) throw new Error('WorkBuddy 状态读取失败');
+    var model = (status.models || []).find(function(item) { return item.id === status.selected_model; });
+    var state = !status.configured ? '网关尚未配置' :
+      (!status.linked ? '尚未登录' : (status.gateway_ok === false ? '网关暂时无法连接' : '已登录'));
+    panel.innerHTML = '<h4>Inbox · WorkBuddy</h4><p>' + escapeHtml(state) + '</p>' +
+      (status.linked ? '<p>模型 · ' + escapeHtml((model && model.label) || status.selected_model || '未返回') + '</p>' : '');
+  } catch (error) {
+    if (!currentUser || currentUser.id !== userId) return;
+    panel.textContent = 'Inbox WorkBuddy 状态暂时无法读取。';
+  }
+}
+
 async function loadAiConfig() {
+  loadDesktopWorkbuddySettings();
   var status = document.getElementById('aiConfigStatus');
   try {
     var result = await api('/api/ai/config', { silentError: true });
