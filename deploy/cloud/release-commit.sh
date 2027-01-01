@@ -754,14 +754,33 @@ if [[ "$DB_SENSITIVE" == 1 ]]; then
   fi
 fi
 
-# 推送是必须的一步：服务器按 commit SHA 从 GitHub 公开归档下载，本地存在不等于
+# 服务器按提交号下载归档，先确认远端收到已审查的提交。
 # Only push a pinned fast-forward from the reviewed baseline.
 [[ "${EXPECTED_BASE:-$BASE_SHA}" == "$BASE_SHA" && "${EXPECTED_TREE:-$GATE_TREE}" == "$GATE_TREE" &&
    -n "$GATE_TREE" && "$(git rev-parse "$RELEASE_SHA^{tree}")" == "$GATE_TREE" ]] || fail '发布内容与批准范围不同'
 git merge-base --is-ancestor "$BASE_SHA" "$RELEASE_SHA" || fail '拒绝非快进发布'
 [[ "$(git ls-remote --exit-code origin "refs/heads/$TARGET_BRANCH" | cut -f1)" == "$BASE_SHA" ]] || fail '推送前基线改变'
-run_step "推送 release commit 到 GitHub $TARGET_BRANCH" \
-  git push --quiet origin "$RELEASE_SHA:refs/heads/$TARGET_BRANCH"
+# Git advertises the old OID to pre-push and checks it again in the ref transaction.
+push_pinned_release() (
+  local hooks previous
+  hooks="$(mktemp -d "${TMPDIR:-/tmp}/trosa-push.XXXXXX")" || exit 1
+  trap 'rm -f -- "$hooks/pre-push"; rmdir -- "$hooks"' EXIT
+  previous="$(git rev-parse --path-format=absolute --git-path hooks/pre-push)" || exit 1
+  cat > "$hooks/pre-push" <<'HOOK' || exit 1
+#!/bin/sh
+set -eu
+read -r src new dst old || exit 1
+[ "$dst" = "$PIN_REF" ] && [ "$old" = "$PIN_BASE" ] && [ "$new" = "$PIN_HEAD" ] || exit 1
+if read -r extra; then exit 1; fi
+if [ -x "$PIN_PREVIOUS" ]; then
+  printf '%s %s %s %s\n' "$src" "$new" "$dst" "$old" | "$PIN_PREVIOUS" "$@"
+fi
+HOOK
+  chmod 700 "$hooks/pre-push" || exit 1
+  export PIN_REF="refs/heads/$TARGET_BRANCH" PIN_BASE="$BASE_SHA" PIN_HEAD="$RELEASE_SHA" PIN_PREVIOUS="$previous"
+  git -c core.hooksPath="$hooks" push --quiet origin "$RELEASE_SHA:refs/heads/$TARGET_BRANCH"
+)
+run_step "推送 release commit 到 GitHub $TARGET_BRANCH" push_pinned_release
 remote_after="$(git ls-remote origin "refs/heads/$TARGET_BRANCH" | awk 'NR == 1 {print $1}')"
 [[ "$remote_after" == "$RELEASE_SHA" ]] \
   || fail "GitHub $TARGET_BRANCH 未确认到本次 release commit：期望 ${RELEASE_SHA}，实际 ${remote_after:-（空）}"

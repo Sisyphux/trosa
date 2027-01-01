@@ -472,8 +472,43 @@ class LocalReleaseContractTests(unittest.TestCase):
         self.assertNotIn("--force", self.commit_script.split("# Only push a pinned")[1].split("remote_after=")[0])
         for check in ('git merge-base --is-ancestor "$BASE_SHA" "$RELEASE_SHA"',
                       'git ls-remote --exit-code origin', 'EXPECTED_TREE', 'EXPECTED_BASE'):
-            self.assertLess(self.commit_script.index(check), self.commit_script.index('git push --quiet origin'))
-        self.assertIn('git push --quiet origin "$RELEASE_SHA:refs/heads/$TARGET_BRANCH"', self.commit_script)
+            self.assertLess(self.commit_script.index(check), self.commit_script.index('git -c core.hooksPath="$hooks" push --quiet origin'))
+        self.assertIn('git -c core.hooksPath="$hooks" push --quiet origin "$RELEASE_SHA:refs/heads/$TARGET_BRANCH"', self.commit_script)
+
+    def test_push_rechecks_remote_after_preflight(self):
+        chunk = self.commit_script.split("# Only push a pinned", 1)[1].split("\n", 1)[1].split("remote_after=", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=tmp, text=True).strip()
+
+            git("init", "-q", "-b", "main")
+            git("init", "-q", "--bare", "remote.git")
+            git("remote", "add", "origin", str(Path(tmp) / "remote.git"))
+            commits = []
+            for name in ("old", "base", "head", "later"):
+                (Path(tmp) / "file").write_text(name)
+                git("add", "file")
+                git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", name)
+                commits.append(git("rev-parse", "HEAD"))
+            old, base, head, later = commits
+            git("push", "-q", "origin", later + ":refs/heads/main")
+            harness = """set -eu
+fail(){ exit 5; }
+run_step(){
+  shift
+  git --git-dir=remote.git update-ref refs/heads/main "$MOVE" "$BASE_SHA"
+  "$@"
+}
+"""
+            tree = git("rev-parse", head + "^{tree}")
+            for move in (old, later, "0" * 40, base):
+                git("--git-dir=remote.git", "update-ref", "refs/heads/main", base)
+                env = dict(os.environ, GIT_ALLOW_PROTOCOL="file", TARGET_BRANCH="main", MOVE=move,
+                           BASE_SHA=base, EXPECTED_BASE=base, GATE_TREE=tree, EXPECTED_TREE=tree, RELEASE_SHA=head)
+                result = subprocess.run(["bash", "-c", harness + chunk], cwd=tmp, env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, move == base, result.stderr)
+                ref = git("ls-remote", "origin", "refs/heads/main")
+                self.assertEqual(ref.split()[0] if ref else "0" * 40, head if move == base else move)
 
     def test_task_worktree_uses_shared_lock_for_reservation(self):
         self.assertIn("lib-release-lock.sh", self.worktree_script)
