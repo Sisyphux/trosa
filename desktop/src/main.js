@@ -1712,6 +1712,8 @@ async function bootstrap() {
   // 可执行文件，所以只在打包后注册系统协议，避免抢掉别人的 trosa://。
   if (app.isPackaged) app.setAsDefaultProtocolClient('trosa');
   if (process.platform === 'darwin') {
+    const dockIcon = appIcon();
+    if (dockIcon && app.dock) app.dock.setIcon(dockIcon);
     app.setAboutPanelOptions({
       applicationName: DISPLAY_NAME,
       applicationVersion: app.getVersion(),
