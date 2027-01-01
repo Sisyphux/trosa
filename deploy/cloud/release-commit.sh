@@ -778,7 +778,8 @@ fi
 HOOK
   chmod 700 "$hooks/pre-push" || exit 1
   export PIN_REF="refs/heads/$TARGET_BRANCH" PIN_BASE="$BASE_SHA" PIN_HEAD="$RELEASE_SHA" PIN_PREVIOUS="$previous"
-  git -c core.hooksPath="$hooks" push --quiet origin "$RELEASE_SHA:refs/heads/$TARGET_BRANCH"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$hooks" \
+    git push --quiet origin "$RELEASE_SHA:refs/heads/$TARGET_BRANCH"
 )
 run_step "推送 release commit 到 GitHub $TARGET_BRANCH" push_pinned_release
 remote_after="$(git ls-remote origin "refs/heads/$TARGET_BRANCH" | awk 'NR == 1 {print $1}')"

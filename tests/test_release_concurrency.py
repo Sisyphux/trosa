@@ -470,10 +470,12 @@ class LocalReleaseContractTests(unittest.TestCase):
 
     def test_push_still_refuses_to_overwrite_concurrent_main_moves(self):
         self.assertNotIn("--force", self.commit_script.split("# Only push a pinned")[1].split("remote_after=")[0])
+        push = 'git push --quiet origin "$RELEASE_SHA:refs/heads/$TARGET_BRANCH"'
         for check in ('git merge-base --is-ancestor "$BASE_SHA" "$RELEASE_SHA"',
                       'git ls-remote --exit-code origin', 'EXPECTED_TREE', 'EXPECTED_BASE'):
-            self.assertLess(self.commit_script.index(check), self.commit_script.index('git -c core.hooksPath="$hooks" push --quiet origin'))
-        self.assertIn('git -c core.hooksPath="$hooks" push --quiet origin "$RELEASE_SHA:refs/heads/$TARGET_BRANCH"', self.commit_script)
+            self.assertLess(self.commit_script.index(check), self.commit_script.index(push))
+        self.assertIn('GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$hooks"', self.commit_script)
+        self.assertIn(push, self.commit_script)
 
     def test_push_rechecks_remote_after_preflight(self):
         chunk = self.commit_script.split("# Only push a pinned", 1)[1].split("\n", 1)[1].split("remote_after=", 1)[0]
