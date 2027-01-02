@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -29,7 +31,7 @@ class ReviewTests(unittest.TestCase):
         proof = self.root / "proof"
         proof.write_text("unittest 3 tests succeeded")
         self.args = SimpleNamespace(action="run", repo=self.root, base="HEAD^", head="HEAD",
-                                    round=1, evidence=proof, previous=None, restart_reason=None)
+                                    round=1, evidence=proof, previous=None, restart_reason=None, ruling=None)
         self.report = dict(covered=["app.py"], risks=list("甲乙丙丁"), evidence="测试通过",
                            important=[], nit=[], preexisting=[], gaps=[], resolved=[], verdict="pass")
 
@@ -41,6 +43,12 @@ class ReviewTests(unittest.TestCase):
         self.git("add", "REVIEW.md", "app.py")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                  "commit", "-qm", "test")
+
+    def ruling(self, tree=None, items=None):
+        path = self.root / "ruling.json"
+        path.write_text(json.dumps(dict(tree=tree or rr.tree(self.root, "HEAD"),
+                                        items=items if items is not None else []), ensure_ascii=False))
+        return path
 
     def test_gate_and_reuse(self):
         with patch.object(rr, "invoke", return_value=self.report) as call:
@@ -65,7 +73,7 @@ class ReviewTests(unittest.TestCase):
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
             payload, seconds, _ = call.call_args.args
-            self.assertEqual(seconds, 120)
+            self.assertEqual(seconds, 300)
             self.assertIn("-new", json.loads(payload)["diff"])
             self.assertNotIn("-old", json.loads(payload)["diff"])
             self.assertEqual(json.loads(payload)["previous_important"], ["app.py:1 bad"])
@@ -207,24 +215,18 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "凭据"):
                 rr.safe_evidence(proof, self.root)
 
-    def test_gaps_records_accumulate_prior(self):
+    def test_gaps_not_in_prior(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report.update(important=["app.py:1 first"], gaps=["缺上下文"])
         with patch.object(rr, "invoke", return_value=self.report):
             with self.assertRaises(ValueError):
                 rr.run(self.args)
         self.commit("fix1")
-        self.report.update(important=["app.py:2 second"], gaps=["缺上下文"], resolved=["已修复"])
-        with patch.object(rr, "invoke", return_value=self.report):
-            with self.assertRaises(ValueError):
-                rr.run(self.args)
-        self.commit("fix2")
-        self.report.update(important=[], gaps=[], resolved=["已修复", "已修复"])
+        self.args.previous, self.args.round = "HEAD^", 2
+        self.report.update(important=[], gaps=["新的缺口"], resolved=["已修复"])
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
-            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"],
-                             ["app.py:1 first", "app.py:2 second"])
-
+            self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 first"])
     def test_completed_descendant_supersedes_prior(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report.update(important=["app.py:1 first"], gaps=["缺上下文"])
@@ -232,22 +234,25 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rr.run(self.args)
         self.commit("fix1")
+        self.args.previous, self.args.round = "HEAD^", 2
         self.report.update(important=[], gaps=[], resolved=["已修复"])
         with patch.object(rr, "invoke", return_value=self.report):
             rr.run(self.args)
         self.commit("fix2")
+        self.args.previous, self.args.round = None, 1
         self.report.update(important=[], gaps=[], resolved=[])
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
             self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], [])
-
     def test_incomplete_record_does_not_hide_blocked_prior(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report.update(important=["app.py:1 first"], gaps=["缺上下文"])
         with patch.object(rr, "invoke", return_value=self.report):
             with self.assertRaises(ValueError):
                 rr.run(self.args)
+        first = self.git("rev-parse", "HEAD")
         self.commit("fix1")
+        self.args.previous, self.args.round = first, 2
         self.report.update(important=[], gaps=[], resolved=["已修复"])
         with patch.object(rr, "invoke", side_effect=subprocess.TimeoutExpired("claude", 900)):
             with self.assertRaisesRegex(ValueError, "超时"):
@@ -257,7 +262,6 @@ class ReviewTests(unittest.TestCase):
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
             self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 first"])
-
     def test_round2_blocked_then_new_commit_carries_prior(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report["important"] = ["app.py:1 first"]
@@ -300,20 +304,19 @@ class ReviewTests(unittest.TestCase):
             rr.run(self.args)
             self.assertEqual(call.call_count, 1)
 
-    def test_block_without_findings_restartable(self):
-        self.report["verdict"] = "block"
+    def test_malformed_report_restartable(self):
+        self.report["covered"] = []
         with patch.object(rr, "invoke", return_value=self.report):
             with self.assertRaises(ValueError):
                 rr.run(self.args)
         folder = next(rr.STORE.iterdir())
         path = folder / (rr.tree(self.root, "HEAD") + ".json")
         self.assertEqual(json.loads(path.read_text())["status"], "incomplete")
-        self.args.restart_reason = "模型未给原因"
-        self.report["verdict"] = "pass"
+        self.args.restart_reason = "模型输出格式错误"
+        self.report["covered"] = ["app.py"]
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
             self.assertEqual(call.call_count, 1)
-
     def test_non_dict_record_ignored(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report.update(important=["app.py:1 bad"], gaps=["缺上下文"])
@@ -323,6 +326,7 @@ class ReviewTests(unittest.TestCase):
         folder = next(rr.STORE.iterdir())
         (folder / ("0" * 40 + ".json")).write_text("[1, 2]")
         self.commit("fixed")
+        self.args.previous, self.args.round = "HEAD^", 2
         self.report.update(important=[], gaps=[], resolved=["已修复"])
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
@@ -332,7 +336,6 @@ class ReviewTests(unittest.TestCase):
         path.write_text("[1, 2]")
         with self.assertRaisesRegex(ValueError, "格式无效"):
             rr.run(self.args)
-
     def test_env_example_allowed_and_generic_markers_not_flagged(self):
         (self.root / ".env.example").write_text("GITHUB_" + "TOKEN=placeholder\noauth_" + "token=abc\n")
         (self.root / ".envrc").write_text("export FOO=bar\n")
@@ -374,6 +377,7 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rr.run(self.args)
         self.commit("fix1")
+        self.args.previous, self.args.round = "HEAD^", 2
         self.report.update(important=[], gaps=[], resolved=["已修复"])
         with patch.object(rr, "invoke", return_value=self.report):
             rr.run(self.args)
@@ -381,11 +385,11 @@ class ReviewTests(unittest.TestCase):
         (self.root / "app.py").write_text("other")
         self.git("add", "app.py")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "side")
+        self.args.previous, self.args.round = None, 1
         self.report.update(important=[], gaps=[], resolved=["已修复"])
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
             self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 first"])
-
     def test_unrelated_task_record_not_carried(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report.update(important=["app.py:1 bad"], gaps=["缺上下文"])
@@ -408,6 +412,7 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rr.run(self.args)
         self.commit("fix1")
+        self.args.previous, self.args.round = "HEAD^", 2
         self.report.update(important=[], gaps=[], resolved=["已修复"])
         with patch.object(rr, "invoke", return_value=self.report):
             rr.run(self.args)
@@ -417,11 +422,11 @@ class ReviewTests(unittest.TestCase):
             d["tool_sha"] = "0" * 64
             f.write_text(json.dumps(d))
         self.commit("fix2")
+        self.args.previous, self.args.round = None, 1
         self.report.update(important=[], gaps=[], resolved=["已修复"])
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
             self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 first"])
-
     def test_invalid_blocked_record_carries_prior(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report.update(important=["app.py:1 bad"], covered=[])
@@ -434,7 +439,7 @@ class ReviewTests(unittest.TestCase):
             rr.run(self.args)
             self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 bad"])
 
-    def test_round2_blocked_with_gaps_carries_prior(self):
+    def test_round2_gaps_pass_and_carry_prior(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report["important"] = ["app.py:1 bad"]
         with patch.object(rr, "invoke", return_value=self.report):
@@ -443,16 +448,9 @@ class ReviewTests(unittest.TestCase):
         self.commit("fix1")
         self.args.previous, self.args.round = "HEAD^", 2
         self.report.update(important=[], gaps=["缺上下文"], resolved=["已修复"])
-        with patch.object(rr, "invoke", return_value=self.report):
-            with self.assertRaises(ValueError):
-                rr.run(self.args)
-        self.commit("fix2")
-        self.args.previous, self.args.round = None, 1
-        self.report.update(important=[], gaps=[], resolved=["已修复"])
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
             self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 bad"])
-
     def test_passed_record_with_failed_check_rerun(self):
         with patch.object(rr, "invoke", return_value=self.report):
             rr.run(self.args)
@@ -653,11 +651,11 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rr.run(self.args)
         self.commit("fixed")
+        self.args.previous, self.args.round = "HEAD^", 2
         self.report.update(important=[], gaps=[], resolved=["已修复"])
         with patch.object(rr, "invoke", return_value=self.report) as call:
             rr.run(self.args)
             self.assertEqual(json.loads(call.call_args.args[0])["previous_important"], ["app.py:1 bad"])
-
     def test_round2_repeat_refused(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report["important"] = ["app.py:1 bad"]
@@ -682,12 +680,13 @@ class ReviewTests(unittest.TestCase):
             rr.validate(dict(self.report, nit=["1", "2", "3", "4"]), ["app.py"], [])
 
     def test_coverage(self):
-        for invalid in (dict(covered=[]), dict(risks=[]), dict(evidence=""), dict(resolved=["x"])):
+        for invalid in (dict(covered=[]), dict(risks=[]), dict(evidence=""), dict(resolved=["x"]),
+                        dict(gaps=["1", "2", "3", "4"])):
             with self.assertRaises(ValueError):
                 rr.validate(dict(self.report, **invalid), ["app.py"], [])
-        for invalid in (dict(important=["x"]), dict(gaps=["x"]), dict(verdict="block")):
-            self.assertFalse(rr.validate(dict(self.report, **invalid), ["app.py"], []))
-
+        self.assertFalse(rr.validate(dict(self.report, important=["x"]), ["app.py"], []))
+        for valid in (dict(gaps=["x"]), dict(verdict="block"), dict(verdict="pass", gaps=["x"])):
+            self.assertTrue(rr.validate(dict(self.report, **valid), ["app.py"], []))
     def test_timeout(self):
         fake = self.root / "claude"
         fake.write_text("""#!/bin/sh
@@ -728,37 +727,32 @@ sleep 60
         with self.assertRaises(ValueError):
             rr.run(self.args)
 
-    def test_closed_gap_does_not_block_next_candidate(self):
+    def test_gap_does_not_block_next_candidate(self):
         self.git("checkout", "-qb", "agent/closed")
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report.update(gaps=["证据"], verdict="block")
         with patch.object(rr, "invoke", return_value=self.report) as invoke:
-            with self.assertRaises(ValueError):
-                rr.run(self.args)
+            rr.run(self.args)
             self.commit("second")
-            self.args.round, self.args.previous = 2, "HEAD^"
-            self.report.update(gaps=[], resolved=["已核实"], verdict="pass")
-            rr.run(self.args)
-            self.commit("third")
-            self.args.round, self.args.previous = 1, None
-            self.report.update(resolved=[])
-            rr.run(self.args)
-            self.assertEqual(invoke.call_count, 3)
-            self.assertEqual(invoke.call_args.args[1], 900)
-            self.assertIn("+third", json.loads(invoke.call_args.args[0])["diff"])
-
-    def test_advanced_base_needs_fresh_full_review(self):
-        self.git("checkout", "-qb", "agent/rebase")
-        self.report.update(gaps=["缺证据"], verdict="block")
-        with patch.object(rr, "invoke", return_value=self.report) as invoke:
-            with self.assertRaises(ValueError):
-                rr.run(self.args)
-            self.commit("advanced")  # HEAD^ now resolves to a different base tree.
-            self.report.update(gaps=[], verdict="pass")
+            self.report.update(gaps=[], resolved=[], verdict="pass")
             rr.run(self.args)
             self.assertEqual(invoke.call_count, 2)
             self.assertEqual(invoke.call_args.args[1], 900)
-
+            self.assertIn("+second", json.loads(invoke.call_args.args[0])["diff"])
+    def test_advanced_base_needs_fresh_full_review(self):
+        self.git("checkout", "-qb", "agent/rebase")
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report["important"] = ["app.py:1 bad"]
+        with patch.object(rr, "invoke", return_value=self.report) as invoke:
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+            self.commit("advanced")
+            self.args.base = self.git("rev-parse", "HEAD^")
+            self.report.update(important=[], verdict="pass")
+            rr.run(self.args)
+            self.assertEqual(invoke.call_count, 2)
+            self.assertEqual(invoke.call_args.args[1], 900)
+            self.assertIn("+advanced", json.loads(invoke.call_args.args[0])["diff"])
     def test_independent_review_locks(self):
         self.git("checkout", "-qb", "agent/one")
         self.args.base = self.git("rev-parse", "HEAD^")
@@ -786,7 +780,7 @@ sleep 60
     def test_task_cannot_reset_rounds_by_committing(self):
         self.git("checkout", "-qb", "agent/task")
         self.args.base = self.git("rev-parse", "HEAD^")
-        self.report.update(gaps=["缺证明"], verdict="block")
+        self.report.update(important=["app.py:1 bad"], verdict="block")
         with patch.object(rr, "invoke", return_value=self.report):
             with self.assertRaises(ValueError):
                 rr.run(self.args)
@@ -801,37 +795,22 @@ sleep 60
             self.args.round = 1
             with self.assertRaisesRegex(ValueError, "两轮仍阻断"):
                 rr.run(self.args)
-
-    def test_supplement_without_commit(self):
+    def test_gaps_pass_without_supplement(self):
         self.report.update(gaps=["缺去重测试"], verdict="block")
-        with patch.object(rr, "invoke", return_value=self.report):
-            with self.assertRaises(ValueError):
-                rr.run(self.args)
-        self.args.previous, self.args.round = "HEAD", 2
-        self.report.update(gaps=[], resolved=["已核验去重"], verdict="pass")
         with patch.object(rr, "invoke", return_value=self.report) as invoke:
             rr.run(self.args)
-            self.assertEqual(invoke.call_args.args[1], 120)
-            self.assertEqual(json.loads(invoke.call_args.args[0])["previous_important"], ["证据缺口 缺去重测试"])
+            self.assertEqual(invoke.call_count, 1)
         self.args.action = "check"
         rr.run(self.args)
-        next(rr.STORE.rglob("*.first")).unlink()
-        with self.assertRaisesRegex(ValueError, "缺少首轮"):
-            rr.run(self.args)
-
-    def test_gap_requires_followup_even_after_commit(self):
+        self.assertEqual(list(rr.STORE.rglob("*.first")), [])
+    def test_gaps_pass_without_followup(self):
         self.args.base = self.git("rev-parse", "HEAD^")
         self.report.update(gaps=["缺上下文"], verdict="block")
-        with patch.object(rr, "invoke", return_value=self.report):
-            with self.assertRaises(ValueError):
-                rr.run(self.args)
-            self.commit("fix")
-            with self.assertRaisesRegex(ValueError, "待核验证据"):
-                rr.run(self.args)
-            self.args.previous, self.args.round = "HEAD^", 2
-            self.report.update(gaps=[], verdict="pass", resolved=["补充上下文"])
+        with patch.object(rr, "invoke", return_value=self.report) as invoke:
             rr.run(self.args)
-
+            self.assertEqual(invoke.call_count, 1)
+            self.args.action = "check"
+            rr.run(self.args)
     def test_no_restart_after_important(self):
         self.report["important"] = ["app.py:1 bad"]
         with patch.object(rr, "invoke", return_value=self.report):
@@ -879,6 +858,118 @@ sleep 60
             path.write_text(json.dumps(record))
             with self.assertRaises(ValueError):
                 rr.run(self.args)
+
+
+    def test_gaps_pass_and_listed(self):
+        self.report.update(gaps=["缺测试源码；影响分页判断"], verdict="block")
+        out = io.StringIO()
+        with patch.object(rr, "invoke", return_value=self.report):
+            with contextlib.redirect_stdout(out):
+                rr.run(self.args)
+        self.assertIn("缺测试源码；影响分页判断", out.getvalue())
+        self.args.action = "check"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rr.run(self.args)
+        self.assertIn("缺测试源码；影响分页判断", out.getvalue())
+
+    def test_ruling_rejects_all_important(self):
+        self.report.update(important=["app.py:1 bad"], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.args.action = "check"
+        self.args.ruling = self.ruling(items=[
+            dict(important="app.py:1 bad", decision="驳回", basis="app.py:1 已核对不会触发")])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rr.run(self.args)
+        self.assertIn("app.py:1 bad", out.getvalue())
+        self.assertIn("app.py:1 已核对不会触发", out.getvalue())
+        record = json.loads(next(rr.STORE.rglob("*.json")).read_text())
+        self.assertEqual(record["status"], "passed")
+        self.assertEqual(record["rulings"]["tree"], rr.tree(self.root, "HEAD"))
+        self.args.ruling = None
+        rr.run(self.args)
+
+    def test_ruling_missing_basis_rejected(self):
+        self.report.update(important=["app.py:1 bad"], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.args.action = "check"
+        self.args.ruling = self.ruling(items=[
+            dict(important="app.py:1 bad", decision="驳回", basis=" ")])
+        with self.assertRaisesRegex(ValueError, "缺少代码依据"):
+            rr.run(self.args)
+        record = json.loads(next(rr.STORE.rglob("*.json")).read_text())
+        self.assertEqual(record["status"], "blocked")
+        self.assertNotIn("rulings", record)
+
+    def test_ruling_item_mismatch_rejected(self):
+        self.report.update(important=["app.py:1 bad"], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.args.action = "check"
+        self.args.ruling = self.ruling(items=[
+            dict(important="app.py:1 other", decision="驳回", basis="依据")])
+        with self.assertRaisesRegex(ValueError, "对不上"):
+            rr.run(self.args)
+
+    def test_ruling_code_changed_rejected(self):
+        self.report.update(important=["app.py:1 bad"], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.args.action = "check"
+        self.args.ruling = self.ruling(tree=rr.tree(self.root, "HEAD^"), items=[
+            dict(important="app.py:1 bad", decision="驳回", basis="依据")])
+        with self.assertRaisesRegex(ValueError, "代码已变"):
+            rr.run(self.args)
+
+    def test_tests_diff_attached(self):
+        (self.root / "tests").mkdir()
+        (self.root / "tests" / "test_sample.py").write_text("def test_x():\n    assert True\n")
+        (self.root / "app.py").write_text("with-tests")
+        self.git("add", "tests/test_sample.py", "app.py")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "tests")
+        self.args.base = self.git("rev-parse", "HEAD^")
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            data = json.loads(call.call_args.args[0])
+            self.assertIn("tests/test_sample.py", data["tests_diff"])
+            self.assertIn("def test_x", data["tests_diff"])
+            self.assertEqual(data["tests_omitted"], [])
+
+    def test_tests_diff_capped_lists_files(self):
+        (self.root / "tests").mkdir()
+        (self.root / "tests" / "test_big.py").write_text("def test_big():\n    x = '" + "a" * 61000 + "'\n")
+        (self.root / "tests" / "test_small.py").write_text("def test_small():\n    assert True\n")
+        (self.root / "app.py").write_text("with-big-tests")
+        self.git("add", "tests/test_big.py", "tests/test_small.py", "app.py")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "bigtests")
+        self.args.base = self.git("rev-parse", "HEAD^")
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            data = json.loads(call.call_args.args[0])
+            self.assertIn("tests/test_small.py", data["tests_diff"])
+            self.assertNotIn("tests/test_big.py", data["tests_diff"])
+            self.assertEqual(data["tests_omitted"], ["tests/test_big.py"])
+            self.assertLessEqual(len(data["tests_diff"].encode()), 60000)
+
+    def test_tests_diff_secret_refused(self):
+        (self.root / "tests").mkdir()
+        (self.root / "tests" / "test_secret.py").write_text(
+            "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nabc\n")
+        (self.root / "app.py").write_text("with-secret-test")
+        self.git("add", "tests/test_secret.py", "app.py")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "secrettest")
+        self.args.base = self.git("rev-parse", "HEAD^")
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            with self.assertRaisesRegex(ValueError, "测试差异疑似包含凭据"):
+                rr.run(self.args)
+            self.assertEqual(call.call_count, 0)
 
     def test_stream_events(self):
         fake = self.root / "claude"
