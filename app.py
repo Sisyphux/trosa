@@ -1520,6 +1520,17 @@ def _canonical_account_id(conn, customer_id, user=None, for_update=False):
     return row['account_id'] if row else None
 
 
+def _transfer_request_hash(owner, customer_id, to_user, expected_account_id, *, legacy=False):
+    payload = {
+        'owner': owner,
+        'customer_id': int(customer_id),
+        'to_user': to_user,
+    }
+    if not legacy:
+        payload['expected_account_id'] = expected_account_id
+    return hashlib.sha256(json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(',', ':'),
+    ).encode('utf-8')).hexdigest()
 
 
 def _agent_gateway_receipt_read(conn, action, idempotency_key, user=None):
@@ -18699,10 +18710,8 @@ def transfer_customer_owner(customer_id):
     elif to_user == g.current_user:
         return jsonify({'error': '目标负责人不能是当前负责人'}), 400
     owner = from_user if acting_as_admin else str(g.current_user)
-    request_hash = hashlib.sha256(json.dumps({
-        'owner': owner, 'customer_id': int(customer_id), 'to_user': to_user,
-        'expected_account_id': expected_account_id,
-    }, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
+    request_hash = _transfer_request_hash(owner, customer_id, to_user, expected_account_id)
+    legacy_request_hash = _transfer_request_hash(owner, customer_id, to_user, '', legacy=True)
     receipt_action = 'customer_transfer' if idempotency_key else 'customer_transfer_auto'
     receipt_key = idempotency_key or f'{int(customer_id)}:{to_user}'
     try:
@@ -18710,8 +18719,31 @@ def transfer_customer_owner(customer_id):
         try:
             receipt = _agent_gateway_receipt_read(conn, receipt_action, receipt_key, user=owner)
             if receipt:
-                if receipt['request_sha256'] != request_hash:
+                receipt_response = json.loads(receipt['response_json'])
+                stored_hash = str(receipt.get('request_sha256') or '')
+                verified = stored_hash == request_hash
+                if not verified:
+                    moved_id = receipt_response.get('customer_id') if isinstance(receipt_response, dict) else None
+                    moved_account = None
+                    if moved_id not in (None, ''):
+                        try:
+                            moved_account = _canonical_account_id(conn, int(moved_id), user=to_user)
+                        except (TypeError, ValueError):
+                            moved_account = None
+                    if moved_account is not None:
+                        moved_text = str(moved_account)
+                        if stored_hash == _transfer_request_hash(owner, customer_id, to_user, moved_text):
+                            verified = not expected_account_id or expected_account_id == moved_text
+                        elif stored_hash == legacy_request_hash:
+                            verified = not expected_account_id or expected_account_id == moved_text
+                    if not verified and not expected_account_id and stored_hash in (
+                            legacy_request_hash,
+                            _transfer_request_hash(owner, customer_id, to_user, '')):
+                        verified = True
+                if not verified:
                     if idempotency_key:
+                        if not expected_account_id:
+                            raise CrmWriteError('缺少客户身份标识，请刷新客户列表后重试', 400)
                         raise CrmWriteError('幂等键已用于其他转交请求', 409)
                     current_account = _canonical_account_id(conn, int(customer_id), user=owner)
                     if not expected_account_id or str(current_account) != expected_account_id:
@@ -18726,18 +18758,18 @@ def transfer_customer_owner(customer_id):
                         )
                     conn.rollback()
                     conn.close()
-                    return jsonify(json.loads(receipt['response_json']))
-            if acting_as_admin and not expected_account_id:
-                raise CrmWriteError('缺少客户身份标识，请刷新客户列表后重试', 400)
+                    return jsonify(receipt_response)
             current_account = _canonical_account_id(
                 conn, int(customer_id), user=owner, for_update=True)
-            if expected_account_id and (current_account is None or str(current_account) != expected_account_id):
-                raise CrmWriteError(
-                    '客户列表已变化，该编号已属于其他客户，请刷新客户列表后重试', 409)
             row = _customer_record(conn, customer_id)
             if not row:
                 conn.close()
                 return jsonify({'error': '客户不存在'}), 404
+            if not expected_account_id:
+                raise CrmWriteError('缺少客户身份标识，请刷新客户列表后重试', 400)
+            if current_account is None or str(current_account) != expected_account_id:
+                raise CrmWriteError(
+                    '客户列表已变化，该编号已属于其他客户，请刷新客户列表后重试', 409)
             old_legacy_map = _capture_legacy_transfer_map(conn)
             new_customer_id = _transfer_customer(conn, customer_id=customer_id, to_user=to_user)
             legacy_map = _remap_legacy_transfer_map(conn, old_legacy_map, to_user)

@@ -169,7 +169,13 @@ class TeamMemoryPostgresTest(unittest.TestCase):
                          ['客户主要做透明板'])
         self.assertEqual([item['id'] for item in before['member_habits']], [habit_id])
 
-        moved = hamid.post(f'/api/customers/{customer_id}/transfer', json={'to_user': 'amy'})
+        summary = hamid.get(f'/api/customers/{customer_id}/summary')
+        self.assertEqual(summary.status_code, 200, summary.get_data(as_text=True))
+        expected_account_id = str(summary.get_json().get('account_id') or '')
+        self.assertTrue(expected_account_id, 'member customer detail must expose account_id')
+        moved = hamid.post(
+            f'/api/customers/{customer_id}/transfer',
+            json={'to_user': 'amy', 'expected_account_id': expected_account_id})
         self.assertEqual(moved.status_code, 200, moved.get_data(as_text=True))
         new_customer_id = int(moved.get_json()['customer_id'])
 

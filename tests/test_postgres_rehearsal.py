@@ -1618,6 +1618,161 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
             "AND action='customer_transfer' AND idempotency_key IN (?, ?)",
             (fixture['old_key'], fresh_key)).fetchone()[0], 2)
 
+    def _member_customer_account(self, member, customer_id):
+        row = self.connection.execute(
+            '''SELECT account_id FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id=? AND legacy_customer_id=?''',
+            (member, customer_id)).fetchone()
+        return str(row['account_id']) if row else None
+
+    def _transfer_receipt_snapshot(self, owner='amy'):
+        rows = self.connection.execute(
+            '''SELECT action, idempotency_key, request_sha256,
+                      response_json::text AS response_json
+                 FROM audit.agent_gateway_idempotency
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id=?
+                  AND action IN ('customer_transfer', 'customer_transfer_auto')
+                ORDER BY action, idempotency_key''', (owner,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def _prepare_self_reused_identity_fixture(self):
+        import db
+        import trosa_domain
+
+        module = self._app_module()
+        module.schedule_safety_backup = lambda *_args, **_kwargs: None
+        module.refresh_users_registry()
+        suffix = uuid.uuid4().hex[:6]
+        name = 'Self Stable Identity ' + suffix
+        company = '本人稳定身份公司 ' + suffix
+        old_cid, old_account = self._transfer_profile_customer(
+            'amy', name=name, company=company, tag='S')
+        amy = self._login_client(module, 'amy')
+        listed = amy.get('/api/customers', query_string={'search': name})
+        self.assertEqual(listed.status_code, 200, listed.get_data(as_text=True))
+        listed_row = next((row for row in listed.get_json()['customers']
+                           if int(row['id']) == old_cid), None)
+        self.assertIsNotNone(listed_row, 'member customer list should include the customer')
+        self.assertEqual(str(listed_row.get('account_id') or ''), old_account)
+        summary = amy.get(f'/api/customers/{old_cid}/summary')
+        self.assertEqual(summary.status_code, 200, summary.get_data(as_text=True))
+        self.assertEqual(str(summary.get_json().get('account_id') or ''), old_account)
+
+        setup_key = '005a-self-setup-' + suffix
+        moved = amy.post(
+            f'/api/customers/{old_cid}/transfer',
+            json={'to_user': 'hamid', 'idempotency_key': setup_key,
+                  'expected_account_id': old_account})
+        self.assertEqual(moved.status_code, 200, moved.get_data(as_text=True))
+        new_cid, new_account = self._transfer_profile_customer(
+            'amy', name=name, company=company, tag='T')
+        self.assertEqual(new_cid, old_cid)
+        self.assertNotEqual(new_account, old_account)
+        return {
+            'amy': amy, 'suffix': suffix, 'old_cid': old_cid,
+            'old_account': old_account, 'new_account': new_account,
+            'setup_key': setup_key,
+        }
+
+    def test_self_transfer_reused_id_missing_identity_rejected_without_changes(self):
+        fixture = self._prepare_self_reused_identity_fixture()
+        receipts_before = self._transfer_receipt_snapshot()
+        key = '005a-self-missing-' + fixture['suffix']
+        response = fixture['amy'].post(
+            f"/api/customers/{fixture['old_cid']}/transfer",
+            json={'to_user': 'kelley', 'idempotency_key': key})
+        self.assertEqual(response.status_code, 400, response.get_data(as_text=True))
+        message = response.get_json().get('error', '')
+        self.assertIn('客户身份标识', message)
+        self.assertIn('刷新', message)
+        self.assertEqual(
+            self._amy_customer_account(fixture['old_cid']), fixture['new_account'])
+        self.assertIsNone(self.connection.execute(
+            '''SELECT 1 FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='kelley' AND account_id=?''',
+            (fixture['new_account'],)).fetchone())
+        self.assertEqual(self._transfer_receipt_snapshot(), receipts_before)
+
+    def test_self_transfer_reused_id_old_identity_rejected_without_changes(self):
+        fixture = self._prepare_self_reused_identity_fixture()
+        receipts_before = self._transfer_receipt_snapshot()
+        key = '005a-self-old-' + fixture['suffix']
+        response = fixture['amy'].post(
+            f"/api/customers/{fixture['old_cid']}/transfer",
+            json={'to_user': 'kelley', 'idempotency_key': key,
+                  'expected_account_id': fixture['old_account']})
+        self.assertEqual(response.status_code, 409, response.get_data(as_text=True))
+        self.assertIn('刷新客户列表', response.get_json().get('error', ''))
+        self.assertEqual(
+            self._amy_customer_account(fixture['old_cid']), fixture['new_account'])
+        self.assertIsNone(self.connection.execute(
+            '''SELECT 1 FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='kelley' AND account_id=?''',
+            (fixture['new_account'],)).fetchone())
+        self.assertEqual(self._transfer_receipt_snapshot(), receipts_before)
+
+    def test_self_transfer_reused_id_new_identity_moves_customer(self):
+        fixture = self._prepare_self_reused_identity_fixture()
+        key = '005a-self-new-' + fixture['suffix']
+        response = fixture['amy'].post(
+            f"/api/customers/{fixture['old_cid']}/transfer",
+            json={'to_user': 'kelley', 'idempotency_key': key,
+                  'expected_account_id': fixture['new_account']})
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        moved_cid = int(response.get_json()['customer_id'])
+        self.assertEqual(
+            self._member_customer_account('kelley', moved_cid),
+            fixture['new_account'])
+        self.assertIsNone(self._amy_customer_account(fixture['old_cid']))
+        receipt_keys = {
+            (row['action'], row['idempotency_key'])
+            for row in self._transfer_receipt_snapshot()
+        }
+        self.assertIn(('customer_transfer', key), receipt_keys)
+        self.assertIn(
+            ('customer_transfer_auto', f"{fixture['old_cid']}:kelley"), receipt_keys)
+
+    def test_self_transfer_same_key_replay_returns_original_receipt(self):
+        fixture = self._prepare_self_reused_identity_fixture()
+        key = '005a-self-replay-' + fixture['suffix']
+        body = {
+            'to_user': 'kelley', 'idempotency_key': key,
+            'expected_account_id': fixture['new_account'],
+        }
+        first = fixture['amy'].post(
+            f"/api/customers/{fixture['old_cid']}/transfer", json=body)
+        self.assertEqual(first.status_code, 200, first.get_data(as_text=True))
+        first_json = first.get_json()
+        receipts_after_first = self._transfer_receipt_snapshot()
+        replay = fixture['amy'].post(
+            f"/api/customers/{fixture['old_cid']}/transfer", json=body)
+        self.assertEqual((replay.status_code, replay.get_json()), (200, first_json))
+        self.assertEqual(self._transfer_receipt_snapshot(), receipts_after_first)
+        self.assertEqual(
+            self.connection.execute(
+                '''SELECT count(*) FROM trosa.account_legacy_refs
+                    WHERE organization_id=trosa.compat_org_id()
+                      AND legacy_user_id='kelley' AND account_id=?''',
+                (fixture['new_account'],)).fetchone()[0], 1)
+        self.assertIsNone(self._amy_customer_account(fixture['old_cid']))
+        replay_without_identity = fixture['amy'].post(
+            f"/api/customers/{fixture['old_cid']}/transfer",
+            json={'to_user': 'kelley', 'idempotency_key': key})
+        self.assertEqual(
+            (replay_without_identity.status_code, replay_without_identity.get_json()),
+            (200, first_json))
+        self.assertEqual(self._transfer_receipt_snapshot(), receipts_after_first)
+        self.assertEqual(
+            self.connection.execute(
+                '''SELECT count(*) FROM trosa.account_legacy_refs
+                    WHERE organization_id=trosa.compat_org_id()
+                      AND legacy_user_id='kelley' AND account_id=?''',
+                (fixture['new_account'],)).fetchone()[0], 1)
+
     def test_transfer_midflight_failure_rolls_back_and_retry_succeeds(self):
         import db
         import trosa_domain
