@@ -4474,7 +4474,7 @@ class InboxRenderRegressionTest(unittest.TestCase):
 
 
 class DesktopLetterAssignRegressionTest(unittest.TestCase):
-    """桌面单封来信快捷归属：双契约、预检、幂等、409 code 与结果未知处理。"""
+    """桌面单封来信快捷归属：双契约、预检、幂等、409 code、结果未知与重试态恢复。"""
 
     def test_desktop_letter_assign_contract_and_loop_guards(self):
         source = (ROOT / 'app' / 'static' / 'app-inbox.js').read_text(encoding='utf-8')
@@ -4493,6 +4493,14 @@ class DesktopLetterAssignRegressionTest(unittest.TestCase):
         mark_unknown = module[start:end]
         self.assertIn('if (options.autoVerify && !state.autoVerifyUsed)', mark_unknown)
         self.assertNotIn('verifyDesktopInboxAssign(state, {});', mark_unknown)
+        self.assertIn('function clearDesktopInboxAssignRetry', module)
+        self.assertIn("assignState.status === 'retry' && Number(assignState.customerId) !== Number(assign.customerId)", module)
+        self.assertNotIn('var actionDisabled = (assignBusy || assignUnknown)', module)
+        self.assertIn("var actionDisabled = (assignBusy || (assignState && assignState.status === 'unknown')) ? ' disabled' : '';", module)
+        self.assertGreaterEqual(
+            module.count('if (clearDesktopInboxAssignRetry(questionId)) refreshDesktopInboxLetterView(Number(questionId));'),
+            2,
+        )
 
     def test_desktop_letter_assign_invariants(self):
         harness = ROOT / 'tests' / 'support' / 'desktop_letter_assign_check.cjs'

@@ -2,7 +2,7 @@
   "label": "after-old-service",
   "url": "http://127.0.0.1:18191",
   "mode": "expect-degraded",
-  "generatedAt": "2027-01-02T04:45:28.214Z",
+  "generatedAt": "2027-01-02T06:09:24.339Z",
   "checks": [
     {
       "id": "degraded-contract-missing",
@@ -50,13 +50,15 @@
         "hasCard": true,
         "isLetter": true,
         "isRegularCard": false,
-        "sender": "Buyer A1 <buyer-a1-5128401@example.com>",
+        "sender": "Buyer A1 <buyer-a1-0164892@example.com>",
         "tag": "待归属",
-        "bodyText": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-5128401@example.com> REF-A1-5128401 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
+        "bodyText": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-0164892@example.com> REF-A1-0164892 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
         "suggestText": "",
         "assignState": "",
         "assignText": "",
         "assignDisabled": false,
+        "archiveDisabled": false,
+        "recordDisabled": false,
         "manualUndoText": "",
         "recordText": "选客户",
         "archiveText": "归档",
@@ -80,13 +82,13 @@
             "visible": true
           }
         ],
-        "cardText": "Buyer A1 <buyer-a1-5128401@example.com>待归属4月2日2026-04-02 09:00:00 · Buyer A1 <buyer-a1-5128401@example.com> REF-A1-5128401 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。归档选客户"
+        "cardText": "Buyer A1 <buyer-a1-0164892@example.com>待归属4月2日2026-04-02 09:00:00 · Buyer A1 <buyer-a1-0164892@example.com> REF-A1-0164892 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。归档选客户"
       },
       "tasksProbe": {
         "next_task": {
           "completed_at": "",
-          "content": "到期待办 A 5128401",
-          "created_at": "2027-01-02 12:45:31",
+          "content": "到期待办 A 0164892",
+          "created_at": "2027-01-02 14:09:27",
           "customer_id": 1,
           "id": 1,
           "is_done": 0,
@@ -94,13 +96,13 @@
           "remind_date": "2026-04-01",
           "reminder_type": "follow_up",
           "source_activity_id": null,
-          "title": "到期待办 A 5128401"
+          "title": "到期待办 A 0164892"
         },
         "tasks": [
           {
             "completed_at": "",
-            "content": "到期待办 A 5128401",
-            "created_at": "2027-01-02 12:45:31",
+            "content": "到期待办 A 0164892",
+            "created_at": "2027-01-02 14:09:27",
             "customer_id": 1,
             "id": 1,
             "is_done": 0,
@@ -108,7 +110,7 @@
             "remind_date": "2026-04-01",
             "reminder_type": "follow_up",
             "source_activity_id": null,
-            "title": "到期待办 A 5128401"
+            "title": "到期待办 A 0164892"
           }
         ]
       },
@@ -117,10 +119,10 @@
         "business_role": "",
         "business_stage": "",
         "completed_at": "",
-        "content": "到期待办 A 5128401",
+        "content": "到期待办 A 0164892",
         "country": "Spain",
-        "created_at": "2027-01-02 12:45:31",
-        "customer_company": "虚构亚克力采购 A 5128401",
+        "created_at": "2027-01-02 14:09:27",
+        "customer_company": "虚构亚克力采购 A 0164892",
         "customer_id": 1,
         "customer_name": "Ana",
         "id": 1,
@@ -131,8 +133,8 @@
         "remind_date": "2026-04-01",
         "reminder_type": "follow_up",
         "source_activity_id": null,
-        "title": "到期待办 A 5128401",
-        "updated_at": "2027-01-02 12:45:31"
+        "title": "到期待办 A 0164892",
+        "updated_at": "2027-01-02 14:09:27"
       }
     }
   },

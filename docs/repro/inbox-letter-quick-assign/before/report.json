@@ -2,13 +2,13 @@
   "label": "before",
   "url": "http://127.0.0.1:18190",
   "mode": "expect-quick",
-  "generatedAt": "2027-01-02T04:45:13.504Z",
+  "generatedAt": "2027-01-02T06:09:46.437Z",
   "checks": [
     {
       "id": "letter-view",
       "title": "桌面待归属单封来信进入单封信件视图",
       "pass": false,
-      "detail": "基线显示普通卡（无 .inbox-letter）：这可能属于 虚构亚克力采购 A 5114008，请确认归属系统无法从发件邮箱唯一确定客户，也不会自动把沟通写到错误客户名下。证据012026-04-02 09:00:00 · Buyer A1 <buyer-a1-5114008@example.com> REF-A1-5114008 想采购 5mm 透明亚克力板 20"
+      "detail": "基线显示普通卡（无 .inbox-letter）：这可能属于 虚构亚克力采购 A 0186631，请确认归属系统无法从发件邮箱唯一确定客户，也不会自动把沟通写到错误客户名下。证据012026-04-02 09:00:00 · Buyer A1 <buyer-a1-0186631@example.com> REF-A1-0186631 想采购 5mm 透明亚克力板 20"
     },
     {
       "id": "letter-suggestion",
@@ -38,7 +38,7 @@
         "idempotencyKey": "",
         "contentType": "application/json",
         "body": {
-          "activity_content": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-5114008@example.com>\nREF-A1-5114008 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
+          "activity_content": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-0186631@example.com>\nREF-A1-0186631 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
           "activity_result": "",
           "activity_type": "email",
           "direction": "inbound",
@@ -47,7 +47,7 @@
           "inbox_item_id": 1,
           "contact_id": null
         },
-        "at": "2027-01-02T04:45:26.469Z"
+        "at": "2027-01-02T06:09:58.915Z"
       }
     ]
   },
@@ -59,20 +59,20 @@
       "A1": {
         "key": "A1",
         "itemId": 1,
-        "email": "buyer-a1-5114008@example.com",
+        "email": "buyer-a1-0186631@example.com",
         "contactId": 1,
-        "body": "REF-A1-5114008 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
+        "body": "REF-A1-0186631 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
         "date": "2026-04-02",
-        "token": "REF-A1-5114008"
+        "token": "REF-A1-0186631"
       },
       "B1": {
         "key": "B1",
         "itemId": 2,
-        "email": "buyer-b1-5114008@example.com",
+        "email": "buyer-b1-0186631@example.com",
         "contactId": 2,
-        "body": "REF-B1-5114008 需要 3mm 透明亚克力板 100 张，请报价。",
+        "body": "REF-B1-0186631 需要 3mm 透明亚克力板 100 张，请报价。",
         "date": "2026-04-03",
-        "token": "REF-B1-5114008"
+        "token": "REF-B1-0186631"
       }
     },
     "mainBefore": {
@@ -86,6 +86,8 @@
       "assignState": "",
       "assignText": "",
       "assignDisabled": false,
+      "archiveDisabled": false,
+      "recordDisabled": false,
       "manualUndoText": "",
       "recordText": "",
       "archiveText": "",
@@ -98,7 +100,7 @@
         },
         {
           "cls": "btn btn-sm btn-primary",
-          "text": "归到 虚构亚克力采购 A 5114008",
+          "text": "归到 虚构亚克力采购 A 0186631",
           "disabled": false,
           "visible": true
         },
@@ -115,13 +117,13 @@
           "visible": true
         }
       ],
-      "cardText": "这可能属于 虚构亚克力采购 A 5114008，请确认归属系统无法从发件邮箱唯一确定客户，也不会自动把沟通写到错误客户名下。证据012026-04-02 09:00:00 · Buyer A1 <buyer-a1-5114008@example.com> REF-A1-5114008 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。Gmail归到 虚构亚克力采购 A 5114008选择其他客户并记录不是客户沟通AI 建议可能归属 虚构亚克力采购 A 5114008（依据：发件邮箱）。归属需要你确认后才会记录。记录人工回答并关闭这组证据。不会自动发送邮件、报价或作出价格、交期承诺。"
+      "cardText": "这可能属于 虚构亚克力采购 A 0186631，请确认归属系统无法从发件邮箱唯一确定客户，也不会自动把沟通写到错误客户名下。证据012026-04-02 09:00:00 · Buyer A1 <buyer-a1-0186631@example.com> REF-A1-0186631 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。Gmail归到 虚构亚克力采购 A 0186631选择其他客户并记录不是客户沟通AI 建议可能归属 虚构亚克力采购 A 0186631（依据：发件邮箱）。归属需要你确认后才会记录。记录人工回答并关闭这组证据。不会自动发送邮件、报价或作出价格、交期承诺。"
     },
     "mainContractProbe": {
       "next_task": {
         "completed_at": "",
-        "content": "到期待办 A 5114008",
-        "created_at": "2027-01-02 12:45:16",
+        "content": "到期待办 A 0186631",
+        "created_at": "2027-01-02 14:09:49",
         "customer_id": 1,
         "id": 1,
         "is_done": 0,
@@ -129,13 +131,13 @@
         "remind_date": "2026-04-01",
         "reminder_type": "follow_up",
         "source_activity_id": null,
-        "title": "到期待办 A 5114008"
+        "title": "到期待办 A 0186631"
       },
       "tasks": [
         {
           "completed_at": "",
-          "content": "到期待办 A 5114008",
-          "created_at": "2027-01-02 12:45:16",
+          "content": "到期待办 A 0186631",
+          "created_at": "2027-01-02 14:09:49",
           "customer_id": 1,
           "id": 1,
           "is_done": 0,
@@ -143,20 +145,20 @@
           "remind_date": "2026-04-01",
           "reminder_type": "follow_up",
           "source_activity_id": null,
-          "title": "到期待办 A 5114008"
+          "title": "到期待办 A 0186631"
         }
       ]
     },
     "beforeBaseline": {
       "oldQuickButtonPresent": true,
-      "oldQuickButtonText": "归到 虚构亚克力采购 A 5114008",
+      "oldQuickButtonText": "归到 虚构亚克力采购 A 0186631",
       "request": {
         "method": "POST",
         "path": "/api/customers/1/follow_history",
         "idempotencyKey": "",
         "contentType": "application/json",
         "body": {
-          "activity_content": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-5114008@example.com>\nREF-A1-5114008 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
+          "activity_content": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-0186631@example.com>\nREF-A1-0186631 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
           "activity_result": "",
           "activity_type": "email",
           "direction": "inbound",
@@ -165,7 +167,7 @@
           "inbox_item_id": 1,
           "contact_id": null
         },
-        "at": "2027-01-02T04:45:26.469Z"
+        "at": "2027-01-02T06:09:58.915Z"
       },
       "requestHasCompleteTaskId": false,
       "requestHasIdempotencyKey": false,

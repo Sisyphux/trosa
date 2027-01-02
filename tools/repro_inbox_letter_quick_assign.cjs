@@ -294,6 +294,8 @@ async function runScenario(browser, options, outDir, report) {
         assignState: (letter && letter.querySelector('.inbox-letter-decide')?.dataset.assignState || ''),
         assignText: (letter && letter.querySelector('.inbox-assign-btn')?.textContent || '').trim(),
         assignDisabled: !!(letter && letter.querySelector('.inbox-assign-btn')?.disabled),
+        archiveDisabled: !!(letter && letter.querySelector('.inbox-quiet-action')?.disabled),
+        recordDisabled: !!(letter && letter.querySelector('.inbox-record-btn')?.disabled),
         manualUndoText: (letter && letter.querySelector('.inbox-assign-undo-btn')?.textContent || '').trim(),
         recordText: (letter && letter.querySelector('.inbox-record-btn')?.textContent || '').trim(),
         archiveText: (letter && letter.querySelector('.inbox-quiet-action')?.textContent || '').trim(),
@@ -818,6 +820,7 @@ async function runScenario(browser, options, outDir, report) {
       offlineRetryState && offlineWrites === 1 && retrySnap.isLetter &&
         /上次提交未写入，可重试/.test(retrySnap.suggestText) &&
         retrySnap.assignText === '重试归属' && !retrySnap.assignDisabled &&
+        !retrySnap.archiveDisabled && !retrySnap.recordDisabled &&
         !(await toastTexts()).some((text) => /已归到/.test(text)) &&
         (await followRows(A)).filter((row) => String(row.content || '').includes(`REF-A9-${runTag}`)).length === 0 &&
         (await inboxSnapshot()).items.some((item) => Number(item.id) === A9.itemId),
@@ -835,6 +838,234 @@ async function runScenario(browser, options, outDir, report) {
         !!offlineRow && followAfterOffline.filter((row) => String(row.content || '').includes(`REF-A9-${runTag}`)).length === 1 &&
         String(offlineRow.source_reference || '') === 'idem:' + offlinePosts[0].idempotencyKey,
       `POST 数=${offlinePosts.length}；key=${offlinePosts.map((entry) => entry.idempotencyKey).join(' / ')}`);
+
+    // ---- 8b. Retry state restores archive/choose: choosing B writes only B ----
+    const A22 = await seedCapture(A, 'A22', '2026-04-08 08:30:00', `REF-A22-${runTag} 想采购 5mm 透明亚克力板 31 张，请报价。`);
+    await refreshInbox();
+    await openRow(A22.itemId);
+    await waitForAssignButton(5000);
+    await clearTransient();
+    const retryChooseBefore = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length;
+    const retryChooseFailHandler = async (route) => { await route.abort('failed'); };
+    await page.route('**/api/customers/*/follow_history', retryChooseFailHandler);
+    await page.click('#dialogueThreadPane .inbox-assign-btn');
+    const retryChooseState = await waitForText('上次提交未写入，可重试', 6000);
+    await page.waitForTimeout(350);
+    const retryChooseSnap = await letterSnapshot(A22.itemId);
+    check('retry-restores-archive-and-choose', '断网重试态恢复归档与选客户，按钮可点击',
+      retryChooseState && retryChooseSnap.isLetter &&
+        /上次提交未写入，可重试/.test(retryChooseSnap.suggestText) &&
+        retryChooseSnap.assignText === '重试归属' && !retryChooseSnap.assignDisabled &&
+        !retryChooseSnap.archiveDisabled && !retryChooseSnap.recordDisabled,
+      `状态=${retryChooseSnap.suggestText}；归档禁用=${retryChooseSnap.archiveDisabled}；选客户禁用=${retryChooseSnap.recordDisabled}`);
+    await shot('09-retry-state-actions-enabled.png');
+    await page.unroute('**/api/customers/*/follow_history', retryChooseFailHandler);
+    const followABeforeChooseB = await followRows(A);
+    const followBBeforeChooseB = await followRows(B);
+    let retryPickedCustomer = '';
+    let retryChooseStatus = 0;
+    let retryChoosePath = '';
+    let retryChoosePosts = [];
+    if (!retryChooseSnap.recordDisabled) {
+      await page.click('#dialogueThreadPane .inbox-record-btn');
+      await page.waitForSelector('#inboxReplyModal', { state: 'visible', timeout: 5000 });
+      await page.fill('#inboxReplyCustomerSearch', `虚构包装 B ${runTag}`);
+      await page.waitForSelector('#inboxReplyCustomerResults .customer-picker-option', { timeout: 5000 });
+      await page.click('#inboxReplyCustomerResults .customer-picker-option');
+      await page.waitForTimeout(250);
+      retryPickedCustomer = await page.inputValue('#inboxReplyCustomer');
+      await shot('10-retry-choose-b-modal.png');
+      const retryChooseResponsePromise = page.waitForResponse((response) => response.request().method() === 'POST' && /\/follow_history$/.test(pathOf(response.url())));
+      await page.click('#saveInboxReplyButton');
+      const retryChooseResponse = await retryChooseResponsePromise;
+      retryChooseStatus = retryChooseResponse.status();
+      retryChoosePath = pathOf(retryChooseResponse.url());
+      await page.waitForTimeout(900);
+      retryChoosePosts = requests.filter((entry) => /\/follow_history$/.test(entry.path)).slice(retryChooseBefore);
+    }
+    const followAAfterChooseB = await followRows(A);
+    const followBAfterChooseB = await followRows(B);
+    const retryAPosts = retryChoosePosts.filter((entry) => entry.path === `/api/customers/${A}/follow_history`);
+    const retryBPosts = retryChoosePosts.filter((entry) => entry.path === `/api/customers/${B}/follow_history`);
+    const inboxAfterRetryChoose = await inboxSnapshot();
+    check('retry-choose-b-writes-only-b', '断网→重试态→改选 B：只写入 B，A 零写入',
+      !retryChooseSnap.recordDisabled && Number(retryPickedCustomer) === B &&
+        retryChoosePath === `/api/customers/${B}/follow_history` && retryChooseStatus === 200 &&
+        retryAPosts.length === 1 && retryBPosts.length === 1 &&
+        followAAfterChooseB.length === followABeforeChooseB.length &&
+        !followAAfterChooseB.some((row) => String(row.content || '').includes(`REF-A22-${runTag}`)) &&
+        followBAfterChooseB.filter((row) => String(row.content || '').includes(`REF-A22-${runTag}`)).length === 1 &&
+        !inboxAfterRetryChoose.items.some((item) => Number(item.id) === A22.itemId) &&
+        !(await toastTexts()).some((text) => /已归到/.test(text)),
+      `目标=${retryPickedCustomer || '未选'}（B=${B}）；A POST=${retryAPosts.length}；B POST=${retryBPosts.length}；A 时间线 ${followABeforeChooseB.length}→${followAAfterChooseB.length}；B 含该记录=${followBAfterChooseB.some((row) => String(row.content || '').includes(`REF-A22-${runTag}`))}`);
+
+    // ---- 8c. Retry state allows archiving: zero timeline write ----
+    const A23 = await seedCapture(A, 'A23', '2026-04-08 08:45:00', `REF-A23-${runTag} 只是广告通知，不需要记录。`);
+    await refreshInbox();
+    await openRow(A23.itemId);
+    await waitForAssignButton(5000);
+    await clearTransient();
+    const retryArchiveBefore = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length;
+    const retryArchiveFailHandler = async (route) => { await route.abort('failed'); };
+    await page.route('**/api/customers/*/follow_history', retryArchiveFailHandler);
+    await page.click('#dialogueThreadPane .inbox-assign-btn');
+    const retryArchiveState = await waitForText('上次提交未写入，可重试', 6000);
+    await page.waitForTimeout(350);
+    const retryArchiveSnap = await letterSnapshot(A23.itemId);
+    await page.unroute('**/api/customers/*/follow_history', retryArchiveFailHandler);
+    let retryArchiveDecide = null;
+    let retryArchivePostsAfter = 0;
+    if (!retryArchiveSnap.archiveDisabled) {
+      await page.click('#dialogueThreadPane .inbox-quiet-action');
+      await page.waitForSelector('#appDialogModal', { state: 'visible', timeout: 5000 });
+      await page.click('#appDialogSubmit');
+      const retryArchiveDone = await waitForText('已归档', 5000);
+      await page.waitForTimeout(700);
+      retryArchivePostsAfter = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length - retryArchiveBefore;
+      const decideEntry = requests.filter((entry) => entry.path === `/api/inbox/${A23.itemId}/decide`).pop() || null;
+      retryArchiveDecide = decideEntry ? { body: decideEntry.body, done: retryArchiveDone } : null;
+    }
+    const followAAfterRetryArchive = await followRows(A);
+    const inboxAfterRetryArchive = await inboxSnapshot();
+    check('retry-archive-zero-timeline', '断网→重试态→归档：只关闭来信，时间线零写入',
+      retryArchiveState && !retryArchiveSnap.archiveDisabled &&
+        !!retryArchiveDecide && retryArchiveDecide.done && retryArchiveDecide.body && retryArchiveDecide.body.decision === 'archive' &&
+        retryArchivePostsAfter === 1 &&
+        !followAAfterRetryArchive.some((row) => String(row.content || '').includes(`REF-A23-${runTag}`)) &&
+        !inboxAfterRetryArchive.items.some((item) => Number(item.id) === A23.itemId),
+      `归档按钮禁用=${retryArchiveSnap.archiveDisabled}；decide=${JSON.stringify(retryArchiveDecide && retryArchiveDecide.body)}；follow_history 总数=${retryArchivePostsAfter}（仅失败首试）；时间线含该记录=${followAAfterRetryArchive.some((row) => String(row.content || '').includes(`REF-A23-${runTag}`))}`);
+
+    // ---- 8d. Suggestion changes A -> B while in retry: old retry state is cleared ----
+    const B3 = await createCustomer(`虚构包装 B3 ${runTag}`, 'Bella', 'France');
+    const A25 = await seedCapture(A, 'A25', '2026-04-08 08:50:00', `REF-A25-${runTag} 想采购 4mm 透明亚克力板 28 张，请报价。`);
+    await refreshInbox();
+    await openRow(A25.itemId);
+    await waitForAssignButton(5000);
+    await clearTransient();
+    const suggestionRetryBefore = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length;
+    const suggestionRetryFailHandler = async (route) => { await route.abort('failed'); };
+    await page.route('**/api/customers/*/follow_history', suggestionRetryFailHandler);
+    await page.click('#dialogueThreadPane .inbox-assign-btn');
+    const suggestionRetryState = await waitForText('上次提交未写入，可重试', 6000);
+    await page.waitForTimeout(350);
+    const suggestionRetrySnap = await letterSnapshot(A25.itemId);
+    await page.unroute('**/api/customers/*/follow_history', suggestionRetryFailHandler);
+    const movedA25Email = `buyer-a25-moved-${runTag}@example.com`;
+    const moveA25Contact = await helperApi('PUT', `/api/contacts/${A25.contactId}`, { email: movedA25Email });
+    const addA25ToB3 = await helperApi('POST', `/api/customers/${B3}/contacts`, { name: 'Buyer A25 moved', email: A25.email, is_primary: 1 });
+    await page.evaluate(() => loadInbox());
+    await page.waitForFunction((company) => {
+      const button = document.querySelector('#dialogueThreadPane .inbox-assign-btn');
+      return button && button.textContent.includes(company);
+    }, `虚构包装 B3 ${runTag}`, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const suggestionAfterSnap = await letterSnapshot(A25.itemId);
+    const suggestionRetryPostsAfter = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length - suggestionRetryBefore;
+    check('suggestion-change-clears-retry', '重试态下建议从 A 变 B：清掉旧重试态，按钮与文案一致显示 B',
+      suggestionRetryState && suggestionRetrySnap.isLetter && suggestionRetrySnap.assignText === '重试归属' &&
+        moveA25Contact.status === 200 && addA25ToB3.status === 201 &&
+        suggestionAfterSnap.isLetter && suggestionAfterSnap.assignState === 'idle' &&
+        suggestionAfterSnap.assignText === `归到 虚构包装 B3 ${runTag}` &&
+        /建议归到/.test(suggestionAfterSnap.suggestText) && suggestionAfterSnap.suggestText.includes(`虚构包装 B3 ${runTag}`) &&
+        !/上次提交未写入/.test(suggestionAfterSnap.suggestText) &&
+        !suggestionAfterSnap.archiveDisabled && !suggestionAfterSnap.recordDisabled &&
+        suggestionRetryPostsAfter === 1,
+      `前=${suggestionRetrySnap.assignText}/${suggestionRetrySnap.suggestText}；后=${suggestionAfterSnap.assignText}/${suggestionAfterSnap.suggestText}；POST 总数=${suggestionRetryPostsAfter}（仅失败首试）`);
+    await shot('11-suggestion-change-clears-retry.png');
+    await helperApi('POST', `/api/inbox/${A25.itemId}/decide`, { decision: 'archive' });
+    await refreshInbox();
+
+    // ---- 8e. First request lands late while retry is in flight: single record ----
+    const A26 = await seedCapture(A, 'A26', '2026-04-08 08:55:00', `REF-A26-${runTag} 想采购 6mm 透明亚克力板 36 张，请报价。`);
+    await refreshInbox();
+    await openRow(A26.itemId);
+    await waitForAssignButton(5000);
+    await clearTransient();
+    const lateBefore = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length;
+    let lateFirstRequest = null;
+    const lateFirstHandler = async (route) => {
+      lateFirstRequest = {
+        key: route.request().headers()['idempotency-key'] || '',
+        body: parseBody(route.request().postData()),
+      };
+      await route.abort('failed');
+    };
+    await page.route('**/api/customers/*/follow_history', lateFirstHandler);
+    await page.click('#dialogueThreadPane .inbox-assign-btn');
+    const lateRetryState = await waitForText('上次提交未写入，可重试', 6000);
+    await page.waitForTimeout(350);
+    await page.unroute('**/api/customers/*/follow_history', lateFirstHandler);
+    const lateRetryHeld = deferred();
+    const lateRetryRelease = deferred();
+    let lateRetryRequest = null;
+    let lateRetryResponseStatus = 0;
+    let lateRetryResponseBody = null;
+    const lateRetryHandler = async (route) => {
+      lateRetryRequest = {
+        key: route.request().headers()['idempotency-key'] || '',
+        body: parseBody(route.request().postData()),
+      };
+      lateRetryHeld.resolve();
+      await lateRetryRelease.promise;
+      const response = await route.fetch();
+      lateRetryResponseStatus = response.status();
+      try { lateRetryResponseBody = await response.json(); } catch (error) { lateRetryResponseBody = null; }
+      await route.fulfill({ response });
+    };
+    await page.route('**/api/customers/*/follow_history', lateRetryHandler);
+    await page.click('#dialogueThreadPane .inbox-assign-btn');
+    await Promise.race([lateRetryHeld.promise, sleep(5000)]);
+    const lateFirstSend = lateFirstRequest
+      ? await helperApi('POST', `/api/customers/${A}/follow_history`, lateFirstRequest.body, { 'Idempotency-Key': lateFirstRequest.key })
+      : { status: 0, data: null };
+    lateRetryRelease.resolve();
+    const lateSuccess = await waitForText(`已归到 虚构亚克力采购 A ${runTag}`, 6000);
+    await page.waitForTimeout(600);
+    await page.unroute('**/api/customers/*/follow_history', lateRetryHandler);
+    const latePosts = requests.filter((entry) => /\/follow_history$/.test(entry.path)).slice(lateBefore);
+    const followAfterLate = await followRows(A);
+    const lateRows = followAfterLate.filter((row) => String(row.content || '').includes(`REF-A26-${runTag}`));
+    const inboxAfterLate = await inboxSnapshot();
+    check('late-first-request-single-record', '首个请求迟到落库：重试同键取回原回执，只产生一条记录',
+      lateRetryState && !!lateFirstRequest && !!lateRetryRequest &&
+        lateRetryRequest.key === lateFirstRequest.key && lateRetryRequest.body && lateFirstRequest.body &&
+        JSON.stringify(lateRetryRequest.body) === JSON.stringify(lateFirstRequest.body) &&
+        lateFirstSend.status === 200 && lateFirstSend.data && lateFirstSend.data.success === true &&
+        lateRetryResponseStatus === 200 && lateRetryResponseBody && lateRetryResponseBody.success === true &&
+        lateRetryResponseBody.duplicate === true && lateSuccess &&
+        latePosts.length === 2 && lateRows.length === 1 &&
+        !inboxAfterLate.items.some((item) => Number(item.id) === A26.itemId),
+      `首个 key=${lateFirstRequest && lateFirstRequest.key}；重试 key=${lateRetryRequest && lateRetryRequest.key}；迟到首请求=${lateFirstSend.status}/duplicate=${lateFirstSend.data && lateFirstSend.data.duplicate}；重试响应=${lateRetryResponseStatus}/duplicate=${lateRetryResponseBody && lateRetryResponseBody.duplicate}；时间线记录数=${lateRows.length}`);
+    report.evidence.retryRecovery = {
+      chooseB: {
+        pickedCustomer: retryPickedCustomer,
+        targetB: B,
+        aPosts: retryAPosts.length,
+        bPosts: retryBPosts.length,
+        timelineACountBefore: followABeforeChooseB.length,
+        timelineACountAfter: followAAfterChooseB.length,
+        bRecordPresent: followBAfterChooseB.some((row) => String(row.content || '').includes(`REF-A22-${runTag}`)),
+      },
+      archive: {
+        archiveDisabled: retryArchiveSnap.archiveDisabled,
+        decide: retryArchiveDecide,
+        followPosts: retryArchivePostsAfter,
+        timelineHasRecord: followAAfterRetryArchive.some((row) => String(row.content || '').includes(`REF-A23-${runTag}`)),
+      },
+      suggestionChange: {
+        before: { assignText: suggestionRetrySnap.assignText, suggestText: suggestionRetrySnap.suggestText, state: suggestionRetrySnap.assignState },
+        after: { assignText: suggestionAfterSnap.assignText, suggestText: suggestionAfterSnap.suggestText, state: suggestionAfterSnap.assignState },
+        followPosts: suggestionRetryPostsAfter,
+      },
+      lateFirstRequest: {
+        firstKey: lateFirstRequest && lateFirstRequest.key,
+        retryKey: lateRetryRequest && lateRetryRequest.key,
+        firstLateResponse: { status: lateFirstSend.status, duplicate: lateFirstSend.data && lateFirstSend.data.duplicate },
+        retryResponse: { status: lateRetryResponseStatus, duplicate: lateRetryResponseBody && lateRetryResponseBody.duplicate },
+        timelineRecords: lateRows.length,
+        postsFromPage: latePosts.length,
+      },
+    };
 
     // ---- 9. Lost receipt: auto verify is read-only; manual refresh replays the same key ----
     const A10 = await seedCapture(A, 'A10', '2026-04-08 09:00:00', `REF-A10-${runTag} 想采购 5mm 透明亚克力板 55 张，请报价。`);
@@ -876,6 +1107,7 @@ async function runScenario(browser, options, outDir, report) {
       lostAutoVerified && lostAutoPosts === 1 && lostAutoReceipt === 0 &&
         lostAutoSnap.isLetter && /请点「刷新核实」取回回执/.test(lostAutoSnap.suggestText) &&
         lostAutoSnap.assignText === '刷新核实' && !lostAutoSnap.assignDisabled &&
+        lostAutoSnap.archiveDisabled && lostAutoSnap.recordDisabled &&
         !lostAutoSnap.manualUndoText &&
         !(await toastTexts()).some((text) => /已归到/.test(text)),
       `自动核实后 POST=${lostAutoPosts}；状态=${lostAutoSnap.suggestText}；按钮=${lostAutoSnap.assignText}`);
@@ -975,6 +1207,7 @@ async function runScenario(browser, options, outDir, report) {
       noTokenPrompt && noTokenPostsEarly === 1 && noTokenPostsLate === 1 &&
         noTokenUndoPosts === 0 && noTokenReceipt === 0 &&
         noTokenSnap.assignText === '刷新核实' && !noTokenSnap.assignDisabled &&
+        noTokenSnap.archiveDisabled && noTokenSnap.recordDisabled &&
         !noTokenSnap.manualUndoText &&
         /回执异常且未能自动撤销/.test(noTokenSnap.suggestText) &&
         !(await toastTexts()).some((text) => /已归到/.test(text)),
@@ -992,6 +1225,7 @@ async function runScenario(browser, options, outDir, report) {
         noTokenPosts[0].idempotencyKey === noTokenPosts[1].idempotencyKey &&
         noTokenPosts[0].body && noTokenPosts[0].body.inbox_assign_contract === 'single-evidence-v1' &&
         noTokenSnapAfterManual.assignText === '刷新核实' && !noTokenSnapAfterManual.manualUndoText &&
+        noTokenSnapAfterManual.archiveDisabled && noTokenSnapAfterManual.recordDisabled &&
         /回执异常且未能自动撤销/.test(noTokenSnapAfterManual.suggestText),
       `人工刷新后 POST 总数=${noTokenPostsAfterManual}；key 相同=${noTokenPosts.length === 2 && noTokenPosts[0].idempotencyKey === noTokenPosts[1].idempotencyKey}`);
     await page.unroute('**/api/customers/*/follow_history', noTokenHandler);
@@ -1042,6 +1276,7 @@ async function runScenario(browser, options, outDir, report) {
       undoFailPrompt && undoFailPostsEarly === 1 && undoFailPostsLate === 1 &&
         undoFailUndoPosts === 1 && undoFailReceipt === 0 &&
         undoFailSnap.assignText === '刷新核实' && undoFailSnap.manualUndoText === '撤销' &&
+        undoFailSnap.archiveDisabled && undoFailSnap.recordDisabled &&
         /回执异常且未能自动撤销/.test(undoFailSnap.suggestText) &&
         !(await toastTexts()).some((text) => /已归到/.test(text)),
       `自动 POST=${undoFailPostsEarly}→${undoFailPostsLate}；自动 undo=${undoFailUndoPosts}；按钮=${undoFailSnap.assignText}/${undoFailSnap.manualUndoText}`);

@@ -6,6 +6,8 @@
 //   * 写入带 inbox_item_id、complete_task_id: null 与幂等键；双击只写一次；
 //     回执不符自动撤销；结果未知先刷新核实，丢回执用同一幂等键取回原回执。
 //   * 切信后旧响应不串信、不改当前选择；阅读位置在重绘后保留；Enter 仍走原入口。
+//   * 重试态恢复归档/选客户（改选 B 只写 B、归档零写入），unknown 与提交中仍禁用；
+//     建议客户变化清旧 retry 并保留 unknown；首个请求迟到落库时重试同键不重复记录。
 //
 // Run standalone:
 //   node tests/support/desktop_letter_assign_check.cjs
@@ -104,6 +106,7 @@ function createApp(handle) {
   const win = dom.window;
   win.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
   win.scrollTo = () => {};
+  win.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   win.HTMLElement.prototype.scrollIntoView = function () {};
   win.fetch = async (url) => {
     const target = String(url);
@@ -439,6 +442,8 @@ async function runCase(name, fn) {
     win.desktopInboxAssignAction(4);
     await flush(8);
     assert.equal(followCalls(calls).length, 1, '双击和并发调用只产生一次写入');
+    assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-quiet-action').disabled, '提交中禁用归档');
+    assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-record-btn').disabled, '提交中禁用选客户');
     held.resolve();
     await flush(16);
     assert.equal(followCalls(calls).length, 1);
@@ -639,6 +644,8 @@ async function runCase(name, fn) {
       assert.ok(!toasts(win).some((text) => /已归到/.test(text)), '自动核实后仍等待人工刷新');
       assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest-status').textContent.includes('请点「刷新核实」取回回执'));
       assert.equal(assignButton(win).textContent.trim(), '刷新核实');
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-quiet-action').disabled, 'unknown 状态禁用归档');
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-record-btn').disabled, 'unknown 状态禁用选客户');
       clickInline(win, assignButton(win));
       await flush(20);
       const follow = followCalls(calls);
@@ -676,6 +683,8 @@ async function runCase(name, fn) {
       await flush(20);
       assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest-status').textContent.includes('上次提交未写入，可重试'));
       assert.equal(assignButton(win).textContent.trim(), '重试归属');
+      assert.ok(!win.document.querySelector('#dialogueThreadPane .inbox-quiet-action').disabled, 'retry 状态恢复归档');
+      assert.ok(!win.document.querySelector('#dialogueThreadPane .inbox-record-btn').disabled, 'retry 状态恢复选客户');
       assert.ok(!toasts(win).some((text) => /已归到/.test(text)));
       clickInline(win, assignButton(win));
       await flush(20);
@@ -772,6 +781,260 @@ async function runCase(name, fn) {
     assert.equal(followCalls(calls).length, 1, '建议或证据变化后不得继续提交');
     assert.ok(toasts(win).some((text) => /已有新的相关证据/.test(text)), '明确报告多证据');
     assert.equal(win.document.querySelector('#dialogueThreadPane .inbox-letter'), null, '切回完整审核卡');
+  });
+
+  // ---- 7d2. 重试态恢复归档/选客户：改选 B 只写 B，归档零写入，unknown 与提交中仍禁用 ----
+  await runCase('retry-restores-choose-and-archive', async () => {
+    // 1a. 提交中断网 → 重试态 → 改选 B：只写入 B，不写 A
+    {
+      const item = makeItem(4);
+      const question = makeQuestion(4);
+      const held = deferred();
+      let firstFailed = false;
+      let resolvedToB = false;
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') {
+          return resolvedToB
+            ? { items: [], questions: [], counts: { all: 0 }, sela_resume_runs: [] }
+            : { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+        }
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        if (call.url.indexOf('/api/customers?view=all') === 0) return { customers: [{ id: 11, company: '虚构客户 A' }, { id: 12, company: '虚构客户 B' }] };
+        if (call.method === 'POST' && call.url === '/api/customers/11/follow_history') {
+          if (!firstFailed) {
+            firstFailed = true;
+            await held.promise;
+            throw apiError(0, 'Failed to fetch', 'network');
+          }
+          throw new Error('改选 B 后不应再写 A');
+        }
+        if (call.method === 'POST' && call.url === '/api/customers/12/follow_history') {
+          resolvedToB = true;
+          return { success: true, id: 701, activity: { id: 701, customer_id: 12 } };
+        }
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 4);
+      assert.ok(assignButton(win));
+      clickInline(win, assignButton(win));
+      await flush(10);
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-quiet-action').disabled, '提交中禁用归档');
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-record-btn').disabled, '提交中禁用选客户');
+      held.resolve();
+      await flush(24);
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest-status').textContent.includes('上次提交未写入，可重试'));
+      assert.equal(assignButton(win).textContent.trim(), '重试归属');
+      const archiveBtn = win.document.querySelector('#dialogueThreadPane .inbox-quiet-action');
+      const recordBtn = win.document.querySelector('#dialogueThreadPane .inbox-record-btn');
+      assert.ok(archiveBtn && !archiveBtn.disabled, '重试态恢复归档');
+      assert.ok(recordBtn && !recordBtn.disabled, '重试态恢复选客户');
+      const followBeforeChoose = followCalls(calls).length;
+      clickInline(win, recordBtn);
+      await flush(16);
+      assert.equal(win._desktopInboxAssignStates[4], undefined, '选客户后清掉旧重试状态');
+      assert.ok(!/上次提交未写入/.test(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest').textContent), '信件恢复建议展示');
+      assert.equal(assignButton(win).textContent.trim(), '归到 虚构客户 A');
+      assert.ok(win.document.getElementById('inboxReplyModal').classList.contains('show'), '打开记录弹窗');
+      win.document.getElementById('inboxReplyCustomer').value = '12';
+      await win.saveInboxReply();
+      await flush(16);
+      const followAfter = followCalls(calls);
+      assert.equal(followAfter.filter((call) => call.url === '/api/customers/11/follow_history').length, 1, '改选 B 后不再写 A');
+      const followB = followAfter.filter((call) => call.url === '/api/customers/12/follow_history');
+      assert.equal(followB.length, 1, '只写入 B');
+      assert.equal(responsePayload(followB[0]).inbox_item_id, 4, 'B 的记录关联这封来信');
+      assert.equal(followAfter.length, followBeforeChoose + 1);
+      assert.ok(toasts(win).some((text) => /虚构客户 B/.test(text) && /已记录/.test(text)), '提示已记录到 B：' + JSON.stringify(toasts(win)));
+    }
+
+    // 1b. 断网 → 重试态 → 归档：时间线零写入，只关闭来信
+    {
+      const item = makeItem(5);
+      const question = makeQuestion(5);
+      let archived = false;
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') {
+          return archived
+            ? { items: [], questions: [], counts: { all: 0 }, sela_resume_runs: [] }
+            : { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+        }
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        if (call.method === 'POST' && /\/follow_history$/.test(call.url)) throw apiError(0, 'Failed to fetch', 'network');
+        if (call.method === 'POST' && call.url === '/api/inbox/5/decide') {
+          const body = responsePayload(call);
+          if (body && body.decision === 'archive') { archived = true; return { success: true }; }
+        }
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 5);
+      clickInline(win, assignButton(win));
+      await flush(24);
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest-status').textContent.includes('上次提交未写入，可重试'));
+      const archiveBtn = win.document.querySelector('#dialogueThreadPane .inbox-quiet-action');
+      assert.ok(archiveBtn && !archiveBtn.disabled, '重试态可归档');
+      const followBeforeArchive = followCalls(calls).length;
+      win.showAppConfirm = async () => true;
+      clickInline(win, archiveBtn);
+      await flush(20);
+      const decideCalls = calls.filter((call) => call.method === 'POST' && call.url === '/api/inbox/5/decide');
+      assert.equal(decideCalls.length, 1, '归档只调用一次 decide');
+      assert.deepEqual(responsePayload(decideCalls[0]), { decision: 'archive' });
+      assert.equal(followCalls(calls).length, followBeforeArchive, '归档不写时间线');
+      assert.equal(win._desktopInboxAssignStates[5], undefined, '归档后清掉旧重试状态');
+      assert.ok(toasts(win).some((text) => /已归档/.test(text)));
+    }
+  });
+
+  // ---- 7d3. 建议客户变化：清旧 retry 显示新建议；unknown 不丢失 ----
+  await runCase('suggestion-change-clears-retry-keeps-unknown', async () => {
+    // 2a. 重试态下服务端建议从 A 变 B：清掉旧 retry，按钮与文案显示 B
+    {
+      const item = makeItem(4);
+      const questionA = makeQuestion(4);
+      const questionB = makeQuestion(4, {
+        suggested_customer: { customer_id: 12, company: '虚构客户 B', reason: '官网域名' },
+        options: [
+          { key: 'assign_suggested', action: 'record', style: 'primary', label: '归到 虚构客户 B' },
+          { key: 'assign_other', action: 'record', label: '选择其他客户并记录' },
+          { key: 'archive', action: 'archive', style: 'text', label: '不是客户沟通' },
+        ],
+      });
+      let useB = false;
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') {
+          return { items: [item], questions: [useB ? questionB : questionA], counts: { all: 1 }, sela_resume_runs: [] };
+        }
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (/\/customers\/(11|12)\/tasks$/.test(call.url)) return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        if (call.method === 'POST' && /\/follow_history$/.test(call.url)) throw apiError(0, 'Failed to fetch', 'network');
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 4);
+      clickInline(win, assignButton(win));
+      await flush(24);
+      assert.equal(assignButton(win).textContent.trim(), '重试归属');
+      assert.ok(win._desktopInboxAssignStates[4] && win._desktopInboxAssignStates[4].status === 'retry');
+      const postsBefore = followCalls(calls).length;
+      useB = true;
+      await win.loadInbox();
+      await flush(8);
+      assert.equal(win._desktopInboxAssignStates[4], undefined, '建议客户变化后清掉旧 retry 状态');
+      assert.equal(assignButton(win).textContent.trim(), '归到 虚构客户 B');
+      const suggest = win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest');
+      assert.match(suggest.textContent, /建议归到\s*虚构客户 B/);
+      assert.ok(!/上次提交未写入/.test(suggest.textContent), '不再显示旧重试提示');
+      assert.equal(win.document.querySelector('#dialogueThreadPane .inbox-letter-decide').dataset.assignState, 'idle');
+      assert.ok(!win.document.querySelector('#dialogueThreadPane .inbox-quiet-action').disabled);
+      assert.ok(!win.document.querySelector('#dialogueThreadPane .inbox-record-btn').disabled);
+      assert.equal(followCalls(calls).length, postsBefore, '仅刷新建议不产生写入');
+    }
+
+    // 2b. unknown 状态不因建议客户变化而丢失，归档/选客户仍禁用
+    {
+      const item = makeItem(5);
+      const questionA = makeQuestion(5);
+      const questionB = makeQuestion(5, {
+        suggested_customer: { customer_id: 12, company: '虚构客户 B', reason: '官网域名' },
+        options: [
+          { key: 'assign_suggested', action: 'record', style: 'primary', label: '归到 虚构客户 B' },
+          { key: 'assign_other', action: 'record', label: '选择其他客户并记录' },
+          { key: 'archive', action: 'archive', style: 'text', label: '不是客户沟通' },
+        ],
+      });
+      let useB = false;
+      let inboxReads = 0;
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') {
+          inboxReads += 1;
+          if (inboxReads >= 3) throw apiError(0, 'Failed to fetch', 'network');
+          return { items: [item], questions: [useB ? questionB : questionA], counts: { all: 1 }, sela_resume_runs: [] };
+        }
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (/\/customers\/(11|12)\/tasks$/.test(call.url)) return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        if (call.method === 'POST' && /\/follow_history$/.test(call.url)) throw apiError(0, 'Failed to fetch', 'network');
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 5);
+      clickInline(win, assignButton(win));
+      await flush(24);
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest-status').textContent.includes('网络中断，归属结果尚未确认'));
+      assert.equal(assignButton(win).textContent.trim(), '刷新核实');
+      assert.ok(win._desktopInboxAssignStates[5] && win._desktopInboxAssignStates[5].status === 'unknown');
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-quiet-action').disabled, 'unknown 状态禁用归档');
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-record-btn').disabled, 'unknown 状态禁用选客户');
+      useB = true;
+      const originalApi = win.api;
+      win.api = async (url, options) => {
+        if (String(url) === '/api/inbox') {
+          calls.push({ url: '/api/inbox', method: 'GET', body: undefined, headers: {} });
+          return { items: [item], questions: [questionB], counts: { all: 1 }, sela_resume_runs: [] };
+        }
+        return originalApi(url, options);
+      };
+      await win.loadInbox();
+      await flush(8);
+      assert.ok(win._desktopInboxAssignStates[5] && win._desktopInboxAssignStates[5].status === 'unknown', 'unknown 状态不得因建议变化丢失');
+      assert.equal(assignButton(win).textContent.trim(), '刷新核实');
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest-status').textContent.includes('网络中断，归属结果尚未确认'));
+      assert.equal(win.document.querySelector('#dialogueThreadPane .inbox-letter-decide').dataset.assignState, 'unknown');
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-quiet-action').disabled, 'unknown 仍禁用归档');
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-record-btn').disabled, 'unknown 仍禁用选客户');
+    }
+  });
+
+  // ---- 7d4. 首个请求迟到落库：重试同键取回原回执，不产生两条记录 ----
+  await runCase('late-first-request-single-record', async () => {
+    const item = makeItem(4);
+    const question = makeQuestion(4);
+    let lateCommitted = false;
+    const writtenKeys = new Set();
+    const { win, calls } = createApp(async (call) => {
+      if (call.url === '/api/inbox') {
+        return lateCommitted
+          ? { items: [], questions: [], counts: { all: 0 }, sela_resume_runs: [] }
+          : { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+      }
+      if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+      if (call.method === 'POST' && call.url === '/api/customers/11/follow_history') {
+        const key = call.headers['Idempotency-Key'];
+        if (!key) throw new Error('缺少幂等键');
+        if (writtenKeys.has(key)) {
+          return {
+            success: true, duplicate: true, id: 801, task_id: null, resolved_inbox_item_id: '',
+            completed_task: null, undo_token: 'undo-late', activity: { id: 801, customer_id: 11 },
+          };
+        }
+        if (followCalls(calls).length === 1) throw apiError(0, 'Failed to fetch', 'network');
+        writtenKeys.add(key);
+        return { success: true, duplicate: false, id: 801, resolved_inbox_item_id: 4, completed_task: null, undo_token: 'undo-late', activity: { id: 801, customer_id: 11 } };
+      }
+      return {};
+    });
+    await win.loadInbox();
+    await openLetter(win, 4);
+    clickInline(win, assignButton(win));
+    await flush(24);
+    assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest-status').textContent.includes('上次提交未写入，可重试'));
+    assert.equal(assignButton(win).textContent.trim(), '重试归属');
+    lateCommitted = true;
+    writtenKeys.add(followCalls(calls)[0].headers['Idempotency-Key']);
+    clickInline(win, assignButton(win));
+    await flush(24);
+    const follow = followCalls(calls);
+    assert.equal(follow.length, 2, '重试只再发一次同键请求');
+    assert.equal(follow[0].headers['Idempotency-Key'], follow[1].headers['Idempotency-Key'], '重试复用首个请求的幂等键');
+    assert.equal(follow[0].body, follow[1].body, '重试请求体与首个请求一致');
+    assert.equal(writtenKeys.size, 1, '服务端只落一条记录');
+    assert.ok(toasts(win).some((text) => /已归到 虚构客户 A/.test(text)), '取回原回执后确认成功');
+    assert.ok(undoableButton(win), '重放回执仍可撤销');
+    assert.equal(win._desktopInboxAssignStates[4], undefined);
   });
 
   // ---- 7e. 点击与重试前复核双契约：能力消失时降级且零写入 ----

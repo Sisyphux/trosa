@@ -777,6 +777,14 @@ function desktopInboxAssignCandidate(q, item) {
   };
 }
 
+function clearDesktopInboxAssignRetry(questionId) {
+  var id = Number(questionId);
+  var state = _desktopInboxAssignStates[id];
+  if (!state || state.status !== 'retry') return false;
+  delete _desktopInboxAssignStates[id];
+  return true;
+}
+
 function findInboxItemById(itemId) {
   var id = Number(itemId);
   return (inboxItems || []).find(function(candidate) { return Number(candidate.id) === id; }) || null;
@@ -1262,6 +1270,10 @@ function renderDesktopInboxLetter(q) {
   var contract = assign ? desktopInboxAssignContractState(assign.customerId, qid) : null;
   var canAssign = !!(assign && contract && contract.state === 'ready');
   var assignState = canAssign ? _desktopInboxAssignStates[qid] : null;
+  if (assignState && assignState.status === 'retry' && Number(assignState.customerId) !== Number(assign.customerId)) {
+    delete _desktopInboxAssignStates[qid];
+    assignState = null;
+  }
   var assignBusy = !!(assignState && (assignState.status === 'submitting' || assignState.verifying || assignState.contractChecking || assignState.undoBusy));
   var assignUnknown = !!(assignState && (assignState.status === 'unknown' || assignState.status === 'retry'));
   var decideHtml;
@@ -1287,7 +1299,7 @@ function renderDesktopInboxLetter(q) {
     else if (assignState && (assignState.verifying || assignState.contractChecking)) assignLabel = '正在核实…';
     else if (assignState && assignState.status === 'retry') assignLabel = '重试归属';
     else if (assignState && assignState.status === 'unknown') assignLabel = '刷新核实';
-    var actionDisabled = (assignBusy || assignUnknown) ? ' disabled' : '';
+    var actionDisabled = (assignBusy || (assignState && assignState.status === 'unknown')) ? ' disabled' : '';
     var assignDisabled = assignBusy ? ' disabled' : '';
     var assignBusyAttr = assignBusy ? ' aria-busy="true"' : '';
     var manualUndoHtml = '';
@@ -1329,6 +1341,7 @@ function openDesktopInboxRecord(questionId) {
   var q = (inboxQuestions || []).find(function(candidate) { return Number(candidate.primary_item_id) === Number(questionId); });
   if (!q) { showToast('这条来信已处理，请刷新 Inbox', 'warning'); return; }
   var item = (inboxItems || []).find(function(candidate) { return Number(candidate.id) === Number(questionId); });
+  if (clearDesktopInboxAssignRetry(questionId)) refreshDesktopInboxLetterView(Number(questionId));
   if (q.kind === 'reply' && item && item.customer_id) return recordInboxReply(Number(questionId));
   if (item && isInboxCommunicationCapture(item)) return recordInboxCapture(Number(questionId));
   return recordInboxReply(Number(questionId));
@@ -1351,6 +1364,7 @@ async function archiveInboxQuestion(questionId) {
     submitLabel: '归档'
   });
   if (!ok) return;
+  if (clearDesktopInboxAssignRetry(questionId)) refreshDesktopInboxLetterView(Number(questionId));
   try {
     await api('/api/inbox/' + Number(questionId) + '/decide', { method: 'POST', body: JSON.stringify({ decision: 'archive' }) });
     delete _desktopInboxAssignStates[Number(questionId)];
