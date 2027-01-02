@@ -2,7 +2,7 @@
 //
 //   * 仅待归属单封、服务端给出 assign_suggested 且客户与来信标识有效时展示快捷确认；
 //     理由只沿用服务端；无建议 / 已知客户 / 结构化 / 多证据保持原流程。
-//   * 后端未声明 explicit-v1 时保留原入口，不发起 follow_history 写入。
+//   * 后端同时声明 explicit-v1 与 single-evidence-v1 才开放；任一缺失（含仅 explicit-v1）降级。
 //   * 写入带 inbox_item_id、complete_task_id: null 与幂等键；双击只写一次；
 //     回执不符自动撤销；结果未知先刷新核实，丢回执用同一幂等键取回原回执。
 //   * 切信后旧响应不串信、不改当前选择；阅读位置在重绘后保留；Enter 仍走原入口。
@@ -262,7 +262,7 @@ async function runCase(name, fn) {
     const { win, calls } = createApp(async (call) => {
       if (call.url === '/api/inbox') return { items, questions, counts: { all: questions.length }, sela_resume_runs: [] };
       if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
-      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
       return {};
     });
     await win.loadInbox();
@@ -312,11 +312,17 @@ async function runCase(name, fn) {
     assert.equal(followCalls(calls).length, 0, '仅渲染不得产生写入');
   });
 
-  // ---- 2. 旧服务未声明 explicit-v1 / 无权限探测：保留原入口，不开放写入 ----
+  // ---- 2. 双契约缺失 / 无权限探测：保留原入口，不开放写入 ----
   await runCase('contract-missing-degrades', async () => {
     const item = makeItem(4);
     const question = makeQuestion(4);
-    for (const probe of [{ tasks: [], next_task: null }, apiError(403, '没有权限', 'permission')]) {
+    const probes = [
+      { tasks: [], next_task: null },
+      { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' },
+      { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'other-v1' },
+      apiError(403, '没有权限', 'permission'),
+    ];
+    for (const probe of probes) {
       const { win, calls } = createApp(async (call) => {
         if (call.url === '/api/inbox') return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
         if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
@@ -328,7 +334,7 @@ async function runCase(name, fn) {
       });
       await win.loadInbox();
       await openLetter(win, 4);
-      assert.equal(assignButton(win), null, '后端未声明 explicit-v1 时不展示快捷确认');
+      assert.equal(assignButton(win), null, '双契约未同时声明时不展示快捷确认');
       assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-record-btn'), '保留原入口');
       await win.desktopInboxAssignAction(4);
       await flush(4);
@@ -351,7 +357,7 @@ async function runCase(name, fn) {
           : { items: [], questions: [], counts: { all: 0 }, sela_resume_runs: [] };
       }
       if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
-      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
       if (call.method === 'POST' && call.url === '/api/customers/11/follow_history') {
         const body = responsePayload(call);
         resolved = true;
@@ -384,6 +390,7 @@ async function runCase(name, fn) {
     assert.equal(body.contact_id, null);
     assert.ok(Object.prototype.hasOwnProperty.call(body, 'complete_task_id'), '必须显式带 complete_task_id');
     assert.equal(body.complete_task_id, null, '仅记录沟通，不完成待办');
+    assert.equal(body.inbox_assign_contract, 'single-evidence-v1', '声明单证据保护契约');
     assert.match(post.headers['Idempotency-Key'], /^inbox-assign-4-[A-Za-z0-9-]+$/);
     assert.equal(post.headers['Content-Type'], 'application/json');
     const afterClick = calls.slice(beforeCalls);
@@ -415,7 +422,7 @@ async function runCase(name, fn) {
           : { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
       }
       if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
-      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
       if (call.method === 'POST' && call.url === '/api/customers/11/follow_history') {
         await held.promise;
         resolved = true;
@@ -495,7 +502,7 @@ async function runCase(name, fn) {
           return variant.fresh();
         }
         if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
-        if (/\/tasks$/.test(call.url)) return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+        if (/\/tasks$/.test(call.url)) return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
         return {};
       });
       await win.loadInbox();
@@ -511,7 +518,7 @@ async function runCase(name, fn) {
     const offline = createApp(async (call) => {
       if (call.url === '/api/inbox') return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
       if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
-      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
       return {};
     });
     const win = offline.win;
@@ -520,11 +527,11 @@ async function runCase(name, fn) {
     assert.ok(assignButton(win));
     const base = offline.calls.length;
     const original = win.api;
-    win.api = async (call, list) => {
-      const info = { url: String(call.url), method: String(call.method || 'GET').toUpperCase(), body: call.body, headers: Object.assign({}, call.headers || {}) };
-      list.push(info);
+    win.api = async (url, options) => {
+      const info = { url: String(url), method: String((options && options.method) || 'GET').toUpperCase(), body: options && options.body, headers: Object.assign({}, (options && options.headers) || {}) };
+      offline.calls.push(info);
       if (info.url === '/api/inbox') throw apiError(0, 'Failed to fetch', 'network');
-      return original(call, list);
+      return original(url, options);
     };
     clickInline(win, assignButton(win));
     await flush(16);
@@ -545,7 +552,7 @@ async function runCase(name, fn) {
       const { win, calls } = createApp(async (call) => {
         if (call.url === '/api/inbox') return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
         if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
-        if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+        if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
         if (call.method === 'POST' && /\/follow_history$/.test(call.url)) throw failure.error;
         return {};
       });
@@ -565,7 +572,7 @@ async function runCase(name, fn) {
     const { win, calls } = createApp(async (call) => {
       if (call.url === '/api/inbox') return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
       if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
-      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
       if (call.method === 'POST' && /\/follow_history$/.test(call.url)) {
         return {
           success: true, id: 503, resolved_inbox_item_id: 4, undo_token: 'undo-bad',
@@ -587,7 +594,7 @@ async function runCase(name, fn) {
 
   // ---- 7. 结果未知：先刷新核实；丢回执用同一幂等键取回原回执；未写入可重试 ----
   await runCase('unknown-and-lost-receipt', async () => {
-    // 7a. 已提交但丢回执：刷新发现来信已消失，用同一幂等键重放取回原回执
+    // 7a. 已提交但丢回执：自动核实只读；人工刷新核实后用同一幂等键重放取回原回执
     {
       const item = makeItem(4);
       const question = makeQuestion(4);
@@ -605,7 +612,7 @@ async function runCase(name, fn) {
             : { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
         }
         if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
-        if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+        if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
         if (call.method === 'POST' && /\/follow_history$/.test(call.url)) {
           if (followCalls(calls).length === 1) {
             resolved = true;
@@ -627,8 +634,15 @@ async function runCase(name, fn) {
       assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest-status').textContent.includes('尚未确认'));
       heldInbox.resolve();
       await flush(20);
+      await sleep(30);
+      assert.equal(followCalls(calls).length, 1, '自动核实只读，绝不自动重放 POST');
+      assert.ok(!toasts(win).some((text) => /已归到/.test(text)), '自动核实后仍等待人工刷新');
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest-status').textContent.includes('请点「刷新核实」取回回执'));
+      assert.equal(assignButton(win).textContent.trim(), '刷新核实');
+      clickInline(win, assignButton(win));
+      await flush(20);
       const follow = followCalls(calls);
-      assert.equal(follow.length, 2, '核实后应重放原请求');
+      assert.equal(follow.length, 2, '人工刷新核实后同键重放取回原回执');
       assert.equal(follow[0].headers['Idempotency-Key'], follow[1].headers['Idempotency-Key'], '重放必须复用同一幂等键');
       assert.equal(follow[0].body, follow[1].body, '重放请求体保持一致');
       assert.ok(toasts(win).some((text) => /已归到 虚构客户 A/.test(text)), '取回原回执后确认成功');
@@ -648,7 +662,7 @@ async function runCase(name, fn) {
             : { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
         }
         if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
-        if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+        if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
         if (call.method === 'POST' && /\/follow_history$/.test(call.url)) {
           if (failFirst) { failFirst = false; throw apiError(0, 'Failed to fetch', 'network'); }
           resolved = true;
@@ -671,7 +685,7 @@ async function runCase(name, fn) {
       assert.ok(toasts(win).some((text) => /已归到 虚构客户 A/.test(text)));
     }
 
-    // 7c. 核实请求也断网：保持未确认，不盲重放；恢复后点重试核实再完成
+    // 7c. 核实请求也断网：保持未确认，不盲重放；恢复后人工刷新核实、再手动重试完成
     {
       const item = makeItem(4);
       const question = makeQuestion(4);
@@ -688,7 +702,7 @@ async function runCase(name, fn) {
             : { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
         }
         if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
-        if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+        if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
         if (call.method === 'POST' && /\/follow_history$/.test(call.url)) {
           if (failFirst) { failFirst = false; throw apiError(0, 'Failed to fetch', 'network'); }
           resolved = true;
@@ -702,12 +716,17 @@ async function runCase(name, fn) {
       await flush(20);
       assert.equal(followCalls(calls).length, 1, '核实失败时不自动重放');
       assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest-status').textContent.includes('网络中断，归属结果尚未确认'));
-      assert.equal(assignButton(win).textContent.trim(), '重试核实');
+      assert.equal(assignButton(win).textContent.trim(), '刷新核实');
       inboxOffline = false;
       resolved = false;
       clickInline(win, assignButton(win));
       await flush(20);
-      assert.equal(followCalls(calls).length, 2, '恢复后重试核实并同键写入');
+      assert.equal(followCalls(calls).length, 1, '人工刷新核实发现仍未写入时只进入可重试态');
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest-status').textContent.includes('上次提交未写入，可重试'));
+      assert.equal(assignButton(win).textContent.trim(), '重试归属');
+      clickInline(win, assignButton(win));
+      await flush(20);
+      assert.equal(followCalls(calls).length, 2, '恢复后手动重试同键写入');
       assert.equal(followCalls(calls)[0].headers['Idempotency-Key'], followCalls(calls)[1].headers['Idempotency-Key']);
       assert.ok(toasts(win).some((text) => /已归到 虚构客户 A/.test(text)));
     }
@@ -735,7 +754,7 @@ async function runCase(name, fn) {
         return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
       }
       if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
-      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
       if (call.method === 'POST' && /\/follow_history$/.test(call.url)) {
         if (failFirst) { failFirst = false; throw apiError(0, 'Failed to fetch', 'network'); }
         return { success: true, id: 507, resolved_inbox_item_id: 4, completed_task: null, undo_token: 'undo-7', activity: { id: 507, customer_id: 11 } };
@@ -753,6 +772,207 @@ async function runCase(name, fn) {
     assert.equal(followCalls(calls).length, 1, '建议或证据变化后不得继续提交');
     assert.ok(toasts(win).some((text) => /已有新的相关证据/.test(text)), '明确报告多证据');
     assert.equal(win.document.querySelector('#dialogueThreadPane .inbox-letter'), null, '切回完整审核卡');
+  });
+
+  // ---- 7e. 点击与重试前复核双契约：能力消失时降级且零写入 ----
+  await runCase('contract-recheck-on-click-and-retry', async () => {
+    {
+      const item = makeItem(4);
+      const question = makeQuestion(4);
+      let dual = true;
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url === '/api/customers/11/tasks') return dual
+          ? { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' }
+          : { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 4);
+      assert.ok(assignButton(win), '双能力就绪时展示快捷确认');
+      dual = false;
+      clickInline(win, assignButton(win));
+      await flush(20);
+      assert.equal(followCalls(calls).length, 0, '点击前能力消失时不得写入');
+      assert.ok(toasts(win).some((text) => /未声明安全归属能力/.test(text)));
+      assert.equal(assignButton(win), null, '能力消失后降级为原入口');
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-record-btn'), '保留选客户入口');
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-quiet-action'), '保留归档入口');
+    }
+    {
+      const item = makeItem(4);
+      const question = makeQuestion(4);
+      let dual = true;
+      let failFirst = true;
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url === '/api/customers/11/tasks') return dual
+          ? { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' }
+          : { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+        if (call.method === 'POST' && /\/follow_history$/.test(call.url)) {
+          if (failFirst) { failFirst = false; throw apiError(0, 'Failed to fetch', 'network'); }
+          return { success: true, id: 601, resolved_inbox_item_id: 4, completed_task: null, undo_token: 'undo-601', activity: { id: 601, customer_id: 11 } };
+        }
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 4);
+      clickInline(win, assignButton(win));
+      await flush(20);
+      assert.equal(followCalls(calls).length, 1, '首次网络失败');
+      assert.equal(assignButton(win).textContent.trim(), '重试归属');
+      dual = false;
+      clickInline(win, assignButton(win));
+      await flush(20);
+      assert.equal(followCalls(calls).length, 1, '重试前能力消失时不得再写入');
+      assert.ok(toasts(win).some((text) => /未声明安全归属能力/.test(text)));
+      assert.equal(assignButton(win), null, '重试前能力消失后降级为原入口');
+    }
+  });
+
+  // ---- 7f. 409 inbox_evidence_changed：按 code 明确失败、精确提示并刷新 ----
+  await runCase('evidence-changed-409', async () => {
+    const item = makeItem(4);
+    const question = makeQuestion(4);
+    let multi = false;
+    let inboxReads = 0;
+    const { win, calls } = createApp(async (call) => {
+      if (call.url === '/api/inbox') {
+        inboxReads += 1;
+        if (multi) {
+          const second = makeItem(104, { question_key: item.question_key });
+          const grouped = makeQuestion(4, {
+            evidence_count: 2, item_ids: [4, 104],
+            evidence: [
+              { item_id: 4, item_type: 'gmail_capture', source_label: 'Gmail', date: '2026-04-02', detail: item.capture_content },
+              { item_id: 104, item_type: 'gmail_capture', source_label: 'Gmail', date: '2026-04-03', detail: second.capture_content },
+            ],
+          });
+          return { items: [item, second], questions: [grouped], counts: { all: 1 }, sela_resume_runs: [] };
+        }
+        return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+      }
+      if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+      if (call.method === 'POST' && /\/follow_history$/.test(call.url)) {
+        multi = true;
+        const error = apiError(409, 'server text ignored');
+        error.code = 'inbox_evidence_changed';
+        throw error;
+      }
+      return {};
+    });
+    await win.loadInbox();
+    await openLetter(win, 4);
+    const beforeReads = inboxReads;
+    clickInline(win, assignButton(win));
+    await flush(24);
+    assert.equal(followCalls(calls).length, 1, '409 只提交一次');
+    assert.ok(toasts(win).some((text) => text === '这封信已有新的相关证据，未写入'), '按 code 精确提示，实际=' + JSON.stringify(toasts(win)));
+    assert.ok(!toasts(win).some((text) => /已归到/.test(text)), '失败不得误报成功');
+    assert.ok(inboxReads > beforeReads, '明确失败后重新 loadInbox 刷新');
+    assert.equal(letter(win), null, '刷新后多证据切回完整审核卡');
+    assert.equal(assignButton(win), null, '多证据不再展示快捷确认');
+  });
+
+  // ---- 7g. 回执不符且未成功撤销：停住不自激，提供手动撤销/刷新核实 ----
+  await runCase('mismatch-stops-without-auto-replay', async () => {
+    {
+      const item = makeItem(4);
+      const question = makeQuestion(4);
+      let written = false;
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') {
+          return written
+            ? { items: [], questions: [], counts: { all: 0 }, sela_resume_runs: [] }
+            : { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+        }
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        if (call.method === 'POST' && /\/follow_history$/.test(call.url)) {
+          written = true;
+          return { success: true, id: 602, resolved_inbox_item_id: 4, completed_task: { id: 31, title: '到期待办' }, activity: { id: 602, customer_id: 11 } };
+        }
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 4);
+      clickInline(win, assignButton(win));
+      await flush(20);
+      await sleep(30);
+      assert.equal(followCalls(calls).length, 1, 'mismatch 无 token 后自动重放次数必须为 0');
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest-status').textContent.includes('回执异常且未能自动撤销，请勿重复提交；可手动撤销或刷新核实'));
+      assert.equal(assignButton(win).textContent.trim(), '刷新核实', '提供手动刷新核实入口');
+      assert.equal(win.document.querySelector('.inbox-assign-undo-btn'), null, '无 token 不展示手动撤销');
+      assert.ok(!toasts(win).some((text) => /已归到/.test(text)));
+      clickInline(win, assignButton(win));
+      await flush(20);
+      await sleep(30);
+      const follow = followCalls(calls);
+      assert.equal(follow.length, 2, '只有人工刷新触发一次同键重放');
+      assert.equal(follow[0].headers['Idempotency-Key'], follow[1].headers['Idempotency-Key']);
+      assert.equal(follow[0].body, follow[1].body);
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest-status').textContent.includes('回执异常且未能自动撤销'));
+      assert.equal(assignButton(win).textContent.trim(), '刷新核实');
+    }
+
+    for (const undoStatus of [409, 404]) {
+      const item = makeItem(4);
+      const question = makeQuestion(4);
+      let written = false;
+      let undoFails = true;
+      let undoCount = 0;
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') {
+          return written
+            ? { items: [], questions: [], counts: { all: 0 }, sela_resume_runs: [] }
+            : { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+        }
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        if (call.method === 'POST' && /\/follow_history$/.test(call.url)) {
+          written = true;
+          if (followCalls(calls).length === 1) {
+            return { success: true, id: 603, resolved_inbox_item_id: 4, completed_task: { id: 31, title: '到期待办' }, undo_token: 'undo-stuck', activity: { id: 603, customer_id: 11 } };
+          }
+          return { success: true, duplicate: true, id: 603, resolved_inbox_item_id: 4, completed_task: { id: 31, title: '到期待办' }, activity: { id: 603, customer_id: 11 } };
+        }
+        if (call.method === 'POST' && call.url === '/api/undo/undo-stuck') {
+          undoCount += 1;
+          if (undoFails) throw apiError(undoStatus, '撤销不可用');
+          written = false;
+          return { success: true, status: 'undone' };
+        }
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 4);
+      clickInline(win, assignButton(win));
+      await flush(20);
+      await sleep(30);
+      assert.equal(followCalls(calls).length, 1, 'undo ' + undoStatus + ': 自动重放次数必须为 0');
+      assert.equal(undoCount, 1, 'undo ' + undoStatus + ': 自动撤销只尝试一次');
+      assert.ok(win.document.querySelector('#dialogueThreadPane .inbox-letter-suggest-status').textContent.includes('回执异常且未能自动撤销，请勿重复提交；可手动撤销或刷新核实'));
+      assert.equal(assignButton(win).textContent.trim(), '刷新核实');
+      const manualUndo = win.document.querySelector('.inbox-assign-undo-btn');
+      assert.ok(manualUndo && manualUndo.textContent.trim() === '撤销', '有 token 时提供手动撤销入口');
+      clickInline(win, assignButton(win));
+      await flush(20);
+      await sleep(30);
+      assert.equal(followCalls(calls).length, 2, 'undo ' + undoStatus + ': 仅人工刷新触发一次重放');
+      assert.equal(followCalls(calls)[0].headers['Idempotency-Key'], followCalls(calls)[1].headers['Idempotency-Key']);
+      assert.equal(undoCount, 1, '重放无 token 不自动再撤销');
+      assert.ok(win.document.querySelector('.inbox-assign-undo-btn'), '重放无 token 仍保留已有 token 的手动撤销');
+      assert.equal(assignButton(win).textContent.trim(), '刷新核实');
+      undoFails = false;
+      clickInline(win, win.document.querySelector('.inbox-assign-undo-btn'));
+      await flush(24);
+      assert.equal(undoCount, 2, '手动撤销可恢复');
+      assert.ok(toasts(win).some((text) => /已撤销本次记录/.test(text)));
+      assert.ok(assignButton(win), '撤销后来信回到待归属');
+    }
   });
 
   // ---- 8. 切信后旧响应：不串信、不改变当前选择 ----
@@ -778,7 +998,7 @@ async function runCase(name, fn) {
         return { items, questions, counts: { all: questions.length }, sela_resume_runs: [] };
       }
       if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
-      if (/\/customers\/(11|12)\/tasks$/.test(call.url)) return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+      if (/\/customers\/(11|12)\/tasks$/.test(call.url)) return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
       if (call.method === 'POST' && call.url === '/api/customers/11/follow_history') {
         await held.promise;
         aResolved = true;
@@ -816,7 +1036,7 @@ async function runCase(name, fn) {
         return { items: [item], questions: [next], counts: { all: 1 }, sela_resume_runs: [] };
       }
       if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
-      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1' };
+      if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
       return {};
     });
     await win.loadInbox();

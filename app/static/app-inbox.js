@@ -719,9 +719,11 @@ function inboxPostmark(dateText) {
 }
 
 // ---- 桌面单封来信：建议归属的快捷确认 ----
-// 只有后端声明 explicit-v1（GET /api/customers/<id>/tasks 的 task_completion_contract）
-// 才开放快捷写入；旧服务保留原来的归档 / 选客户入口。
+// 后端同时声明 task_completion_contract === 'explicit-v1' 与
+// inbox_assign_contract === 'single-evidence-v1'（GET /api/customers/<id>/tasks）
+// 才开放快捷写入；任一缺失保留原来的归档 / 选客户入口。
 var _DESKTOP_INBOX_ASSIGN_CONTRACT = 'explicit-v1';
+var _DESKTOP_INBOX_ASSIGN_SINGLE_EVIDENCE_CONTRACT = 'single-evidence-v1';
 var _DESKTOP_INBOX_ASSIGN_CONTRACT_TTL_MS = 15000;
 var _desktopInboxAssignContracts = {};
 var _desktopInboxAssignStates = {};
@@ -799,6 +801,12 @@ function refreshDesktopInboxLetterView(questionId) {
   if (card && card.isConnected && card.scrollTop !== top) card.scrollTop = top;
 }
 
+function desktopInboxAssignContractReady(data) {
+  return !!(data &&
+    data.task_completion_contract === _DESKTOP_INBOX_ASSIGN_CONTRACT &&
+    data.inbox_assign_contract === _DESKTOP_INBOX_ASSIGN_SINGLE_EVIDENCE_CONTRACT);
+}
+
 function desktopInboxAssignContractState(customerId, questionId) {
   var key = String(customerId);
   var now = Date.now();
@@ -809,19 +817,27 @@ function desktopInboxAssignContractState(customerId, questionId) {
   _desktopInboxAssignContracts[key] = next;
   api('/api/customers/' + Number(customerId) + '/tasks', { silentError: true, retryAttempts: 1 }).then(function(data) {
     if (_desktopInboxAssignContracts[key] !== next) return;
-    if (!data || data.task_completion_contract !== _DESKTOP_INBOX_ASSIGN_CONTRACT) {
-      next.state = 'unavailable';
-      next.checkedAt = Date.now();
-      return;
-    }
-    next.state = 'ready';
+    next.state = desktopInboxAssignContractReady(data) ? 'ready' : 'unavailable';
     next.checkedAt = Date.now();
-    refreshDesktopInboxLetterView(next.questionId);
+    if (next.state === 'ready') refreshDesktopInboxLetterView(next.questionId);
   }, function() {
     if (_desktopInboxAssignContracts[key] !== next) return;
     next.state = 'unavailable';
     next.checkedAt = Date.now();
   });
+  return next;
+}
+
+async function recheckDesktopInboxAssignContract(customerId, questionId) {
+  var key = String(customerId);
+  var next = { state: 'checking', checkedAt: Date.now(), questionId: Number(questionId) };
+  _desktopInboxAssignContracts[key] = next;
+  var data = null, failed = false;
+  try {
+    data = await api('/api/customers/' + Number(customerId) + '/tasks', { silentError: true, retryAttempts: 1 });
+  } catch (e) { failed = true; }
+  next.state = (!failed && desktopInboxAssignContractReady(data)) ? 'ready' : 'unavailable';
+  next.checkedAt = Date.now();
   return next;
 }
 
@@ -845,12 +861,13 @@ function desktopInboxAssignBody(item) {
     inbox_item_id: Number(item.id),
     contact_id: null,
     complete_task_id: null,
+    inbox_assign_contract: _DESKTOP_INBOX_ASSIGN_SINGLE_EVIDENCE_CONTRACT,
   };
 }
 
 function desktopInboxAssignFingerprint(customerId, itemId, body) {
   return JSON.stringify([Number(customerId), Number(itemId), body.activity_content, body.follow_date,
-    body.source, body.activity_type, body.direction]);
+    body.source, body.activity_type, body.direction, body.inbox_assign_contract]);
 }
 
 function validateDesktopInboxAssignFresh(data, expected) {
@@ -904,15 +921,25 @@ function isDefiniteDesktopInboxAssignFailure(error) {
   return status >= 400 && status < 500;
 }
 
+function desktopInboxAssignFailureCode(error) {
+  if (!error) return '';
+  if (error.code) return String(error.code);
+  if (error.data && error.data.code) return String(error.data.code);
+  return '';
+}
+
 function desktopInboxAssignFailureMessage(error) {
   error = error || {};
   var status = Number(error.status || 0);
+  var code = desktopInboxAssignFailureCode(error);
   if (error.kind === 'auth' || status === 401) return '登录已过期，未写入';
   if (error.kind === 'permission' || status === 403) return '没有权限归到这个客户，未写入';
   if (status === 404) return '客户或来信已不存在，未写入';
+  if (code === 'inbox_evidence_changed') return '这封信已有新的相关证据，未写入';
   if (status === 409) {
     var text = String(error.message || '').trim();
     if (/已归属其他客户|归属不符/.test(text)) return '这封信已归属其他客户，未写入';
+    if (/已有新的相关证据/.test(text)) return '这封信已有新的相关证据，未写入';
     if (/已处理|不存在/.test(text)) return '这封信已处理或不存在，未写入';
     return text ? ('未写入：' + text) : '这封信已处理或变更，未写入';
   }
@@ -1000,6 +1027,13 @@ async function verifyDesktopInboxAssign(state, options) {
     await submitDesktopInboxAssign(state);
     return;
   }
+  if (!options.allowReplay) {
+    state.verifying = false;
+    state.status = 'unknown';
+    state.message = '来信已离开待处理列表，归属结果尚未确认；请点「刷新核实」取回回执';
+    refreshDesktopInboxLetterView(state.itemId);
+    return;
+  }
   var response = null, error = null;
   try {
     response = await api('/api/customers/' + state.customerId + '/follow_history', {
@@ -1017,21 +1051,24 @@ async function verifyDesktopInboxAssign(state, options) {
       await loadInbox();
       return;
     }
-    state.verifying = false;
-    state.status = 'unknown';
-    state.message = '归属结果尚未确认，请稍后重试核实';
-    refreshDesktopInboxLetterView(state.itemId);
+    markDesktopInboxAssignUnknown(state, '归属结果尚未确认，请刷新核实');
     return;
   }
   await handleDesktopInboxAssignResponse(state, response);
 }
 
-function markDesktopInboxAssignUnknown(state, message) {
-  state.status = 'unknown';
+function markDesktopInboxAssignUnknown(state, message, options) {
+  options = options || {};
   state.verifying = false;
-  state.message = message || '归属结果尚未确认，正在核实…';
+  state.status = 'unknown';
+  state.message = message || '归属结果尚未确认，请刷新核实';
   refreshDesktopInboxLetterView(state.itemId);
-  verifyDesktopInboxAssign(state, {});
+  if (options.autoVerify && !state.autoVerifyUsed) {
+    state.autoVerifyUsed = true;
+    state.message = '归属结果尚未确认，正在核实…';
+    refreshDesktopInboxLetterView(state.itemId);
+    verifyDesktopInboxAssign(state, { auto: true, allowReplay: false, retryIfOpen: false });
+  }
 }
 
 async function handleDesktopInboxAssignResponse(state, data) {
@@ -1039,7 +1076,9 @@ async function handleDesktopInboxAssignResponse(state, data) {
     finishDesktopInboxAssignSuccess(state, data);
     return;
   }
-  var token = data && data.undo_token;
+  var token = data && data.undo_token ? String(data.undo_token) : '';
+  if (token) state.undoToken = token;
+  state.mismatch = true;
   if (token) {
     try {
       await api('/api/undo/' + encodeURIComponent(token), { method: 'POST', body: '{}' });
@@ -1050,7 +1089,32 @@ async function handleDesktopInboxAssignResponse(state, data) {
       return;
     } catch (e) {}
   }
-  markDesktopInboxAssignUnknown(state, '回执无法确认，正在核实…');
+  if (_desktopInboxAssignStates[state.itemId] !== state) return;
+  state.verifying = false;
+  state.status = 'unknown';
+  state.message = '回执异常且未能自动撤销，请勿重复提交；可手动撤销或刷新核实';
+  refreshDesktopInboxLetterView(state.itemId);
+}
+
+async function desktopInboxAssignManualUndo(questionId) {
+  var state = _desktopInboxAssignStates[Number(questionId)];
+  if (!state || !state.undoToken || state.undoBusy || state.verifying || state.contractChecking || state.status === 'submitting') return;
+  state.undoBusy = true;
+  refreshDesktopInboxLetterView(state.itemId);
+  var error = null;
+  try {
+    await api('/api/undo/' + encodeURIComponent(state.undoToken), { method: 'POST', body: '{}' });
+  } catch (e) { error = e; }
+  if (_desktopInboxAssignStates[state.itemId] !== state) return;
+  state.undoBusy = false;
+  if (!error) {
+    delete _desktopInboxAssignStates[state.itemId];
+    showToast('已撤销本次记录', 'success');
+    await loadInbox();
+    return;
+  }
+  showToast((error && error.message) ? ('手动撤销失败：' + error.message) : '手动撤销失败，请稍后重试', 'error');
+  refreshDesktopInboxLetterView(state.itemId);
 }
 
 async function submitDesktopInboxAssign(state) {
@@ -1075,18 +1139,41 @@ async function submitDesktopInboxAssign(state) {
       await loadInbox();
       return;
     }
-    markDesktopInboxAssignUnknown(state, '归属结果尚未确认，正在核实…');
+    markDesktopInboxAssignUnknown(state, '归属结果尚未确认，请刷新核实', { autoVerify: true });
     return;
   }
   await handleDesktopInboxAssignResponse(state, response);
 }
 
+async function retryDesktopInboxAssignLetter(questionId, state) {
+  if (!state || state.status === 'submitting' || state.verifying || state.contractChecking || state.undoBusy) return;
+  if (_desktopInboxAssignStates[state.itemId] !== state) return;
+  state.contractChecking = true;
+  refreshDesktopInboxLetterView(state.itemId);
+  var contract = null;
+  try {
+    contract = await recheckDesktopInboxAssignContract(state.customerId, state.itemId);
+  } catch (e) { contract = null; }
+  if (_desktopInboxAssignStates[state.itemId] !== state) return;
+  state.contractChecking = false;
+  if (!contract || contract.state !== 'ready') {
+    delete _desktopInboxAssignStates[state.itemId];
+    showToast('当前服务未声明安全归属能力，已保留原入口', 'warning');
+    refreshDesktopInboxLetterView(state.itemId);
+    return;
+  }
+  return verifyDesktopInboxAssign(state, {
+    allowReplay: true,
+    retryIfOpen: state.status === 'retry',
+  });
+}
+
 async function quickAssignDesktopInboxLetter(questionId) {
   var itemId = Number(questionId);
   var existing = _desktopInboxAssignStates[itemId];
-  if (existing && (existing.status === 'submitting' || existing.verifying)) return;
+  if (existing && (existing.status === 'submitting' || existing.verifying || existing.contractChecking)) return;
   if (existing && (existing.status === 'unknown' || existing.status === 'retry')) {
-    return verifyDesktopInboxAssign(existing, { retryIfOpen: true });
+    return retryDesktopInboxAssignLetter(itemId, existing);
   }
   var question = findInboxQuestionByItem(itemId);
   var item = findInboxItemById(itemId);
@@ -1096,18 +1183,25 @@ async function quickAssignDesktopInboxLetter(questionId) {
     loadInbox();
     return;
   }
-  var contract = desktopInboxAssignContractState(candidate.customerId, itemId);
-  if (contract.state !== 'ready') {
-    showToast('当前服务未声明安全归属能力，已保留原入口', 'warning');
-    return;
-  }
   var nextState = {
     status: 'submitting', itemId: itemId, customerId: candidate.customerId,
     company: candidate.company, content: candidate.content, key: '', fingerprint: '',
-    body: null, message: '', verifying: false,
+    body: null, message: '', verifying: false, contractChecking: false,
+    undoToken: '', mismatch: false, autoVerifyUsed: false, undoBusy: false,
   };
   _desktopInboxAssignStates[itemId] = nextState;
   refreshDesktopInboxLetterView(itemId);
+  var contract = null;
+  try {
+    contract = await recheckDesktopInboxAssignContract(candidate.customerId, itemId);
+  } catch (e) { contract = null; }
+  if (_desktopInboxAssignStates[itemId] !== nextState) return;
+  if (!contract || contract.state !== 'ready') {
+    delete _desktopInboxAssignStates[itemId];
+    showToast('当前服务未声明安全归属能力，已保留原入口', 'warning');
+    refreshDesktopInboxLetterView(itemId);
+    return;
+  }
   var fresh = null;
   try {
     fresh = await api('/api/inbox', { silentError: true, retryAttempts: 1 });
@@ -1139,11 +1233,12 @@ async function quickAssignDesktopInboxLetter(questionId) {
 }
 
 function desktopInboxAssignAction(questionId) {
-  var state = _desktopInboxAssignStates[Number(questionId)];
+  var itemId = Number(questionId);
+  var state = _desktopInboxAssignStates[itemId];
   if (state && (state.status === 'unknown' || state.status === 'retry')) {
-    return verifyDesktopInboxAssign(state, { retryIfOpen: true });
+    return retryDesktopInboxAssignLetter(itemId, state);
   }
-  return quickAssignDesktopInboxLetter(questionId);
+  return quickAssignDesktopInboxLetter(itemId);
 }
 
 function renderDesktopInboxLetter(q) {
@@ -1167,7 +1262,7 @@ function renderDesktopInboxLetter(q) {
   var contract = assign ? desktopInboxAssignContractState(assign.customerId, qid) : null;
   var canAssign = !!(assign && contract && contract.state === 'ready');
   var assignState = canAssign ? _desktopInboxAssignStates[qid] : null;
-  var assignBusy = !!(assignState && (assignState.status === 'submitting' || assignState.verifying));
+  var assignBusy = !!(assignState && (assignState.status === 'submitting' || assignState.verifying || assignState.contractChecking || assignState.undoBusy));
   var assignUnknown = !!(assignState && (assignState.status === 'unknown' || assignState.status === 'retry'));
   var decideHtml;
   if (!canAssign) {
@@ -1189,12 +1284,17 @@ function renderDesktopInboxLetter(q) {
     }
     var assignLabel = assign.label;
     if (assignState && assignState.status === 'submitting') assignLabel = '正在归属…';
-    else if (assignState && assignState.verifying) assignLabel = '正在核实…';
+    else if (assignState && (assignState.verifying || assignState.contractChecking)) assignLabel = '正在核实…';
     else if (assignState && assignState.status === 'retry') assignLabel = '重试归属';
-    else if (assignState && assignState.status === 'unknown') assignLabel = '重试核实';
+    else if (assignState && assignState.status === 'unknown') assignLabel = '刷新核实';
     var actionDisabled = (assignBusy || assignUnknown) ? ' disabled' : '';
     var assignDisabled = assignBusy ? ' disabled' : '';
     var assignBusyAttr = assignBusy ? ' aria-busy="true"' : '';
+    var manualUndoHtml = '';
+    if (assignUnknown && assignState.undoToken) {
+      var undoDisabled = (assignBusy || assignState.undoBusy) ? ' disabled' : '';
+      manualUndoHtml = '<button type="button" class="inbox-quiet-action inbox-assign-undo-btn" data-assign-undo="1" title="撤销本次已写入的记录"' + undoDisabled + ' onclick="desktopInboxAssignManualUndo(' + qid + ')">撤销</button>';
+    }
     decideHtml = '<footer class="inbox-letter-decide has-suggestion" data-assign-state="' + escapeHtml(assignState ? assignState.status : 'idle') + '">' +
       '<div class="inbox-decide-prompt inbox-letter-suggest">' +
         '<span class="inbox-decide-mark" aria-hidden="true"></span>' +
@@ -1203,6 +1303,7 @@ function renderDesktopInboxLetter(q) {
       '<div class="inbox-decide-actions">' +
         '<button type="button" class="inbox-quiet-action" onclick="archiveInboxQuestion(' + qid + ')" title="不写入时间线"' + actionDisabled + '>归档</button>' +
         '<button type="button" class="inbox-record-btn is-secondary" title="改选客户并记录 · Enter" onclick="openDesktopInboxRecord(' + qid + ')"' + actionDisabled + '>' + primaryLabel + '</button>' +
+        manualUndoHtml +
         '<button type="button" class="inbox-assign-btn" data-assign-customer="' + assign.customerId + '" title="记入时间线，不完成待办"' + assignDisabled + assignBusyAttr + ' onclick="desktopInboxAssignAction(' + qid + ')">' + escapeHtml(assignLabel) + '</button>' +
       '</div>' +
     '</footer>';

@@ -1,20 +1,20 @@
 {
   "label": "after",
-  "url": "http://127.0.0.1:18192",
+  "url": "http://127.0.0.1:18194",
   "mode": "expect-quick",
-  "generatedAt": "2027-01-02T02:48:19.358Z",
+  "generatedAt": "2027-01-02T04:54:32.735Z",
   "checks": [
     {
       "id": "letter-view",
       "title": "桌面待归属单封来信进入单封信件视图",
       "pass": true,
-      "detail": "信件 id=inbox-question-1，发件人=Buyer A1 <buyer-a1-8100238@example.com>"
+      "detail": "信件 id=inbox-question-1，发件人=Buyer A1 <buyer-a1-5673205@example.com>"
     },
     {
       "id": "letter-suggestion",
       "title": "信件视图展示服务端建议客户和理由",
       "pass": true,
-      "detail": "建议归到 虚构亚克力采购 A 8100238依据：发件邮箱"
+      "detail": "建议归到 虚构亚克力采购 A 5673205依据：发件邮箱"
     },
     {
       "id": "letter-suggestion-not-confirmed",
@@ -26,7 +26,13 @@
       "id": "letter-quick-button",
       "title": "信件视图提供一次点击的「归到 ××」",
       "pass": true,
-      "detail": "按钮=归到 虚构亚克力采购 A 8100238；选客户=选客户；归档=归档"
+      "detail": "按钮=归到 虚构亚克力采购 A 5673205；选客户=选客户；归档=归档"
+    },
+    {
+      "id": "main-dual-contract",
+      "title": "服务端同时声明 explicit-v1 与 single-evidence-v1 才开放快捷入口",
+      "pass": true,
+      "detail": "{\"task_completion_contract\":\"explicit-v1\",\"inbox_assign_contract\":\"single-evidence-v1\"}"
     },
     {
       "id": "letter-keeps-original-entries",
@@ -42,9 +48,9 @@
     },
     {
       "id": "main-request-contract",
-      "title": "写入请求带 inbox_item_id、complete_task_id:null 与幂等键",
+      "title": "写入请求带 inbox_item_id、complete_task_id:null、inbox_assign_contract 与幂等键",
       "pass": true,
-      "detail": "key=inbox-assign-1-3bf3b510-90aa-491a-8f0f-ea1179f7c684；body={\"activity_content\":\"2026-04-02 09:00:00 · Buyer A1 <buyer-a1-8100238@example.com>\\nREF-A1-8100238 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。\",\"activity_result\":\"\",\"activity_type\":\"email\",\"direction\":\"inbound\",\"follow_date\":\"2026-04-02\",\"source\":\"gmail\",\"inbox_item_id\":1,\"contact_id\":null,\"complete_task_id\":null}"
+      "detail": "key=inbox-assign-1-f4b520bd-4199-4108-9108-344e00afef4d；body={\"activity_content\":\"2026-04-02 09:00:00 · Buyer A1 <buyer-a1-5673205@example.com>\\nREF-A1-5673205 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。\",\"activity_result\":\"\",\"activity_type\":\"email\",\"direction\":\"inbound\",\"follow_date\":\"2026-04-02\",\"source\":\"gmail\",\"inbox_item_id\":1,\"contact_id\":null,\"complete_task_id\":null,\"inbox_assign_contract\":\"single-evidence-v1\"}"
     },
     {
       "id": "main-response-contract",
@@ -56,13 +62,13 @@
       "id": "main-receipt",
       "title": "成功后显示回执并提供撤销入口",
       "pass": true,
-      "detail": "已归到 虚构亚克力采购 A 8100238撤销"
+      "detail": "已归到 虚构亚克力采购 A 5673205撤销"
     },
     {
       "id": "main-timeline-row",
       "title": "时间线只新增一条 A 的记录，正文/来源/日期/幂等关联正确",
       "pass": true,
-      "detail": "{\"content\":\"2026-04-02 09:00:00 · Buyer A1 &lt;buyer-a1-8100238@example.com&gt;\\nREF-A1-8100238 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。\",\"source\":\"gmail\",\"follow_date\":\"2026-04-02\",\"source_reference\":\"idem:inbox-assign-1-3bf3b510-90aa-491a-8f0f-ea1179f7c684\",\"related_task_id\":null}"
+      "detail": "{\"content\":\"2026-04-02 09:00:00 · Buyer A1 &lt;buyer-a1-5673205@example.com&gt;\\nREF-A1-5673205 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。\",\"source\":\"gmail\",\"follow_date\":\"2026-04-02\",\"source_reference\":\"idem:inbox-assign-1-f4b520bd-4199-4108-9108-344e00afef4d\",\"related_task_id\":null}"
     },
     {
       "id": "main-task-stays-open",
@@ -92,7 +98,7 @@
       "id": "no-suggestion-original-flow",
       "title": "无建议待归属来信保持普通卡原流程",
       "pass": true,
-      "detail": "这条沟通属于哪个客户？系统无法从发件邮箱唯一确定客户，也不会自动把沟通写到错误客户名下。证据012026-04-04 08:00:00 · Unknown Sender <unknown-8100238@example.com> REF-NOSUG-8100238 想了解亚克力板，请报价。Gmail选择客户并记录不是客户沟通记录人工回答并关闭这组证据。不会自动发送邮件、报价或作出价格、交期承诺。"
+      "detail": "这条沟通属于哪个客户？系统无法从发件邮箱唯一确定客户，也不会自动把沟通写到错误客户名下。证据012026-04-04 08:00:00 · Unknown Sender <unknown-5673205@example.com> REF-NOSUG-5673205 想了解亚克力板，请报价。Gmail选择客户并记录不是客户沟通记录人工回答并关闭这组证据。不会自动发送邮件、报价或作出价格、交期承诺。"
     },
     {
       "id": "no-suggestion-no-write",
@@ -110,7 +116,7 @@
       "id": "multi-evidence-full-review",
       "title": "多证据事项切回完整审核卡",
       "pass": true,
-      "detail": "这可能属于 虚构亚克力采购 A 8100238，请确认归属系统无法从发件邮箱唯一确定客户，也不会自动把沟通写到错误客户名下。证据012026-04-05 09:00:00 · Buyer A6 <buyer-a6-8100238@example.com> REF-A6-8100238 想采购 4mm 透明亚克力板 60 张，请报价。Gmail022026-04-05 11:00:00 · Buyer A6 <buyer-a6-8100238@example.com> REF-"
+      "detail": "这可能属于 虚构亚克力采购 A 5673205，请确认归属系统无法从发件邮箱唯一确定客户，也不会自动把沟通写到错误客户名下。证据012026-04-05 09:00:00 · Buyer A6 <buyer-a6-5673205@example.com> REF-A6-5673205 想采购 4mm 透明亚克力板 60 张，请报价。Gmail022026-04-05 11:00:00 · Buyer A6 <buyer-a6-5673205@example.com> REF-"
     },
     {
       "id": "suggestion-invalidated-blocks",
@@ -122,7 +128,7 @@
       "id": "suggestion-invalidated-refreshes",
       "title": "刷新后按最新服务端建议展示",
       "pass": true,
-      "detail": "建议归到 虚构包装 B2 8100238依据：发件邮箱 / 归到 虚构包装 B2 8100238"
+      "detail": "建议归到 虚构包装 B2 5673205依据：发件邮箱 / 归到 虚构包装 B2 5673205"
     },
     {
       "id": "choose-cancel-zero-write",
@@ -146,13 +152,13 @@
       "id": "double-click-single-write",
       "title": "双击快捷归属只写一次，不重复记录",
       "pass": true,
-      "detail": "持有期间 POST=1；最终 POST=1；key=inbox-assign-10-1b7c6619-2ae9-4a70-a7f3-a9af629d5b0a"
+      "detail": "持有期间 POST=1；最终 POST=1；key=inbox-assign-10-b1605ccd-c71f-415d-82c7-732417ff8bd1"
     },
     {
       "id": "switch-letter-stale-response",
       "title": "切信后旧响应不串信：只写 A，不改当前 B 信件与选择",
       "pass": true,
-      "detail": "selected=question:2；当前发件人=Buyer B1 <buyer-b1-8100238@example.com>；B 时间线 1→1"
+      "detail": "selected=question:2；当前发件人=Buyer B1 <buyer-b1-5673205@example.com>；B 时间线 1→1"
     },
     {
       "id": "offline-verify-shows-retry",
@@ -164,11 +170,17 @@
       "id": "offline-retry-writes-once",
       "title": "重试归属复用原幂等键，只写一次",
       "pass": true,
-      "detail": "POST 数=2；key=inbox-assign-12-247af0dc-002c-42b5-8581-b13f922f5db3 / inbox-assign-12-247af0dc-002c-42b5-8581-b13f922f5db3"
+      "detail": "POST 数=2；key=inbox-assign-12-4920bc94-167e-4242-9f6b-485e76da90a9 / inbox-assign-12-4920bc94-167e-4242-9f6b-485e76da90a9"
+    },
+    {
+      "id": "lost-receipt-auto-no-replay",
+      "title": "成功丢回执：自动核实只读，未人工刷新前不自动重放",
+      "pass": true,
+      "detail": "自动核实后 POST=1；状态=来信已离开待处理列表，归属结果尚未确认；请点「刷新核实」取回回执；按钮=刷新核实"
     },
     {
       "id": "lost-receipt-unknown-before-replay",
-      "title": "成功丢回执：同键重放前保持未确认，不误报成功",
+      "title": "人工刷新核实触发同键重放；重放前保持未确认，不误报成功",
       "pass": true,
       "detail": "重放 key 相同=true；持有状态=归属结果尚未确认，正在核实…；按钮=正在核实…"
     },
@@ -183,6 +195,42 @@
       "title": "回执不符：自动撤销本次记录并明确报错",
       "pass": true,
       "detail": "undo 调用=1；时间线已清理=true"
+    },
+    {
+      "id": "mismatch-no-token-stops",
+      "title": "回执不符且无 token：停在失败态，观察窗口内自动重放为 0 且有手动刷新入口",
+      "pass": true,
+      "detail": "自动 POST=1→1；按钮=刷新核实；手动撤销=无；undo=0"
+    },
+    {
+      "id": "mismatch-no-token-manual-refresh-no-loop",
+      "title": "人工刷新核实只重放一次，重放无 token 仍停住不自激",
+      "pass": true,
+      "detail": "人工刷新后 POST 总数=2；key 相同=true"
+    },
+    {
+      "id": "mismatch-undo-fail-stops",
+      "title": "回执不符且自动撤销 409：停在失败态，观察窗口内自动重放为 0 且有手动撤销/刷新入口",
+      "pass": true,
+      "detail": "自动 POST=1→1；自动 undo=1；按钮=刷新核实/撤销"
+    },
+    {
+      "id": "mismatch-undo-fail-manual-recovery",
+      "title": "手动「撤销」可恢复：撤销本次记录、来信回到待归属",
+      "pass": true,
+      "detail": "手动 undo=200；时间线已清理=true；来信回列表"
+    },
+    {
+      "id": "evidence-changed-409-concurrent",
+      "title": "预检后并发插入同组第二证据：服务端 409 拒绝、两封不被关闭、无成功回执",
+      "pass": true,
+      "detail": "状态=409；code=inbox_evidence_changed；POST=1；两封仍 open=true/true"
+    },
+    {
+      "id": "contract-recheck-on-click",
+      "title": "点击前复核双契约：仅 explicit-v1 时降级、零快捷写入",
+      "pass": true,
+      "detail": "toast=当前服务未声明安全归属能力，已保留原入口；POST=0；按钮=/归档/选客户"
     },
     {
       "id": "forbidden-403",
@@ -224,19 +272,19 @@
       "id": "narrow-long-company-layout",
       "title": "390px 窄窗长公司名不横向溢出，按钮文字完整换行",
       "pass": true,
-      "detail": "{\"innerWidth\":390,\"docScrollWidth\":390,\"paneScrollWidth\":348,\"paneClientWidth\":348,\"letterScrollWidth\":348,\"letterClientWidth\":348,\"buttonScrollWidth\":322,\"buttonClientWidth\":322,\"buttonText\":\"归到 虚构超长名称亚克力材料国际贸易采购有限公司华东区第一事业部 8100238\",\"buttonWhiteSpace\":\"normal\",\"buttonOverflowWrap\":\"anywhere\",\"buttonInsidePane\":true,\"footerInsidePane\":true,\"buttons\":[{\"cls\":\"inbox-quiet-action\",\"text\":\"归档\",\"visible\":true,\"width\":48},{\"cls\":\"inbox-record-btn is-secondary\",\"text\":\"选客户\",\"visible\":true,\"width\":90},"
+      "detail": "{\"innerWidth\":390,\"docScrollWidth\":390,\"paneScrollWidth\":348,\"paneClientWidth\":348,\"letterScrollWidth\":348,\"letterClientWidth\":348,\"buttonScrollWidth\":322,\"buttonClientWidth\":322,\"buttonText\":\"归到 虚构超长名称亚克力材料国际贸易采购有限公司华东区第一事业部 5673205\",\"buttonWhiteSpace\":\"normal\",\"buttonOverflowWrap\":\"anywhere\",\"buttonInsidePane\":true,\"footerInsidePane\":true,\"buttons\":[{\"cls\":\"inbox-quiet-action\",\"text\":\"归档\",\"visible\":true,\"width\":48},{\"cls\":\"inbox-record-btn is-secondary\",\"text\":\"选客户\",\"visible\":true,\"width\":90},"
     },
     {
       "id": "narrow-back-to-list",
       "title": "窄窗点返回列表可用",
       "pass": true,
-      "detail": "{\"threadOpen\":false,\"visibleRows\":9}"
+      "detail": "{\"threadOpen\":false,\"visibleRows\":12}"
     },
     {
       "id": "reading-position-preserved",
       "title": "重绘后保留阅读位置，同时更新建议文案",
       "pass": true,
-      "detail": "{\"before\":{\"top\":180,\"scrollHeight\":1739,\"clientHeight\":820},\"after\":{\"top\":180,\"scrollHeight\":1739,\"clientHeight\":820,\"suggest\":\"建议归到 虚构滚动客户 8100238改名依据：发件邮箱\",\"isLetter\":true}}"
+      "detail": "{\"before\":{\"top\":180,\"scrollHeight\":1739,\"clientHeight\":820},\"after\":{\"top\":180,\"scrollHeight\":1739,\"clientHeight\":820,\"suggest\":\"建议归到 虚构滚动客户 5673205改名依据：发件邮箱\",\"isLetter\":true}}"
     },
     {
       "id": "final-task-a-open",
@@ -279,7 +327,7 @@
       "letterClientWidth": 348,
       "buttonScrollWidth": 322,
       "buttonClientWidth": 322,
-      "buttonText": "归到 虚构超长名称亚克力材料国际贸易采购有限公司华东区第一事业部 8100238",
+      "buttonText": "归到 虚构超长名称亚克力材料国际贸易采购有限公司华东区第一事业部 5673205",
       "buttonWhiteSpace": "normal",
       "buttonOverflowWrap": "anywhere",
       "buttonInsidePane": true,
@@ -299,7 +347,7 @@
         },
         {
           "cls": "inbox-assign-btn",
-          "text": "归到 虚构超长名称亚克力材料国际贸易采购有限公司华东区第一事业部 8100238",
+          "text": "归到 虚构超长名称亚克力材料国际贸易采购有限公司华东区第一事业部 5673205",
           "visible": true,
           "width": 324
         }
@@ -315,7 +363,7 @@
         "top": 180,
         "scrollHeight": 1739,
         "clientHeight": 820,
-        "suggest": "建议归到 虚构滚动客户 8100238改名依据：发件邮箱",
+        "suggest": "建议归到 虚构滚动客户 5673205改名依据：发件邮箱",
         "isLetter": true
       }
     }
@@ -327,6 +375,9 @@
     "03-modal-choose-b.png",
     "05-offline-retry.png",
     "06-lost-receipt-replay-success.png",
+    "06b-mismatch-no-token-stop.png",
+    "06c-mismatch-undo-fail-stop.png",
+    "06d-evidence-changed-409.png",
     "07-narrow-long-company.png",
     "08-reading-position-preserved.png"
   ],
@@ -337,10 +388,10 @@
       {
         "method": "POST",
         "path": "/api/customers/1/follow_history",
-        "idempotencyKey": "inbox-assign-1-3bf3b510-90aa-491a-8f0f-ea1179f7c684",
+        "idempotencyKey": "inbox-assign-1-f4b520bd-4199-4108-9108-344e00afef4d",
         "contentType": "application/json",
         "body": {
-          "activity_content": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-8100238@example.com>\nREF-A1-8100238 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
+          "activity_content": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-5673205@example.com>\nREF-A1-5673205 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
           "activity_result": "",
           "activity_type": "email",
           "direction": "inbound",
@@ -348,17 +399,18 @@
           "source": "gmail",
           "inbox_item_id": 1,
           "contact_id": null,
-          "complete_task_id": null
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
         },
-        "at": "2027-01-02T02:48:28.247Z"
+        "at": "2027-01-02T04:54:40.690Z"
       },
       {
         "method": "POST",
-        "path": "/api/undo/UdIh3OHpQjbzboVro4r0R40VfLbGVhRT",
+        "path": "/api/undo/gqLAB4IbLcRsLFCNUFxq82j75iBp1kW5",
         "idempotencyKey": "",
         "contentType": "application/json",
         "body": {},
-        "at": "2027-01-02T02:48:29.069Z"
+        "at": "2027-01-02T04:54:41.490Z"
       },
       {
         "method": "POST",
@@ -366,7 +418,7 @@
         "idempotencyKey": "",
         "contentType": "application/json",
         "body": {
-          "activity_content": "2026-04-06 09:00:00 · Buyer A15 <buyer-a15-8100238@example.com>\nREF-A15-8100238 想采购 5mm 透明亚克力板 90 张，请报价。",
+          "activity_content": "2026-04-06 09:00:00 · Buyer A15 <buyer-a15-5673205@example.com>\nREF-A15-5673205 想采购 5mm 透明亚克力板 90 张，请报价。",
           "activity_result": "",
           "activity_type": "email",
           "direction": "inbound",
@@ -378,7 +430,7 @@
           "inbox_item_id": 8,
           "contact_id": null
         },
-        "at": "2027-01-02T02:48:40.251Z"
+        "at": "2027-01-02T04:54:52.725Z"
       },
       {
         "method": "POST",
@@ -388,15 +440,15 @@
         "body": {
           "decision": "archive"
         },
-        "at": "2027-01-02T02:48:42.219Z"
+        "at": "2027-01-02T04:54:54.693Z"
       },
       {
         "method": "POST",
         "path": "/api/customers/1/follow_history",
-        "idempotencyKey": "inbox-assign-10-1b7c6619-2ae9-4a70-a7f3-a9af629d5b0a",
+        "idempotencyKey": "inbox-assign-10-b1605ccd-c71f-415d-82c7-732417ff8bd1",
         "contentType": "application/json",
         "body": {
-          "activity_content": "2026-04-07 08:00:00 · Buyer A13 <buyer-a13-8100238@example.com>\nREF-A13-8100238 想采购 5mm 透明亚克力板 33 张，请报价。",
+          "activity_content": "2026-04-07 08:00:00 · Buyer A13 <buyer-a13-5673205@example.com>\nREF-A13-5673205 想采购 5mm 透明亚克力板 33 张，请报价。",
           "activity_result": "",
           "activity_type": "email",
           "direction": "inbound",
@@ -404,17 +456,18 @@
           "source": "gmail",
           "inbox_item_id": 10,
           "contact_id": null,
-          "complete_task_id": null
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
         },
-        "at": "2027-01-02T02:48:44.185Z"
+        "at": "2027-01-02T04:54:56.682Z"
       },
       {
         "method": "POST",
         "path": "/api/customers/1/follow_history",
-        "idempotencyKey": "inbox-assign-11-d5da6623-97d8-4ba3-802f-898d95ee4c7a",
+        "idempotencyKey": "inbox-assign-11-9aa79dd5-d6f7-463a-898d-4c75d8d10dc3",
         "contentType": "application/json",
         "body": {
-          "activity_content": "2026-04-07 09:00:00 · Buyer A4 <buyer-a4-8100238@example.com>\nREF-A4-8100238 想采购 2mm 透明亚克力板 25 张，请报价。",
+          "activity_content": "2026-04-07 09:00:00 · Buyer A4 <buyer-a4-5673205@example.com>\nREF-A4-5673205 想采购 2mm 透明亚克力板 25 张，请报价。",
           "activity_result": "",
           "activity_type": "email",
           "direction": "inbound",
@@ -422,17 +475,18 @@
           "source": "gmail",
           "inbox_item_id": 11,
           "contact_id": null,
-          "complete_task_id": null
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
         },
-        "at": "2027-01-02T02:48:46.230Z"
+        "at": "2027-01-02T04:54:58.756Z"
       },
       {
         "method": "POST",
         "path": "/api/customers/1/follow_history",
-        "idempotencyKey": "inbox-assign-12-247af0dc-002c-42b5-8581-b13f922f5db3",
+        "idempotencyKey": "inbox-assign-12-4920bc94-167e-4242-9f6b-485e76da90a9",
         "contentType": "application/json",
         "body": {
-          "activity_content": "2026-04-08 08:00:00 · Buyer A9 <buyer-a9-8100238@example.com>\nREF-A9-8100238 想采购 6mm 透明亚克力板 18 张，请报价。",
+          "activity_content": "2026-04-08 08:00:00 · Buyer A9 <buyer-a9-5673205@example.com>\nREF-A9-5673205 想采购 6mm 透明亚克力板 18 张，请报价。",
           "activity_result": "",
           "activity_type": "email",
           "direction": "inbound",
@@ -440,17 +494,18 @@
           "source": "gmail",
           "inbox_item_id": 12,
           "contact_id": null,
-          "complete_task_id": null
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
         },
-        "at": "2027-01-02T02:48:53.329Z"
+        "at": "2027-01-02T04:55:05.856Z"
       },
       {
         "method": "POST",
         "path": "/api/customers/1/follow_history",
-        "idempotencyKey": "inbox-assign-12-247af0dc-002c-42b5-8581-b13f922f5db3",
+        "idempotencyKey": "inbox-assign-12-4920bc94-167e-4242-9f6b-485e76da90a9",
         "contentType": "application/json",
         "body": {
-          "activity_content": "2026-04-08 08:00:00 · Buyer A9 <buyer-a9-8100238@example.com>\nREF-A9-8100238 想采购 6mm 透明亚克力板 18 张，请报价。",
+          "activity_content": "2026-04-08 08:00:00 · Buyer A9 <buyer-a9-5673205@example.com>\nREF-A9-5673205 想采购 6mm 透明亚克力板 18 张，请报价。",
           "activity_result": "",
           "activity_type": "email",
           "direction": "inbound",
@@ -458,17 +513,18 @@
           "source": "gmail",
           "inbox_item_id": 12,
           "contact_id": null,
-          "complete_task_id": null
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
         },
-        "at": "2027-01-02T02:48:54.048Z"
+        "at": "2027-01-02T04:55:06.591Z"
       },
       {
         "method": "POST",
         "path": "/api/customers/1/follow_history",
-        "idempotencyKey": "inbox-assign-13-db727ca8-a9f3-4bf8-824c-bbb89d398281",
+        "idempotencyKey": "inbox-assign-13-f21b1516-d02e-4a0b-aaf6-07cd398b0e9b",
         "contentType": "application/json",
         "body": {
-          "activity_content": "2026-04-08 09:00:00 · Buyer A10 <buyer-a10-8100238@example.com>\nREF-A10-8100238 想采购 5mm 透明亚克力板 55 张，请报价。",
+          "activity_content": "2026-04-08 09:00:00 · Buyer A10 <buyer-a10-5673205@example.com>\nREF-A10-5673205 想采购 5mm 透明亚克力板 55 张，请报价。",
           "activity_result": "",
           "activity_type": "email",
           "direction": "inbound",
@@ -476,17 +532,18 @@
           "source": "gmail",
           "inbox_item_id": 13,
           "contact_id": null,
-          "complete_task_id": null
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
         },
-        "at": "2027-01-02T02:49:00.230Z"
+        "at": "2027-01-02T04:55:12.788Z"
       },
       {
         "method": "POST",
         "path": "/api/customers/1/follow_history",
-        "idempotencyKey": "inbox-assign-13-db727ca8-a9f3-4bf8-824c-bbb89d398281",
+        "idempotencyKey": "inbox-assign-13-f21b1516-d02e-4a0b-aaf6-07cd398b0e9b",
         "contentType": "application/json",
         "body": {
-          "activity_content": "2026-04-08 09:00:00 · Buyer A10 <buyer-a10-8100238@example.com>\nREF-A10-8100238 想采购 5mm 透明亚克力板 55 张，请报价。",
+          "activity_content": "2026-04-08 09:00:00 · Buyer A10 <buyer-a10-5673205@example.com>\nREF-A10-5673205 想采购 5mm 透明亚克力板 55 张，请报价。",
           "activity_result": "",
           "activity_type": "email",
           "direction": "inbound",
@@ -494,17 +551,18 @@
           "source": "gmail",
           "inbox_item_id": 13,
           "contact_id": null,
-          "complete_task_id": null
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
         },
-        "at": "2027-01-02T02:49:00.260Z"
+        "at": "2027-01-02T04:55:14.174Z"
       },
       {
         "method": "POST",
         "path": "/api/customers/1/follow_history",
-        "idempotencyKey": "inbox-assign-14-1bb0171b-2510-4d80-bd77-f47dcb7accea",
+        "idempotencyKey": "inbox-assign-14-210fb0ac-b725-4406-a350-9deac15ce702",
         "contentType": "application/json",
         "body": {
-          "activity_content": "2026-04-08 10:00:00 · Buyer A12 <buyer-a12-8100238@example.com>\nREF-A12-8100238 想采购 8mm 透明亚克力板 14 张，请报价。",
+          "activity_content": "2026-04-08 10:00:00 · Buyer A12 <buyer-a12-5673205@example.com>\nREF-A12-5673205 想采购 8mm 透明亚克力板 14 张，请报价。",
           "activity_result": "",
           "activity_type": "email",
           "direction": "inbound",
@@ -512,25 +570,26 @@
           "source": "gmail",
           "inbox_item_id": 14,
           "contact_id": null,
-          "complete_task_id": null
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
         },
-        "at": "2027-01-02T02:49:06.778Z"
+        "at": "2027-01-02T04:55:20.673Z"
       },
       {
         "method": "POST",
-        "path": "/api/undo/KAGhpZloWn0h4v4y6oY2SD_dD_6CMXD4",
+        "path": "/api/undo/P9RsSzTxOMiIxMXdvH0eda101oa0ChSq",
         "idempotencyKey": "",
         "contentType": "application/json",
         "body": {},
-        "at": "2027-01-02T02:49:06.792Z"
+        "at": "2027-01-02T04:55:20.686Z"
       },
       {
         "method": "POST",
         "path": "/api/customers/1/follow_history",
-        "idempotencyKey": "inbox-assign-15-ae7a3926-6d1d-4660-882c-8951195e1ecf",
+        "idempotencyKey": "inbox-assign-15-fb8aa663-0186-4328-af5e-9dc9162512bd",
         "contentType": "application/json",
         "body": {
-          "activity_content": "2026-04-08 11:00:00 · Buyer A11 <buyer-a11-8100238@example.com>\nREF-A11-8100238 想采购 5mm 透明亚克力板 11 张，请报价。",
+          "activity_content": "2026-04-08 12:00:00 · Buyer A18 <buyer-a18-5673205@example.com>\nREF-A18-5673205 想采购 5mm 透明亚克力板 19 张，请报价。",
           "activity_result": "",
           "activity_type": "email",
           "direction": "inbound",
@@ -538,45 +597,140 @@
           "source": "gmail",
           "inbox_item_id": 15,
           "contact_id": null,
-          "complete_task_id": null
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
         },
-        "at": "2027-01-02T02:49:10.629Z"
-      },
-      {
-        "method": "POST",
-        "path": "/api/customers/4/follow_history",
-        "idempotencyKey": "inbox-assign-17-bb3fdebc-93a3-46a1-9921-104bab1cb67d",
-        "contentType": "application/json",
-        "body": {
-          "activity_content": "2026-04-09 09:00:00 · Buyer C2 <buyer-c2-8100238@example.com>\nREF-C2-8100238 想采购 5mm 透明亚克力板 26 张，请报价。",
-          "activity_result": "",
-          "activity_type": "email",
-          "direction": "inbound",
-          "follow_date": "2026-04-09",
-          "source": "gmail",
-          "inbox_item_id": 17,
-          "contact_id": null,
-          "complete_task_id": null
-        },
-        "at": "2027-01-02T02:49:18.361Z"
+        "at": "2027-01-02T04:55:24.538Z"
       },
       {
         "method": "POST",
         "path": "/api/customers/1/follow_history",
-        "idempotencyKey": "inbox-assign-18-ebbfce14-6dea-4cd5-90e9-32b4b938ed93",
+        "idempotencyKey": "inbox-assign-15-fb8aa663-0186-4328-af5e-9dc9162512bd",
         "contentType": "application/json",
         "body": {
-          "activity_content": "2026-04-09 10:00:00 · Buyer A17 <buyer-a17-8100238@example.com>\nREF-A17-8100238 想采购 5mm 透明亚克力板 17 张，请报价。",
+          "activity_content": "2026-04-08 12:00:00 · Buyer A18 <buyer-a18-5673205@example.com>\nREF-A18-5673205 想采购 5mm 透明亚克力板 19 张，请报价。",
+          "activity_result": "",
+          "activity_type": "email",
+          "direction": "inbound",
+          "follow_date": "2026-04-08",
+          "source": "gmail",
+          "inbox_item_id": 15,
+          "contact_id": null,
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
+        },
+        "at": "2027-01-02T04:55:26.642Z"
+      },
+      {
+        "method": "POST",
+        "path": "/api/customers/1/follow_history",
+        "idempotencyKey": "inbox-assign-16-b2c7aae2-c2f5-42ef-bb33-9947a93e596f",
+        "contentType": "application/json",
+        "body": {
+          "activity_content": "2026-04-08 13:00:00 · Buyer A19 <buyer-a19-5673205@example.com>\nREF-A19-5673205 想采购 5mm 透明亚克力板 21 张，请报价。",
+          "activity_result": "",
+          "activity_type": "email",
+          "direction": "inbound",
+          "follow_date": "2026-04-08",
+          "source": "gmail",
+          "inbox_item_id": 16,
+          "contact_id": null,
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
+        },
+        "at": "2027-01-02T04:55:28.789Z"
+      },
+      {
+        "method": "POST",
+        "path": "/api/undo/wii42cG-LjpqwteYsFe9iPvLTjhxSnlm",
+        "idempotencyKey": "",
+        "contentType": "application/json",
+        "body": {},
+        "at": "2027-01-02T04:55:28.802Z"
+      },
+      {
+        "method": "POST",
+        "path": "/api/undo/wii42cG-LjpqwteYsFe9iPvLTjhxSnlm",
+        "idempotencyKey": "",
+        "contentType": "application/json",
+        "body": {},
+        "at": "2027-01-02T04:55:30.839Z"
+      },
+      {
+        "method": "POST",
+        "path": "/api/customers/1/follow_history",
+        "idempotencyKey": "inbox-assign-17-8c9575dc-a9eb-4cfd-a3eb-2fdef4f635ae",
+        "contentType": "application/json",
+        "body": {
+          "activity_content": "2026-04-08 14:00:00 · Buyer A20 <buyer-a20-5673205@example.com>\nREF-A20-5673205 想采购 5mm 透明亚克力板 23 张，请报价。",
+          "activity_result": "",
+          "activity_type": "email",
+          "direction": "inbound",
+          "follow_date": "2026-04-08",
+          "source": "gmail",
+          "inbox_item_id": 17,
+          "contact_id": null,
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
+        },
+        "at": "2027-01-02T04:55:34.689Z"
+      },
+      {
+        "method": "POST",
+        "path": "/api/customers/1/follow_history",
+        "idempotencyKey": "inbox-assign-20-adfd98ad-1926-4aad-b58e-b8f546a1dc15",
+        "contentType": "application/json",
+        "body": {
+          "activity_content": "2026-04-08 11:00:00 · Buyer A11 <buyer-a11-5673205@example.com>\nREF-A11-5673205 想采购 5mm 透明亚克力板 11 张，请报价。",
+          "activity_result": "",
+          "activity_type": "email",
+          "direction": "inbound",
+          "follow_date": "2026-04-08",
+          "source": "gmail",
+          "inbox_item_id": 20,
+          "contact_id": null,
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
+        },
+        "at": "2027-01-02T04:55:56.321Z"
+      },
+      {
+        "method": "POST",
+        "path": "/api/customers/4/follow_history",
+        "idempotencyKey": "inbox-assign-22-7a0374ad-ea37-48a1-9ebc-f4c40fbe1210",
+        "contentType": "application/json",
+        "body": {
+          "activity_content": "2026-04-09 09:00:00 · Buyer C2 <buyer-c2-5673205@example.com>\nREF-C2-5673205 想采购 5mm 透明亚克力板 26 张，请报价。",
           "activity_result": "",
           "activity_type": "email",
           "direction": "inbound",
           "follow_date": "2026-04-09",
           "source": "gmail",
-          "inbox_item_id": 18,
+          "inbox_item_id": 22,
           "contact_id": null,
-          "complete_task_id": null
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
         },
-        "at": "2027-01-02T02:49:21.444Z"
+        "at": "2027-01-02T04:56:04.021Z"
+      },
+      {
+        "method": "POST",
+        "path": "/api/customers/1/follow_history",
+        "idempotencyKey": "inbox-assign-23-b52d038f-405b-447d-ab09-52c6a088a8f6",
+        "contentType": "application/json",
+        "body": {
+          "activity_content": "2026-04-09 10:00:00 · Buyer A17 <buyer-a17-5673205@example.com>\nREF-A17-5673205 想采购 5mm 透明亚克力板 17 张，请报价。",
+          "activity_result": "",
+          "activity_type": "email",
+          "direction": "inbound",
+          "follow_date": "2026-04-09",
+          "source": "gmail",
+          "inbox_item_id": 23,
+          "contact_id": null,
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
+        },
+        "at": "2027-01-02T04:56:07.120Z"
       }
     ]
   },
@@ -588,32 +742,34 @@
       "A1": {
         "key": "A1",
         "itemId": 1,
-        "email": "buyer-a1-8100238@example.com",
+        "email": "buyer-a1-5673205@example.com",
         "contactId": 1,
-        "body": "REF-A1-8100238 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
+        "body": "REF-A1-5673205 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
         "date": "2026-04-02",
-        "token": "REF-A1-8100238"
+        "token": "REF-A1-5673205"
       },
       "B1": {
         "key": "B1",
         "itemId": 2,
-        "email": "buyer-b1-8100238@example.com",
+        "email": "buyer-b1-5673205@example.com",
         "contactId": 2,
-        "body": "REF-B1-8100238 需要 3mm 透明亚克力板 100 张，请报价。",
+        "body": "REF-B1-5673205 需要 3mm 透明亚克力板 100 张，请报价。",
         "date": "2026-04-03",
-        "token": "REF-B1-8100238"
+        "token": "REF-B1-5673205"
       }
     },
     "mainBefore": {
       "hasCard": true,
       "isLetter": true,
       "isRegularCard": false,
-      "sender": "Buyer A1 <buyer-a1-8100238@example.com>",
+      "sender": "Buyer A1 <buyer-a1-5673205@example.com>",
       "tag": "待归属",
-      "bodyText": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-8100238@example.com> REF-A1-8100238 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
-      "suggestText": "建议归到 虚构亚克力采购 A 8100238依据：发件邮箱",
-      "assignText": "归到 虚构亚克力采购 A 8100238",
+      "bodyText": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-5673205@example.com> REF-A1-5673205 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
+      "suggestText": "建议归到 虚构亚克力采购 A 5673205依据：发件邮箱",
+      "assignState": "idle",
+      "assignText": "归到 虚构亚克力采购 A 5673205",
       "assignDisabled": false,
+      "manualUndoText": "",
       "recordText": "选客户",
       "archiveText": "归档",
       "buttons": [
@@ -637,21 +793,53 @@
         },
         {
           "cls": "inbox-assign-btn",
-          "text": "归到 虚构亚克力采购 A 8100238",
+          "text": "归到 虚构亚克力采购 A 5673205",
           "disabled": false,
           "visible": true
         }
       ],
-      "cardText": "Buyer A1 <buyer-a1-8100238@example.com>待归属4月2日2026-04-02 09:00:00 · Buyer A1 <buyer-a1-8100238@example.com> REF-A1-8100238 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。建议归到 虚构亚克力采购 A 8100238依据：发件邮箱归档选客户归到 虚构亚克力采购 A 8100238"
+      "cardText": "Buyer A1 <buyer-a1-5673205@example.com>待归属4月2日2026-04-02 09:00:00 · Buyer A1 <buyer-a1-5673205@example.com> REF-A1-5673205 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。建议归到 虚构亚克力采购 A 5673205依据：发件邮箱归档选客户归到 虚构亚克力采购 A 5673205"
+    },
+    "mainContractProbe": {
+      "inbox_assign_contract": "single-evidence-v1",
+      "next_task": {
+        "completed_at": "",
+        "content": "到期待办 A 5673205",
+        "created_at": "2027-01-02 12:54:35",
+        "customer_id": 1,
+        "id": 1,
+        "is_done": 0,
+        "reason": "核对报价",
+        "remind_date": "2026-04-01",
+        "reminder_type": "follow_up",
+        "source_activity_id": null,
+        "title": "到期待办 A 5673205"
+      },
+      "task_completion_contract": "explicit-v1",
+      "tasks": [
+        {
+          "completed_at": "",
+          "content": "到期待办 A 5673205",
+          "created_at": "2027-01-02 12:54:35",
+          "customer_id": 1,
+          "id": 1,
+          "is_done": 0,
+          "reason": "核对报价",
+          "remind_date": "2026-04-01",
+          "reminder_type": "follow_up",
+          "source_activity_id": null,
+          "title": "到期待办 A 5673205"
+        }
+      ]
     },
     "mainSuccess": {
       "request": {
         "method": "POST",
         "path": "/api/customers/1/follow_history",
-        "idempotencyKey": "inbox-assign-1-3bf3b510-90aa-491a-8f0f-ea1179f7c684",
+        "idempotencyKey": "inbox-assign-1-f4b520bd-4199-4108-9108-344e00afef4d",
         "contentType": "application/json",
         "body": {
-          "activity_content": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-8100238@example.com>\nREF-A1-8100238 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
+          "activity_content": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-5673205@example.com>\nREF-A1-5673205 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
           "activity_result": "",
           "activity_type": "email",
           "direction": "inbound",
@@ -659,9 +847,10 @@
           "source": "gmail",
           "inbox_item_id": 1,
           "contact_id": null,
-          "complete_task_id": null
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
         },
-        "at": "2027-01-02T02:48:28.247Z"
+        "at": "2027-01-02T04:54:40.690Z"
       },
       "response": {
         "status": 200,
@@ -676,8 +865,8 @@
         {
           "activity_type": "email",
           "contact_id": null,
-          "content": "2026-04-02 09:00:00 · Buyer A1 &lt;buyer-a1-8100238@example.com&gt;\nREF-A1-8100238 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
-          "created_at": "2027-01-02 10:48:28",
+          "content": "2026-04-02 09:00:00 · Buyer A1 &lt;buyer-a1-5673205@example.com&gt;\nREF-A1-5673205 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
+          "created_at": "2027-01-02 12:54:40",
           "customer_id": 1,
           "customer_name": "Ana",
           "deal_events": [
@@ -693,16 +882,17 @@
           "related_task_id": null,
           "result": "",
           "source": "gmail",
-          "source_reference": "idem:inbox-assign-1-3bf3b510-90aa-491a-8f0f-ea1179f7c684",
+          "source_reference": "idem:inbox-assign-1-f4b520bd-4199-4108-9108-344e00afef4d",
           "updated_at": ""
         }
       ],
       "timelineAfterUndo": [],
       "tasksBefore": {
+        "inbox_assign_contract": "single-evidence-v1",
         "next_task": {
           "completed_at": "",
-          "content": "到期待办 A 8100238",
-          "created_at": "2027-01-02 10:48:23",
+          "content": "到期待办 A 5673205",
+          "created_at": "2027-01-02 12:54:35",
           "customer_id": 1,
           "id": 1,
           "is_done": 0,
@@ -710,14 +900,14 @@
           "remind_date": "2026-04-01",
           "reminder_type": "follow_up",
           "source_activity_id": null,
-          "title": "到期待办 A 8100238"
+          "title": "到期待办 A 5673205"
         },
         "task_completion_contract": "explicit-v1",
         "tasks": [
           {
             "completed_at": "",
-            "content": "到期待办 A 8100238",
-            "created_at": "2027-01-02 10:48:23",
+            "content": "到期待办 A 5673205",
+            "created_at": "2027-01-02 12:54:35",
             "customer_id": 1,
             "id": 1,
             "is_done": 0,
@@ -725,15 +915,16 @@
             "remind_date": "2026-04-01",
             "reminder_type": "follow_up",
             "source_activity_id": null,
-            "title": "到期待办 A 8100238"
+            "title": "到期待办 A 5673205"
           }
         ]
       },
       "tasksAfter": {
+        "inbox_assign_contract": "single-evidence-v1",
         "next_task": {
           "completed_at": "",
-          "content": "到期待办 A 8100238",
-          "created_at": "2027-01-02 10:48:23",
+          "content": "到期待办 A 5673205",
+          "created_at": "2027-01-02 12:54:35",
           "customer_id": 1,
           "id": 1,
           "is_done": 0,
@@ -741,14 +932,14 @@
           "remind_date": "2026-04-01",
           "reminder_type": "follow_up",
           "source_activity_id": null,
-          "title": "到期待办 A 8100238"
+          "title": "到期待办 A 5673205"
         },
         "task_completion_contract": "explicit-v1",
         "tasks": [
           {
             "completed_at": "",
-            "content": "到期待办 A 8100238",
-            "created_at": "2027-01-02 10:48:23",
+            "content": "到期待办 A 5673205",
+            "created_at": "2027-01-02 12:54:35",
             "customer_id": 1,
             "id": 1,
             "is_done": 0,
@@ -756,7 +947,7 @@
             "remind_date": "2026-04-01",
             "reminder_type": "follow_up",
             "source_activity_id": null,
-            "title": "到期待办 A 8100238"
+            "title": "到期待办 A 5673205"
           }
         ]
       },
@@ -764,10 +955,10 @@
         "business_role": "",
         "business_stage": "",
         "completed_at": "",
-        "content": "到期待办 A 8100238",
+        "content": "到期待办 A 5673205",
         "country": "Spain",
-        "created_at": "2027-01-02 10:48:23",
-        "customer_company": "虚构亚克力采购 A 8100238",
+        "created_at": "2027-01-02 12:54:35",
+        "customer_company": "虚构亚克力采购 A 5673205",
         "customer_id": 1,
         "customer_name": "Ana",
         "id": 1,
@@ -778,17 +969,17 @@
         "remind_date": "2026-04-01",
         "reminder_type": "follow_up",
         "source_activity_id": null,
-        "title": "到期待办 A 8100238",
-        "updated_at": "2027-01-02 10:48:23"
+        "title": "到期待办 A 5673205",
+        "updated_at": "2027-01-02 12:54:35"
       },
       "reminderAfter": {
         "business_role": "",
         "business_stage": "",
         "completed_at": "",
-        "content": "到期待办 A 8100238",
+        "content": "到期待办 A 5673205",
         "country": "Spain",
-        "created_at": "2027-01-02 10:48:23",
-        "customer_company": "虚构亚克力采购 A 8100238",
+        "created_at": "2027-01-02 12:54:35",
+        "customer_company": "虚构亚克力采购 A 5673205",
         "customer_id": 1,
         "customer_name": "Ana",
         "id": 1,
@@ -799,8 +990,8 @@
         "remind_date": "2026-04-01",
         "reminder_type": "follow_up",
         "source_activity_id": null,
-        "title": "到期待办 A 8100238",
-        "updated_at": "2027-01-02 10:48:23"
+        "title": "到期待办 A 5673205",
+        "updated_at": "2027-01-02 12:54:35"
       },
       "outreachBefore": 0,
       "outreachAfter": 0,
@@ -813,12 +1004,14 @@
         "hasCard": true,
         "isLetter": true,
         "isRegularCard": false,
-        "sender": "Buyer A5 <buyer-a5-8100238@example.com>",
+        "sender": "Buyer A5 <buyer-a5-5673205@example.com>",
         "tag": "待归属",
-        "bodyText": "2026-04-05 08:00:00 · Buyer A5 <buyer-a5-8100238@example.com> REF-A5-8100238 想采购 5mm 透明亚克力板 45 张，请报价。",
-        "suggestText": "建议归到 虚构亚克力采购 A 8100238依据：发件邮箱",
-        "assignText": "归到 虚构亚克力采购 A 8100238",
+        "bodyText": "2026-04-05 08:00:00 · Buyer A5 <buyer-a5-5673205@example.com> REF-A5-5673205 想采购 5mm 透明亚克力板 45 张，请报价。",
+        "suggestText": "建议归到 虚构亚克力采购 A 5673205依据：发件邮箱",
+        "assignState": "idle",
+        "assignText": "归到 虚构亚克力采购 A 5673205",
         "assignDisabled": false,
+        "manualUndoText": "",
         "recordText": "选客户",
         "archiveText": "归档",
         "buttons": [
@@ -842,23 +1035,25 @@
           },
           {
             "cls": "inbox-assign-btn",
-            "text": "归到 虚构亚克力采购 A 8100238",
+            "text": "归到 虚构亚克力采购 A 5673205",
             "disabled": false,
             "visible": true
           }
         ],
-        "cardText": "Buyer A5 <buyer-a5-8100238@example.com>待归属4月5日2026-04-05 08:00:00 · Buyer A5 <buyer-a5-8100238@example.com> REF-A5-8100238 想采购 5mm 透明亚克力板 45 张，请报价。建议归到 虚构亚克力采购 A 8100238依据：发件邮箱归档选客户归到 虚构亚克力采购 A 8100238"
+        "cardText": "Buyer A5 <buyer-a5-5673205@example.com>待归属4月5日2026-04-05 08:00:00 · Buyer A5 <buyer-a5-5673205@example.com> REF-A5-5673205 想采购 5mm 透明亚克力板 45 张，请报价。建议归到 虚构亚克力采购 A 5673205依据：发件邮箱归档选客户归到 虚构亚克力采购 A 5673205"
       },
       "after": {
         "hasCard": true,
         "isLetter": true,
         "isRegularCard": false,
-        "sender": "Buyer A5 <buyer-a5-8100238@example.com>",
+        "sender": "Buyer A5 <buyer-a5-5673205@example.com>",
         "tag": "待归属",
-        "bodyText": "2026-04-05 08:00:00 · Buyer A5 <buyer-a5-8100238@example.com> REF-A5-8100238 想采购 5mm 透明亚克力板 45 张，请报价。",
-        "suggestText": "建议归到 虚构包装 B2 8100238依据：发件邮箱",
-        "assignText": "归到 虚构包装 B2 8100238",
+        "bodyText": "2026-04-05 08:00:00 · Buyer A5 <buyer-a5-5673205@example.com> REF-A5-5673205 想采购 5mm 透明亚克力板 45 张，请报价。",
+        "suggestText": "建议归到 虚构包装 B2 5673205依据：发件邮箱",
+        "assignState": "idle",
+        "assignText": "归到 虚构包装 B2 5673205",
         "assignDisabled": false,
+        "manualUndoText": "",
         "recordText": "选客户",
         "archiveText": "归档",
         "buttons": [
@@ -882,12 +1077,12 @@
           },
           {
             "cls": "inbox-assign-btn",
-            "text": "归到 虚构包装 B2 8100238",
+            "text": "归到 虚构包装 B2 5673205",
             "disabled": false,
             "visible": true
           }
         ],
-        "cardText": "Buyer A5 <buyer-a5-8100238@example.com>待归属4月5日2026-04-05 08:00:00 · Buyer A5 <buyer-a5-8100238@example.com> REF-A5-8100238 想采购 5mm 透明亚克力板 45 张，请报价。建议归到 虚构包装 B2 8100238依据：发件邮箱归档选客户归到 虚构包装 B2 8100238"
+        "cardText": "Buyer A5 <buyer-a5-5673205@example.com>待归属4月5日2026-04-05 08:00:00 · Buyer A5 <buyer-a5-5673205@example.com> REF-A5-5673205 想采购 5mm 透明亚克力板 45 张，请报价。建议归到 虚构包装 B2 5673205依据：发件邮箱归档选客户归到 虚构包装 B2 5673205"
       }
     },
     "chooseB": {
@@ -897,8 +1092,8 @@
       "record": {
         "activity_type": "email",
         "contact_id": null,
-        "content": "2026-04-06 09:00:00 · Buyer A15 &lt;buyer-a15-8100238@example.com&gt;\nREF-A15-8100238 想采购 5mm 透明亚克力板 90 张，请报价。",
-        "created_at": "2027-01-02 10:48:40",
+        "content": "2026-04-06 09:00:00 · Buyer A15 &lt;buyer-a15-5673205@example.com&gt;\nREF-A15-5673205 想采购 5mm 透明亚克力板 90 张，请报价。",
+        "created_at": "2027-01-02 12:54:52",
         "customer_id": 2,
         "customer_name": "Bruno",
         "deal_events": [
@@ -919,8 +1114,10 @@
       }
     },
     "lostReceipt": {
-      "firstKey": "inbox-assign-13-db727ca8-a9f3-4bf8-824c-bbb89d398281",
-      "replayKey": "inbox-assign-13-db727ca8-a9f3-4bf8-824c-bbb89d398281",
+      "autoPostsBeforeManualRefresh": 1,
+      "autoStateBeforeManualRefresh": "来信已离开待处理列表，归属结果尚未确认；请点「刷新核实」取回回执",
+      "firstKey": "inbox-assign-13-f21b1516-d02e-4a0b-aaf6-07cd398b0e9b",
+      "replayKey": "inbox-assign-13-f21b1516-d02e-4a0b-aaf6-07cd398b0e9b",
       "firstResponse": {
         "completed_task": null,
         "undo_token_present": true
@@ -931,15 +1128,56 @@
         "undo_token_present": true
       }
     },
+    "mismatchNoToken": {
+      "prompt": "回执异常且未能自动撤销，请勿重复提交；可手动撤销或刷新核实",
+      "autoPostsEarly": 1,
+      "autoPostsLate": 1,
+      "postsAfterManualRefresh": 2,
+      "undoPosts": 0,
+      "originalUndoTokenPresent": false
+    },
+    "mismatchUndoFail": {
+      "prompt": "回执异常且未能自动撤销，请勿重复提交；可手动撤销或刷新核实",
+      "autoPostsEarly": 1,
+      "autoPostsLate": 1,
+      "autoUndoPosts": 1,
+      "manualUndoStatus": 200
+    },
+    "evidenceChanged409": {
+      "request": {
+        "key": "inbox-assign-17-8c9575dc-a9eb-4cfd-a3eb-2fdef4f635ae",
+        "body": {
+          "activity_content": "2026-04-08 14:00:00 · Buyer A20 <buyer-a20-5673205@example.com>\nREF-A20-5673205 想采购 5mm 透明亚克力板 23 张，请报价。",
+          "activity_result": "",
+          "activity_type": "email",
+          "direction": "inbound",
+          "follow_date": "2026-04-08",
+          "source": "gmail",
+          "inbox_item_id": 17,
+          "contact_id": null,
+          "complete_task_id": null,
+          "inbox_assign_contract": "single-evidence-v1"
+        }
+      },
+      "responseStatus": 409,
+      "responseBody": {
+        "code": "inbox_evidence_changed",
+        "error": "这封信已有新的相关证据，未写入"
+      },
+      "firstItemId": 17,
+      "secondItemId": 18,
+      "bothStillOpen": true,
+      "timelineHasRecord": false
+    },
     "finalState": {
       "reminderA": {
         "business_role": "",
         "business_stage": "",
         "completed_at": "",
-        "content": "到期待办 A 8100238",
+        "content": "到期待办 A 5673205",
         "country": "Spain",
-        "created_at": "2027-01-02 10:48:23",
-        "customer_company": "虚构亚克力采购 A 8100238",
+        "created_at": "2027-01-02 12:54:35",
+        "customer_company": "虚构亚克力采购 A 5673205",
         "customer_id": 1,
         "customer_name": "Ana",
         "id": 1,
@@ -950,14 +1188,15 @@
         "remind_date": "2026-04-01",
         "reminder_type": "follow_up",
         "source_activity_id": null,
-        "title": "到期待办 A 8100238",
-        "updated_at": "2027-01-02 10:48:23"
+        "title": "到期待办 A 5673205",
+        "updated_at": "2027-01-02 12:54:35"
       },
       "tasksA": {
+        "inbox_assign_contract": "single-evidence-v1",
         "next_task": {
           "completed_at": "",
-          "content": "到期待办 A 8100238",
-          "created_at": "2027-01-02 10:48:23",
+          "content": "到期待办 A 5673205",
+          "created_at": "2027-01-02 12:54:35",
           "customer_id": 1,
           "id": 1,
           "is_done": 0,
@@ -965,14 +1204,14 @@
           "remind_date": "2026-04-01",
           "reminder_type": "follow_up",
           "source_activity_id": null,
-          "title": "到期待办 A 8100238"
+          "title": "到期待办 A 5673205"
         },
         "task_completion_contract": "explicit-v1",
         "tasks": [
           {
             "completed_at": "",
-            "content": "到期待办 A 8100238",
-            "created_at": "2027-01-02 10:48:23",
+            "content": "到期待办 A 5673205",
+            "created_at": "2027-01-02 12:54:35",
             "customer_id": 1,
             "id": 1,
             "is_done": 0,
@@ -980,11 +1219,12 @@
             "remind_date": "2026-04-01",
             "reminder_type": "follow_up",
             "source_activity_id": null,
-            "title": "到期待办 A 8100238"
+            "title": "到期待办 A 5673205"
           }
         ]
       },
       "tasksB": {
+        "inbox_assign_contract": "single-evidence-v1",
         "next_task": null,
         "task_completion_contract": "explicit-v1",
         "tasks": []
@@ -993,8 +1233,8 @@
         {
           "activity_type": "email",
           "contact_id": null,
-          "content": "2026-04-09 10:00:00 · Buyer A17 &lt;buyer-a17-8100238@example.com&gt;\nREF-A17-8100238 想采购 5mm 透明亚克力板 17 张，请报价。",
-          "created_at": "2027-01-02 10:49:21",
+          "content": "2026-04-09 10:00:00 · Buyer A17 &lt;buyer-a17-5673205@example.com&gt;\nREF-A17-5673205 想采购 5mm 透明亚克力板 17 张，请报价。",
+          "created_at": "2027-01-02 12:56:07",
           "customer_id": 1,
           "customer_name": "Ana",
           "deal_events": [
@@ -1003,21 +1243,44 @@
           "deleted_at": "",
           "direction": "inbound",
           "follow_date": "2026-04-09",
-          "id": 10,
+          "id": 12,
           "is_deleted": 0,
           "is_reported": 0,
           "next_plan": "",
           "related_task_id": null,
           "result": "",
           "source": "gmail",
-          "source_reference": "idem:inbox-assign-18-ebbfce14-6dea-4cd5-90e9-32b4b938ed93",
+          "source_reference": "idem:inbox-assign-23-b52d038f-405b-447d-ab09-52c6a088a8f6",
           "updated_at": ""
         },
         {
           "activity_type": "email",
           "contact_id": null,
-          "content": "2026-04-08 09:00:00 · Buyer A10 &lt;buyer-a10-8100238@example.com&gt;\nREF-A10-8100238 想采购 5mm 透明亚克力板 55 张，请报价。",
-          "created_at": "2027-01-02 10:49:00",
+          "content": "2026-04-08 12:00:00 · Buyer A18 &lt;buyer-a18-5673205@example.com&gt;\nREF-A18-5673205 想采购 5mm 透明亚克力板 19 张，请报价。",
+          "created_at": "2027-01-02 12:55:24",
+          "customer_id": 1,
+          "customer_name": "Ana",
+          "deal_events": [
+            "quote"
+          ],
+          "deleted_at": "",
+          "direction": "inbound",
+          "follow_date": "2026-04-08",
+          "id": 8,
+          "is_deleted": 0,
+          "is_reported": 0,
+          "next_plan": "",
+          "related_task_id": null,
+          "result": "",
+          "source": "gmail",
+          "source_reference": "idem:inbox-assign-15-fb8aa663-0186-4328-af5e-9dc9162512bd",
+          "updated_at": ""
+        },
+        {
+          "activity_type": "email",
+          "contact_id": null,
+          "content": "2026-04-08 09:00:00 · Buyer A10 &lt;buyer-a10-5673205@example.com&gt;\nREF-A10-5673205 想采购 5mm 透明亚克力板 55 张，请报价。",
+          "created_at": "2027-01-02 12:55:12",
           "customer_id": 1,
           "customer_name": "Ana",
           "deal_events": [
@@ -1033,14 +1296,14 @@
           "related_task_id": null,
           "result": "",
           "source": "gmail",
-          "source_reference": "idem:inbox-assign-13-db727ca8-a9f3-4bf8-824c-bbb89d398281",
+          "source_reference": "idem:inbox-assign-13-f21b1516-d02e-4a0b-aaf6-07cd398b0e9b",
           "updated_at": ""
         },
         {
           "activity_type": "email",
           "contact_id": null,
-          "content": "2026-04-08 08:00:00 · Buyer A9 &lt;buyer-a9-8100238@example.com&gt;\nREF-A9-8100238 想采购 6mm 透明亚克力板 18 张，请报价。",
-          "created_at": "2027-01-02 10:48:54",
+          "content": "2026-04-08 08:00:00 · Buyer A9 &lt;buyer-a9-5673205@example.com&gt;\nREF-A9-5673205 想采购 6mm 透明亚克力板 18 张，请报价。",
+          "created_at": "2027-01-02 12:55:06",
           "customer_id": 1,
           "customer_name": "Ana",
           "deal_events": [
@@ -1056,14 +1319,14 @@
           "related_task_id": null,
           "result": "",
           "source": "gmail",
-          "source_reference": "idem:inbox-assign-12-247af0dc-002c-42b5-8581-b13f922f5db3",
+          "source_reference": "idem:inbox-assign-12-4920bc94-167e-4242-9f6b-485e76da90a9",
           "updated_at": ""
         },
         {
           "activity_type": "email",
           "contact_id": null,
-          "content": "2026-04-07 09:00:00 · Buyer A4 &lt;buyer-a4-8100238@example.com&gt;\nREF-A4-8100238 想采购 2mm 透明亚克力板 25 张，请报价。",
-          "created_at": "2027-01-02 10:48:47",
+          "content": "2026-04-07 09:00:00 · Buyer A4 &lt;buyer-a4-5673205@example.com&gt;\nREF-A4-5673205 想采购 2mm 透明亚克力板 25 张，请报价。",
+          "created_at": "2027-01-02 12:54:59",
           "customer_id": 1,
           "customer_name": "Ana",
           "deal_events": [
@@ -1079,14 +1342,14 @@
           "related_task_id": null,
           "result": "",
           "source": "gmail",
-          "source_reference": "idem:inbox-assign-11-d5da6623-97d8-4ba3-802f-898d95ee4c7a",
+          "source_reference": "idem:inbox-assign-11-9aa79dd5-d6f7-463a-898d-4c75d8d10dc3",
           "updated_at": ""
         },
         {
           "activity_type": "email",
           "contact_id": null,
-          "content": "2026-04-07 08:00:00 · Buyer A13 &lt;buyer-a13-8100238@example.com&gt;\nREF-A13-8100238 想采购 5mm 透明亚克力板 33 张，请报价。",
-          "created_at": "2027-01-02 10:48:44",
+          "content": "2026-04-07 08:00:00 · Buyer A13 &lt;buyer-a13-5673205@example.com&gt;\nREF-A13-5673205 想采购 5mm 透明亚克力板 33 张，请报价。",
+          "created_at": "2027-01-02 12:54:57",
           "customer_id": 1,
           "customer_name": "Ana",
           "deal_events": [
@@ -1102,7 +1365,7 @@
           "related_task_id": null,
           "result": "",
           "source": "gmail",
-          "source_reference": "idem:inbox-assign-10-1b7c6619-2ae9-4a70-a7f3-a9af629d5b0a",
+          "source_reference": "idem:inbox-assign-10-b1605ccd-c71f-415d-82c7-732417ff8bd1",
           "updated_at": ""
         }
       ],
@@ -1110,8 +1373,8 @@
         {
           "activity_type": "email",
           "contact_id": null,
-          "content": "2026-04-06 09:00:00 · Buyer A15 &lt;buyer-a15-8100238@example.com&gt;\nREF-A15-8100238 想采购 5mm 透明亚克力板 90 张，请报价。",
-          "created_at": "2027-01-02 10:48:40",
+          "content": "2026-04-06 09:00:00 · Buyer A15 &lt;buyer-a15-5673205@example.com&gt;\nREF-A15-5673205 想采购 5mm 透明亚克力板 90 张，请报价。",
+          "created_at": "2027-01-02 12:54:52",
           "customer_id": 2,
           "customer_name": "Bruno",
           "deal_events": [
@@ -1134,9 +1397,13 @@
       "outreachA": 0,
       "outreachB": 0,
       "openInboxIds": [
+        25,
+        24,
         20,
         19,
-        15,
+        18,
+        17,
+        16,
         14,
         7,
         6,

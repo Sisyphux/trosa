@@ -4474,7 +4474,25 @@ class InboxRenderRegressionTest(unittest.TestCase):
 
 
 class DesktopLetterAssignRegressionTest(unittest.TestCase):
-    """桌面单封来信快捷归属：能力协商、预检、幂等与结果未知处理。"""
+    """桌面单封来信快捷归属：双契约、预检、幂等、409 code 与结果未知处理。"""
+
+    def test_desktop_letter_assign_contract_and_loop_guards(self):
+        source = (ROOT / 'app' / 'static' / 'app-inbox.js').read_text(encoding='utf-8')
+        module = source[source.index('// ---- 桌面单封来信：建议归属的快捷确认 ----'):]
+        self.assertIn("var _DESKTOP_INBOX_ASSIGN_CONTRACT = 'explicit-v1';", module)
+        self.assertIn("var _DESKTOP_INBOX_ASSIGN_SINGLE_EVIDENCE_CONTRACT = 'single-evidence-v1';", module)
+        self.assertIn('data.task_completion_contract === _DESKTOP_INBOX_ASSIGN_CONTRACT', module)
+        self.assertIn('data.inbox_assign_contract === _DESKTOP_INBOX_ASSIGN_SINGLE_EVIDENCE_CONTRACT', module)
+        self.assertIn('inbox_assign_contract: _DESKTOP_INBOX_ASSIGN_SINGLE_EVIDENCE_CONTRACT', module)
+        self.assertIn("if (code === 'inbox_evidence_changed') return '这封信已有新的相关证据，未写入';", module)
+        self.assertIn('回执异常且未能自动撤销，请勿重复提交；可手动撤销或刷新核实', module)
+        self.assertIn('async function desktopInboxAssignManualUndo', module)
+        self.assertIn('allowReplay: false', module)
+        start = module.index('function markDesktopInboxAssignUnknown')
+        end = module.index('async function handleDesktopInboxAssignResponse')
+        mark_unknown = module[start:end]
+        self.assertIn('if (options.autoVerify && !state.autoVerifyUsed)', mark_unknown)
+        self.assertNotIn('verifyDesktopInboxAssign(state, {});', mark_unknown)
 
     def test_desktop_letter_assign_invariants(self):
         harness = ROOT / 'tests' / 'support' / 'desktop_letter_assign_check.cjs'

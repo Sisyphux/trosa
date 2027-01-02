@@ -11,6 +11,9 @@
  *   node tools/repro_inbox_letter_quick_assign.cjs --url http://127.0.0.1:18191 \
  *     --label after-old-service --out docs/repro/inbox-letter-quick-assign/after-old-service \
  *     --mode expect-degraded
+ *   node tools/repro_inbox_letter_quick_assign.cjs --url http://127.0.0.1:18193 \
+ *     --label after-explicit-v1-only --out docs/repro/inbox-letter-quick-assign/after-explicit-v1-only \
+ *     --mode expect-degraded
  *
  * Exit codes: 0 all checks pass, 20 at least one check fails (the defect is
  * present), 21 infrastructure failure (server unreachable, browser missing).
@@ -288,8 +291,10 @@ async function runScenario(browser, options, outDir, report) {
         tag: (letter && letter.querySelector('.inbox-letter-tag')?.textContent || '').trim(),
         bodyText: (letter && letter.querySelector('.inbox-letter-body')?.textContent || '').replace(/\s+/g, ' ').trim(),
         suggestText: (letter && letter.querySelector('.inbox-letter-suggest')?.textContent || '').replace(/\s+/g, ' ').trim(),
+        assignState: (letter && letter.querySelector('.inbox-letter-decide')?.dataset.assignState || ''),
         assignText: (letter && letter.querySelector('.inbox-assign-btn')?.textContent || '').trim(),
         assignDisabled: !!(letter && letter.querySelector('.inbox-assign-btn')?.disabled),
+        manualUndoText: (letter && letter.querySelector('.inbox-assign-undo-btn')?.textContent || '').trim(),
         recordText: (letter && letter.querySelector('.inbox-record-btn')?.textContent || '').trim(),
         archiveText: (letter && letter.querySelector('.inbox-quiet-action')?.textContent || '').trim(),
         buttons,
@@ -377,7 +382,9 @@ async function runScenario(browser, options, outDir, report) {
     await openRow(A1.itemId);
     await waitForAssignButton(5000);
     const mainSnap = await letterSnapshot(A1.itemId);
+    const mainTasksProbe = await tasksOf(A);
     report.evidence.mainBefore = mainSnap;
+    report.evidence.mainContractProbe = mainTasksProbe;
     if (!mainSnap.isLetter) {
       // Baseline f4f34a1e never enters the single-letter view for real identity
       // questions because their response_schema carries the customer_picker field.
@@ -432,6 +439,11 @@ async function runScenario(browser, options, outDir, report) {
     check('letter-quick-button', '信件视图提供一次点击的「归到 ××」',
       mainSnap.assignText === `归到 虚构亚克力采购 A ${runTag}` && !mainSnap.assignDisabled,
       `按钮=${mainSnap.assignText}；选客户=${mainSnap.recordText}；归档=${mainSnap.archiveText}`);
+    check('main-dual-contract', '服务端同时声明 explicit-v1 与 single-evidence-v1 才开放快捷入口',
+      mainTasksProbe.task_completion_contract === 'explicit-v1' &&
+        mainTasksProbe.inbox_assign_contract === 'single-evidence-v1' &&
+        mainSnap.assignText === `归到 虚构亚克力采购 A ${runTag}`,
+      JSON.stringify({ task_completion_contract: mainTasksProbe.task_completion_contract, inbox_assign_contract: mainTasksProbe.inbox_assign_contract }).slice(0, 200));
     check('letter-keeps-original-entries', '保留选客户与归档原入口',
       mainSnap.recordText === '选客户' && mainSnap.archiveText === '归档',
       `选客户=${mainSnap.recordText}；归档=${mainSnap.archiveText}`);
@@ -465,9 +477,10 @@ async function runScenario(browser, options, outDir, report) {
     check('main-single-write', '一次明确点击只发起一次 follow_history 写入',
       mainRequests.filter((entry) => /\/follow_history$/.test(entry.path)).length === 1 && followResponse.status() === 200,
       `POST 次数=${mainRequests.filter((entry) => /\/follow_history$/.test(entry.path)).length}；状态=${followResponse.status()}`);
-    check('main-request-contract', '写入请求带 inbox_item_id、complete_task_id:null 与幂等键',
+    check('main-request-contract', '写入请求带 inbox_item_id、complete_task_id:null、inbox_assign_contract 与幂等键',
       mainPostBody.inbox_item_id === A1.itemId && Object.prototype.hasOwnProperty.call(mainPostBody, 'complete_task_id') &&
-        mainPostBody.complete_task_id === null && /^inbox-assign-\d+-[A-Za-z0-9-]+$/.test(mainKey) &&
+        mainPostBody.complete_task_id === null && mainPostBody.inbox_assign_contract === 'single-evidence-v1' &&
+        /^inbox-assign-\d+-[A-Za-z0-9-]+$/.test(mainKey) &&
         mainPostBody.activity_content === captureContent && mainPostBody.source === 'gmail' &&
         mainPostBody.follow_date === A1.date && mainPostBody.activity_type === 'email' && mainPostBody.direction === 'inbound' &&
         mainPostBody.contact_id === null,
@@ -823,7 +836,7 @@ async function runScenario(browser, options, outDir, report) {
         String(offlineRow.source_reference || '') === 'idem:' + offlinePosts[0].idempotencyKey,
       `POST 数=${offlinePosts.length}；key=${offlinePosts.map((entry) => entry.idempotencyKey).join(' / ')}`);
 
-    // ---- 9. Lost receipt: server wrote, browser got network error; same-key replay ----
+    // ---- 9. Lost receipt: auto verify is read-only; manual refresh replays the same key ----
     const A10 = await seedCapture(A, 'A10', '2026-04-08 09:00:00', `REF-A10-${runTag} 想采购 5mm 透明亚克力板 55 张，请报价。`);
     await refreshInbox();
     await openRow(A10.itemId);
@@ -854,11 +867,24 @@ async function runScenario(browser, options, outDir, report) {
     };
     await page.route('**/api/customers/*/follow_history', lostHandler);
     await page.click('#dialogueThreadPane .inbox-assign-btn');
+    const lostAutoVerified = await waitForText('请点「刷新核实」取回回执', 6000);
+    await page.waitForTimeout(1300);
+    const lostAutoPosts = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length - lostBefore;
+    const lostAutoSnap = await letterSnapshot(A10.itemId);
+    const lostAutoReceipt = await page.locator('.desk-receipt').count();
+    check('lost-receipt-auto-no-replay', '成功丢回执：自动核实只读，未人工刷新前不自动重放',
+      lostAutoVerified && lostAutoPosts === 1 && lostAutoReceipt === 0 &&
+        lostAutoSnap.isLetter && /请点「刷新核实」取回回执/.test(lostAutoSnap.suggestText) &&
+        lostAutoSnap.assignText === '刷新核实' && !lostAutoSnap.assignDisabled &&
+        !lostAutoSnap.manualUndoText &&
+        !(await toastTexts()).some((text) => /已归到/.test(text)),
+      `自动核实后 POST=${lostAutoPosts}；状态=${lostAutoSnap.suggestText}；按钮=${lostAutoSnap.assignText}`);
+    await page.click('#dialogueThreadPane .inbox-assign-btn');
     await Promise.race([lostReplaySeen.promise, sleep(5000)]);
     await page.waitForTimeout(300);
     const lostHoldSnap = await letterSnapshot(A10.itemId);
     const lostHoldReceipt = await page.locator('.desk-receipt').count();
-    check('lost-receipt-unknown-before-replay', '成功丢回执：同键重放前保持未确认，不误报成功',
+    check('lost-receipt-unknown-before-replay', '人工刷新核实触发同键重放；重放前保持未确认，不误报成功',
       lostReplayKey === lostFirstKey && !!lostFirstKey && lostHoldReceipt === 0 &&
         /归属结果尚未确认|正在核实/.test(lostHoldSnap.suggestText) &&
         !(await toastTexts()).some((text) => /已归到/.test(text)),
@@ -880,6 +906,8 @@ async function runScenario(browser, options, outDir, report) {
       `POST 数=${lostPosts.length}；duplicate=${lostReplayResponse && lostReplayResponse.duplicate}；completed_task=${JSON.stringify(lostReplayResponse && lostReplayResponse.completed_task)}`);
     await shot('06-lost-receipt-replay-success.png');
     report.evidence.lostReceipt = {
+      autoPostsBeforeManualRefresh: lostAutoPosts,
+      autoStateBeforeManualRefresh: lostAutoSnap.suggestText,
       firstKey: lostFirstKey,
       replayKey: lostReplayKey,
       firstResponse: { duplicate: lostFirstResponse && lostFirstResponse.duplicate, completed_task: lostFirstResponse && lostFirstResponse.completed_task, undo_token_present: !!(lostFirstResponse && lostFirstResponse.undo_token) },
@@ -915,6 +943,215 @@ async function runScenario(browser, options, outDir, report) {
         !followAfterMismatch.some((row) => String(row.content || '').includes(`REF-A12-${runTag}`)) &&
         inboxAfterMismatch.items.some((item) => Number(item.id) === A12.itemId),
       `undo 调用=${mismatchUndoPosts.length}；时间线已清理=${!followAfterMismatch.some((row) => String(row.content || '').includes(`REF-A12-${runTag}`))}`);
+
+    // ---- 10b. Mismatch without undo token: stop in unknown, zero auto replay, manual refresh only ----
+    const A18 = await seedCapture(A, 'A18', '2026-04-08 12:00:00', `REF-A18-${runTag} 想采购 5mm 透明亚克力板 19 张，请报价。`);
+    await refreshInbox();
+    await openRow(A18.itemId);
+    await waitForAssignButton(5000);
+    await clearTransient();
+    const noTokenBefore = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length;
+    const noTokenUndoBefore = requests.filter((entry) => /\/undo\//.test(entry.path)).length;
+    let noTokenOriginal = null;
+    const noTokenHandler = async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (!noTokenOriginal) noTokenOriginal = json;
+      json.completed_task = { id: 999998, title: '不应完成的待办' };
+      delete json.undo_token;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(json) });
+    };
+    await page.route('**/api/customers/*/follow_history', noTokenHandler);
+    await page.click('#dialogueThreadPane .inbox-assign-btn');
+    const noTokenPrompt = await waitForText('回执异常且未能自动撤销，请勿重复提交；可手动撤销或刷新核实', 6000);
+    await page.waitForTimeout(700);
+    const noTokenPostsEarly = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length - noTokenBefore;
+    await page.waitForTimeout(1000);
+    const noTokenPostsLate = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length - noTokenBefore;
+    const noTokenSnap = await letterSnapshot(A18.itemId);
+    const noTokenUndoPosts = requests.filter((entry) => /\/undo\//.test(entry.path)).length - noTokenUndoBefore;
+    const noTokenReceipt = await page.locator('.desk-receipt').count();
+    check('mismatch-no-token-stops', '回执不符且无 token：停在失败态，观察窗口内自动重放为 0 且有手动刷新入口',
+      noTokenPrompt && noTokenPostsEarly === 1 && noTokenPostsLate === 1 &&
+        noTokenUndoPosts === 0 && noTokenReceipt === 0 &&
+        noTokenSnap.assignText === '刷新核实' && !noTokenSnap.assignDisabled &&
+        !noTokenSnap.manualUndoText &&
+        /回执异常且未能自动撤销/.test(noTokenSnap.suggestText) &&
+        !(await toastTexts()).some((text) => /已归到/.test(text)),
+      `自动 POST=${noTokenPostsEarly}→${noTokenPostsLate}；按钮=${noTokenSnap.assignText}；手动撤销=${noTokenSnap.manualUndoText || '无'}；undo=${noTokenUndoPosts}`);
+    await shot('06b-mismatch-no-token-stop.png');
+    const noTokenReplayResponsePromise = page.waitForResponse((response) => response.request().method() === 'POST' && /\/follow_history$/.test(pathOf(response.url())));
+    await page.click('#dialogueThreadPane .inbox-assign-btn');
+    await noTokenReplayResponsePromise.catch(() => null);
+    await page.waitForTimeout(900);
+    const noTokenPostsAfterManual = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length - noTokenBefore;
+    const noTokenPosts = requests.filter((entry) => /\/follow_history$/.test(entry.path)).slice(noTokenBefore);
+    const noTokenSnapAfterManual = await letterSnapshot(A18.itemId);
+    check('mismatch-no-token-manual-refresh-no-loop', '人工刷新核实只重放一次，重放无 token 仍停住不自激',
+      noTokenPostsAfterManual === 2 &&
+        noTokenPosts[0].idempotencyKey === noTokenPosts[1].idempotencyKey &&
+        noTokenPosts[0].body && noTokenPosts[0].body.inbox_assign_contract === 'single-evidence-v1' &&
+        noTokenSnapAfterManual.assignText === '刷新核实' && !noTokenSnapAfterManual.manualUndoText &&
+        /回执异常且未能自动撤销/.test(noTokenSnapAfterManual.suggestText),
+      `人工刷新后 POST 总数=${noTokenPostsAfterManual}；key 相同=${noTokenPosts.length === 2 && noTokenPosts[0].idempotencyKey === noTokenPosts[1].idempotencyKey}`);
+    await page.unroute('**/api/customers/*/follow_history', noTokenHandler);
+    report.evidence.mismatchNoToken = {
+      prompt: noTokenSnap.suggestText,
+      autoPostsEarly: noTokenPostsEarly,
+      autoPostsLate: noTokenPostsLate,
+      postsAfterManualRefresh: noTokenPostsAfterManual,
+      undoPosts: noTokenUndoPosts,
+      originalUndoTokenPresent: !!(noTokenOriginal && noTokenOriginal.undo_token),
+    };
+    if (noTokenOriginal && noTokenOriginal.undo_token) {
+      await helperApi('POST', `/api/undo/${noTokenOriginal.undo_token}`, {});
+      await refreshInbox();
+    }
+
+    // ---- 10c. Mismatch + undo 409: stop, zero auto replay, manual undo recovers ----
+    const A19 = await seedCapture(A, 'A19', '2026-04-08 13:00:00', `REF-A19-${runTag} 想采购 5mm 透明亚克力板 21 张，请报价。`);
+    await refreshInbox();
+    await openRow(A19.itemId);
+    await waitForAssignButton(5000);
+    await clearTransient();
+    const undoFailBefore = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length;
+    const undoFailUndoBefore = requests.filter((entry) => /\/undo\//.test(entry.path)).length;
+    let undoFailToken = '';
+    const undoFailFollowHandler = async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (!undoFailToken) undoFailToken = json.undo_token || '';
+      json.completed_task = { id: 999997, title: '不应完成的待办' };
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(json) });
+    };
+    const undoFailHandler = async (route) => {
+      await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: '撤销不可用' }) });
+    };
+    await page.route('**/api/customers/*/follow_history', undoFailFollowHandler);
+    await page.route('**/api/undo/*', undoFailHandler);
+    await page.click('#dialogueThreadPane .inbox-assign-btn');
+    const undoFailPrompt = await waitForText('回执异常且未能自动撤销，请勿重复提交；可手动撤销或刷新核实', 6000);
+    await page.waitForTimeout(700);
+    const undoFailPostsEarly = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length - undoFailBefore;
+    await page.waitForTimeout(1000);
+    const undoFailPostsLate = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length - undoFailBefore;
+    const undoFailUndoPosts = requests.filter((entry) => /\/undo\//.test(entry.path)).length - undoFailUndoBefore;
+    const undoFailSnap = await letterSnapshot(A19.itemId);
+    const undoFailReceipt = await page.locator('.desk-receipt').count();
+    check('mismatch-undo-fail-stops', '回执不符且自动撤销 409：停在失败态，观察窗口内自动重放为 0 且有手动撤销/刷新入口',
+      undoFailPrompt && undoFailPostsEarly === 1 && undoFailPostsLate === 1 &&
+        undoFailUndoPosts === 1 && undoFailReceipt === 0 &&
+        undoFailSnap.assignText === '刷新核实' && undoFailSnap.manualUndoText === '撤销' &&
+        /回执异常且未能自动撤销/.test(undoFailSnap.suggestText) &&
+        !(await toastTexts()).some((text) => /已归到/.test(text)),
+      `自动 POST=${undoFailPostsEarly}→${undoFailPostsLate}；自动 undo=${undoFailUndoPosts}；按钮=${undoFailSnap.assignText}/${undoFailSnap.manualUndoText}`);
+    await shot('06c-mismatch-undo-fail-stop.png');
+    await page.unroute('**/api/undo/*', undoFailHandler);
+    const manualUndoPromise = page.waitForResponse((response) => response.request().method() === 'POST' && pathOf(response.url()).startsWith('/api/undo/'));
+    await page.click('#dialogueThreadPane .inbox-assign-undo-btn');
+    const manualUndoResponse = await manualUndoPromise.catch(() => null);
+    const manualUndoToast = await waitForText('已撤销本次记录', 5000);
+    await page.waitForTimeout(700);
+    await page.unroute('**/api/customers/*/follow_history', undoFailFollowHandler);
+    const followAfterUndoFail = await followRows(A);
+    const inboxAfterUndoFail = await inboxSnapshot();
+    check('mismatch-undo-fail-manual-recovery', '手动「撤销」可恢复：撤销本次记录、来信回到待归属',
+      manualUndoToast && manualUndoResponse && manualUndoResponse.status() === 200 &&
+        !!undoFailToken &&
+        !followAfterUndoFail.some((row) => String(row.content || '').includes(`REF-A19-${runTag}`)) &&
+        inboxAfterUndoFail.items.some((item) => Number(item.id) === A19.itemId) &&
+        (await page.locator(`[data-dialogue-id="question:${A19.itemId}"]`).count()) > 0,
+      `手动 undo=${manualUndoResponse && manualUndoResponse.status()}；时间线已清理=${!followAfterUndoFail.some((row) => String(row.content || '').includes(`REF-A19-${runTag}`))}；来信回列表`);
+    report.evidence.mismatchUndoFail = {
+      prompt: undoFailSnap.suggestText,
+      autoPostsEarly: undoFailPostsEarly,
+      autoPostsLate: undoFailPostsLate,
+      autoUndoPosts: undoFailUndoPosts,
+      manualUndoStatus: manualUndoResponse && manualUndoResponse.status(),
+    };
+
+    // ---- 10d. 409 inbox_evidence_changed: concurrent second evidence rejected, both stay open ----
+    const A20 = await seedCapture(A, 'A20', '2026-04-08 14:00:00', `REF-A20-${runTag} 想采购 5mm 透明亚克力板 23 张，请报价。`);
+    await refreshInbox();
+    await openRow(A20.itemId);
+    await waitForAssignButton(5000);
+    await clearTransient();
+    const evidenceBefore = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length;
+    const evidenceHeld = deferred();
+    const evidenceRelease = deferred();
+    let evidenceRequest = null;
+    let evidenceResponseStatus = 0;
+    let evidenceResponseBody = null;
+    const evidenceHandler = async (route) => {
+      evidenceRequest = {
+        key: route.request().headers()['idempotency-key'] || '',
+        body: parseBody(route.request().postData()),
+      };
+      evidenceHeld.resolve();
+      await evidenceRelease.promise;
+      const response = await route.fetch();
+      evidenceResponseStatus = response.status();
+      try { evidenceResponseBody = await response.json(); } catch (error) { evidenceResponseBody = null; }
+      await route.fulfill({ response });
+    };
+    await page.route('**/api/customers/*/follow_history', evidenceHandler);
+    await page.click('#dialogueThreadPane .inbox-assign-btn');
+    await Promise.race([evidenceHeld.promise, sleep(5000)]);
+    const A20Second = await createCapture(`Buyer A20 <${A20.email}>`, '虚构并发第二证据 A20B',
+      `REF-A20B-${runTag} 补充：还需要 6mm 透明亚克力板 12 张。`, '2026-04-08 15:00:00', `msg-A20B-${runTag}`);
+    evidenceRelease.resolve();
+    const evidenceToast = await waitForText('这封信已有新的相关证据，未写入', 5000);
+    await page.waitForTimeout(900);
+    await page.unroute('**/api/customers/*/follow_history', evidenceHandler);
+    const evidencePosts = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length - evidenceBefore;
+    const followAfterEvidence = await followRows(A);
+    const inboxAfterEvidence = await inboxSnapshot();
+    const evidenceSnap = await letterSnapshot(A20.itemId);
+    check('evidence-changed-409-concurrent', '预检后并发插入同组第二证据：服务端 409 拒绝、两封不被关闭、无成功回执',
+      !!evidenceRequest && evidenceResponseStatus === 409 &&
+        !!evidenceResponseBody && evidenceResponseBody.code === 'inbox_evidence_changed' &&
+        /已有新的相关证据/.test(String(evidenceResponseBody.error || '')) &&
+        evidenceToast && evidencePosts === 1 &&
+        inboxAfterEvidence.items.some((item) => Number(item.id) === A20.itemId) &&
+        inboxAfterEvidence.items.some((item) => Number(item.id) === A20Second) &&
+        !followAfterEvidence.some((row) => String(row.content || '').includes(`REF-A20-${runTag}`)) &&
+        !(await toastTexts()).some((text) => /已归到/.test(text)) &&
+        evidenceSnap.isRegularCard && !evidenceSnap.isLetter &&
+        evidenceSnap.cardText.includes(`REF-A20-${runTag}`) && evidenceSnap.cardText.includes(`REF-A20B-${runTag}`),
+      `状态=${evidenceResponseStatus}；code=${evidenceResponseBody && evidenceResponseBody.code}；POST=${evidencePosts}；两封仍 open=${inboxAfterEvidence.items.some((item) => Number(item.id) === A20.itemId)}/${inboxAfterEvidence.items.some((item) => Number(item.id) === A20Second)}`);
+    await shot('06d-evidence-changed-409.png');
+    report.evidence.evidenceChanged409 = {
+      request: evidenceRequest,
+      responseStatus: evidenceResponseStatus,
+      responseBody: evidenceResponseBody,
+      firstItemId: A20.itemId,
+      secondItemId: A20Second,
+      bothStillOpen: inboxAfterEvidence.items.some((item) => Number(item.id) === A20.itemId) && inboxAfterEvidence.items.some((item) => Number(item.id) === A20Second),
+      timelineHasRecord: followAfterEvidence.some((row) => String(row.content || '').includes(`REF-A20-${runTag}`)),
+    };
+
+    // ---- 10e. Click re-checks dual contract: explicit-v1 only degrades with zero writes ----
+    const A21 = await seedCapture(A, 'A21', '2026-04-08 16:00:00', `REF-A21-${runTag} 想采购 5mm 透明亚克力板 24 张，请报价。`);
+    await refreshInbox();
+    await openRow(A21.itemId);
+    await waitForAssignButton(5000);
+    await clearTransient();
+    const recheckBefore = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length;
+    const recheckHandler = async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tasks: [], next_task: null, task_completion_contract: 'explicit-v1' }) });
+    };
+    await page.route('**/api/customers/*/tasks', recheckHandler);
+    await page.click('#dialogueThreadPane .inbox-assign-btn');
+    const recheckToast = await waitForText('未声明安全归属能力', 5000);
+    await page.waitForTimeout(700);
+    await page.unroute('**/api/customers/*/tasks', recheckHandler);
+    const recheckPosts = requests.filter((entry) => /\/follow_history$/.test(entry.path)).length - recheckBefore;
+    const recheckSnap = await letterSnapshot(A21.itemId);
+    check('contract-recheck-on-click', '点击前复核双契约：仅 explicit-v1 时降级、零快捷写入',
+      recheckToast && recheckPosts === 0 && recheckSnap.isLetter &&
+        recheckSnap.assignText === '' && recheckSnap.recordText === '选客户' && recheckSnap.archiveText === '归档' &&
+        !recheckSnap.buttons.some((button) => /inbox-assign-btn/.test(button.cls)),
+      `toast=${(await toastTexts()).filter((text) => /未声明/.test(text)).join(' | ')}；POST=${recheckPosts}；按钮=${recheckSnap.buttons.map((b) => b.text).join('/')}`);
 
     // ---- 11. 403 permission denied (simulated HTTP response; isolated server has no per-customer deny role) ----
     const A11 = await seedCapture(A, 'A11', '2026-04-08 11:00:00', `REF-A11-${runTag} 想采购 5mm 透明亚克力板 11 张，请报价。`);
@@ -1206,13 +1443,15 @@ async function runScenario(browser, options, outDir, report) {
     await page.waitForTimeout(900);
     const snap = await letterSnapshot(A1.itemId);
     const tasksProbe = await helperApi('GET', `/api/customers/${A}/tasks`);
-    check('degraded-contract-missing', '旧服务未声明 explicit-v1',
-      tasksProbe.status === 200 && !Object.prototype.hasOwnProperty.call(tasksProbe.data || {}, 'task_completion_contract'),
-      JSON.stringify(Object.keys(tasksProbe.data || {})).slice(0, 200));
-    check('degraded-letter-view', '旧服务仍显示单封来信原排版（归档/选客户）',
+    const probeData = tasksProbe.data || {};
+    const dualDeclared = probeData.task_completion_contract === 'explicit-v1' && probeData.inbox_assign_contract === 'single-evidence-v1';
+    check('degraded-contract-missing', '服务端未同时声明 explicit-v1 与 single-evidence-v1',
+      tasksProbe.status === 200 && !dualDeclared,
+      JSON.stringify({ task_completion_contract: probeData.task_completion_contract, inbox_assign_contract: probeData.inbox_assign_contract }).slice(0, 200));
+    check('degraded-letter-view', '未声明双契约仍显示单封来信原排版（归档/选客户）',
       snap.isLetter && snap.tag === '待归属' && snap.recordText === '选客户' && snap.archiveText === '归档',
       `isLetter=${snap.isLetter}；标签=${snap.tag}；按钮=${snap.buttons.map((b) => b.text).join('/')}`);
-    check('degraded-no-quick-write', '旧服务不开放新的快捷写入',
+    check('degraded-no-quick-write', '未声明双契约不开放新的快捷写入',
       snap.assignText === '' && !snap.buttons.some((button) => /inbox-assign-btn/.test(button.cls)) &&
         !/建议归到/.test(snap.suggestText),
       `快捷按钮=${snap.assignText || '无'}；建议文案=${snap.suggestText || '无'}`);
@@ -1225,7 +1464,7 @@ async function runScenario(browser, options, outDir, report) {
       await page.click('#inboxReplyModal .modal-footer button:has-text("取消")');
       await page.waitForTimeout(400);
     }
-    check('degraded-original-entry', '旧服务保留选客户原入口且取消零写入',
+    check('degraded-original-entry', '未声明双契约保留选客户原入口且取消零写入',
       modalShown && requests.filter((entry) => /\/follow_history$/.test(entry.path)).length === writesBefore,
       `选客户弹窗=${modalShown}`);
     await page.evaluate((id) => desktopInboxAssignAction(id), A1.itemId);
@@ -1234,7 +1473,7 @@ async function runScenario(browser, options, outDir, report) {
     const followRowsAfter = await followRows(A);
     const reminderAfter = await reminderOf(taskId);
     const inboxAfter = await inboxSnapshot();
-    check('degraded-direct-action-blocked', '未声明契约时即使触发快捷动作也不写入',
+    check('degraded-direct-action-blocked', '未声明双契约时即使触发快捷动作也不写入',
       blockedToast && requests.filter((entry) => /\/follow_history$/.test(entry.path)).length === writesBefore &&
         followRowsAfter.length === 0 && Number(reminderAfter.is_done || 0) === 0 &&
         inboxAfter.items.some((item) => Number(item.id) === A1.itemId),
