@@ -66,6 +66,18 @@
 - 未传 `inbox_assign_contract` 的旧客户端、普通卡 `quickConfirmCapture`、网关旧 payload 行为完全不变：带 `inbox_item_id` 时仍按 `question_key` 关闭整组证据。传了契约但不是显式仅记录（例如带正整数 `complete_task_id` 或未传 `complete_task_id`）也不启用该保护。
 - 旧服务忽略未知字段且不返回 `inbox_assign_contract`；新客户端应先检查能力字段再使用。
 
+## 撤销人工归属：身份事实与 Gmail 状态
+
+适用于记录沟通时人工归属 capture（`POST /api/customers/<id>/follow_history` 带 `inbox_item_id`、人工 `resolution_source`）以及网关 `assign_inbox_customer`（`assign_customer_inbox_item`）产生的撤销令牌。
+
+- `POST /api/undo/<token>` 在同一事务内处理本次人工归属写入的可复用身份事实（`identity_link_facts`）：
+  - 本次新写入的事实（归属前无同标识 active 事实）撤销后置 `revoked_at`，不再参与后续确定性归属。
+  - 归属前已存在的同标识事实恢复归属前的原值（客户、`origin`、`method`、`resolution`、`source_inbox_item_id`、`created_by`、`created_at`、`revoked_at`），不误撤；PostgreSQL 中若归属前该事实处于已撤回状态，撤销后恢复其原 `revoked_at`。
+  - 归属之后被其他操作再次确认或修改过的事实（当前行与归属后的快照不一致）不撤回、不覆盖，保留后续操作的结果；撤销仍会处理本次动作的其他实体。归属前存在且本次未改动的事实不进入撤销实体。
+- 记录沟通路径中的 `gmail_capture` 归属会调用 `attach_gmail_capture_to_activity`：SQLite 更新 `gmail_message_states`，PostgreSQL 更新 `trosa.email_message_receipts`。撤销时按归属前快照恢复该消息状态（客户、联系人、`match_status`、`activity_id`、`inbox_item_id`、`updated_at` 等）；归属前不存在回执而本次新建的 PostgreSQL 回执在撤销时删除；SQLite 归属前无状态行时归属本身未改状态，不产生恢复实体。`assign_customer_inbox_item` 只更新 Inbox 归属与身份事实，不修改 `gmail_message_states` / `email_message_receipts`，因此该路径无 Gmail 状态恢复实体。
+- 撤销中途失败会回滚整个事务（沟通、待办、Inbox、身份事实、Gmail 状态与撤销令牌状态全部保持原样），可用同一令牌重试；重复撤销同一令牌返回 404 且无副作用。
+- 本行为不改变确定性匹配规则与表结构，旧调用兼容。
+
 ## 截图与附件上传
 
 `POST /api/customers/<id>/files`

@@ -910,6 +910,285 @@ class DesktopBackendTest(unittest.TestCase):
         self.assertEqual(empty.status_code, 200, empty.get_json())
         self.assertEqual(self.inbox_row(item), ('resolved', customer_id))
 
+    # ---- undo manual attribution: identity facts and Gmail state ----
+
+    def gmail_capture_content(self, sender_email='ana@acrilicos.example',
+                              thread_id='thread-identity-1', message_id='msg-identity-1'):
+        return json.dumps({
+            'channel': 'gmail',
+            'platform': 'Gmail',
+            'account': 'owner@example.test',
+            'conversation_identity': sender_email,
+            'thread_id': thread_id,
+            'direction': 'inbound',
+            'messages': [{
+                'message_id': message_id,
+                'thread_id': thread_id,
+                'time': '2026-09-01 10:00:00',
+                'sender': f'Ana <{sender_email}>',
+                'sender_email': sender_email,
+                'direction': 'inbound',
+                'subject': '报价咨询',
+                'text': '请发报价',
+                'raw_text': '请发报价',
+            }],
+        }, ensure_ascii=False)
+
+    def insert_gmail_state(self, message_id, thread_id, sender_email):
+        conn = self.db_conn()
+        try:
+            conn.execute(
+                '''INSERT INTO gmail_message_states
+                   (provider_message_id, provider_thread_id, message_time, sender_email,
+                    recipient_emails, subject, customer_id, contact_id, match_status,
+                    activity_id, inbox_item_id, raw_payload, last_error, created_at, updated_at)
+                   VALUES (?, ?, '2026-09-01 10:00:00', ?, '[]', '报价咨询', NULL, NULL,
+                           'unmatched', NULL, NULL, '{}', '', '2026-09-01 10:00:00',
+                           '2026-09-01 10:00:00')''',
+                (message_id, thread_id, sender_email),
+            )
+            conn.commit()
+            row = conn.execute(
+                'SELECT * FROM gmail_message_states WHERE provider_message_id=?', (message_id,)
+            ).fetchone()
+            return dict(row)
+        finally:
+            conn.close()
+
+    def gmail_state_row(self, message_id):
+        conn = self.db_conn()
+        try:
+            row = conn.execute(
+                'SELECT * FROM gmail_message_states WHERE provider_message_id=?', (message_id,)
+            ).fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+    def identity_facts(self):
+        conn = self.db_conn()
+        try:
+            return [dict(row) for row in conn.execute(
+                'SELECT * FROM identity_link_facts ORDER BY identifier_type, identifier_value, id'
+            ).fetchall()]
+        finally:
+            conn.close()
+
+    def attribute_capture(self, customer_id, item_id, key):
+        return self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json=self.single_evidence_payload(
+                item_id, activity_content='人工归属记录', idempotency_key=key),
+        )
+
+    def test_undo_manual_capture_revokes_new_identity_facts_and_gmail_state(self):
+        self.login()
+        customer_id = self.create_customer('归属客户 A')
+        item = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'identity:undo-1',
+            self.gmail_capture_content(), 'gmail-undo-1')
+        before_state = self.insert_gmail_state(
+            'msg-identity-1', 'thread-identity-1', 'ana@acrilicos.example')
+        response = self.attribute_capture(customer_id, item, 'undo-identity-1')
+        self.assertEqual(response.status_code, 200, response.get_json())
+        body = response.get_json()
+        facts = self.identity_facts()
+        self.assertEqual(
+            {(row['identifier_type'], row['identifier_value']) for row in facts},
+            {('email', 'ana@acrilicos.example'), ('domain', 'acrilicos.example'),
+             ('thread', 'thread-identity-1')})
+        self.assertTrue(all(not (row['revoked_at'] or '') for row in facts))
+        self.assertTrue(all(int(row['customer_id']) == customer_id for row in facts))
+        after_state = self.gmail_state_row('msg-identity-1')
+        self.assertEqual(after_state['match_status'], 'matched')
+        self.assertEqual(int(after_state['customer_id']), customer_id)
+        self.assertTrue(after_state['activity_id'])
+        self.assertEqual(int(after_state['inbox_item_id']), item)
+
+        undo = self.client.post(f"/api/undo/{body['undo_token']}")
+        self.assertEqual(undo.status_code, 200, undo.get_json())
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(item), ('open', None))
+        facts = self.identity_facts()
+        self.assertEqual(len(facts), 3)
+        self.assertTrue(all((row['revoked_at'] or '') for row in facts))
+        self.assertEqual(self.gmail_state_row('msg-identity-1'), before_state)
+
+        # 撤销后同邮箱、同域名、同线程的新来信都不再自动归到 A。
+        same_email = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'identity:undo-2',
+            self.gmail_capture_content(thread_id='thread-identity-2', message_id='msg-identity-2'),
+            'gmail-undo-2')
+        same_domain = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'identity:undo-3',
+            self.gmail_capture_content(
+                sender_email='other@acrilicos.example',
+                thread_id='thread-identity-3', message_id='msg-identity-3'),
+            'gmail-undo-3')
+        same_thread = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'identity:undo-4',
+            self.gmail_capture_content(
+                sender_email='stranger@other.example',
+                thread_id='thread-identity-1', message_id='msg-identity-4'),
+            'gmail-undo-4')
+        auto = self.client.post('/api/inbox/auto-attribute', json={})
+        self.assertEqual(auto.status_code, 200, auto.get_json())
+        payload = auto.get_json()
+        self.assertEqual(payload['resolved'], [])
+        held_ids = {entry['item_id'] for entry in payload['held']}
+        self.assertTrue({same_email, same_domain, same_thread}.issubset(held_ids))
+        for new_item in (same_email, same_domain, same_thread):
+            self.assertEqual(self.inbox_row(new_item), ('open', None))
+
+        repeat = self.client.post(f"/api/undo/{body['undo_token']}")
+        self.assertEqual(repeat.status_code, 404)
+        self.assertEqual(self.identity_facts(), facts)
+        self.assertEqual(self.gmail_state_row('msg-identity-1'), before_state)
+
+    def test_undo_manual_capture_restores_preexisting_fact_and_keeps_reconfirmed(self):
+        self.login()
+        customer_a = self.create_customer('归属客户 A')
+        customer_b = self.create_customer('原有客户 B')
+        conn = self.db_conn()
+        try:
+            conn.execute(
+                '''INSERT INTO identity_link_facts
+                   (identifier_type, identifier_value, customer_id, origin, method, resolution,
+                    source_inbox_item_id, revoked_at, created_by, created_at)
+                   VALUES ('email', 'ana@acrilicos.example', ?, 'human_confirmed',
+                           'confirmed_email', '原有归属', 321, '', 'original-user',
+                           '2026-08-01 09:00:00')''',
+                (customer_b,))
+            conn.commit()
+        finally:
+            conn.close()
+        item = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'identity:pre-1',
+            self.gmail_capture_content(thread_id='thread-pre-1', message_id='msg-pre-1'),
+            'gmail-pre-1')
+        self.insert_gmail_state('msg-pre-1', 'thread-pre-1', 'ana@acrilicos.example')
+        response = self.attribute_capture(customer_a, item, 'undo-identity-pre-1')
+        self.assertEqual(response.status_code, 200, response.get_json())
+        body = response.get_json()
+        facts = {row['identifier_type']: row for row in self.identity_facts()}
+        self.assertEqual(int(facts['email']['customer_id']), customer_a)
+        self.assertEqual(int(facts['domain']['customer_id']), customer_a)
+        self.assertEqual(int(facts['thread']['customer_id']), customer_a)
+
+        conn = self.db_conn()
+        try:
+            self.module.identity_link.record_identity_fact(
+                conn, identifier_type='domain', identifier_value='acrilicos.example',
+                customer_id=customer_a, origin='human_confirmed', method='confirmed_domain',
+                resolution='另一个操作再次确认', source_inbox_item_id=777, created_by='other-user')
+            conn.commit()
+        finally:
+            conn.close()
+
+        undo = self.client.post(f"/api/undo/{body['undo_token']}")
+        self.assertEqual(undo.status_code, 200, undo.get_json())
+        facts = {row['identifier_type']: row for row in self.identity_facts()}
+        email_fact = facts['email']
+        self.assertEqual(int(email_fact['customer_id']), customer_b)
+        self.assertEqual(email_fact['origin'], 'human_confirmed')
+        self.assertEqual(email_fact['method'], 'confirmed_email')
+        self.assertEqual(email_fact['resolution'], '原有归属')
+        self.assertEqual(int(email_fact['source_inbox_item_id']), 321)
+        self.assertEqual(email_fact['created_by'], 'original-user')
+        self.assertEqual(email_fact['created_at'], '2026-08-01 09:00:00')
+        self.assertEqual(email_fact['revoked_at'] or '', '')
+        self.assertTrue(facts['thread']['revoked_at'])
+        domain_fact = facts['domain']
+        self.assertEqual(int(domain_fact['customer_id']), customer_a)
+        self.assertEqual(domain_fact['method'], 'confirmed_domain')
+        self.assertEqual(domain_fact['resolution'], '另一个操作再次确认')
+        self.assertEqual(int(domain_fact['source_inbox_item_id']), 777)
+        self.assertEqual(domain_fact['created_by'], 'other-user')
+        self.assertEqual(domain_fact['revoked_at'] or '', '')
+        conn = self.db_conn()
+        try:
+            active_email = self.module.identity_link.active_facts_for_identifier(
+                conn, 'email', 'ana@acrilicos.example')
+        finally:
+            conn.close()
+        self.assertEqual([int(row['customer_id']) for row in active_email], [customer_b])
+        self.assertEqual(self.communication_count(customer_a), 0)
+        self.assertEqual(self.inbox_row(item), ('open', None))
+
+    def test_undo_assign_inbox_customer_revokes_facts_without_touching_gmail_state(self):
+        self.login()
+        customer_id = self.create_customer('一键归属客户 A')
+        item = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'identity:assign-1',
+            self.gmail_capture_content(thread_id='thread-assign-1', message_id='msg-assign-1'),
+            'gmail-assign-1')
+        before_state = self.insert_gmail_state(
+            'msg-assign-1', 'thread-assign-1', 'ana@acrilicos.example')
+        db.set_db_user('hamid')
+        with self.module.app.test_request_context('/api/test'):
+            result = self.module.assign_customer_inbox_item(item, customer_id)
+        self.assertTrue(result.get('undo_token'))
+        facts = self.identity_facts()
+        self.assertEqual(len(facts), 3)
+        self.assertTrue(all(not (row['revoked_at'] or '') for row in facts))
+        self.assertEqual(self.gmail_state_row('msg-assign-1'), before_state)
+        undo = self.client.post(f"/api/undo/{result['undo_token']}")
+        self.assertEqual(undo.status_code, 200, undo.get_json())
+        facts = self.identity_facts()
+        self.assertEqual(len(facts), 3)
+        self.assertTrue(all((row['revoked_at'] or '') for row in facts))
+        self.assertEqual(self.inbox_row(item), ('open', None))
+        self.assertEqual(self.gmail_state_row('msg-assign-1'), before_state)
+
+    def test_undo_failure_rolls_back_and_repeat_undo_is_noop(self):
+        self.login()
+        customer_id = self.create_customer('回滚客户 A')
+        item = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'identity:rollback-1',
+            self.gmail_capture_content(thread_id='thread-rollback-1', message_id='msg-rollback-1'),
+            'gmail-rollback-1')
+        before_state = self.insert_gmail_state(
+            'msg-rollback-1', 'thread-rollback-1', 'ana@acrilicos.example')
+        response = self.attribute_capture(customer_id, item, 'undo-rollback-1')
+        self.assertEqual(response.status_code, 200, response.get_json())
+        token = response.get_json()['undo_token']
+        facts_before = self.identity_facts()
+        state_after = self.gmail_state_row('msg-rollback-1')
+        self.assertEqual(state_after['match_status'], 'matched')
+        original_restore = self.module._restore_identity_fact_entity
+        calls = {'count': 0}
+
+        def failing_restore(conn, entity):
+            calls['count'] += 1
+            if calls['count'] >= 2:
+                raise RuntimeError('simulated undo failure')
+            return original_restore(conn, entity)
+
+        with mock.patch.object(self.module, '_restore_identity_fact_entity',
+                               side_effect=failing_restore):
+            failed = self.client.post(f"/api/undo/{token}")
+        self.assertEqual(failed.status_code, 500, failed.get_json())
+        self.assertEqual(calls['count'], 2)
+        self.assertEqual(self.identity_facts(), facts_before)
+        self.assertEqual(self.gmail_state_row('msg-rollback-1'), state_after)
+        self.assertEqual(self.communication_count(customer_id), 1)
+        self.assertEqual(self.inbox_row(item), ('resolved', customer_id))
+
+        undo = self.client.post(f"/api/undo/{token}")
+        self.assertEqual(undo.status_code, 200, undo.get_json())
+        facts_after = self.identity_facts()
+        self.assertTrue(all((row['revoked_at'] or '') for row in facts_after))
+        self.assertEqual(self.gmail_state_row('msg-rollback-1'), before_state)
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(item), ('open', None))
+
+        repeat = self.client.post(f"/api/undo/{token}")
+        self.assertEqual(repeat.status_code, 404)
+        self.assertEqual(self.identity_facts(), facts_after)
+        self.assertEqual(self.gmail_state_row('msg-rollback-1'), before_state)
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(item), ('open', None))
+
     # ---- customer file uploads ----
 
     def _upload(self, customer_id, files, category=''):

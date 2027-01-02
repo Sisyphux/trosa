@@ -1908,9 +1908,11 @@ def log_operation(action, target_type, target_id=None, details=''):
 _UNDO_TABLES = {
     'reminders', 'follow_up_logs', 'customers', 'inbox_items', 'contacts',
     'communication_sources', 'communication_source_items', 'outreach_emails',
+    'gmail_message_states', 'email_message_receipts',
     'inbox_customer_memories', 'inbox_customer_suggestions', 'inbox_customer_summaries',
     'company_memories', 'customer_traits', 'member_habits',
 }
+_CONDITIONAL_UNDO_TABLES = {'identity_link_facts'}
 _CANONICAL_UNDO_TABLES = {
     'inbox_customer_memories', 'inbox_customer_suggestions', 'inbox_customer_summaries',
     'company_memories', 'customer_traits', 'member_habits',
@@ -1945,6 +1947,8 @@ _UNDO_VOLATILE_COLUMNS = {
     'communication_sources': frozenset(),
     'communication_source_items': frozenset(),
     'outreach_emails': frozenset(),
+    'gmail_message_states': frozenset(),
+    'email_message_receipts': frozenset(),
 }
 
 
@@ -1952,6 +1956,15 @@ def _snapshot_entity(conn, table_name, entity_id):
     """Capture one row for a conflict-aware undo snapshot."""
     if table_name not in _UNDO_TABLES or not entity_id:
         return None
+    if table_name == 'email_message_receipts':
+        if not postgres_mode():
+            return None
+        row = conn.execute(
+            '''SELECT * FROM trosa.email_message_receipts
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id=trosa.compat_current_user()
+                  AND id=?::uuid''', (str(entity_id),)).fetchone()
+        return dict(row) if row else None
     relation = (f'trosa.{table_name}' if postgres_mode() and table_name in _CANONICAL_UNDO_TABLES
                 else f'trade_os_compat.{table_name}' if postgres_mode() else table_name)
     key_column = 'thread_id' if table_name == 'inbox_customer_summaries' else 'id'
@@ -1971,13 +1984,11 @@ def _create_undo_action(conn, operation, target_type, target_id, entities, descr
     )
 
 
-def _undo_entity_matches(conn, table_name, entity_id, expected):
-    current = _snapshot_entity(conn, table_name, entity_id)
+def _undo_row_matches(current, expected, *, volatile=frozenset()):
     if expected is None:
         return current is None
     if current is None:
         return False
-    volatile = _UNDO_VOLATILE_COLUMNS.get(table_name, frozenset())
     for key, value in expected.items():
         if key in volatile:
             continue
@@ -2008,9 +2019,188 @@ def _undo_entity_matches(conn, table_name, entity_id, expected):
                 value = date.fromisoformat(value)
             except ValueError:
                 return False
+        if isinstance(current_value, (dict, list)) and isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except (TypeError, ValueError):
+                pass
+        if isinstance(value, (dict, list)) and isinstance(current_value, str):
+            try:
+                current_value = json.loads(current_value)
+            except (TypeError, ValueError):
+                pass
         if current_value != value:
             return False
     return True
+
+
+def _undo_entity_matches(conn, table_name, entity_id, expected):
+    current = _snapshot_entity(conn, table_name, entity_id)
+    return _undo_row_matches(
+        current, expected, volatile=_UNDO_VOLATILE_COLUMNS.get(table_name, frozenset()))
+
+
+def _pg_uuid_param(value):
+    if value is None or value == '':
+        return None
+    return str(value)
+
+
+def _pg_time_param(value):
+    if value is None or value == '':
+        return None
+    return str(value)
+
+
+def _pg_jsonb_param(value, fallback):
+    if isinstance(value, str):
+        return value
+    if value is None:
+        return fallback
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _identity_fact_snapshot(conn, identifier_type, identifier_value):
+    if identifier_type == 'email':
+        value = identity_link.normalize_email(identifier_value)
+    elif identifier_type == 'domain':
+        value = identity_link.normalize_domain(identifier_value)
+    else:
+        value = str(identifier_value or '').strip().casefold()
+    if not value:
+        return None
+    if postgres_mode():
+        row = conn.execute(
+            '''SELECT * FROM trosa.identity_link_facts
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id=trosa.compat_current_user()
+                  AND id=trosa.compat_uuid(
+                      'identity-fact:' || trosa.compat_org_id()::text || ':' ||
+                      trosa.compat_current_user() || ':' || ? || ':' || ?)''',
+            (identifier_type, value)).fetchone()
+    else:
+        row = conn.execute(
+            '''SELECT * FROM identity_link_facts
+                WHERE identifier_type=? AND identifier_value=?
+                  AND (revoked_at='' OR revoked_at IS NULL)''',
+            (identifier_type, value)).fetchone()
+    return dict(row) if row else None
+
+
+def _identity_fact_row_by_id(conn, entity_id):
+    if postgres_mode():
+        row = conn.execute(
+            '''SELECT * FROM trosa.identity_link_facts
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id=trosa.compat_current_user()
+                  AND id=?::uuid''', (str(entity_id),)).fetchone()
+    else:
+        row = conn.execute('SELECT * FROM identity_link_facts WHERE id=?', (entity_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def _restore_identity_fact_entity(conn, entity):
+    entity_id = entity.get('id')
+    before = entity.get('before')
+    after = entity.get('after')
+    if not entity_id or after is None:
+        return
+    current = _identity_fact_row_by_id(conn, entity_id)
+    if not _undo_row_matches(current, after):
+        return
+    if before is None:
+        if postgres_mode():
+            conn.execute(
+                '''UPDATE trosa.identity_link_facts SET revoked_at=now()
+                    WHERE organization_id=trosa.compat_org_id()
+                      AND legacy_user_id=trosa.compat_current_user()
+                      AND id=?::uuid AND revoked_at IS NULL''', (str(entity_id),))
+        else:
+            conn.execute(
+                "UPDATE identity_link_facts SET revoked_at=datetime('now','localtime') "
+                "WHERE id=? AND (revoked_at='' OR revoked_at IS NULL)", (entity_id,))
+        return
+    if postgres_mode():
+        conn.execute(
+            '''UPDATE trosa.identity_link_facts
+                  SET account_id=?::uuid, origin=?, method=?, resolution=?,
+                      source_inbox_item_id=?::uuid, created_by=?,
+                      revoked_at=?::timestamptz, created_at=?::timestamptz
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id=trosa.compat_current_user()
+                  AND id=?::uuid''',
+            (_pg_uuid_param(before.get('account_id')), before.get('origin') or '',
+             before.get('method') or '', before.get('resolution') or '',
+             _pg_uuid_param(before.get('source_inbox_item_id')), before.get('created_by') or '',
+             _pg_time_param(before.get('revoked_at')), _pg_time_param(before.get('created_at')),
+             str(entity_id)))
+        return
+    conn.execute(
+        '''UPDATE identity_link_facts
+              SET customer_id=?, origin=?, method=?, resolution=?,
+                  source_inbox_item_id=?, created_by=?, revoked_at=?, created_at=?
+            WHERE id=?''',
+        (before.get('customer_id'), before.get('origin') or '', before.get('method') or '',
+         before.get('resolution') or '', before.get('source_inbox_item_id'),
+         before.get('created_by') or '', before.get('revoked_at') or '',
+         before.get('created_at') or '', entity_id))
+
+
+def _restore_email_message_receipt_entity(conn, entity):
+    entity_id = entity.get('id')
+    before = entity.get('before')
+    if not entity_id:
+        raise ValueError('撤销快照目标无效')
+    if before is None:
+        conn.execute(
+            '''DELETE FROM trosa.email_message_receipts
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id=trosa.compat_current_user()
+                  AND id=?::uuid''', (str(entity_id),))
+        return
+    conn.execute(
+        '''UPDATE trosa.email_message_receipts
+              SET provider_message_id=?, provider_thread_id=?, message_time=?::timestamptz,
+                  sender_email=?, recipient_emails=?::jsonb, subject=?,
+                  account_id=?::uuid, contact_method_id=?::uuid,
+                  timeline_event_id=?::uuid, inbox_item_id=?::uuid,
+                  match_status=?, raw_payload=?::jsonb, last_error=?,
+                  created_at=?::timestamptz, updated_at=?::timestamptz
+            WHERE organization_id=trosa.compat_org_id()
+              AND legacy_user_id=trosa.compat_current_user()
+              AND id=?::uuid''',
+        (before.get('provider_message_id') or '', before.get('provider_thread_id') or '',
+         _pg_time_param(before.get('message_time')), before.get('sender_email') or '',
+         _pg_jsonb_param(before.get('recipient_emails'), '[]'), before.get('subject') or '',
+         _pg_uuid_param(before.get('account_id')), _pg_uuid_param(before.get('contact_method_id')),
+         _pg_uuid_param(before.get('timeline_event_id')), _pg_uuid_param(before.get('inbox_item_id')),
+         before.get('match_status') or 'unmatched', _pg_jsonb_param(before.get('raw_payload'), '{}'),
+         before.get('last_error') or '', _pg_time_param(before.get('created_at')),
+         _pg_time_param(before.get('updated_at')), str(entity_id)))
+
+
+def _gmail_message_state_snapshot(conn, inbox_item):
+    if not inbox_item or inbox_item.get('item_type') != 'gmail_capture':
+        return None, ''
+    try:
+        payload = json.loads(inbox_item.get('content') or '{}')
+    except (TypeError, ValueError, json.JSONDecodeError):
+        payload = {}
+    messages = payload.get('messages') if isinstance(payload, dict) else []
+    message = messages[0] if isinstance(messages, list) and messages and isinstance(messages[0], dict) else {}
+    message_id = str(message.get('message_id') or '').strip()
+    if not message_id:
+        return None, ''
+    if postgres_mode():
+        row = conn.execute(
+            '''SELECT * FROM trosa.email_message_receipts
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id=trosa.compat_current_user()
+                  AND provider_message_id=?''', (message_id,)).fetchone()
+    else:
+        row = conn.execute(
+            'SELECT * FROM gmail_message_states WHERE provider_message_id=?', (message_id,)).fetchone()
+    return (dict(row) if row else None), message_id
 
 
 def _restore_team_memory_entity(conn, entity):
@@ -2050,6 +2240,12 @@ def _restore_undo_entity(conn, entity):
     table_name = entity.get('table')
     entity_id = entity.get('id')
     before = entity.get('before')
+    if table_name == 'identity_link_facts':
+        _restore_identity_fact_entity(conn, entity)
+        return
+    if table_name == 'email_message_receipts':
+        _restore_email_message_receipt_entity(conn, entity)
+        return
     if table_name not in _UNDO_TABLES or not entity_id:
         raise ValueError('撤销快照目标无效')
     if table_name in _TEAM_MEMORY_UNDO_TABLES:
@@ -2140,6 +2336,8 @@ def _undo_action_for_user(conn, token):
     for entity in entities:
         if entity.get('table') in _TEAM_MEMORY_UNDO_TABLES:
             continue  # versioned rows: their own restore below decides what is current
+        if entity.get('table') in _CONDITIONAL_UNDO_TABLES:
+            continue  # identity facts: skip only facts reconfirmed by a later operation
         if not _undo_entity_matches(conn, entity.get('table'), entity.get('id'), entity.get('after')):
             _undo_action_update(conn, token, status='blocked')
             return None, '相关数据已经被再次修改，系统拒绝用旧快照覆盖新数据'
@@ -20521,7 +20719,19 @@ def _open_capture_items(conn):
             ORDER BY created_at ASC, id ASC""").fetchall()]
 
 
-def _persist_confirmed_capture_identity(conn, inbox_item, customer_id, created_by=''):
+def _record_capture_identity_fact(conn, undo_entities, **kwargs):
+    identifier_type = kwargs.get('identifier_type')
+    identifier_value = kwargs.get('identifier_value')
+    before = _identity_fact_snapshot(conn, identifier_type, identifier_value)
+    result = identity_link.record_identity_fact(conn, **kwargs)
+    after = _identity_fact_snapshot(conn, identifier_type, identifier_value)
+    if after is not None and (before is None or not _undo_row_matches(after, before)):
+        if undo_entities is not None:
+            undo_entities.append(_undo_entity('identity_link_facts', after.get('id'), before, after))
+    return result
+
+
+def _persist_confirmed_capture_identity(conn, inbox_item, customer_id, created_by='', undo_entities=None):
     """Persist the explicit identifiers of a human-confirmed capture as facts.
 
     This is the "confirmation becomes reusable" contract: once a human decides
@@ -20535,8 +20745,9 @@ def _persist_confirmed_capture_identity(conn, inbox_item, customer_id, created_b
     stored = []
     domains = []
     for email in evidence.get('emails') or []:
-        if identity_link.record_identity_fact(
-                conn, identifier_type='email', identifier_value=email, customer_id=customer_id,
+        if _record_capture_identity_fact(
+                conn, undo_entities,
+                identifier_type='email', identifier_value=email, customer_id=customer_id,
                 origin='human_confirmed', resolution='Inbox 人工确认归属',
                 source_inbox_item_id=inbox_item.get('id'), created_by=created_by):
             stored.append(('email', email))
@@ -20544,14 +20755,16 @@ def _persist_confirmed_capture_identity(conn, inbox_item, customer_id, created_b
         if domain and domain not in identity_link.PUBLIC_EMAIL_DOMAINS:
             domains.append(domain)
     for domain in dict.fromkeys(domains):
-        if identity_link.record_identity_fact(
-                conn, identifier_type='domain', identifier_value=domain, customer_id=customer_id,
+        if _record_capture_identity_fact(
+                conn, undo_entities,
+                identifier_type='domain', identifier_value=domain, customer_id=customer_id,
                 origin='human_confirmed', resolution='Inbox 人工确认归属',
                 source_inbox_item_id=inbox_item.get('id'), created_by=created_by):
             stored.append(('domain', domain))
     thread_id = (evidence.get('thread_id') or '').strip()
-    if thread_id and identity_link.record_identity_fact(
-            conn, identifier_type='thread', identifier_value=thread_id, customer_id=customer_id,
+    if thread_id and _record_capture_identity_fact(
+            conn, undo_entities,
+            identifier_type='thread', identifier_value=thread_id, customer_id=customer_id,
             origin='human_confirmed', resolution='Inbox 人工确认归属',
             source_inbox_item_id=inbox_item.get('id'), created_by=created_by):
         stored.append(('thread', thread_id))
@@ -24084,8 +24297,22 @@ def record_customer_communication(customer_id, data, before_commit=None):
             is_reported=bool(data.get('is_reported')), related_task_id=completed_reminder_id,
             deal_events=data.get('deal_events') if 'deal_events' in data else None,
         )
+        identity_undo_entities = []
+        gmail_state_undo_entity = None
         if inbox_item and inbox_item['item_type'] == 'gmail_capture':
+            gmail_state_before, gmail_state_message_id = _gmail_message_state_snapshot(conn, inbox_item)
             attach_gmail_capture_to_activity(c, inbox_item, activity_id, customer_id, contact_id)
+            if gmail_state_message_id:
+                gmail_state_after, _ = _gmail_message_state_snapshot(conn, inbox_item)
+                changed = (
+                    (gmail_state_before is None and gmail_state_after is not None)
+                    or (gmail_state_before is not None and not _undo_row_matches(gmail_state_after, gmail_state_before))
+                )
+                if changed:
+                    gmail_state_undo_entity = _undo_entity(
+                        'email_message_receipts' if postgres_mode() else 'gmail_message_states',
+                        (gmail_state_after or gmail_state_before).get('id'),
+                        gmail_state_before, gmail_state_after)
         if completed_reminder_id:
             _complete_task(conn, task_id=completed_reminder_id, completed_at=now,
                            source_interaction_id=activity_id)
@@ -24123,7 +24350,8 @@ def record_customer_communication(customer_id, data, before_commit=None):
                 _resolve_inbox_question_group(conn, inbox_item_id, **resolve_kwargs)
             if resolution_source == 'human' and inbox_item['item_type'] in _CAPTURE_INBOX_TYPES:
                 _persist_confirmed_capture_identity(
-                    conn, inbox_item, customer_id, created_by=get_current_user() or '')
+                    conn, inbox_item, customer_id, created_by=get_current_user() or '',
+                    undo_entities=identity_undo_entities)
         activity, next_task_row = _communication_activity_and_next(conn, customer_id, activity_id)
         undo_entities = [
             _undo_entity('reminders', reminder_id, before, _snapshot_entity(conn, 'reminders', reminder_id))
@@ -24140,6 +24368,9 @@ def record_customer_communication(customer_id, data, before_commit=None):
             for member_id, member_before in inbox_group_before.items():
                 undo_entities.append(_undo_entity('inbox_items', member_id, member_before,
                                                   _snapshot_entity(conn, 'inbox_items', member_id)))
+        if gmail_state_undo_entity:
+            undo_entities.append(gmail_state_undo_entity)
+        undo_entities.extend(identity_undo_entities)
         undo_description = '撤销记录沟通'
         undo_token = _create_undo_action(conn, 'RECORD_COMMUNICATION', 'follow_up_log', activity_id,
                                          undo_entities, undo_description)
@@ -24793,11 +25024,14 @@ def assign_customer_inbox_item(inbox_item_id, customer_id, data=None, before_com
         if not customer:
             raise CrmWriteError('客户不存在', 404)
         _assign_inbox_customer(conn, inbox_item_id=inbox_item_id, customer_id=customer_id)
+        identity_undo_entities = []
         _persist_confirmed_capture_identity(
-            conn, before, customer_id, created_by=get_current_user() or '')
+            conn, before, customer_id, created_by=get_current_user() or '',
+            undo_entities=identity_undo_entities)
         after = _snapshot_entity(conn, 'inbox_items', inbox_item_id)
         undo_token = _create_undo_action(conn, 'ASSIGN_INBOX_CUSTOMER', 'inbox_item', inbox_item_id,
-            [_undo_entity('inbox_items', inbox_item_id, before, after)], '撤销 Inbox 客户归属')
+            [_undo_entity('inbox_items', inbox_item_id, before, after)] + identity_undo_entities,
+            '撤销 Inbox 客户归属')
         return {'id': inbox_item_id, 'customer_id': customer_id, 'undo_token': undo_token,
                 'undo_description': '撤销 Inbox 客户归属'}
     return _run_crm_write(operation, before_commit)
