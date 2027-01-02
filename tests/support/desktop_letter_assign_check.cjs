@@ -800,6 +800,7 @@ async function runCase(name, fn) {
         }
         if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
         if (call.url === '/api/customers/11/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        if (call.url === '/api/customers/12/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
         if (call.url.indexOf('/api/customers?view=all') === 0) return { customers: [{ id: 11, company: '虚构客户 A' }, { id: 12, company: '虚构客户 B' }] };
         if (call.method === 'POST' && call.url === '/api/customers/11/follow_history') {
           if (!firstFailed) {
@@ -811,7 +812,7 @@ async function runCase(name, fn) {
         }
         if (call.method === 'POST' && call.url === '/api/customers/12/follow_history') {
           resolvedToB = true;
-          return { success: true, id: 701, activity: { id: 701, customer_id: 12 } };
+          return { success: true, id: 701, activity: { id: 701, customer_id: 12 }, completed_task: null, resolved_inbox_item_id: 4, undo_token: '' };
         }
         return {};
       });
@@ -844,7 +845,12 @@ async function runCase(name, fn) {
       assert.equal(followAfter.filter((call) => call.url === '/api/customers/11/follow_history').length, 1, '改选 B 后不再写 A');
       const followB = followAfter.filter((call) => call.url === '/api/customers/12/follow_history');
       assert.equal(followB.length, 1, '只写入 B');
-      assert.equal(responsePayload(followB[0]).inbox_item_id, 4, 'B 的记录关联这封来信');
+      const followBBody = responsePayload(followB[0]);
+      assert.equal(followBBody.inbox_item_id, 4, 'B 的记录关联这封来信');
+      assert.equal(followBBody.complete_task_id, null, '手选 B 显式不完成待办');
+      assert.equal(followBBody.inbox_assign_contract, 'single-evidence-v1', '手选 B 带单证据保护契约');
+      assert.ok(followB[0].headers['Idempotency-Key'], '手选 B 带幂等键');
+      assert.ok(calls.some((call) => call.method === 'GET' && call.url === '/api/customers/12/tasks'), '写入前探测 B 的双契约');
       assert.equal(followAfter.length, followBeforeChoose + 1);
       assert.ok(toasts(win).some((text) => /虚构客户 B/.test(text) && /已记录/.test(text)), '提示已记录到 B：' + JSON.stringify(toasts(win)));
     }
@@ -1324,6 +1330,602 @@ async function runCase(name, fn) {
     win.document.body.dispatchEvent(event);
     assert.deepEqual(opened, [4], 'Enter 仍打开原记录入口');
     assert.equal(followCalls(calls).length, 0, 'Enter 不得触发快捷写入');
+  });
+
+  // ---- 7e. 手选客户：显式契约、旧服务拒绝、回执丢失同键核对、证据冲突与范围边界 ----
+  await runCase('manual-assign-protected-contract', async () => {
+    const item = makeItem(4);
+    const question = makeQuestion(4);
+    let written = false;
+    const { win, calls } = createApp(async (call) => {
+      if (call.url === '/api/inbox') {
+        return written
+          ? { items: [], questions: [], counts: { all: 0 }, sela_resume_runs: [] }
+          : { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+      }
+      if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+      if (call.url === '/api/customers/12/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+      if (call.url.indexOf('/api/customers?view=all') === 0) return { customers: [{ id: 11, company: '虚构客户 A' }, { id: 12, company: '虚构客户 B' }] };
+      if (call.method === 'POST' && call.url === '/api/customers/12/follow_history') {
+        written = true;
+        return {
+          success: true, id: 801, activity: { id: 801, customer_id: 12 },
+          completed_task: null, resolved_inbox_item_id: 4, undo_token: 'manual-undo-4',
+        };
+      }
+      return {};
+    });
+    await win.loadInbox();
+    await openLetter(win, 4);
+    clickInline(win, win.document.querySelector('#dialogueThreadPane .inbox-record-btn'));
+    await flush(16);
+    assert.ok(win.document.getElementById('inboxReplyModal').classList.contains('show'), '打开手选弹窗');
+    win.document.getElementById('inboxReplyCustomer').value = '12';
+    await win.saveInboxReply();
+    await flush(24);
+    const follow = followCalls(calls);
+    assert.equal(follow.length, 1, '只写入一次');
+    assert.equal(follow[0].url, '/api/customers/12/follow_history');
+    const body = responsePayload(follow[0]);
+    assert.equal(body.inbox_item_id, 4, '绑定原来信');
+    assert.equal(body.complete_task_id, null, '显式不完成待办');
+    assert.equal(body.inbox_assign_contract, 'single-evidence-v1', '带单证据保护契约');
+    assert.match(follow[0].headers['Idempotency-Key'] || '', /^inbox-assign-4-/, '带幂等键');
+    assert.ok(calls.some((call) => call.method === 'GET' && call.url === '/api/customers/12/tasks'), '写入前探测 B 的双契约');
+    assert.ok(!win.document.getElementById('inboxReplyModal').classList.contains('show'), '成功后关闭弹窗');
+    assert.ok(toasts(win).some((text) => /虚构客户 B/.test(text) && /已记录/.test(text) && /撤销/.test(text)), '回执带撤销：' + JSON.stringify(toasts(win)));
+  });
+
+  await runCase('manual-assign-old-service-refuses', async () => {
+    const item = makeItem(4);
+    const question = makeQuestion(4);
+    const itemNoSug = makeItem(6);
+    const questionNoSug = makeQuestion(6, {
+      key: itemNoSug.question_key, question_key: itemNoSug.question_key,
+      suggested_customer: null,
+      options: [
+        { key: 'assign_other', action: 'record', style: 'primary', label: '选择客户并记录' },
+        { key: 'archive', action: 'archive', style: 'text', label: '不是客户沟通' },
+      ],
+    });
+    const { win, calls } = createApp(async (call) => {
+      if (call.url === '/api/inbox') return { items: [item, itemNoSug], questions: [question, questionNoSug], counts: { all: 2 }, sela_resume_runs: [] };
+      if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+      if (call.url === '/api/customers/12/tasks') return { tasks: [], next_task: null };
+      if (call.url.indexOf('/api/customers?view=all') === 0) return { customers: [{ id: 11, company: '虚构客户 A' }, { id: 12, company: '虚构客户 B' }] };
+      return {};
+    });
+    await win.loadInbox();
+    await openLetter(win, 4);
+    clickInline(win, win.document.querySelector('#dialogueThreadPane .inbox-record-btn'));
+    await flush(16);
+    win.document.getElementById('inboxReplyCustomer').value = '12';
+    win.document.getElementById('inboxReplyContent').value = '保留草稿内容';
+    await win.saveInboxReply();
+    await flush(20);
+    assert.equal(followCalls(calls).length, 0, '旧服务手选不提交 follow_history');
+    assert.ok(win.document.getElementById('inboxReplyModal').classList.contains('show'), '保留弹窗与草稿');
+    assert.equal(win.document.getElementById('inboxReplyCustomer').value, '12', '保留已选客户 B');
+    assert.equal(win.document.getElementById('inboxReplyContent').value, '保留草稿内容', '保留草稿内容');
+    const errorBox = win.document.getElementById('inboxReplySaveError');
+    assert.ok(!errorBox.hidden && /未声明安全归属能力/.test(errorBox.textContent) && /已保留选择与草稿/.test(errorBox.textContent), '明确提示未写入并保留草稿：' + errorBox.textContent);
+
+    win.closeModal('inboxReplyModal', true);
+    await flush(6);
+    await openLetter(win, 6);
+    win.recordInboxCapture(6);
+    await flush(16);
+    win.document.getElementById('inboxReplyCustomer').value = '12';
+    win.document.getElementById('inboxReplyContent').value = '无建议草稿内容';
+    await win.saveInboxReply();
+    await flush(20);
+    assert.equal(followCalls(calls).length, 0, '无建议旧服务手选也不提交');
+    assert.equal(win.document.getElementById('inboxReplyContent').value, '无建议草稿内容', '无建议草稿保留');
+    assert.match(win.document.getElementById('inboxReplySaveError').textContent, /已保留选择与草稿/);
+  });
+
+  await runCase('manual-assign-lost-receipt-same-key', async () => {
+    const item = makeItem(4);
+    const question = makeQuestion(4);
+    let committed = false;
+    let postCount = 0;
+    const { win, calls } = createApp(async (call) => {
+      if (call.url === '/api/inbox') {
+        return committed
+          ? { items: [], questions: [], counts: { all: 0 }, sela_resume_runs: [] }
+          : { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+      }
+      if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+      if (call.url === '/api/customers/12/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+      if (call.url.indexOf('/api/customers?view=all') === 0) return { customers: [{ id: 12, company: '虚构客户 B' }] };
+      if (call.method === 'POST' && call.url === '/api/customers/12/follow_history') {
+        postCount += 1;
+        if (postCount === 1) {
+          committed = true;
+          throw apiError(0, 'Failed to fetch', 'network');
+        }
+        return {
+          success: true, duplicate: true, id: 802, activity: { id: 802, customer_id: 12 },
+          completed_task: null, resolved_inbox_item_id: '', undo_token: 'manual-undo-lost',
+        };
+      }
+      return {};
+    });
+    await win.loadInbox();
+    await openLetter(win, 4);
+    clickInline(win, win.document.querySelector('#dialogueThreadPane .inbox-record-btn'));
+    await flush(16);
+    win.document.getElementById('inboxReplyCustomer').value = '12';
+    await win.saveInboxReply();
+    await flush(24);
+    const first = followCalls(calls);
+    assert.equal(first.length, 1, '首次提交一次');
+    assert.ok(win.document.getElementById('inboxReplyModal').classList.contains('show'), '结果未知保留弹窗');
+    const errorBox = win.document.getElementById('inboxReplySaveError');
+    assert.ok(/归属结果尚未确认/.test(errorBox.textContent) && /已保留选择与草稿/.test(errorBox.textContent), '先核实且不误报成功：' + errorBox.textContent);
+    assert.ok(!toasts(win).some((text) => /已记录/.test(text)), '不显示成功回执');
+    await win.saveInboxReply();
+    await flush(24);
+    const after = followCalls(calls);
+    assert.equal(after.length, 2, '人工再次保存重放原请求');
+    assert.equal(after[0].headers['Idempotency-Key'], after[1].headers['Idempotency-Key'], '复用同一幂等键');
+    assert.deepEqual(responsePayload(after[0]), responsePayload(after[1]), '请求体保持一致');
+    assert.ok(!win.document.getElementById('inboxReplyModal').classList.contains('show'), '重放取回回执后关闭');
+    assert.ok(toasts(win).some((text) => /撤销/.test(text)), '重放回执可撤销：' + JSON.stringify(toasts(win)));
+  });
+
+  await runCase('manual-assign-conflict-and-scope-unchanged', async () => {
+    // 4a. 同组并入新信：409 inbox_evidence_changed 保留选择与草稿
+    {
+      const item = makeItem(4);
+      const question = makeQuestion(4);
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url === '/api/customers/12/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        if (call.url.indexOf('/api/customers?view=all') === 0) return { customers: [{ id: 12, company: '虚构客户 B' }] };
+        if (call.method === 'POST' && call.url === '/api/customers/12/follow_history') {
+          const conflict = apiError(409, '这封信已有新的相关证据，未写入');
+          conflict.code = 'inbox_evidence_changed';
+          throw conflict;
+        }
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 4);
+      clickInline(win, win.document.querySelector('#dialogueThreadPane .inbox-record-btn'));
+      await flush(16);
+      win.document.getElementById('inboxReplyCustomer').value = '12';
+      win.document.getElementById('inboxReplyContent').value = '冲突时保留草稿';
+      await win.saveInboxReply();
+      await flush(20);
+      assert.equal(followCalls(calls).length, 1);
+      assert.ok(win.document.getElementById('inboxReplyModal').classList.contains('show'), '证据冲突保留弹窗');
+      assert.equal(win.document.getElementById('inboxReplyCustomer').value, '12', '保留选择 B');
+      assert.equal(win.document.getElementById('inboxReplyContent').value, '冲突时保留草稿', '保留草稿');
+      const errorBox = win.document.getElementById('inboxReplySaveError');
+      assert.ok(/已有新的相关证据/.test(errorBox.textContent) && /已保留选择与草稿/.test(errorBox.textContent), errorBox.textContent);
+    }
+    // 4b. 已知客户来信：保持旧请求形态，不套用待归属保护
+    {
+      const item = makeItem(7, { customer_id: 9, question_key: 'identity:known' });
+      const question = makeQuestion(7, {
+        key: 'identity:known', question_key: 'identity:known', customer: { id: 9, company: '已知客户', name: '' },
+        subject: { customer_id: 9, company: '已知客户', label: '客户' }, suggested_customer: null,
+        options: [
+          { key: 'assign_other', action: 'record', style: 'primary', label: '选择客户并记录' },
+          { key: 'archive', action: 'archive', style: 'text', label: '不是客户沟通' },
+        ],
+      });
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.method === 'POST' && call.url === '/api/customers/9/follow_history') return { success: true, id: 901, activity: { id: 901, customer_id: 9 } };
+        return {};
+      });
+      await win.loadInbox();
+      win.recordInboxCapture(7);
+      await flush(16);
+      await win.saveInboxReply();
+      await flush(20);
+      const follow = followCalls(calls);
+      assert.equal(follow.length, 1);
+      const body = responsePayload(follow[0]);
+      assert.ok(!Object.prototype.hasOwnProperty.call(body, 'complete_task_id'), '已知客户不显式带 complete_task_id');
+      assert.ok(!Object.prototype.hasOwnProperty.call(body, 'inbox_assign_contract'), '已知客户不套用单证据契约');
+      assert.ok(!calls.some((call) => call.url === '/api/customers/9/tasks'), '已知客户不探测待归属契约');
+    }
+    // 4c. 多证据审核：保持旧请求形态
+    {
+      const item = makeItem(8);
+      const question = makeQuestion(8, {
+        key: item.question_key, question_key: item.question_key,
+        evidence_count: 2, item_ids: [8, 108],
+        evidence: [
+          { item_id: 8, item_type: 'gmail_capture', source_label: 'Gmail', date: '2026-04-02', detail: '第一封' },
+          { item_id: 108, item_type: 'gmail_capture', source_label: 'Gmail', date: '2026-04-03', detail: '第二封' },
+        ],
+      });
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url.indexOf('/api/customers?view=all') === 0) return { customers: [{ id: 12, company: '虚构客户 B' }] };
+        if (call.method === 'POST' && call.url === '/api/customers/12/follow_history') return { success: true, id: 902, activity: { id: 902, customer_id: 12 } };
+        return {};
+      });
+      await win.loadInbox();
+      win.recordInboxCapture(8);
+      await flush(16);
+      win.document.getElementById('inboxReplyCustomer').value = '12';
+      await win.saveInboxReply();
+      await flush(20);
+      const follow = followCalls(calls);
+      assert.equal(follow.length, 1);
+      const body = responsePayload(follow[0]);
+      assert.ok(!Object.prototype.hasOwnProperty.call(body, 'complete_task_id'), '多证据不改变既有提交');
+      assert.ok(!Object.prototype.hasOwnProperty.call(body, 'inbox_assign_contract'), '多证据不套用单证据契约');
+    }
+  });
+
+  // ---- 7f. 能力探测 / Inbox 预检未返回时取消或切信：零迟到写入，不关闭新表单 ----
+  await runCase('manual-assign-pending-precheck-cancel-switch', async () => {
+    // 6a. 客户能力探测未返回时取消：不迟到写入，弹窗保持关闭
+    {
+      const item = makeItem(4);
+      const question = makeQuestion(4);
+      const contractHeld = deferred();
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url === '/api/customers/12/tasks') {
+          await contractHeld.promise;
+          return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        }
+        if (call.url.indexOf('/api/customers?view=all') === 0) return { customers: [{ id: 12, company: '虚构客户 B' }] };
+        if (call.method === 'POST' && /\/follow_history$/.test(call.url)) {
+          return { success: true, id: 801, activity: { id: 801, customer_id: 12 }, completed_task: null, resolved_inbox_item_id: 4, undo_token: 'undo-pending-cancel' };
+        }
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 4);
+      clickInline(win, win.document.querySelector('#dialogueThreadPane .inbox-record-btn'));
+      await flush(16);
+      win.document.getElementById('inboxReplyCustomer').value = '12';
+      const saving = win.saveInboxReply();
+      await flush(8);
+      assert.ok(calls.some((call) => call.method === 'GET' && call.url === '/api/customers/12/tasks'), '进入客户能力探测');
+      win.closeModal('inboxReplyModal', true);
+      await flush(4);
+      contractHeld.resolve();
+      await saving;
+      await flush(24);
+      assert.equal(followCalls(calls).length, 0, '取消后迟到的能力探测不得再写入');
+      assert.ok(!win.document.getElementById('inboxReplyModal').classList.contains('show'), '弹窗保持关闭');
+      assert.ok(!toasts(win).some((text) => /已记录|已归到/.test(text)), '不显示成功回执');
+    }
+
+    // 6b. 客户能力探测未返回时取消并打开新信表单：零写入，不关闭/不污染新表单
+    {
+      const item4 = makeItem(4);
+      const q4 = makeQuestion(4);
+      const item6 = makeItem(6);
+      const q6 = makeQuestion(6, {
+        key: item6.question_key, question_key: item6.question_key,
+        suggested_customer: { customer_id: 12, company: '虚构客户 B', reason: '官网域名' },
+      });
+      const contractHeld = deferred();
+      let contractCalls = 0;
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') return { items: [item4, item6], questions: [q4, q6], counts: { all: 2 }, sela_resume_runs: [] };
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url === '/api/customers/12/tasks') {
+          contractCalls += 1;
+          if (contractCalls === 1) await contractHeld.promise;
+          return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        }
+        if (call.url.indexOf('/api/customers?view=all') === 0) return { customers: [{ id: 12, company: '虚构客户 B' }] };
+        if (call.method === 'POST' && call.url === '/api/customers/12/follow_history') {
+          const body = responsePayload(call);
+          return {
+            success: true, id: 600 + Number(body.inbox_item_id), activity: { id: 600 + Number(body.inbox_item_id), customer_id: 12 },
+            completed_task: null, resolved_inbox_item_id: Number(body.inbox_item_id), undo_token: '',
+          };
+        }
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 4);
+      clickInline(win, win.document.querySelector('#dialogueThreadPane .inbox-record-btn'));
+      await flush(16);
+      win.document.getElementById('inboxReplyCustomer').value = '12';
+      win.document.getElementById('inboxReplyContent').value = '旧信草稿';
+      const savingOld = win.saveInboxReply();
+      await flush(8);
+      assert.equal(contractCalls, 1, '旧信进入能力探测');
+      win.closeModal('inboxReplyModal', true);
+      await flush(4);
+      await openLetter(win, 6);
+      clickInline(win, win.document.querySelector('#dialogueThreadPane .inbox-record-btn'));
+      await flush(16);
+      assert.ok(win.document.getElementById('inboxReplyModal').classList.contains('show'), '新信表单已打开');
+      const newContent = win.document.getElementById('inboxReplyContent').value;
+      win.document.getElementById('inboxReplyCustomer').value = '12';
+      contractHeld.resolve();
+      await savingOld;
+      await flush(24);
+      assert.equal(followCalls(calls).length, 0, '旧信迟到的能力探测不得写入');
+      assert.ok(win.document.getElementById('inboxReplyModal').classList.contains('show'), '不关闭新信表单');
+      assert.equal(win.document.getElementById('inboxReplyContent').value, newContent, '不改新信正文');
+      assert.equal(win.document.getElementById('inboxReplyCustomer').value, '12', '保留新信已选客户');
+      assert.ok(win.document.getElementById('inboxReplySaveError').hidden, '不把旧信错误写到新表单');
+      const saveBtn = win.document.getElementById('saveInboxReplyButton');
+      assert.ok(saveBtn && !saveBtn.disabled && !saveBtn.hasAttribute('aria-busy'), '新表单保存按钮可用');
+      await win.saveInboxReply();
+      await flush(24);
+      const posts = followCalls(calls);
+      assert.equal(posts.length, 1, '新信只写一次');
+      const body = responsePayload(posts[0]);
+      assert.equal(body.inbox_item_id, 6, '只写新信');
+      assert.equal(body.complete_task_id, null, '新信也不完成待办');
+      assert.equal(body.inbox_assign_contract, 'single-evidence-v1', '新信带单证据契约');
+    }
+
+    // 6c. Inbox 预检未返回时取消并切信：零迟到写入、不关闭新表单
+    {
+      const item4 = makeItem(4);
+      const q4 = makeQuestion(4);
+      const item6 = makeItem(6);
+      const q6 = makeQuestion(6, {
+        key: item6.question_key, question_key: item6.question_key,
+        suggested_customer: { customer_id: 12, company: '虚构客户 B', reason: '官网域名' },
+      });
+      const inboxHeld = deferred();
+      let inboxCalls = 0;
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') {
+          inboxCalls += 1;
+          if (inboxCalls === 2) await inboxHeld.promise;
+          return { items: [item4, item6], questions: [q4, q6], counts: { all: 2 }, sela_resume_runs: [] };
+        }
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url === '/api/customers/12/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        if (call.url.indexOf('/api/customers?view=all') === 0) return { customers: [{ id: 12, company: '虚构客户 B' }] };
+        if (call.method === 'POST' && call.url === '/api/customers/12/follow_history') {
+          const body = responsePayload(call);
+          return {
+            success: true, id: 700 + Number(body.inbox_item_id), activity: { id: 700 + Number(body.inbox_item_id), customer_id: 12 },
+            completed_task: null, resolved_inbox_item_id: Number(body.inbox_item_id), undo_token: '',
+          };
+        }
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 4);
+      clickInline(win, win.document.querySelector('#dialogueThreadPane .inbox-record-btn'));
+      await flush(16);
+      win.document.getElementById('inboxReplyCustomer').value = '12';
+      const savingOld = win.saveInboxReply();
+      await flush(8);
+      assert.equal(inboxCalls, 2, '旧信进入 Inbox 预检');
+      win.closeModal('inboxReplyModal', true);
+      await flush(4);
+      await openLetter(win, 6);
+      clickInline(win, win.document.querySelector('#dialogueThreadPane .inbox-record-btn'));
+      await flush(16);
+      win.document.getElementById('inboxReplyCustomer').value = '12';
+      inboxHeld.resolve();
+      await savingOld;
+      await flush(24);
+      assert.equal(followCalls(calls).length, 0, '旧信预检迟到不得写入');
+      assert.ok(win.document.getElementById('inboxReplyModal').classList.contains('show'), '不关闭新信表单');
+      assert.ok(win.document.getElementById('inboxReplySaveError').hidden, '不把旧信错误写到新表单');
+      const saveBtn = win.document.getElementById('saveInboxReplyButton');
+      assert.ok(saveBtn && !saveBtn.disabled && !saveBtn.hasAttribute('aria-busy'), '新表单保存按钮可用');
+      await win.saveInboxReply();
+      await flush(24);
+      const posts = followCalls(calls);
+      assert.equal(posts.length, 1, '新信只写一次');
+      assert.equal(responsePayload(posts[0]).inbox_item_id, 6, '只写新信');
+    }
+
+    // 6d. 预检未返回时切到另一封信（弹窗仍在）：不迟到写入原信
+    {
+      const item4 = makeItem(4);
+      const q4 = makeQuestion(4);
+      const item6 = makeItem(6);
+      const q6 = makeQuestion(6, {
+        key: item6.question_key, question_key: item6.question_key,
+        suggested_customer: { customer_id: 12, company: '虚构客户 B', reason: '官网域名' },
+      });
+      const contractHeld = deferred();
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') return { items: [item4, item6], questions: [q4, q6], counts: { all: 2 }, sela_resume_runs: [] };
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url === '/api/customers/12/tasks') {
+          await contractHeld.promise;
+          return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        }
+        if (call.url.indexOf('/api/customers?view=all') === 0) return { customers: [{ id: 12, company: '虚构客户 B' }] };
+        if (call.method === 'POST' && /\/follow_history$/.test(call.url)) {
+          return { success: true, id: 810, activity: { id: 810, customer_id: 12 }, completed_task: null, resolved_inbox_item_id: 4, undo_token: '' };
+        }
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 4);
+      clickInline(win, win.document.querySelector('#dialogueThreadPane .inbox-record-btn'));
+      await flush(16);
+      win.document.getElementById('inboxReplyCustomer').value = '12';
+      const saving = win.saveInboxReply();
+      await flush(8);
+      await openLetter(win, 6);
+      contractHeld.resolve();
+      await saving;
+      await flush(24);
+      assert.equal(followCalls(calls).length, 0, '切信后旧信能力探测迟到不得写入');
+      assert.equal(letter(win).id, 'inbox-question-6', '仍停留在新选中的来信');
+    }
+  });
+
+  // ---- 7g. 结果未知且列表缓存仍显示未处理：不声称未写入、不换键重发 ----
+  await runCase('manual-assign-unknown-cached-list-keeps-key', async () => {
+    // 7a. 响应丢失但列表缓存仍显示未处理：保持结果未知，编辑内容被拦截，原样再次保存同键取回回执
+    {
+      const item = makeItem(4);
+      const question = makeQuestion(4);
+      let postCount = 0;
+      let replayResolved = false;
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') {
+          if (replayResolved) return { items: [], questions: [], counts: { all: 0 }, sela_resume_runs: [] };
+          return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+        }
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url === '/api/customers/12/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        if (call.url.indexOf('/api/customers?view=all') === 0) return { customers: [{ id: 12, company: '虚构客户 B' }] };
+        if (call.method === 'POST' && call.url === '/api/customers/12/follow_history') {
+          postCount += 1;
+          if (postCount === 1) throw apiError(0, 'Failed to fetch', 'network');
+          replayResolved = true;
+          return {
+            success: true, duplicate: true, id: 802, activity: { id: 802, customer_id: 12 },
+            completed_task: null, resolved_inbox_item_id: '', undo_token: 'undo-cached-list',
+          };
+        }
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 4);
+      clickInline(win, win.document.querySelector('#dialogueThreadPane .inbox-record-btn'));
+      await flush(16);
+      win.document.getElementById('inboxReplyCustomer').value = '12';
+      win.document.getElementById('inboxReplyContent').value = '原始草稿';
+      await win.saveInboxReply();
+      await flush(24);
+      const first = followCalls(calls);
+      assert.equal(first.length, 1, '首次提交一次');
+      assert.ok(win.document.getElementById('inboxReplyModal').classList.contains('show'), '结果未知保留弹窗');
+      const errorBox = win.document.getElementById('inboxReplySaveError');
+      assert.ok(/归属结果尚未确认/.test(errorBox.textContent) && /已保留选择与草稿/.test(errorBox.textContent), errorBox.textContent);
+      assert.ok(!/未写入/.test(errorBox.textContent), '列表缓存显示未处理也不能声称肯定未写入：' + errorBox.textContent);
+      assert.ok(!toasts(win).some((text) => /已记录|已归到/.test(text)), '不误报成功');
+      win.document.getElementById('inboxReplyContent').value = '改过的内容';
+      await win.saveInboxReply();
+      await flush(24);
+      assert.equal(followCalls(calls).length, 1, '结果未知时修改内容不得换键重发');
+      assert.ok(/请保持内容不变/.test(win.document.getElementById('inboxReplySaveError').textContent), '提示保持内容不变核实');
+      win.document.getElementById('inboxReplyContent').value = '原始草稿';
+      await win.saveInboxReply();
+      await flush(24);
+      const after = followCalls(calls);
+      assert.equal(after.length, 2, '再次保存同键核对原请求');
+      assert.equal(after[0].headers['Idempotency-Key'], after[1].headers['Idempotency-Key'], '复用同一幂等键');
+      assert.deepEqual(responsePayload(after[0]), responsePayload(after[1]), '请求体保持一致');
+      assert.ok(!win.document.getElementById('inboxReplyModal').classList.contains('show'), '取回回执后关闭');
+      assert.ok(toasts(win).some((text) => /撤销/.test(text)), '回执可撤销：' + JSON.stringify(toasts(win)));
+    }
+
+    // 7b. 结果未知后关闭再重新打开同一封信：仍沿用原幂等键，不换键重发
+    {
+      const item = makeItem(4);
+      const question = makeQuestion(4);
+      let postCount = 0;
+      let replayResolved = false;
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') {
+          if (replayResolved) return { items: [], questions: [], counts: { all: 0 }, sela_resume_runs: [] };
+          return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+        }
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url === '/api/customers/12/tasks') return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        if (call.url.indexOf('/api/customers?view=all') === 0) return { customers: [{ id: 12, company: '虚构客户 B' }] };
+        if (call.method === 'POST' && call.url === '/api/customers/12/follow_history') {
+          postCount += 1;
+          if (postCount === 1) throw apiError(0, 'Failed to fetch', 'network');
+          replayResolved = true;
+          return {
+            success: true, duplicate: true, id: 803, activity: { id: 803, customer_id: 12 },
+            completed_task: null, resolved_inbox_item_id: '', undo_token: 'undo-reopen',
+          };
+        }
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 4);
+      clickInline(win, win.document.querySelector('#dialogueThreadPane .inbox-record-btn'));
+      await flush(16);
+      win.document.getElementById('inboxReplyCustomer').value = '12';
+      await win.saveInboxReply();
+      await flush(24);
+      assert.equal(followCalls(calls).length, 1);
+      win.closeModal('inboxReplyModal', true);
+      await flush(6);
+      await openLetter(win, 4);
+      clickInline(win, win.document.querySelector('#dialogueThreadPane .inbox-record-btn'));
+      await flush(16);
+      win.document.getElementById('inboxReplyCustomer').value = '12';
+      await win.saveInboxReply();
+      await flush(24);
+      const after = followCalls(calls);
+      assert.equal(after.length, 2, '重新打开后再次保存仍核对原请求');
+      assert.equal(after[0].headers['Idempotency-Key'], after[1].headers['Idempotency-Key'], '重新打开也不换键');
+      assert.deepEqual(responsePayload(after[0]), responsePayload(after[1]), '请求体保持一致');
+      assert.ok(toasts(win).some((text) => /撤销/.test(text)), '取回回执可撤销');
+    }
+
+    // 7c. 结果未知后能力探测失败：不声称未写入，恢复后仍同键核对
+    {
+      const item = makeItem(4);
+      const question = makeQuestion(4);
+      let postCount = 0;
+      let contractFail = false;
+      let replayResolved = false;
+      const { win, calls } = createApp(async (call) => {
+        if (call.url === '/api/inbox') {
+          if (replayResolved) return { items: [], questions: [], counts: { all: 0 }, sela_resume_runs: [] };
+          return { items: [item], questions: [question], counts: { all: 1 }, sela_resume_runs: [] };
+        }
+        if (call.url === '/api/inbox/threads?status=all&limit=200') return { threads: [], counts: { awaiting_human: 0 } };
+        if (call.url === '/api/customers/12/tasks') {
+          if (contractFail) throw apiError(0, 'Failed to fetch', 'network');
+          return { tasks: [], next_task: null, task_completion_contract: 'explicit-v1', inbox_assign_contract: 'single-evidence-v1' };
+        }
+        if (call.url.indexOf('/api/customers?view=all') === 0) return { customers: [{ id: 12, company: '虚构客户 B' }] };
+        if (call.method === 'POST' && call.url === '/api/customers/12/follow_history') {
+          postCount += 1;
+          if (postCount === 1) throw apiError(0, 'Failed to fetch', 'network');
+          replayResolved = true;
+          return {
+            success: true, duplicate: true, id: 804, activity: { id: 804, customer_id: 12 },
+            completed_task: null, resolved_inbox_item_id: '', undo_token: 'undo-contract-fail',
+          };
+        }
+        return {};
+      });
+      await win.loadInbox();
+      await openLetter(win, 4);
+      clickInline(win, win.document.querySelector('#dialogueThreadPane .inbox-record-btn'));
+      await flush(16);
+      win.document.getElementById('inboxReplyCustomer').value = '12';
+      await win.saveInboxReply();
+      await flush(24);
+      assert.equal(followCalls(calls).length, 1);
+      contractFail = true;
+      await win.saveInboxReply();
+      await flush(24);
+      assert.equal(followCalls(calls).length, 1, '能力探测失败时不重发');
+      const errorText = win.document.getElementById('inboxReplySaveError').textContent;
+      assert.ok(/归属结果尚未确认/.test(errorText), errorText);
+      assert.ok(!/未写入/.test(errorText), '结果未知时不得声称肯定未写入：' + errorText);
+      contractFail = false;
+      await win.saveInboxReply();
+      await flush(24);
+      const after = followCalls(calls);
+      assert.equal(after.length, 2);
+      assert.equal(after[0].headers['Idempotency-Key'], after[1].headers['Idempotency-Key'], '恢复后仍复用原幂等键');
+      assert.ok(toasts(win).some((text) => /撤销/.test(text)));
+    }
   });
 
   for (const dom of windows) { try { dom.window.close(); } catch (e) {} }

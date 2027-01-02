@@ -4474,7 +4474,7 @@ class InboxRenderRegressionTest(unittest.TestCase):
 
 
 class DesktopLetterAssignRegressionTest(unittest.TestCase):
-    """桌面单封来信快捷归属：双契约、预检、幂等、409 code、结果未知与重试态恢复。"""
+    """桌面单封来信快捷归属与手选保护：双契约、预检、幂等、409 code、结果未知与重试态恢复。"""
 
     def test_desktop_letter_assign_contract_and_loop_guards(self):
         source = (ROOT / 'app' / 'static' / 'app-inbox.js').read_text(encoding='utf-8')
@@ -4501,6 +4501,34 @@ class DesktopLetterAssignRegressionTest(unittest.TestCase):
             module.count('if (clearDesktopInboxAssignRetry(questionId)) refreshDesktopInboxLetterView(Number(questionId));'),
             2,
         )
+        self.assertIn('function desktopPendingCaptureNeedsManualAssignGuard', module)
+        self.assertIn('desktopManualAssign: desktopPendingCaptureNeedsManualAssignGuard(item.id)', module)
+        self.assertIn('function desktopManualAssignBody', module)
+        self.assertIn('function submitDesktopManualInboxAssign', module)
+        self.assertIn('function desktopManualAssignContractCheck', module)
+        self.assertIn('function desktopManualAssignPendingState', module)
+        self.assertIn('function clearDesktopManualAssignPending', module)
+        self.assertIn('function desktopManualAssignContextActive', module)
+        self.assertIn('var _desktopManualAssignPending = {};', module)
+        manual_body_start = module.index('function desktopManualAssignBody')
+        manual_body_end = module.index('function desktopManualAssignFingerprint')
+        manual_body = module[manual_body_start:manual_body_end]
+        self.assertIn('complete_task_id: null', manual_body)
+        self.assertIn('inbox_assign_contract: _DESKTOP_INBOX_ASSIGN_SINGLE_EVIDENCE_CONTRACT', manual_body)
+        manual_start = module.index('function desktopManualAssignBody')
+        manual_end = module.index('async function saveInboxReply')
+        manual = module[manual_start:manual_end]
+        self.assertIn('desktopManualAssignContextActive(context, unknownPending)', manual)
+        self.assertIn('_desktopManualAssignPending[String(itemId)] = state', manual)
+        self.assertNotIn("status = 'retry'", manual)
+        self.assertNotIn('上次提交未写入', manual)
+        self.assertIn('上次提交结果尚未确认，请保持内容不变并再次保存核实；已保留选择与草稿', manual)
+        self.assertIn('归属结果尚未确认，已保留选择与草稿；请再次保存核实原请求结果', manual)
+        self.assertIn("'Idempotency-Key': state.key", module)
+        self.assertIn('当前服务未声明安全归属能力，未写入，已保留选择与草稿', module)
+        self.assertIn("if (manualAssignProtected && saved && saved.undo_token)", module)
+        self.assertIn("var freshSaveButton = document.getElementById('saveInboxReplyButton');", module)
+        self.assertIn('if (context === _communicationConfirmContext && (!context.autoPipeline || window.trosaDesktop?.isDesktop)) {', module)
 
     def test_desktop_letter_assign_invariants(self):
         harness = ROOT / 'tests' / 'support' / 'desktop_letter_assign_check.cjs'

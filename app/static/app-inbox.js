@@ -2121,12 +2121,25 @@ async function recordInboxReply(itemId) {
   });
 }
 
+function desktopPendingCaptureNeedsManualAssignGuard(itemId) {
+  if (!window.trosaDesktop?.isDesktop) return false;
+  var item = findInboxItemById(itemId);
+  if (!item || !isInboxCommunicationCapture(item) || item.customer_id) return false;
+  var question = findInboxQuestionByItem(itemId);
+  if (!question) return true;
+  var multi = Number(question.evidence_count) > 1 ||
+    (Array.isArray(question.item_ids) && question.item_ids.length > 1) ||
+    (Array.isArray(question.evidence) && question.evidence.length > 1);
+  return !multi;
+}
+
 function recordInboxCapture(itemId) {
   var item = inboxItems.find(function(candidate) { return Number(candidate.id) === Number(itemId); });
   if (!isInboxCommunicationCapture(item)) { showToast('这条待归属沟通已不存在，请刷新 Inbox', 'warning'); return; }
   var remaining = inboxItems.filter(function(entry) { return isInboxCommunicationCapture(entry); }).length;
   openCommunicationConfirm({
     source: item.item_type === 'gmail_capture' ? 'gmail' : 'browser_extension', inboxItemId: item.id,
+    desktopManualAssign: desktopPendingCaptureNeedsManualAssignGuard(item.id),
     // A capture can remain open after its identity was reliably resolved.
     // Keep that confirmed context; only genuinely unassigned captures need the picker.
     customerId: item.customer_id || '', customerName: item.customer_company || item.customer_name || '',
@@ -2235,6 +2248,11 @@ var mailEditorObserver;
 async function openCommunicationConfirm(options) {
   var context = Object.assign({ source: 'manual', direction: 'unknown', activityType: 'follow_up' }, options || {});
   _communicationConfirmContext = context;
+  var freshSaveButton = document.getElementById('saveInboxReplyButton');
+  if (freshSaveButton) {
+    freshSaveButton.disabled = false;
+    freshSaveButton.removeAttribute('aria-busy');
+  }
   var desktop = !!window.trosaDesktop?.isDesktop;
   var inboxSource = isInboxCommunicationSource(context);
   var modal = document.querySelector('#inboxReplyModal .modal');
@@ -3018,6 +3036,243 @@ function applyInboxReplyNextSuggestion() {
   if (dateInput && !dateInput.value) dateInput.focus();
 }
 
+// ---- 桌面待归属单封来信：手选客户只记时间线，不自动完成待办 ----
+// 复用 003/007 的 explicit-v1 与 single-evidence-v1；旧服务或能力不明时拒绝危险提交。
+var _desktopManualAssignPending = {};
+
+function desktopManualAssignPendingState(itemId, context) {
+  var key = String(Number(itemId));
+  if (context && context.desktopManualAssignState &&
+      Number(context.desktopManualAssignState.itemId) === Number(itemId)) {
+    _desktopManualAssignPending[key] = context.desktopManualAssignState;
+    return context.desktopManualAssignState;
+  }
+  return _desktopManualAssignPending[key] || null;
+}
+
+function clearDesktopManualAssignPending(itemId, context) {
+  delete _desktopManualAssignPending[String(Number(itemId))];
+  if (context) context.desktopManualAssignState = null;
+}
+
+function desktopManualAssignContextActive(context, skipSelectionCheck) {
+  if (_communicationConfirmContext !== context) return false;
+  var modal = document.getElementById('inboxReplyModal');
+  if (!modal || !modal.classList.contains('show')) return false;
+  if (!skipSelectionCheck && currentPage === 'dialogue' && typeof desktopSelectedQuestion === 'function') {
+    var selected = desktopSelectedQuestion();
+    if (!selected || Number(selected.primary_item_id) !== Number(context.inboxItemId)) return false;
+  }
+  return true;
+}
+
+function desktopManualAssignBody(context, fields) {
+  return {
+    activity_content: fields.content,
+    activity_result: fields.resultText,
+    activity_type: context.activityType || 'follow_up',
+    direction: fields.savedDirection,
+    follow_date: fields.followDate,
+    next_task: fields.next.task,
+    next_follow_up: fields.next.date,
+    is_reported: fields.reportIt,
+    source: context.source || 'manual',
+    inbox_item_id: context.inboxItemId || '',
+    contact_id: context.contactId || null,
+    complete_task_id: null,
+    inbox_assign_contract: _DESKTOP_INBOX_ASSIGN_SINGLE_EVIDENCE_CONTRACT,
+  };
+}
+
+function desktopManualAssignFingerprint(customerId, itemId, body) {
+  return JSON.stringify([Number(customerId), Number(itemId), body]);
+}
+
+async function desktopManualAssignContractCheck(customerId) {
+  try {
+    var data = await api('/api/customers/' + Number(customerId) + '/tasks', { silentError: true, retryAttempts: 1 });
+    return { ready: desktopInboxAssignContractReady(data), failed: false, missing: false };
+  } catch (e) {
+    if (e && Number(e.status || 0) === 404) return { ready: false, failed: false, missing: true };
+    return { ready: false, failed: true, missing: false };
+  }
+}
+
+async function fetchDesktopManualAssignInbox() {
+  try {
+    var fresh = await api('/api/inbox', { silentError: true, retryAttempts: 1 });
+    if (!fresh || !Array.isArray(fresh.items) || !Array.isArray(fresh.questions)) return { ok: false };
+    return { ok: true, data: fresh };
+  } catch (e) {
+    return { ok: false };
+  }
+}
+
+function validateDesktopManualAssignFresh(data, itemId) {
+  var items = (data && Array.isArray(data.items)) ? data.items : [];
+  var questions = (data && Array.isArray(data.questions)) ? data.questions : [];
+  var item = items.find(function(entry) { return Number(entry && entry.id) === Number(itemId); }) || null;
+  if (!item || !isInboxCommunicationCapture(item)) return { ok: false, message: '这封信已处理或不存在，未写入；已保留选择与草稿' };
+  if (item.customer_id) return { ok: false, message: '这封信已归属客户，未写入；已保留选择与草稿' };
+  var question = questions.find(function(entry) {
+    return entry && (Number(entry.primary_item_id) === Number(itemId) ||
+      (Array.isArray(entry.item_ids) && entry.item_ids.some(function(member) { return Number(member) === Number(itemId); })));
+  }) || null;
+  if (!question) return { ok: false, message: '这封信已处理或不存在，未写入；已保留选择与草稿' };
+  var multi = Number(question.evidence_count) > 1 ||
+    (Array.isArray(question.item_ids) && question.item_ids.length > 1) ||
+    (Array.isArray(question.evidence) && question.evidence.length > 1);
+  if (multi) return { ok: false, message: '这封信已有新的相关证据，未写入；已保留选择与草稿' };
+  return { ok: true, item: item, question: question };
+}
+
+function desktopManualAssignFailureMessage(error) {
+  var message = desktopInboxAssignFailureMessage(error);
+  return /保留选择与草稿/.test(message) ? message : (message + '；已保留选择与草稿');
+}
+
+async function submitDesktopManualInboxAssign(context, fields) {
+  var itemId = Number(context.inboxItemId);
+  var customerId = Number(fields.customerId);
+  var body = desktopManualAssignBody(context, fields);
+  var fingerprint = desktopManualAssignFingerprint(customerId, itemId, body);
+  var previous = desktopManualAssignPendingState(itemId, context);
+  if (previous && (previous.status === 'submitting' || previous.status === 'verifying')) {
+    return { ok: false, message: '正在提交，请稍候；已保留选择与草稿' };
+  }
+  if (previous && previous.fingerprint !== fingerprint) {
+    if (previous.status === 'unknown') {
+      return { ok: false, message: '上次提交结果尚未确认，请保持内容不变并再次保存核实；已保留选择与草稿' };
+    }
+    previous = null;
+  }
+  var unknownPending = !!(previous && previous.status === 'unknown');
+  var inactiveResult = { ok: false, detached: true, message: '表单已切换，未写入' };
+  if (!desktopManualAssignContextActive(context, unknownPending)) return inactiveResult;
+  var contract = await desktopManualAssignContractCheck(customerId);
+  if (!desktopManualAssignContextActive(context, unknownPending)) return inactiveResult;
+  if (!contract.ready) {
+    if (contract.missing) return { ok: false, message: unknownPending
+      ? '客户不存在，归属结果尚未确认，已保留选择与草稿'
+      : '客户不存在，未写入，已保留选择与草稿' };
+    return { ok: false, message: contract.failed
+      ? (unknownPending ? '无法核实当前服务能力，归属结果尚未确认，已保留选择与草稿，请检查网络后重试'
+        : '无法核实当前服务能力，未写入，已保留选择与草稿，请检查网络后重试')
+      : (unknownPending ? '当前服务未声明安全归属能力，归属结果尚未确认，已保留选择与草稿'
+        : '当前服务未声明安全归属能力，未写入，已保留选择与草稿') };
+  }
+  var freshResult = await fetchDesktopManualAssignInbox();
+  if (!desktopManualAssignContextActive(context, unknownPending)) return inactiveResult;
+  if (!freshResult.ok) {
+    return { ok: false, message: unknownPending
+      ? '无法核实最新状态，归属结果尚未确认，已保留选择与草稿，请检查网络后重试'
+      : '无法核实最新状态，未写入，已保留选择与草稿，请检查网络后重试' };
+  }
+  var state = null;
+  if (previous && previous.status === 'unknown') {
+    // 上次结果未知：只沿用原幂等键核对/重试，绝不换键新写。
+    state = previous;
+  } else {
+    var currentCheck = validateDesktopManualAssignFresh(freshResult.data, itemId);
+    if (!currentCheck.ok) {
+      if (/已有新的相关证据/.test(currentCheck.message)) loadInbox();
+      return { ok: false, message: currentCheck.message };
+    }
+  }
+  if (!state) {
+    state = {
+      itemId: itemId, customerId: customerId, fingerprint: fingerprint,
+      key: newDesktopInboxAssignKey(itemId), body: body,
+      status: 'submitting', message: '', undoToken: '',
+    };
+  }
+  state.status = 'submitting';
+  state.itemId = itemId;
+  state.customerId = customerId;
+  state.body = body;
+  state.fingerprint = fingerprint;
+  context.desktopManualAssignState = state;
+  _desktopManualAssignPending[String(itemId)] = state;
+  var response = null, error = null;
+  try {
+    response = await api('/api/customers/' + customerId + '/follow_history', {
+      method: 'POST', silentError: true,
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': state.key },
+      body: JSON.stringify(state.body),
+    });
+  } catch (e) { error = e; }
+  if (_communicationConfirmContext !== context) {
+    if (!error && classifyDesktopInboxAssignResponse(response, state) === 'success') {
+      clearDesktopManualAssignPending(itemId, context);
+      loadInbox();
+    } else if (!error) {
+      var detachedToken = response && response.undo_token ? String(response.undo_token) : '';
+      var detachedUndone = false;
+      if (detachedToken) {
+        try {
+          await api('/api/undo/' + encodeURIComponent(detachedToken), { method: 'POST', body: '{}', silentError: true });
+          detachedUndone = true;
+        } catch (e) {}
+      }
+      if (detachedUndone) {
+        clearDesktopManualAssignPending(itemId, context);
+      } else {
+        state.status = 'unknown';
+        if (detachedToken) state.undoToken = detachedToken;
+        state.message = '回执异常且未能自动撤销，请勿重复提交；已保留选择与草稿，请刷新核实';
+        context.desktopManualAssignState = state;
+        _desktopManualAssignPending[String(itemId)] = state;
+      }
+      loadInbox();
+    } else if (isDefiniteDesktopInboxAssignFailure(error)) {
+      clearDesktopManualAssignPending(itemId, context);
+    } else {
+      state.status = 'unknown';
+      state.message = '归属结果尚未确认，已保留选择与草稿；请再次保存核实原请求结果';
+      context.desktopManualAssignState = state;
+      _desktopManualAssignPending[String(itemId)] = state;
+    }
+    return { ok: false, detached: true, message: '表单已切换，归属结果请刷新核实' };
+  }
+  if (error) {
+    if (isDefiniteDesktopInboxAssignFailure(error)) {
+      clearDesktopManualAssignPending(itemId, context);
+      if (Number(error.status || 0) === 409) loadInbox();
+      return { ok: false, message: desktopManualAssignFailureMessage(error) };
+    }
+    state.status = 'unknown';
+    state.message = '归属结果尚未确认，已保留选择与草稿；请再次保存核实原请求结果';
+    context.desktopManualAssignState = state;
+    _desktopManualAssignPending[String(itemId)] = state;
+    var verified = await fetchDesktopManualAssignInbox();
+    if (!verified.ok) {
+      state.message = '网络中断，归属结果尚未确认，已保留选择与草稿；请恢复网络后再次保存核实';
+    } else if (!validateDesktopManualAssignFresh(verified.data, itemId).ok) {
+      loadInbox();
+    }
+    return { ok: false, message: state.message };
+  }
+  if (classifyDesktopInboxAssignResponse(response, state) === 'success') {
+    clearDesktopManualAssignPending(itemId, context);
+    return { ok: true, saved: response };
+  }
+  var token = response && response.undo_token ? String(response.undo_token) : '';
+  if (token) {
+    state.undoToken = token;
+    try {
+      await api('/api/undo/' + encodeURIComponent(token), { method: 'POST', body: '{}', silentError: true });
+      clearDesktopManualAssignPending(itemId, context);
+      loadInbox();
+      return { ok: false, message: '未能安全归属，已撤销本次记录；已保留选择与草稿，可重试' };
+    } catch (e) {}
+  }
+  state.status = 'unknown';
+  state.message = '回执异常且未能自动撤销，请勿重复提交；已保留选择与草稿，请刷新核实';
+  context.desktopManualAssignState = state;
+  _desktopManualAssignPending[String(itemId)] = state;
+  return { ok: false, message: state.message };
+}
+
 async function saveInboxReply() {
   var context = _communicationConfirmContext || {};
   var inbox = isInboxCommunicationSource(context);
@@ -3048,12 +3303,26 @@ async function saveInboxReply() {
   }
   var button = document.getElementById('saveInboxReplyButton');
   if (button?.disabled) return;
+  var manualAssignProtected = !!(context.desktopManualAssign && !context.reminderId);
   setInboxReplyBusy(button, true);
   try {
     // An AI preview isn't a second customer record. Persist only what was approved.
     var resultText = inbox && window.trosaDesktop?.isDesktop ? '' : (_inboxReplyAnalysis && _inboxReplyAnalysis.summary) || '';
     var saved = null;
-    if (context.reminderId) {
+    if (manualAssignProtected) {
+      var manualResult = await submitDesktopManualInboxAssign(context, {
+        customerId: customerId, content: content, resultText: resultText,
+        followDate: followDate, reportIt: reportIt, savedDirection: savedDirection, next: next,
+      });
+      if (!manualResult || !manualResult.ok) {
+        if (!manualResult || !manualResult.detached) {
+          setInboxReplySaveError((manualResult && manualResult.message) || '未写入，已保留选择与草稿');
+          revealInboxReplySection(document.getElementById('inboxReplySaveError'));
+        }
+        return;
+      }
+      saved = manualResult.saved;
+    } else if (context.reminderId) {
       saved = await api('/api/reminders/' + context.reminderId, {
         method: 'PUT', body: JSON.stringify({
           activity_content: content, activity_result: resultText,
@@ -3120,6 +3389,8 @@ async function saveInboxReply() {
     if (context.reminderId && saved && saved.undo_token) {
       // 来自 Today 的「完成并记录」：待办已完成，给出撤销入口并可恢复回今日待办。
       showCompleteUndoToast(saved, '沟通已保存，待办已完成' + nextNote);
+    } else if (manualAssignProtected && saved && saved.undo_token) {
+      showDesktopInboxAssignReceipt(savedMessage, saved.undo_token);
     } else if (inbox && window.trosaDesktop?.isDesktop) {
       showMailReceipt(savedMessage);
     } else {
@@ -3128,12 +3399,16 @@ async function saveInboxReply() {
     loadInbox();
     if (currentPage === 'dashboard') loadDashboard();
   } catch (e) {
-    var message = (e && e.message) ? e.message : '请稍后重试';
-    setInboxReplySaveError(message.includes('失败') ? message : '保存失败 · ' + message);
-    revealInboxReplySection(document.getElementById('inboxReplySaveError'));
-    if (context.autoPipeline) setInboxReplyBusy(button, false);
+    if (context === _communicationConfirmContext) {
+      var message = (e && e.message) ? e.message : '请稍后重试';
+      setInboxReplySaveError(message.includes('失败') ? message : '保存失败 · ' + message);
+      revealInboxReplySection(document.getElementById('inboxReplySaveError'));
+    }
+    if (context.autoPipeline && context === _communicationConfirmContext) setInboxReplyBusy(button, false);
   } finally {
-    if (!context.autoPipeline || window.trosaDesktop?.isDesktop) setInboxReplyBusy(button, false);
+    if (context === _communicationConfirmContext && (!context.autoPipeline || window.trosaDesktop?.isDesktop)) {
+      setInboxReplyBusy(button, false);
+    }
   }
 }
 
