@@ -31,7 +31,7 @@ nit：可选的加固建议，最多三条。
 preexisting：原有问题，且本次没有加重。
 
 拿不准是不是缺陷时写入 gaps，不要写入 important，也不要省略。
-二轮只核对上轮 important 是否修好，以及修复是否引入新缺陷。对本轮未改动的代码新想到的问题写入 gaps。
+二轮核对上轮 important 是否修好，以及修复是否引入新缺陷。是否修好只看代码，说明、测试名称和提交信息都不算依据。代码中看不到修复的，仍写入 important，不得写入 gaps。对本轮未改动的代码新想到的其他问题写入 gaps。
 
 仅输出一个合法 JSON 对象，禁止 Markdown。字段按以下顺序，数组为空时写 []：
 {"important":["文件:行号 触发步骤；代码路径；后果；为何属于本次"],"gaps":["要核对什么；为什么重要"],"nit":[],"preexisting":[],"covered":["逐一列出确实检查的非测试文件相对路径"],"risks":["按顺序逐条说明四类风险各自的依据或不涉及的原因，共四条"],"evidence":"测试证据覆盖了哪些关键行为","resolved":["按顺序逐一说明 previous_important 中每条是否修好，没有则为空数组"],"verdict":"pass 或 block"}
@@ -158,10 +158,19 @@ def tests_material(repo, start, head):
     return "\n".join(pieces), omitted
 
 
-def material(repo, base, head, start, evidence, prior):
+def prior_important_files(repo, base, start, prior):
+    previous = changed(repo, base, start)
+    text = "\n".join(prior)
+    matched = [name for name in previous if name in text or Path(name).name in text]
+    return matched or previous
+
+
+def material(repo, base, head, start, evidence, prior, prior_files=()):
     paths = changed(repo, start, head)
     require(paths != [], "没有可审查的差异")
     for name in paths:
+        require(not sensitive_name(name), "差异含敏感配置，停止")
+    for name in prior_files:
         require(not sensitive_name(name), "差异含敏感配置，停止")
     stats = git(repo, "diff", "--no-renames", "--numstat", start, head, "--", ".", ":(exclude)tests")
     require(not any(line.startswith("-\t") for line in stats.splitlines()), "含二进制文件，需单独核实")
@@ -170,10 +179,16 @@ def material(repo, base, head, start, evidence, prior):
     patch = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                 "-U3", start, head, "--", ".", ":(exclude)tests")
     require(not secret(patch), "差异疑似包含凭据，停止")
+    prior_patch = ""
+    if prior_files:
+        prior_patch = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                          "-U3", base, head, "--", *prior_files)
+        require(not secret(prior_patch), "差异疑似包含凭据，停止")
     tests, tests_omitted = tests_material(repo, start, head)
     payload = json.dumps(dict(files=paths, review=rules, evidence=proof, diff=patch,
                               tests_diff=tests, tests_omitted=tests_omitted,
-                              previous_important=prior), ensure_ascii=False)
+                              previous_important=prior, previous_files=list(prior_files),
+                              previous_files_diff=prior_patch), ensure_ascii=False)
     if len(payload.encode()) > 260000:
         raise ValueError("完整差异及证据超过 260 KB，请拆分任务，不截断送审")
     return paths, payload, tests_omitted
@@ -238,13 +253,14 @@ def invoke(payload, seconds, partial):
     return json.loads(raw)
 
 
-def structure(report, paths, prior):
+def structure(report, paths, prior, prior_files=()):
     require(isinstance(report, dict), "审查格式无效")
     for key in ("important", "gaps", "nit", "preexisting", "covered", "risks", "resolved"):
         values = report.get(key)
         require(isinstance(values, list) and all(isinstance(x, str) and x.strip() for x in values),
                 "审查字段无效 " + key)
-    require(set(report["covered"]) == set(paths) and len(report["risks"]) == 4 and
+    allowed = set(paths) | set(prior_files)
+    require(set(paths) <= set(report["covered"]) <= allowed and len(report["risks"]) == 4 and
             len(report["gaps"]) <= 3 and len(report["nit"]) <= 3 and
             isinstance(report.get("evidence"), str) and report["evidence"].strip() and
             len(report["resolved"]) == len(prior), "文件、风险、证据或上轮问题覆盖不完整")
@@ -252,9 +268,16 @@ def structure(report, paths, prior):
     return report
 
 
-def validate(report, paths, prior):
-    structure(report, paths, prior)
+def validate(report, paths, prior, prior_files=()):
+    structure(report, paths, prior, prior_files)
     return not report["important"]
+
+
+def gap_items(report):
+    values = report.get("gaps") if isinstance(report, dict) else None
+    if not isinstance(values, list):
+        return []
+    return [item for item in values if isinstance(item, str) and item.strip()]
 
 
 def important_items(report):
@@ -276,12 +299,14 @@ def important_items(report):
 def well_formed(record):
     report = record.get("report")
     files, prior = record.get("files"), record.get("prior")
+    prior_files = record.get("prior_files", [])
     if (not isinstance(report, dict)
             or not (isinstance(files, list) and all(isinstance(x, str) and x for x in files))
-            or not (isinstance(prior, list) and all(isinstance(x, str) and x.strip() for x in prior))):
+            or not (isinstance(prior, list) and all(isinstance(x, str) and x.strip() for x in prior))
+            or not (isinstance(prior_files, list) and all(isinstance(x, str) and x for x in prior_files))):
         return False
     try:
-        structure(report, files, prior)
+        structure(report, files, prior, prior_files)
     except (ValueError, TypeError, KeyError):
         return False
     return True
@@ -294,7 +319,7 @@ def usable(record, repo):
     if record.get("tool_sha") != tool_sha() or not well_formed(record):
         return False
     if record.get("status") == "passed" and not (
-            validate(report, record.get("files", []), record.get("prior", []))
+            validate(report, record.get("files", []), record.get("prior", []), record.get("prior_files", []))
             or ruling_ok(record, repo, record.get("head"))):
         return False
     start, head = record.get("start"), record.get("head")
@@ -310,11 +335,13 @@ def findings(report):
     return list(report["important"])
 
 
-def validate_ruling(data, items, head):
+def validate_ruling(data, items, gaps, head):
     require(isinstance(data, dict), "负责人裁定格式无效")
     require(data.get("tree") == head, "负责人裁定绑定的代码树与当前候选不符，代码已变")
-    entries = data.get("items")
-    require(isinstance(entries, list) and entries, "负责人裁定缺少条目")
+    entries = data.get("items", [])
+    require(isinstance(entries, list), "负责人裁定条目格式无效")
+    if items:
+        require(entries, "负责人裁定缺少条目")
     seen = []
     for entry in entries:
         require(isinstance(entry, dict), "负责人裁定条目格式无效")
@@ -325,13 +352,27 @@ def validate_ruling(data, items, head):
         seen.append(finding)
     require(len(seen) == len(set(seen)) and set(seen) == set(items),
             "负责人裁定条目与审查 Important 对不上")
-    return entries
+    answers = data.get("gaps", [])
+    require(isinstance(answers, list), "负责人疑问答复格式无效")
+    answered = []
+    for entry in answers:
+        require(isinstance(entry, dict), "负责人疑问答复格式无效")
+        gap, conclusion, basis = entry.get("gap"), entry.get("conclusion"), entry.get("basis")
+        require(isinstance(gap, str) and gap in gaps, "负责人疑问答复与审查 gaps 对不上")
+        require(conclusion in ("无问题", "确有问题"), "负责人疑问答复结论无效")
+        require(isinstance(basis, str) and basis.strip(), "负责人疑问答复缺少代码依据")
+        require(conclusion != "确有问题", "负责人答复确认疑问确有问题，拒绝放行")
+        answered.append(gap)
+    require(len(answered) == len(set(answered)) and set(answered) == set(gaps),
+            "负责人疑问答复与审查 gaps 对不上")
+    return entries, answers
 
 
 def ruling_ok(record, repo, head):
     try:
-        items = important_items(record.get("report"))
-        validate_ruling(record.get("rulings"), items, head)
+        report = record.get("report")
+        items, gaps = important_items(report), gap_items(report)
+        validate_ruling(record.get("rulings"), items, gaps, head)
         return bool(items)
     except (ValueError, TypeError, KeyError, AttributeError):
         return False
@@ -348,13 +389,23 @@ def load_ruling(path):
 
 def print_notices(record):
     report = record.get("report")
+    rulings = record.get("rulings")
+    gap_entries = rulings.get("gaps") if isinstance(rulings, dict) else None
+    answers = {}
+    if isinstance(gap_entries, list):
+        for entry in gap_entries:
+            if isinstance(entry, dict) and isinstance(entry.get("gap"), str):
+                answers[entry["gap"]] = entry
     if isinstance(report, dict):
         gaps = report.get("gaps")
         if isinstance(gaps, list) and gaps:
             print(f"证据缺口（不阻断，负责人逐条答复） {len(gaps)} 条：")
             for i, gap in enumerate(gaps, 1):
                 print(f"{i}. {gap}")
-    rulings = record.get("rulings")
+                answer = answers.get(gap)
+                if isinstance(answer, dict):
+                    print(f"   负责人答复：{answer.get('conclusion')}")
+                    print(f"   代码依据：{answer.get('basis')}")
     entries = rulings.get("items") if isinstance(rulings, dict) else None
     if isinstance(entries, list) and entries:
         print(f"负责人驳回 Important {len(entries)} 条：")
@@ -367,7 +418,7 @@ def first_path(path, start):
     return path.with_suffix(".first") if start == path.stem else path.parent / (start + ".json")
 
 
-def check(path, base, head, repo, *, announce=True, ruling=None):
+def check(path, base, head, repo, *, announce=True, ruling=None, require_gap_answers=False):
     require(path.is_file(), "没有匹配本次基线和目标的独立审查，请先 run")
     record = load(path)
     require(record is not None, "审查记录格式无效")
@@ -391,7 +442,7 @@ def check(path, base, head, repo, *, announce=True, ruling=None):
                 and prev.get("start") == base and well_formed(prev) and findings(prev_report)
                 and record.get("prior") == findings(prev_report),
                 "首轮审查记录无效或与二轮不匹配")
-        structure(prev_report, prev.get("files", []), prev.get("prior", []))
+        structure(prev_report, prev.get("files", []), prev.get("prior", []), prev.get("prior_files", []))
         require(prev.get("head_commit") and record.get("head_commit")
                 and tree(repo, prev["head_commit"]) == start and tree(repo, record["head_commit"]) == head
                 and is_ancestor(repo, prev["head_commit"], record["head_commit"]), "二轮提交关系无效")
@@ -399,26 +450,46 @@ def check(path, base, head, repo, *, announce=True, ruling=None):
         prev_paths = changed(repo, base, start)
         require(prev.get("files") == prev_paths, "首轮审查记录的文件集与实际差异不符")
     require(record.get("files") == paths, "审查记录的文件集与实际差异不符")
+    prior_files = record.get("prior_files", [])
+    require(isinstance(prior_files, list) and all(isinstance(x, str) and x for x in prior_files),
+            "审查记录的上轮重点文件无效")
+    if record["round"] == 2:
+        require(prior_files == prior_important_files(repo, base, start, record.get("prior", [])),
+                "二轮审查记录的上轮重点文件与实际不符")
+    else:
+        require(not prior_files, "首轮审查记录不应含上轮重点文件")
     report = record.get("report")
     require(isinstance(report, dict), "审查记录缺少报告")
-    structure(report, record.get("files", []), record.get("prior", []))
-    items = important_items(report)
+    structure(report, record.get("files", []), record.get("prior", []), prior_files)
+    items, gaps = important_items(report), gap_items(report)
     if ruling is not None:
-        require(items, "本次审查没有 Important，无需负责人裁定")
-        validate_ruling(ruling, items, head)
+        require(items or gaps, "本次审查没有 Important 或疑问，无需负责人裁定")
+        validate_ruling(ruling, items, gaps, head)
         record["rulings"] = ruling
         record["status"] = "passed"
         save(path, record)
     if announce:
         print_notices(record)
+    stored = record.get("rulings")
+    if stored is not None:
+        validate_ruling(stored, items, gaps, head)
     if items:
-        stored = record.get("rulings")
         require(isinstance(stored, dict), "审查未通过或未完成，拒绝上线")
-        validate_ruling(stored, items, head)
         require(record.get("status") == "passed", "审查未通过或未完成，拒绝上线")
     else:
-        require(record.get("status") == "passed" and validate(report, record["files"], record["prior"]),
+        require(record.get("status") == "passed" and
+                validate(report, record["files"], record["prior"], prior_files),
                 "审查未通过或未完成，拒绝上线")
+    if require_gap_answers:
+        answered = {}
+        entries = stored.get("gaps") if isinstance(stored, dict) else None
+        if isinstance(entries, list):
+            for entry in entries:
+                if isinstance(entry, dict) and isinstance(entry.get("gap"), str):
+                    answered[entry["gap"]] = entry
+        require(all(gap in answered for gap in gaps), "疑问未答复，拒绝上线")
+        require(all(answered[gap].get("conclusion") == "无问题" for gap in gaps),
+                "负责人答复确认疑问确有问题，拒绝上线")
     if announce:
         print("审查通过", path)
 
@@ -430,7 +501,8 @@ def run(args):
     path = folder / (head + ".json")
     if args.action == "check":
         ruling_data = load_ruling(args.ruling) if getattr(args, "ruling", None) else None
-        return check(path, base, head, repo, ruling=ruling_data)
+        return check(path, base, head, repo, ruling=ruling_data,
+                     require_gap_answers=getattr(args, "require_gap_answers", False))
     require(head_commit, "请用提交作为 --head")
     branch = git(repo, "branch", "--show-current").strip()
     task = branch if branch.startswith("agent/") else None
@@ -484,7 +556,7 @@ def run(args):
                     raise ValueError("已有未通过的审查记录，不能原样重跑；请核对首轮问题")
                 require(args.restart_reason and args.restart_reason.strip() and not old.get("restart_reason"),
                         "禁止自动重跑，请先核实阻断原因")
-        start, prior = base, []
+        start, prior, prior_files = base, [], []
         if args.round == 1:
             paths_now = set(changed(repo, base, head))
             history, blocked = [], []
@@ -548,6 +620,7 @@ def run(args):
             if prev["report"]["important"]:
                 require(changed(repo, start, head), "没有可审查的差异")
             require(prior, "首轮未给出可核实问题")
+            prior_files = prior_important_files(repo, base, start, prior)
             for other in folder.glob("*.json"):
                 if other == path:
                     continue
@@ -558,12 +631,13 @@ def run(args):
                         and old.get("tool_sha") == tool_sha() and old.get("status") != "incomplete"):
                     raise ValueError("该首轮已有二轮记录，最多两轮，请重新考虑方案")
         coverage = start
-        paths, payload, _ = material(repo, base, head, coverage, args.evidence, prior)
+        paths, payload, _ = material(repo, base, head, coverage, args.evidence, prior, prior_files)
         stamp = str(time.time_ns())
         partial = folder / (head + "." + stamp + ".txt")
         record = dict(task=task, base=base, head=head, start=start, base_commit=base_commit, head_commit=head_commit,
-                      files=paths, prior=prior, round=args.round, restart_reason=args.restart_reason,
-                      tool_sha=tool_sha(), status="incomplete", partial=str(partial))
+                      files=paths, prior=prior, prior_files=prior_files, round=args.round,
+                      restart_reason=args.restart_reason, tool_sha=tool_sha(), status="incomplete",
+                      partial=str(partial))
         if path.exists():
             path.rename(folder / (head + "." + stamp + ".old"))
         save(path, record)
@@ -573,7 +647,7 @@ def run(args):
             report = invoke(payload, LIMIT[args.round], partial)
             record["report"] = report
             try:
-                record["status"] = "passed" if validate(report, paths, prior) else "blocked"
+                record["status"] = "passed" if validate(report, paths, prior, prior_files) else "blocked"
             except ValueError:
                 record["status"] = "blocked" if isinstance(report, dict) and report.get("important") else "incomplete"
                 raise
@@ -600,6 +674,8 @@ if __name__ == "__main__":
     parser.add_argument("--restart-reason")
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--ruling", type=Path)
+    parser.add_argument("--require-gap-answers", action="store_true",
+                        help="上线核验：所有疑问必须已有负责人答复且结论为无问题")
     args = parser.parse_args()
     if args.action == "run" and args.evidence is None:
         parser.error("run 需要 --evidence")

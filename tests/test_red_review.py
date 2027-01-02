@@ -44,10 +44,13 @@ class ReviewTests(unittest.TestCase):
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                  "commit", "-qm", "test")
 
-    def ruling(self, tree=None, items=None):
+    def ruling(self, tree=None, items=None, gaps=None):
         path = self.root / "ruling.json"
-        path.write_text(json.dumps(dict(tree=tree or rr.tree(self.root, "HEAD"),
-                                        items=items if items is not None else []), ensure_ascii=False))
+        data = dict(tree=tree or rr.tree(self.root, "HEAD"),
+                    items=items if items is not None else [])
+        if gaps is not None:
+            data["gaps"] = gaps
+        path.write_text(json.dumps(data, ensure_ascii=False))
         return path
 
     def test_gate_and_reuse(self):
@@ -927,6 +930,159 @@ sleep 60
             dict(important="app.py:1 bad", decision="驳回", basis="依据")])
         with self.assertRaisesRegex(ValueError, "代码已变"):
             rr.run(self.args)
+
+    def test_round2_prompt_and_prior_files_full_diff(self):
+        self.assertIn("是否修好只看代码，说明、测试名称和提交信息都不算依据", rr.SYSTEM)
+        self.assertIn("代码中看不到修复的，仍写入 important，不得写入 gaps", rr.SYSTEM)
+        self.assertNotIn("二轮只核对上轮 important 是否修好", rr.SYSTEM)
+        base = self.git("rev-parse", "HEAD^")
+        (self.root / "other.py").write_text("one\n")
+        self.git("add", "other.py")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "other")
+        self.args.base = base
+        self.report.update(important=["app.py:1 bad", "other.py:1 bad"],
+                           covered=["app.py", "other.py"], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fixed")
+        self.args.previous, self.args.round = "HEAD^", 2
+        self.report.update(important=[], covered=["app.py", "other.py"],
+                           resolved=["已修复", "已修复"], verdict="pass")
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            data = json.loads(call.call_args.args[0])
+            self.assertEqual(data["files"], ["app.py"])
+            self.assertEqual(data["previous_files"], ["app.py", "other.py"])
+            self.assertIn("-old", data["previous_files_diff"])
+            self.assertIn("+fixed", data["previous_files_diff"])
+            self.assertIn("+one", data["previous_files_diff"])
+            self.assertNotIn("-old", data["diff"])
+            self.assertNotIn("+one", data["diff"])
+
+    def test_round2_prior_files_fallback(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report.update(important=["存在缺陷但没有写文件名"], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fixed")
+        self.args.previous, self.args.round = "HEAD^", 2
+        self.report.update(important=[], resolved=["已修复"], verdict="pass")
+        with patch.object(rr, "invoke", return_value=self.report) as call:
+            rr.run(self.args)
+            data = json.loads(call.call_args.args[0])
+            self.assertEqual(data["previous_files"], ["app.py"])
+            self.assertIn("-old", data["previous_files_diff"])
+            self.assertIn("+fixed", data["previous_files_diff"])
+
+    def test_round2_covered_must_include_current_files(self):
+        self.args.base = self.git("rev-parse", "HEAD^")
+        self.report.update(important=["app.py:1 bad"], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.commit("fixed")
+        self.args.previous, self.args.round = "HEAD^", 2
+        for covered in ([], ["app.py", "unrelated.py"]):
+            self.report.update(important=[], covered=covered, resolved=["已修复"], verdict="pass")
+            with patch.object(rr, "invoke", return_value=self.report):
+                with self.assertRaisesRegex(ValueError, "覆盖不完整"):
+                    rr.run(self.args)
+            for record in rr.STORE.rglob("*.json"):
+                if json.loads(record.read_text()).get("round") == 2:
+                    record.unlink()
+        self.report.update(covered=["app.py"])
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+
+    def test_gaps_check_passes_ship_requires_answers(self):
+        gap = "缺上下文；需核对边界"
+        self.report.update(gaps=[gap], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+        self.args.action = "check"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rr.run(self.args)
+        self.assertIn(gap, out.getvalue())
+        self.args.require_gap_answers = True
+        with self.assertRaisesRegex(ValueError, "疑问未答复"):
+            rr.run(self.args)
+        self.args.require_gap_answers = False
+        self.args.ruling = self.ruling(gaps=[
+            dict(gap=gap, conclusion="无问题", basis="app.py:1 已核对不触发")])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rr.run(self.args)
+        self.assertIn("无问题", out.getvalue())
+        self.assertIn("app.py:1 已核对不触发", out.getvalue())
+        record = json.loads(next(rr.STORE.rglob("*.json")).read_text())
+        self.assertEqual(record["rulings"]["gaps"][0]["conclusion"], "无问题")
+        self.args.ruling = None
+        self.args.require_gap_answers = True
+        rr.run(self.args)
+
+    def test_gap_answer_confirming_problem_rejected(self):
+        gap = "缺上下文"
+        self.report.update(gaps=[gap], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+        self.args.action = "check"
+        self.args.ruling = self.ruling(gaps=[
+            dict(gap=gap, conclusion="确有问题", basis="app.py:1 确认会触发")])
+        with self.assertRaisesRegex(ValueError, "确有问题"):
+            rr.run(self.args)
+        record_path = next(rr.STORE.rglob("*.json"))
+        record = json.loads(record_path.read_text())
+        self.assertNotIn("rulings", record)
+        self.args.ruling = self.ruling(gaps=[
+            dict(gap=gap, conclusion="无问题", basis="app.py:1 已核对")])
+        rr.run(self.args)
+        record = json.loads(record_path.read_text())
+        record["rulings"]["gaps"][0]["conclusion"] = "确有问题"
+        record_path.write_text(json.dumps(record, ensure_ascii=False))
+        self.args.ruling = None
+        self.args.require_gap_answers = True
+        with self.assertRaisesRegex(ValueError, "确有问题"):
+            rr.run(self.args)
+
+    def test_gap_answer_validation_rejects_missing_basis_mismatch_and_tree(self):
+        gap = "缺上下文"
+        self.report.update(gaps=[gap], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report):
+            rr.run(self.args)
+        self.args.action = "check"
+        cases = [
+            (dict(gaps=[dict(gap=gap, conclusion="无问题", basis=" ")]), "缺少代码依据"),
+            (dict(gaps=[dict(gap="另一个疑问", conclusion="无问题", basis="依据")]), "对不上"),
+            (dict(gaps=[dict(gap=gap, conclusion="已看", basis="依据")]), "结论无效"),
+            (dict(gaps=[dict(gap=gap, conclusion="无问题", basis="依据")] * 2), "对不上"),
+            (dict(tree=rr.tree(self.root, "HEAD^"),
+                  gaps=[dict(gap=gap, conclusion="无问题", basis="依据")]), "代码已变"),
+        ]
+        for kwargs, message in cases:
+            self.args.ruling = self.ruling(**kwargs)
+            with self.assertRaisesRegex(ValueError, message):
+                rr.run(self.args)
+
+    def test_ruling_important_and_gaps_answered_together(self):
+        self.report.update(important=["app.py:1 bad"], gaps=["缺上下文"], verdict="block")
+        with patch.object(rr, "invoke", return_value=self.report):
+            with self.assertRaises(ValueError):
+                rr.run(self.args)
+        self.args.action = "check"
+        self.args.ruling = self.ruling(
+            items=[dict(important="app.py:1 bad", decision="驳回", basis="app.py:1 已核对")],
+            gaps=[dict(gap="缺上下文", conclusion="无问题", basis="app.py:2 已核对")])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rr.run(self.args)
+        self.assertIn("app.py:1 已核对", out.getvalue())
+        self.assertIn("app.py:2 已核对", out.getvalue())
+        self.args.ruling = None
+        self.args.require_gap_answers = True
+        rr.run(self.args)
 
     def test_tests_diff_attached(self):
         (self.root / "tests").mkdir()
