@@ -1754,7 +1754,23 @@ def _agent_action_mark_undone(conn, action_id, undone_at=None):
     return updated
 
 
-def _undo_action_read(conn, token, *, available_only=False):
+def _begin_undo_transaction(conn):
+    """Start an undo transaction with the write lock already held.
+
+    SQLite takes its database write lock up front so reading the undo snapshot
+    and the rows it will touch cannot interleave with another writer; only one
+    concurrent undo of the same token can read ``status='available'``.
+    PostgreSQL serialises on the undo snapshot row lock instead.
+    """
+    if postgres_mode():
+        if not conn.in_transaction:
+            conn.execute('BEGIN')
+        return
+    if not conn.in_transaction:
+        conn.execute('BEGIN IMMEDIATE')
+
+
+def _undo_action_read(conn, token, *, available_only=False, for_update=False):
     """Read a durable undo snapshot from canonical audit storage."""
     if not postgres_mode():
         sql = 'SELECT * FROM undo_actions WHERE token=?'
@@ -1771,6 +1787,8 @@ def _undo_action_read(conn, token, *, available_only=False):
     params = [_db_scope_user(), token]
     if available_only:
         sql += " AND status='available'"
+    if for_update:
+        sql += ' FOR UPDATE'
     row = conn.execute(sql, params).fetchone()
     return dict(row) if row else None
 
@@ -1913,6 +1931,12 @@ _UNDO_TABLES = {
     'company_memories', 'customer_traits', 'member_habits',
 }
 _CONDITIONAL_UNDO_TABLES = {'identity_link_facts'}
+# Restores here compare a locked row before writing it back.  PostgreSQL takes
+# the row locks in one fixed order before any check runs, matching the order
+# the confirmation writer touches them (receipt first, then facts email ->
+# domain -> thread), so a concurrent confirm/sync waits instead of interleaving.
+_UNDO_ROW_LOCK_TABLES = ('email_message_receipts', 'identity_link_facts')
+_IDENTITY_FACT_LOCK_RANK = {'email': 0, 'domain': 1, 'thread': 2, 'source': 3}
 _CANONICAL_UNDO_TABLES = {
     'inbox_customer_memories', 'inbox_customer_suggestions', 'inbox_customer_summaries',
     'company_memories', 'customer_traits', 'member_habits',
@@ -2087,16 +2111,53 @@ def _identity_fact_snapshot(conn, identifier_type, identifier_value):
     return dict(row) if row else None
 
 
-def _identity_fact_row_by_id(conn, entity_id):
+def _identity_fact_row_by_id(conn, entity_id, *, for_update=False):
     if postgres_mode():
-        row = conn.execute(
-            '''SELECT * FROM trosa.identity_link_facts
-                WHERE organization_id=trosa.compat_org_id()
-                  AND legacy_user_id=trosa.compat_current_user()
-                  AND id=?::uuid''', (str(entity_id),)).fetchone()
+        sql = '''SELECT * FROM trosa.identity_link_facts
+                  WHERE organization_id=trosa.compat_org_id()
+                    AND legacy_user_id=trosa.compat_current_user()
+                    AND id=?::uuid'''
+        if for_update:
+            sql += ' FOR UPDATE'
+        row = conn.execute(sql, (str(entity_id),)).fetchone()
     else:
         row = conn.execute('SELECT * FROM identity_link_facts WHERE id=?', (entity_id,)).fetchone()
     return dict(row) if row else None
+
+
+def _email_message_receipt_row_by_id(conn, entity_id, *, for_update=False):
+    if not postgres_mode():
+        return None
+    sql = '''SELECT * FROM trosa.email_message_receipts
+              WHERE organization_id=trosa.compat_org_id()
+                AND legacy_user_id=trosa.compat_current_user()
+                AND id=?::uuid'''
+    if for_update:
+        sql += ' FOR UPDATE'
+    row = conn.execute(sql, (str(entity_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def _undo_row_lock_sort_key(entity):
+    table_name = str(entity.get('table') or '')
+    if table_name == 'identity_link_facts':
+        snapshot = entity.get('after') or entity.get('before') or {}
+        return (1, _IDENTITY_FACT_LOCK_RANK.get(str(snapshot.get('identifier_type') or ''), 9),
+                str(snapshot.get('identifier_value') or ''), str(entity.get('id') or ''))
+    return (0, 0, '', str(entity.get('id') or ''))
+
+
+def _lock_undo_entity_rows(conn, entities):
+    """Lock identity facts and Gmail receipts before any snapshot check runs."""
+    if not postgres_mode():
+        return
+    targets = [entity for entity in entities
+               if entity.get('table') in _UNDO_ROW_LOCK_TABLES and entity.get('id')]
+    for entity in sorted(targets, key=_undo_row_lock_sort_key):
+        if entity.get('table') == 'identity_link_facts':
+            _identity_fact_row_by_id(conn, entity.get('id'), for_update=True)
+        else:
+            _email_message_receipt_row_by_id(conn, entity.get('id'), for_update=True)
 
 
 def _restore_identity_fact_entity(conn, entity):
@@ -2105,7 +2166,7 @@ def _restore_identity_fact_entity(conn, entity):
     after = entity.get('after')
     if not entity_id or after is None:
         return
-    current = _identity_fact_row_by_id(conn, entity_id)
+    current = _identity_fact_row_by_id(conn, entity_id, for_update=postgres_mode())
     if not _undo_row_matches(current, after):
         return
     if before is None:
@@ -2149,8 +2210,12 @@ def _restore_identity_fact_entity(conn, entity):
 def _restore_email_message_receipt_entity(conn, entity):
     entity_id = entity.get('id')
     before = entity.get('before')
+    after = entity.get('after')
     if not entity_id:
         raise ValueError('撤销快照目标无效')
+    current = _email_message_receipt_row_by_id(conn, entity_id, for_update=True)
+    if not _undo_row_matches(current, after):
+        return
     if before is None:
         conn.execute(
             '''DELETE FROM trosa.email_message_receipts
@@ -2322,7 +2387,8 @@ def _restore_undo_entity(conn, entity):
 
 
 def _undo_action_for_user(conn, token):
-    action = _undo_action_read(conn, token, available_only=True)
+    _begin_undo_transaction(conn)
+    action = _undo_action_read(conn, token, available_only=True, for_update=postgres_mode())
     if not action:
         return None, '撤销记录不存在或已经使用'
     try:
@@ -2333,6 +2399,7 @@ def _undo_action_for_user(conn, token):
         return None, '撤销记录损坏，无法安全恢复'
     if not isinstance(entities, list) or not entities:
         return None, '撤销记录没有有效快照'
+    _lock_undo_entity_rows(conn, entities)
     for entity in entities:
         if entity.get('table') in _TEAM_MEMORY_UNDO_TABLES:
             continue  # versioned rows: their own restore below decides what is current
@@ -22954,7 +23021,7 @@ def _rollback_gateway_actions(applied_actions):
             continue
         conn = get_db()
         try:
-            conn.execute('BEGIN')
+            _begin_undo_transaction(conn)
             _, error = _undo_action_for_user(conn, undo_token)
             if error:
                 conn.rollback()
@@ -23222,7 +23289,7 @@ def gateway_undo_action(action_id):
         return _gateway_response(error=('not_found', 'Agent action 不存在'), status=404)
     conn = get_db()
     try:
-        conn.execute('BEGIN')
+        _begin_undo_transaction(conn)
         action = _agent_action_read(conn, action_id, completed_only=True)
         if not action:
             conn.rollback()

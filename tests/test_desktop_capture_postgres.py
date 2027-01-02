@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -23,6 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import db
+import gmail_sync
 from tests import pg_isolation
 from tools.postgres_rehearsal import rehearsal_port as _rehearsal_port
 
@@ -929,3 +931,343 @@ class DesktopCapturePostgresTest(unittest.TestCase):
         self.assertEqual(self.gmail_receipt_row('pg-msg-rollback-1'), before_receipt)
         self.assertEqual(self.communication_count(customer_id), 0)
         self.assertEqual(self.inbox_row(item), ('open', None))
+
+    # ---- concurrent undo/confirm/sync and single-evidence commit window ----
+
+    def wait_for_lock_waiters(self, minimum=1, timeout=10.0):
+        import psycopg
+        deadline = time.monotonic() + timeout
+        seen = 0
+        with psycopg.connect(os.environ['TRADE_OS_DATABASE_URL'], autocommit=True) as observer:
+            while time.monotonic() < deadline:
+                seen = observer.execute(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname=current_database() AND wait_event_type='Lock'"
+                ).fetchone()[0]
+                if seen >= minimum:
+                    return seen
+                time.sleep(0.05)
+        self.fail(f'expected {minimum} PostgreSQL lock waiters, saw {seen}')
+
+    def start_undo_request(self, token, outcomes):
+        def worker():
+            client = self.module.app.test_client()
+            self.login(client)
+            response = client.post(f'/api/undo/{token}')
+            outcomes.append((response.status_code, response.get_json()))
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        return thread
+
+    def sync_message_payload(self, message_id, thread_id):
+        return {
+            'message_id': message_id,
+            'thread_id': thread_id,
+            'time': '2026-09-01 10:00:00',
+            'sender_email': 'ana@acrilicos.example',
+            'to': [],
+            'subject': '报价咨询',
+            'text': '并发同步内容',
+            'direction': 'inbound',
+            'sender': 'Ana <ana@acrilicos.example>',
+            'attachments': [],
+            'source_url': '',
+        }
+
+    def test_undo_waits_for_concurrent_reconfirm_of_identity_fact_on_postgres(self):
+        self.login()
+        customer_a = self.create_customer('PG 并发撤销客户 A')
+        customer_b = self.create_customer('PG 并发再确认客户 B')
+        item = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'pg-identity:concurrent-reconfirm-1',
+            self.gmail_capture_content(
+                thread_id='pg-thread-concurrent-1', message_id='pg-msg-concurrent-1'),
+            'pg-gmail-concurrent-1')
+        self.insert_gmail_state(
+            'pg-msg-concurrent-1', 'pg-thread-concurrent-1', 'ana@acrilicos.example')
+        response = self.attribute_capture(customer_a, item, 'pg-undo-concurrent-1')
+        self.assertEqual(response.status_code, 200, response.get_json())
+        token = response.get_json()['undo_token']
+
+        reconfirm = self.db_conn()
+        try:
+            self.module.identity_link.record_identity_fact(
+                reconfirm, identifier_type='domain', identifier_value='acrilicos.example',
+                customer_id=customer_b, origin='human_confirmed', method='confirmed_domain',
+                resolution='并发再次确认', created_by='other-user')
+            outcomes = []
+            thread = self.start_undo_request(token, outcomes)
+            self.wait_for_lock_waiters(1)
+            reconfirm.commit()
+        finally:
+            reconfirm.close()
+        thread.join(timeout=30)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(outcomes), 1, outcomes)
+        status, body = outcomes[0]
+        self.assertEqual(status, 200, body)
+        facts = {row['identifier_type']: row for row in self.identity_facts()}
+        self.assertEqual(int(facts['domain']['customer_id']), customer_b)
+        self.assertEqual(facts['domain']['method'], 'confirmed_domain')
+        self.assertEqual(facts['domain']['resolution'], '并发再次确认')
+        self.assertEqual(facts['domain']['created_by'], 'other-user')
+        self.assertIsNone(facts['domain']['revoked_at'])
+        self.assertIsNotNone(facts['email']['revoked_at'])
+        self.assertIsNotNone(facts['thread']['revoked_at'])
+        self.assertEqual(self.communication_count(customer_a), 0)
+        self.assertEqual(self.inbox_row(item), ('open', None))
+
+    def test_concurrent_reconfirm_waits_for_undo_locks_on_postgres(self):
+        self.login()
+        customer_a = self.create_customer('PG 撤销持锁客户 A')
+        customer_b = self.create_customer('PG 等待再确认客户 B')
+        item = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'pg-identity:concurrent-reconfirm-2',
+            self.gmail_capture_content(
+                thread_id='pg-thread-concurrent-2', message_id='pg-msg-concurrent-2'),
+            'pg-gmail-concurrent-2')
+        self.insert_gmail_state(
+            'pg-msg-concurrent-2', 'pg-thread-concurrent-2', 'ana@acrilicos.example')
+        response = self.attribute_capture(customer_a, item, 'pg-undo-concurrent-2')
+        self.assertEqual(response.status_code, 200, response.get_json())
+        token = response.get_json()['undo_token']
+
+        undo_conn = self.db_conn()
+        outcomes = {}
+        try:
+            with self.module.app.app_context():
+                action, error = self.module._undo_action_for_user(undo_conn, token)
+            self.assertEqual(error, '', action)
+            self.assertTrue(action)
+
+            def reconfirm_worker():
+                conn = self.db_conn()
+                try:
+                    self.module.identity_link.record_identity_fact(
+                        conn, identifier_type='domain', identifier_value='acrilicos.example',
+                        customer_id=customer_b, origin='human_confirmed', method='confirmed_domain',
+                        resolution='等待后再次确认', created_by='other-user')
+                    conn.commit()
+                    outcomes['ok'] = True
+                except Exception as exc:  # pragma: no cover - failure evidence
+                    outcomes['error'] = repr(exc)
+                finally:
+                    conn.close()
+
+            thread = threading.Thread(target=reconfirm_worker)
+            thread.start()
+            self.wait_for_lock_waiters(1)
+            undo_conn.commit()
+        finally:
+            undo_conn.close()
+        thread.join(timeout=30)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(outcomes, {'ok': True})
+        facts = {row['identifier_type']: row for row in self.identity_facts()}
+        self.assertEqual(int(facts['domain']['customer_id']), customer_b)
+        self.assertEqual(facts['domain']['method'], 'confirmed_domain')
+        self.assertEqual(facts['domain']['resolution'], '等待后再次确认')
+        self.assertIsNone(facts['domain']['revoked_at'])
+        self.assertIsNotNone(facts['email']['revoked_at'])
+        self.assertIsNotNone(facts['thread']['revoked_at'])
+        self.assertEqual(self.communication_count(customer_a), 0)
+        self.assertEqual(self.inbox_row(item), ('open', None))
+
+    def test_undo_waits_for_concurrent_gmail_sync_receipt_update_on_postgres(self):
+        self.login()
+        customer_id = self.create_customer('PG 同步并发客户 A')
+        item = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'pg-identity:concurrent-sync-1',
+            self.gmail_capture_content(
+                thread_id='pg-thread-sync-1', message_id='pg-msg-sync-1'),
+            'pg-gmail-sync-1')
+        self.insert_gmail_state(
+            'pg-msg-sync-1', 'pg-thread-sync-1', 'ana@acrilicos.example')
+        response = self.attribute_capture(customer_id, item, 'pg-undo-sync-1')
+        self.assertEqual(response.status_code, 200, response.get_json())
+        token = response.get_json()['undo_token']
+
+        sync_conn = self.db_conn()
+        try:
+            sync_conn.execute('BEGIN')
+            gmail_sync._store_state(
+                sync_conn,
+                self.sync_message_payload('pg-msg-sync-1', 'pg-thread-sync-1'),
+                {'status': 'unmatched', 'customer_id': None, 'contact_id': None},
+                error='同步并发更新',
+            )
+            outcomes = []
+            thread = self.start_undo_request(token, outcomes)
+            self.wait_for_lock_waiters(1)
+            sync_conn.commit()
+        finally:
+            sync_conn.close()
+        thread.join(timeout=30)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(outcomes), 1, outcomes)
+        status, body = outcomes[0]
+        self.assertEqual(status, 409, body)
+        self.assertTrue(body.get('undo_blocked'))
+        receipt = self.gmail_receipt_row('pg-msg-sync-1')
+        self.assertEqual(receipt['match_status'], 'unmatched')
+        self.assertEqual(receipt['last_error'], '同步并发更新')
+        self.assertEqual(self.communication_count(customer_id), 1)
+        self.assertEqual(self.inbox_row(item), ('resolved', customer_id))
+        facts = self.identity_facts()
+        self.assertTrue(all(row['revoked_at'] is None for row in facts))
+
+    def test_gmail_sync_waits_for_undo_and_applies_after_commit_on_postgres(self):
+        self.login()
+        customer_id = self.create_customer('PG 同步等待撤销客户 A')
+        item = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'pg-identity:concurrent-sync-2',
+            self.gmail_capture_content(
+                thread_id='pg-thread-sync-2', message_id='pg-msg-sync-2'),
+            'pg-gmail-sync-2')
+        self.insert_gmail_state(
+            'pg-msg-sync-2', 'pg-thread-sync-2', 'ana@acrilicos.example')
+        response = self.attribute_capture(customer_id, item, 'pg-undo-sync-2')
+        self.assertEqual(response.status_code, 200, response.get_json())
+        token = response.get_json()['undo_token']
+
+        undo_conn = self.db_conn()
+        outcomes = {}
+        try:
+            with self.module.app.app_context():
+                action, error = self.module._undo_action_for_user(undo_conn, token)
+            self.assertEqual(error, '', action)
+            self.assertTrue(action)
+
+            def sync_worker():
+                conn = self.db_conn()
+                try:
+                    conn.execute('BEGIN')
+                    gmail_sync._store_state(
+                        conn,
+                        self.sync_message_payload('pg-msg-sync-2', 'pg-thread-sync-2'),
+                        {'status': 'unmatched', 'customer_id': None, 'contact_id': None},
+                        error='撤销后同步更新',
+                    )
+                    conn.commit()
+                    outcomes['ok'] = True
+                except Exception as exc:  # pragma: no cover - failure evidence
+                    outcomes['error'] = repr(exc)
+                finally:
+                    conn.close()
+
+            thread = threading.Thread(target=sync_worker)
+            thread.start()
+            self.wait_for_lock_waiters(1)
+            undo_conn.commit()
+        finally:
+            undo_conn.close()
+        thread.join(timeout=30)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(outcomes, {'ok': True})
+        receipt = self.gmail_receipt_row('pg-msg-sync-2')
+        self.assertEqual(receipt['match_status'], 'unmatched')
+        self.assertEqual(receipt['last_error'], '撤销后同步更新')
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(item), ('open', None))
+        facts = self.identity_facts()
+        self.assertTrue(all(row['revoked_at'] is not None for row in facts))
+
+    def test_concurrent_same_undo_token_only_succeeds_once_on_postgres(self):
+        self.login()
+        customer_id = self.create_customer('PG 并发撤销令牌客户')
+        item = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'pg-identity:concurrent-token-1',
+            self.gmail_capture_content(
+                thread_id='pg-thread-token-1', message_id='pg-msg-token-1'),
+            'pg-gmail-token-1')
+        self.insert_gmail_state(
+            'pg-msg-token-1', 'pg-thread-token-1', 'ana@acrilicos.example')
+        response = self.attribute_capture(customer_id, item, 'pg-undo-token-1')
+        self.assertEqual(response.status_code, 200, response.get_json())
+        token = response.get_json()['undo_token']
+
+        holder = self.db_conn()
+        try:
+            holder.execute('BEGIN')
+            holder.execute(
+                '''SELECT id FROM trosa.identity_link_facts
+                    WHERE organization_id=trosa.compat_org_id()
+                      AND legacy_user_id=trosa.compat_current_user()
+                      AND identifier_type='email' AND identifier_value=? FOR UPDATE''',
+                ('ana@acrilicos.example',),
+            ).fetchall()
+            outcomes = []
+            threads = [self.start_undo_request(token, outcomes) for _ in range(2)]
+            self.wait_for_lock_waiters(2)
+            holder.commit()
+        finally:
+            holder.close()
+        for thread in threads:
+            thread.join(timeout=30)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        statuses = sorted(status for status, _ in outcomes)
+        self.assertEqual(statuses, [200, 404], outcomes)
+        self.assertEqual(len(outcomes), 2)
+        facts = self.identity_facts()
+        self.assertTrue(all(row['revoked_at'] is not None for row in facts))
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(item), ('open', None))
+
+    def test_single_evidence_close_keeps_late_sibling_open_on_postgres(self):
+        self.login()
+        customer_id = self.create_customer('PG 单证据晚到客户')
+        first = self.insert_inbox_item(
+            'customer_reply', 'reply', 'pg-reply:late-sibling', 'PG 第一封回复',
+            'pg-reply-late-1', customer_id=customer_id)
+        sibling_before = {}
+
+        def add_sibling_before_commit(conn, cursor, result):
+            sibling_before['id'] = self.insert_inbox_item(
+                'customer_reply', 'reply', 'pg-reply:late-sibling', 'PG 提交前到达的第二封',
+                'pg-reply-late-2', customer_id=customer_id)
+
+        db.set_db_user('hamid')
+        with self.module.app.test_request_context('/api/test'):
+            result = self.module.record_customer_communication(
+                customer_id,
+                {
+                    'activity_content': 'PG 记录提交前到达的新信',
+                    'direction': 'inbound',
+                    'follow_date': '2026-04-02',
+                    'source': 'inbox',
+                    'inbox_item_id': first,
+                    'complete_task_id': None,
+                    'inbox_assign_contract': 'single-evidence-v1',
+                    'idempotency_key': 'pg-single-evidence-late-1',
+                },
+                before_commit=add_sibling_before_commit,
+            )
+        self.assertEqual(result['resolved_inbox_item_id'], first)
+        self.assertEqual(self.communication_count(customer_id), 1)
+        self.assertEqual(self.inbox_row(first), ('resolved', customer_id))
+        self.assertEqual(self.inbox_row(sibling_before['id']), ('open', customer_id))
+
+        second = self.insert_inbox_item(
+            'customer_reply', 'reply', 'pg-reply:late-after', 'PG 提交后到达前的回复',
+            'pg-reply-late-3', customer_id=customer_id)
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': 'PG 记录提交后到达的新信',
+                'direction': 'inbound',
+                'follow_date': '2026-04-02',
+                'source': 'inbox',
+                'inbox_item_id': second,
+                'complete_task_id': None,
+                'inbox_assign_contract': 'single-evidence-v1',
+                'idempotency_key': 'pg-single-evidence-late-2',
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(self.inbox_row(second), ('resolved', customer_id))
+        sibling_after = self.insert_inbox_item(
+            'customer_reply', 'reply', 'pg-reply:late-after', 'PG 提交后到达的第二封',
+            'pg-reply-late-4', customer_id=customer_id)
+        self.assertEqual(self.inbox_row(sibling_after), ('open', customer_id))
+        self.assertEqual(self.communication_count(customer_id), 2)

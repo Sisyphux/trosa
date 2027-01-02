@@ -6,8 +6,11 @@ import itertools
 import json
 import logging
 import os
+import sqlite3
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1188,6 +1191,69 @@ class DesktopBackendTest(unittest.TestCase):
         self.assertEqual(self.gmail_state_row('msg-rollback-1'), before_state)
         self.assertEqual(self.communication_count(customer_id), 0)
         self.assertEqual(self.inbox_row(item), ('open', None))
+
+    def test_concurrent_same_undo_token_succeeds_once_with_sqlite_write_lock(self):
+        self.login()
+        customer_id = self.create_customer('并发撤销客户 A')
+        item = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'identity:concurrent-undo-1',
+            self.gmail_capture_content(thread_id='thread-concurrent-1', message_id='msg-concurrent-1'),
+            'gmail-concurrent-1')
+        self.insert_gmail_state('msg-concurrent-1', 'thread-concurrent-1', 'ana@acrilicos.example')
+        response = self.attribute_capture(customer_id, item, 'undo-concurrent-1')
+        self.assertEqual(response.status_code, 200, response.get_json())
+        token = response.get_json()['undo_token']
+
+        holder = sqlite3.connect(os.path.join(db.DB_DIR, 'hamid.db'), timeout=30.0)
+        holder.execute('BEGIN IMMEDIATE')
+        result = {}
+
+        def undo_while_locked():
+            client = self.module.app.test_client()
+            self.assertEqual(client.post('/api/auth/login', json={'user': 'hamid'}).status_code, 200)
+            result['response'] = client.post(f'/api/undo/{token}')
+
+        waiter = threading.Thread(target=undo_while_locked)
+        waiter.start()
+        time.sleep(0.4)
+        self.assertTrue(waiter.is_alive(), 'undo must wait for the SQLite write lock before reading')
+        holder.rollback()
+        holder.close()
+        waiter.join(timeout=30)
+        self.assertFalse(waiter.is_alive())
+        self.assertEqual(result['response'].status_code, 200, result['response'].get_json())
+        self.assertTrue(all(row['revoked_at'] for row in self.identity_facts()))
+
+        item2 = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'identity:concurrent-undo-2',
+            self.gmail_capture_content(thread_id='thread-concurrent-2', message_id='msg-concurrent-2'),
+            'gmail-concurrent-2')
+        self.insert_gmail_state('msg-concurrent-2', 'thread-concurrent-2', 'ana@acrilicos.example')
+        response2 = self.attribute_capture(customer_id, item2, 'undo-concurrent-2')
+        self.assertEqual(response2.status_code, 200, response2.get_json())
+        token2 = response2.get_json()['undo_token']
+
+        barrier = threading.Barrier(2)
+        outcomes = [None, None]
+
+        def concurrent_undo(index):
+            client = self.module.app.test_client()
+            self.assertEqual(client.post('/api/auth/login', json={'user': 'hamid'}).status_code, 200)
+            barrier.wait(timeout=10)
+            undo = client.post(f'/api/undo/{token2}')
+            outcomes[index] = (undo.status_code, undo.get_json())
+
+        threads = [threading.Thread(target=concurrent_undo, args=(index,)) for index in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        statuses = sorted(status for status, _ in outcomes)
+        self.assertEqual(statuses, [200, 404], outcomes)
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(item2), ('open', None))
+        self.assertTrue(all(row['revoked_at'] for row in self.identity_facts()))
 
     # ---- customer file uploads ----
 

@@ -62,6 +62,7 @@
   - 先做既有校验（不可见客户 404 无 `code`、非法 `inbox_item_id` 400、条目不存在或已处理 409 无 `code`、归属不符 409 无 `code`）。
   - 若同一 `question_key` 下已有另一条 open 证据（包括同步线程直接写库新增、页面预检之后才出现的证据），或关闭语句影响行数不为 1，或关闭后同组仍存在其他 open 证据，返回 409 `{error: "这封信已有新的相关证据，未写入", code: "inbox_evidence_changed"}`，并回滚整个事务：不新增沟通、不完成/创建待办、所有 Inbox 证据保持原 `open` 状态与原 `customer_id`（包括待归属 capture 的归属动作）。
   - 保护不依赖 `/api/inbox` 缓存，也不只靠关闭前 `SELECT` 计数；关闭语句只按主键关闭目标条目，PostgreSQL 与 SQLite 都在同一写事务内核对关闭前后同组证据。
+  - 关闭只作用于提交时所见的那一封证据：在该次写事务最后一次核对之后、提交之前或之后才到达的新同组来信保持 `open`，由 Inbox 继续展示等待人工处理，不会被本次成功响应吞掉或标为已处理。新证据若在最后一次核对之前已提交，则按上一条返回 409 `inbox_evidence_changed` 并回滚。
   - 成功时只关闭目标证据；撤销恢复该条为 `open`（capture 同时恢复为未归属）。
 - 未传 `inbox_assign_contract` 的旧客户端、普通卡 `quickConfirmCapture`、网关旧 payload 行为完全不变：带 `inbox_item_id` 时仍按 `question_key` 关闭整组证据。传了契约但不是显式仅记录（例如带正整数 `complete_task_id` 或未传 `complete_task_id`）也不启用该保护。
 - 旧服务忽略未知字段且不返回 `inbox_assign_contract`；新客户端应先检查能力字段再使用。
@@ -76,6 +77,7 @@
   - 归属之后被其他操作再次确认或修改过的事实（当前行与归属后的快照不一致）不撤回、不覆盖，保留后续操作的结果；撤销仍会处理本次动作的其他实体。归属前存在且本次未改动的事实不进入撤销实体。
 - 记录沟通路径中的 `gmail_capture` 归属会调用 `attach_gmail_capture_to_activity`：SQLite 更新 `gmail_message_states`，PostgreSQL 更新 `trosa.email_message_receipts`。撤销时按归属前快照恢复该消息状态（客户、联系人、`match_status`、`activity_id`、`inbox_item_id`、`updated_at` 等）；归属前不存在回执而本次新建的 PostgreSQL 回执在撤销时删除；SQLite 归属前无状态行时归属本身未改状态，不产生恢复实体。`assign_customer_inbox_item` 只更新 Inbox 归属与身份事实，不修改 `gmail_message_states` / `email_message_receipts`，因此该路径无 Gmail 状态恢复实体。
 - 撤销中途失败会回滚整个事务（沟通、待办、Inbox、身份事实、Gmail 状态与撤销令牌状态全部保持原样），可用同一令牌重试；重复撤销同一令牌返回 404 且无副作用。
+- 并发与锁：同一撤销令牌并发提交两次只成功一次（PostgreSQL 对 `audit.undo_snapshots` 目标行 `SELECT … FOR UPDATE`，第二个请求在首个事务提交后读到已使用而返回 404；SQLite 在读取撤销记录前取得 `BEGIN IMMEDIATE` 写锁）。PostgreSQL 撤销在核对前对本次涉及的身份事实与 `trosa.email_message_receipts` 行按固定顺序（回执 → 身份事实 email → domain → thread）加 `FOR UPDATE` 行锁并持有到事务结束，核对与写回均基于锁定后读到的行；与再次确认归属或 Gmail 同步更新同一行并发时由行锁串行化，不产生死锁或 500——先提交的再次确认/同步保留其值，后执行的撤销看到已变化的行时按条件跳过身份事实或返回 409 阻止覆盖回执。
 - 本行为不改变确定性匹配规则与表结构，旧调用兼容。
 
 ## 截图与附件上传
