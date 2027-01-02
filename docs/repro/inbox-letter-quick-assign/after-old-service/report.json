@@ -1,0 +1,138 @@
+{
+  "label": "after-old-service",
+  "url": "http://127.0.0.1:18191",
+  "mode": "expect-degraded",
+  "generatedAt": "2027-01-02T02:48:19.360Z",
+  "checks": [
+    {
+      "id": "degraded-contract-missing",
+      "title": "旧服务未声明 explicit-v1",
+      "pass": true,
+      "detail": "[\"next_task\",\"tasks\"]"
+    },
+    {
+      "id": "degraded-letter-view",
+      "title": "旧服务仍显示单封来信原排版（归档/选客户）",
+      "pass": true,
+      "detail": "isLetter=true；标签=待归属；按钮=/归档/选客户"
+    },
+    {
+      "id": "degraded-no-quick-write",
+      "title": "旧服务不开放新的快捷写入",
+      "pass": true,
+      "detail": "快捷按钮=无；建议文案=无"
+    },
+    {
+      "id": "degraded-original-entry",
+      "title": "旧服务保留选客户原入口且取消零写入",
+      "pass": true,
+      "detail": "选客户弹窗=true"
+    },
+    {
+      "id": "degraded-direct-action-blocked",
+      "title": "未声明契约时即使触发快捷动作也不写入",
+      "pass": true,
+      "detail": "提示=当前服务未声明安全归属能力，已保留原入口；follow_history=0"
+    }
+  ],
+  "measurements": {},
+  "screenshots": [
+    "01-old-service-degraded.png"
+  ],
+  "pageErrors": [],
+  "unauthorizedPaths": [],
+  "network": {
+    "requests": []
+  },
+  "evidence": {
+    "degraded": {
+      "snapshot": {
+        "hasCard": true,
+        "isLetter": true,
+        "isRegularCard": false,
+        "sender": "Buyer A1 <buyer-a1-8100238@example.com>",
+        "tag": "待归属",
+        "bodyText": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-8100238@example.com> REF-A1-8100238 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
+        "suggestText": "",
+        "assignText": "",
+        "assignDisabled": false,
+        "recordText": "选客户",
+        "archiveText": "归档",
+        "buttons": [
+          {
+            "cls": "inbox-letter-back",
+            "text": "",
+            "disabled": false,
+            "visible": false
+          },
+          {
+            "cls": "inbox-quiet-action",
+            "text": "归档",
+            "disabled": false,
+            "visible": true
+          },
+          {
+            "cls": "inbox-record-btn",
+            "text": "选客户",
+            "disabled": false,
+            "visible": true
+          }
+        ],
+        "cardText": "Buyer A1 <buyer-a1-8100238@example.com>待归属4月2日2026-04-02 09:00:00 · Buyer A1 <buyer-a1-8100238@example.com> REF-A1-8100238 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。归档选客户"
+      },
+      "tasksProbe": {
+        "next_task": {
+          "completed_at": "",
+          "content": "到期待办 A 8100238",
+          "created_at": "2027-01-02 10:48:23",
+          "customer_id": 1,
+          "id": 1,
+          "is_done": 0,
+          "reason": "核对报价",
+          "remind_date": "2026-04-01",
+          "reminder_type": "follow_up",
+          "source_activity_id": null,
+          "title": "到期待办 A 8100238"
+        },
+        "tasks": [
+          {
+            "completed_at": "",
+            "content": "到期待办 A 8100238",
+            "created_at": "2027-01-02 10:48:23",
+            "customer_id": 1,
+            "id": 1,
+            "is_done": 0,
+            "reason": "核对报价",
+            "remind_date": "2026-04-01",
+            "reminder_type": "follow_up",
+            "source_activity_id": null,
+            "title": "到期待办 A 8100238"
+          }
+        ]
+      },
+      "followRowsAfter": [],
+      "reminderAfter": {
+        "business_role": "",
+        "business_stage": "",
+        "completed_at": "",
+        "content": "到期待办 A 8100238",
+        "country": "Spain",
+        "created_at": "2027-01-02 10:48:23",
+        "customer_company": "虚构亚克力采购 A 8100238",
+        "customer_id": 1,
+        "customer_name": "Ana",
+        "id": 1,
+        "is_done": 0,
+        "level": "C",
+        "manual_order": 0,
+        "reason": "核对报价",
+        "remind_date": "2026-04-01",
+        "reminder_type": "follow_up",
+        "source_activity_id": null,
+        "title": "到期待办 A 8100238",
+        "updated_at": "2027-01-02 10:48:23"
+      }
+    }
+  },
+  "browser": "chromium 153.0.8010.12"
+}

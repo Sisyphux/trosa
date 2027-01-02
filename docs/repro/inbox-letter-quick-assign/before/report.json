@@ -1,0 +1,149 @@
+{
+  "label": "before",
+  "url": "http://127.0.0.1:18190",
+  "mode": "expect-quick",
+  "generatedAt": "2027-01-02T02:48:19.358Z",
+  "checks": [
+    {
+      "id": "letter-view",
+      "title": "桌面待归属单封来信进入单封信件视图",
+      "pass": false,
+      "detail": "基线显示普通卡（无 .inbox-letter）：这可能属于 虚构亚克力采购 A 8100238，请确认归属系统无法从发件邮箱唯一确定客户，也不会自动把沟通写到错误客户名下。证据012026-04-02 09:00:00 · Buyer A1 <buyer-a1-8100238@example.com> REF-A1-8100238 想采购 5mm 透明亚克力板 20"
+    },
+    {
+      "id": "letter-suggestion",
+      "title": "信件视图展示服务端建议客户和理由",
+      "pass": false,
+      "detail": "单封视图不存在，无法在信件里展示建议"
+    },
+    {
+      "id": "letter-quick-assign",
+      "title": "信件视图提供一次点击的「归到 ××」",
+      "pass": false,
+      "detail": "无 .inbox-assign-btn，普通卡只有旧快捷确认"
+    }
+  ],
+  "measurements": {},
+  "screenshots": [
+    "01-before-regular-card.png",
+    "02-before-old-quick-write.png"
+  ],
+  "pageErrors": [],
+  "unauthorizedPaths": [],
+  "network": {
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/api/customers/1/follow_history",
+        "idempotencyKey": "",
+        "contentType": "application/json",
+        "body": {
+          "activity_content": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-8100238@example.com>\nREF-A1-8100238 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
+          "activity_result": "",
+          "activity_type": "email",
+          "direction": "inbound",
+          "follow_date": "2026-04-02",
+          "source": "gmail",
+          "inbox_item_id": 1,
+          "contact_id": null
+        },
+        "at": "2027-01-02T02:48:33.253Z"
+      }
+    ]
+  },
+  "evidence": {
+    "fixtures": {
+      "A": 1,
+      "B": 2,
+      "taskA": 1,
+      "A1": {
+        "key": "A1",
+        "itemId": 1,
+        "email": "buyer-a1-8100238@example.com",
+        "contactId": 1,
+        "body": "REF-A1-8100238 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
+        "date": "2026-04-02",
+        "token": "REF-A1-8100238"
+      },
+      "B1": {
+        "key": "B1",
+        "itemId": 2,
+        "email": "buyer-b1-8100238@example.com",
+        "contactId": 2,
+        "body": "REF-B1-8100238 需要 3mm 透明亚克力板 100 张，请报价。",
+        "date": "2026-04-03",
+        "token": "REF-B1-8100238"
+      }
+    },
+    "mainBefore": {
+      "hasCard": true,
+      "isLetter": false,
+      "isRegularCard": true,
+      "sender": "",
+      "tag": "",
+      "bodyText": "",
+      "suggestText": "",
+      "assignText": "",
+      "assignDisabled": false,
+      "recordText": "",
+      "archiveText": "",
+      "buttons": [
+        {
+          "cls": "text-action",
+          "text": "",
+          "disabled": false,
+          "visible": false
+        },
+        {
+          "cls": "btn btn-sm btn-primary",
+          "text": "归到 虚构亚克力采购 A 8100238",
+          "disabled": false,
+          "visible": true
+        },
+        {
+          "cls": "btn btn-sm",
+          "text": "选择其他客户并记录",
+          "disabled": false,
+          "visible": true
+        },
+        {
+          "cls": "btn btn-sm text-action",
+          "text": "不是客户沟通",
+          "disabled": false,
+          "visible": true
+        }
+      ],
+      "cardText": "这可能属于 虚构亚克力采购 A 8100238，请确认归属系统无法从发件邮箱唯一确定客户，也不会自动把沟通写到错误客户名下。证据012026-04-02 09:00:00 · Buyer A1 <buyer-a1-8100238@example.com> REF-A1-8100238 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。Gmail归到 虚构亚克力采购 A 8100238选择其他客户并记录不是客户沟通AI 建议可能归属 虚构亚克力采购 A 8100238（依据：发件邮箱）。归属需要你确认后才会记录。记录人工回答并关闭这组证据。不会自动发送邮件、报价或作出价格、交期承诺。"
+    },
+    "beforeBaseline": {
+      "oldQuickButtonPresent": true,
+      "oldQuickButtonText": "归到 虚构亚克力采购 A 8100238",
+      "request": {
+        "method": "POST",
+        "path": "/api/customers/1/follow_history",
+        "idempotencyKey": "",
+        "contentType": "application/json",
+        "body": {
+          "activity_content": "2026-04-02 09:00:00 · Buyer A1 <buyer-a1-8100238@example.com>\nREF-A1-8100238 想采购 5mm 透明亚克力板 200 张，请报价并确认交期。",
+          "activity_result": "",
+          "activity_type": "email",
+          "direction": "inbound",
+          "follow_date": "2026-04-02",
+          "source": "gmail",
+          "inbox_item_id": 1,
+          "contact_id": null
+        },
+        "at": "2027-01-02T02:48:33.253Z"
+      },
+      "requestHasCompleteTaskId": false,
+      "requestHasIdempotencyKey": false,
+      "taskDoneBefore": 0,
+      "taskDoneAfter": 1,
+      "timelineBefore": 0,
+      "timelineAfter": 1,
+      "inboxStillOpen": false
+    }
+  },
+  "browser": "chromium 153.0.8010.12",
+  "baseline": true
+}

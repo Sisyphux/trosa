@@ -4473,6 +4473,27 @@ class InboxRenderRegressionTest(unittest.TestCase):
         self.assertIn('inbox render regression: OK', result.stdout)
 
 
+class DesktopLetterAssignRegressionTest(unittest.TestCase):
+    """桌面单封来信快捷归属：能力协商、预检、幂等与结果未知处理。"""
+
+    def test_desktop_letter_assign_invariants(self):
+        harness = ROOT / 'tests' / 'support' / 'desktop_letter_assign_check.cjs'
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not available')
+        if not (ROOT / 'browser-extension' / 'node_modules' / 'jsdom').exists():
+            self.skipTest('jsdom is not installed (run npm install in browser-extension)')
+        result = subprocess.run(
+            [node, str(harness)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('desktop letter assign regression: OK', result.stdout)
+
+
 class DialogueRenderRegressionTest(unittest.TestCase):
     """Sela 对话窗口渲染回归：分组列表、消息、建议回复只填入、冲突提示、空/错误态。"""
 

@@ -1,3 +1,10 @@
+## 2027-01-02 — 桌面单封待归属来信可以一键归属
+
+- 现象：桌面 Inbox 的待归属来信实际带服务端表单字段，被单封视图判断挡住，只能显示普通卡；旧快捷确认省略 `complete_task_id`，在旧服务上会顺带完成 A 的到期待办。
+- 修改：桌面单封待归属来信在服务端给出 `assign_suggested` 且客户与来信标识有效时进入信件视图，展示服务端建议和理由，新增一次点击的「归到 ××」（显式 `complete_task_id: null`、`inbox_item_id` 与幂等键，只记录不完成待办，可撤销）；保留归档/选客户；后端未声明 `explicit-v1` 时只保留原入口、不开放快捷写入；无建议、已知客户、结构化、多证据继续走原流程；写入前刷新核实，结果未知不盲重放，丢回执用同键取回原回执，回执不符自动撤销；窄窗长公司名、键盘 Enter/Tab、返回列表与重绘后的阅读位置都保持可用。
+- 影响范围：`app/static/app-inbox.js`、`app/static/desktop-inbox.css`、`tests/support/desktop_letter_assign_check.cjs`、`tests/test_risk_regressions.py`、`tools/repro_inbox_letter_quick_assign.cjs`、`docs/repro/inbox-letter-quick-assign/`；不改匹配、自动归属、普通卡、记录小窗、服务端或 Sela。
+- 验证：真实浏览器隔离复现 `before/` 退出码 20（普通卡，旧快捷写入把 A 待办 `is_done` 从 0 变 1）；旧服务降级 `after-old-service/` 5/5 通过；`69144cae` 新契约服务 `after/` 44/44 通过（请求、时间线、待办、撤销、双击、切信、建议失效、多证据、断网重试、丢回执重放、回执不符、403、并发 409、键盘、390px 窄窗与阅读位置），详见 `docs/repro/inbox-letter-quick-assign/README.md`；`tests.test_risk_regressions.DesktopLetterAssignRegressionTest`、`tests.test_frontend_js_syntax`、`inbox_render_check`、`dialogue_render_check`、`load_failure_state_check` 通过；`tsc -p tsconfig.json` 仍为基线 87 条既有错误、无新增。
+
 ## 2026-12-28 — 移除全局「沟通记录」页面
 
 - 现象：侧栏「更多」里的「沟通记录」是初版 CRM 留下的全局流水，只列最近 50 条跨客户记录，不能筛选、翻页或点进客户；客户页时间线已经覆盖同样信息，这个入口没有使用场景。
