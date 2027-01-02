@@ -285,6 +285,7 @@ class DesktopBackendTest(unittest.TestCase):
         response = self.client.get(f'/api/customers/{customer_id}/tasks')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json().get('task_completion_contract'), 'explicit-v1')
+        self.assertEqual(response.get_json().get('inbox_assign_contract'), 'single-evidence-v1')
 
     def test_explicit_completion_only_completes_selected_same_day_task(self):
         self.login()
@@ -697,6 +698,217 @@ class DesktopBackendTest(unittest.TestCase):
         self.assertEqual(response.get_json().get('code'), 'task_conflict')
         self.assertEqual(self.communication_count(customer_amy, 'amy'), 0)
         self.assertEqual(self.task_done(task_hamid, 'hamid'), 0)
+
+    # ---- single-evidence inbox assignment contract ----
+
+    def inbox_row(self, item_id):
+        conn = self.db_conn()
+        try:
+            row = conn.execute(
+                'SELECT status, customer_id FROM inbox_items WHERE id=?', (item_id,)
+            ).fetchone()
+            return (row['status'], row['customer_id']) if row else None
+        finally:
+            conn.close()
+
+    def single_evidence_payload(self, item_id, **overrides):
+        payload = {
+            'activity_content': '记录这封客户回复',
+            'direction': 'inbound',
+            'follow_date': '2026-04-02',
+            'source': 'inbox',
+            'inbox_item_id': item_id,
+            'complete_task_id': None,
+            'inbox_assign_contract': 'single-evidence-v1',
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_single_evidence_inbox_rejects_sibling_open_evidence_without_side_effects(self):
+        self.login()
+        customer_id = self.create_customer()
+        first = self.insert_inbox_item(
+            'customer_reply', 'reply', 'reply:shared', '第一封客户回复', 'reply-shared-1',
+            customer_id=customer_id)
+        sibling = self.insert_inbox_item(
+            'customer_reply', 'reply', 'reply:shared', '同步线程写入的第二封', 'reply-shared-2',
+            customer_id=customer_id)
+        payload = self.single_evidence_payload(
+            first, idempotency_key='single-evidence-conflict-1')
+        response = self.client.post(f'/api/customers/{customer_id}/follow_history', json=payload)
+        self.assertEqual(response.status_code, 409, response.get_json())
+        self.assertEqual(response.get_json().get('code'), 'inbox_evidence_changed')
+        self.assertEqual(response.get_json().get('error'), '这封信已有新的相关证据，未写入')
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(first), ('open', customer_id))
+        self.assertEqual(self.inbox_row(sibling), ('open', customer_id))
+
+        retried = self.client.post(f'/api/customers/{customer_id}/follow_history', json={
+            **payload, 'complete_task_id': '', 'idempotency_key': 'single-evidence-conflict-2'})
+        self.assertEqual(retried.status_code, 409, retried.get_json())
+        self.assertEqual(retried.get_json().get('code'), 'inbox_evidence_changed')
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(first), ('open', customer_id))
+        self.assertEqual(self.inbox_row(sibling), ('open', customer_id))
+
+    def test_single_evidence_inbox_rolls_back_capture_assignment_on_conflict(self):
+        self.login()
+        customer_id = self.create_customer()
+        capture = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'identity:shared', '待归属邮件一', 'capture-shared-1')
+        sibling = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'identity:shared', '待归属邮件二', 'capture-shared-2')
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json=self.single_evidence_payload(
+                capture, idempotency_key='single-evidence-capture-conflict'),
+        )
+        self.assertEqual(response.status_code, 409, response.get_json())
+        self.assertEqual(response.get_json().get('code'), 'inbox_evidence_changed')
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(capture), ('open', None))
+        self.assertEqual(self.inbox_row(sibling), ('open', None))
+
+    def test_single_evidence_inbox_closes_only_target_and_undo_reopens(self):
+        self.login()
+        customer_id = self.create_customer()
+        task_a = self.insert_reminder(customer_id, '待办 A', '2026-04-02')
+        item = self.insert_inbox_item(
+            'customer_reply', 'reply', 'reply:single', '唯一客户回复', 'reply-single-1',
+            customer_id=customer_id)
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json=self.single_evidence_payload(
+                item, idempotency_key='single-evidence-success-1'),
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        body = response.get_json()
+        self.assertEqual(body['resolved_inbox_item_id'], item)
+        self.assertIsNone(body['completed_task'])
+        self.assertTrue(body['undo_token'])
+        self.assertEqual(self.communication_count(customer_id), 1)
+        self.assertEqual(self.inbox_row(item), ('resolved', customer_id))
+        self.assertEqual(self.task_done(task_a), 0)
+
+        undo = self.client.post(f"/api/undo/{body['undo_token']}")
+        self.assertEqual(undo.status_code, 200, undo.get_json())
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(item), ('open', customer_id))
+        self.assertEqual(self.task_done(task_a), 0)
+
+    def test_single_evidence_inbox_assigns_capture_and_undo_restores_unassigned(self):
+        self.login()
+        customer_id = self.create_customer()
+        capture = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'identity:single', '唯一待归属邮件', 'capture-single-1')
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json=self.single_evidence_payload(
+                capture, idempotency_key='single-evidence-capture-1'),
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        body = response.get_json()
+        self.assertEqual(body['resolved_inbox_item_id'], capture)
+        self.assertEqual(self.inbox_row(capture), ('resolved', customer_id))
+        undo = self.client.post(f"/api/undo/{body['undo_token']}")
+        self.assertEqual(undo.status_code, 200, undo.get_json())
+        self.assertEqual(self.inbox_row(capture), ('open', None))
+        self.assertEqual(self.communication_count(customer_id), 0)
+
+    def test_legacy_inbox_record_without_contract_still_closes_question_group(self):
+        self.login()
+        customer_id = self.create_customer()
+        first = self.insert_inbox_item(
+            'customer_reply', 'reply', 'reply:legacy', '旧调用第一封', 'reply-legacy-1',
+            customer_id=customer_id)
+        sibling = self.insert_inbox_item(
+            'customer_reply', 'reply', 'reply:legacy', '旧调用第二封', 'reply-legacy-2',
+            customer_id=customer_id)
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': '旧客户端记录回复',
+                'direction': 'inbound',
+                'follow_date': '2026-04-02',
+                'source': 'inbox',
+                'inbox_item_id': first,
+                'complete_task_id': None,
+                'idempotency_key': 'legacy-inbox-group-1',
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(self.communication_count(customer_id), 1)
+        self.assertEqual(self.inbox_row(first), ('resolved', customer_id))
+        self.assertEqual(self.inbox_row(sibling), ('resolved', customer_id))
+
+    def test_inbox_assign_contract_only_guards_explicit_record_only(self):
+        self.login()
+        customer_id = self.create_customer()
+        task_a = self.insert_reminder(customer_id, '待办 A', '2026-04-02')
+        explicit_first = self.insert_inbox_item(
+            'customer_reply', 'reply', 'reply:explicit', '显式完成第一封', 'reply-explicit-1',
+            customer_id=customer_id)
+        explicit_sibling = self.insert_inbox_item(
+            'customer_reply', 'reply', 'reply:explicit', '显式完成第二封', 'reply-explicit-2',
+            customer_id=customer_id)
+        explicit = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json=self.single_evidence_payload(
+                explicit_first, complete_task_id=task_a,
+                idempotency_key='contract-not-record-only-1'),
+        )
+        self.assertEqual(explicit.status_code, 200, explicit.get_json())
+        self.assertEqual(explicit.get_json()['completed_task']['id'], task_a)
+        self.assertEqual(self.inbox_row(explicit_first), ('resolved', customer_id))
+        self.assertEqual(self.inbox_row(explicit_sibling), ('resolved', customer_id))
+
+        legacy_first = self.insert_inbox_item(
+            'customer_reply', 'reply', 'reply:absent', '未传字段第一封', 'reply-absent-1',
+            customer_id=customer_id)
+        legacy_sibling = self.insert_inbox_item(
+            'customer_reply', 'reply', 'reply:absent', '未传字段第二封', 'reply-absent-2',
+            customer_id=customer_id)
+        legacy = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': '未传 complete_task_id 的旧调用',
+                'direction': 'inbound',
+                'follow_date': '2026-04-02',
+                'source': 'inbox',
+                'inbox_item_id': legacy_first,
+                'inbox_assign_contract': 'single-evidence-v1',
+                'idempotency_key': 'contract-legacy-call-1',
+            },
+        )
+        self.assertEqual(legacy.status_code, 200, legacy.get_json())
+        self.assertEqual(self.inbox_row(legacy_first), ('resolved', customer_id))
+        self.assertEqual(self.inbox_row(legacy_sibling), ('resolved', customer_id))
+
+    def test_inbox_assign_contract_rejects_invalid_values(self):
+        self.login()
+        customer_id = self.create_customer()
+        item = self.insert_inbox_item(
+            'customer_reply', 'reply', 'reply:invalid', '非法契约测试', 'reply-invalid-1',
+            customer_id=customer_id)
+        for index, bad in enumerate(('v2', 'single-evidence-v2', 1, True, ['single-evidence-v1'])):
+            response = self.client.post(
+                f'/api/customers/{customer_id}/follow_history',
+                json=self.single_evidence_payload(
+                    item, inbox_assign_contract=bad,
+                    idempotency_key=f'invalid-contract-{index}'),
+            )
+            self.assertEqual(response.status_code, 400, (bad, response.get_json()))
+            self.assertEqual(self.communication_count(customer_id), 0)
+            self.assertEqual(self.inbox_row(item), ('open', customer_id))
+
+        empty = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json=self.single_evidence_payload(
+                item, inbox_assign_contract='',
+                idempotency_key='empty-contract-1'),
+        )
+        self.assertEqual(empty.status_code, 200, empty.get_json())
+        self.assertEqual(self.inbox_row(item), ('resolved', customer_id))
 
     # ---- customer file uploads ----
 

@@ -16574,7 +16574,8 @@ def get_customer_tasks(customer_id):
     tasks = _customer_tasks(conn, customer_id)
     conn.close()
     return jsonify({'tasks': tasks, 'next_task': tasks[0] if tasks else None,
-                    'task_completion_contract': TASK_COMPLETION_CONTRACT})
+                    'task_completion_contract': TASK_COMPLETION_CONTRACT,
+                    'inbox_assign_contract': INBOX_ASSIGN_CONTRACT})
 
 
 @app.route('/api/customers/<int:customer_id>', methods=['GET'])
@@ -20064,6 +20065,48 @@ def _resolve_inbox_question_group(conn, item_id, *, resolved_at, reason='', note
             resolution_source=resolution_source, resolved_by=resolved_by,
         )
     return item_ids
+
+
+def _resolve_single_inbox_evidence(conn, item_id, *, resolved_at, reason='', note='',
+                                   resolution_source='human', resolved_by=''):
+    """Close exactly one open Inbox evidence item; refuse when its question has siblings.
+
+    The guarded single-row update can never close evidence another writer
+    committed after the read, and the group reads before and after it detect a
+    sibling that was already open or committed in the meantime.  Any mismatch
+    raises inside the caller's transaction so the whole write rolls back.
+    """
+    target = int(item_id)
+    conflict = CrmWriteError('这封信已有新的相关证据，未写入', 409, code='inbox_evidence_changed')
+    _, members = _inbox_group_item_ids(conn, target)
+    if [int(member) for member in members] != [target]:
+        raise conflict
+    if postgres_mode():
+        changed = conn.execute(
+            '''UPDATE trosa.inbox_items item
+                  SET status='resolved', resolved_at=trosa.compat_time(?),
+                      resolution_reason=?, resolution_note=?,
+                      resolution_source=?, resolved_by=?
+                 FROM trosa.legacy_row_refs ref
+                WHERE ref.organization_id=trosa.compat_org_id()
+                  AND ref.legacy_user_id=trosa.compat_current_user()
+                  AND ref.table_name='inbox_items' AND ref.legacy_id=?
+                  AND item.id=ref.target_id AND item.status='open' ''',
+            (resolved_at, reason, note, resolution_source, resolved_by, target),
+        )
+    else:
+        changed = conn.execute(
+            '''UPDATE inbox_items SET status='resolved', resolved_at=?,
+                      resolution_reason=?, resolution_note=?,
+                      resolution_source=?, resolved_by=?
+                WHERE id=? AND status='open' ''',
+            (resolved_at, reason, note, resolution_source, resolved_by, target),
+        )
+    if changed.rowcount != 1:
+        raise conflict
+    _, remaining = _inbox_group_item_ids(conn, target)
+    if [int(member) for member in remaining] != [target]:
+        raise conflict
 
 
 def _archive_inbox_question_group(conn, item_id, *, changed_at, resolution_source='human',
@@ -23745,6 +23788,7 @@ def _communication_activity_and_next(conn, customer_id, activity_id):
 
 
 TASK_COMPLETION_CONTRACT = 'explicit-v1'
+INBOX_ASSIGN_CONTRACT = 'single-evidence-v1'
 
 
 def _communication_replayed_task(conn, customer_id, activity_id):
@@ -23840,6 +23884,15 @@ def record_customer_communication(customer_id, data, before_commit=None):
         _normalize_positive_id(data.get('complete_task_id'), '待办', allow_empty=True)
         if explicit_completion else None
     )
+    raw_inbox_contract = data.get('inbox_assign_contract')
+    if raw_inbox_contract is None:
+        inbox_contract = ''
+    elif isinstance(raw_inbox_contract, str):
+        inbox_contract = raw_inbox_contract.strip()
+    else:
+        raise CrmWriteError('inbox_assign_contract 无效')
+    if inbox_contract and inbox_contract != INBOX_ASSIGN_CONTRACT:
+        raise CrmWriteError('inbox_assign_contract 无效')
     recorded_next_plan, next_task, next_follow_date = _communication_next_step(data)
     if not activity_content:
         raise CrmWriteError('请填写发生了什么')
@@ -23877,6 +23930,9 @@ def record_customer_communication(customer_id, data, before_commit=None):
     stored_result = sanitize_mark_html(activity_result)
     stored_next_plan = sanitize_mark_html(recorded_next_plan)
     inbox_item_id = _normalize_positive_id(data.get('inbox_item_id'), 'Inbox 条目')
+    single_evidence_inbox = bool(
+        inbox_item_id and inbox_contract == INBOX_ASSIGN_CONTRACT
+        and explicit_completion and requested_completion_id is None)
     contact_id = _normalize_positive_id(data.get('contact_id'), '联系人')
     resolution_source = str(data.get('resolution_source') or 'human').strip() or 'human'
 
@@ -23951,12 +24007,15 @@ def record_customer_communication(customer_id, data, before_commit=None):
             if inbox_item['item_type'] in ('browser_capture', 'gmail_capture') and inbox_item['customer_id'] not in (None, customer_id):
                 raise CrmWriteError('该待归属沟通已归属其他客户', 409)
             inbox_before = _snapshot_entity(conn, 'inbox_items', inbox_item_id)
-            # 同一个问题的多条证据一起关闭，避免记录后旧问题仍然停留在 Inbox。
-            _, inbox_group_ids = _inbox_group_item_ids(conn, inbox_item_id)
-            inbox_group_before = {
-                member_id: _snapshot_entity(conn, 'inbox_items', member_id)
-                for member_id in inbox_group_ids
-            }
+            if single_evidence_inbox:
+                inbox_group_before = {inbox_item_id: inbox_before}
+            else:
+                # 同一个问题的多条证据一起关闭，避免记录后旧问题仍然停留在 Inbox。
+                _, inbox_group_ids = _inbox_group_item_ids(conn, inbox_item_id)
+                inbox_group_before = {
+                    member_id: _snapshot_entity(conn, 'inbox_items', member_id)
+                    for member_id in inbox_group_ids
+                }
         now = _calendar_now_text()
         if explicit_completion:
             if requested_completion_id is None:
@@ -24053,11 +24112,15 @@ def record_customer_communication(customer_id, data, before_commit=None):
         if inbox_item_id:
             if inbox_item['item_type'] in _CAPTURE_INBOX_TYPES and inbox_item['customer_id'] is None:
                 _assign_inbox_customer(conn, inbox_item_id=inbox_item_id, customer_id=customer_id)
-            _resolve_inbox_question_group(
-                conn, inbox_item_id, resolved_at=now,
+            resolve_kwargs = dict(
+                resolved_at=now,
                 reason='recorded' if resolution_source != 'auto' else 'identity_auto_link',
                 resolution_source=resolution_source,
                 resolved_by='' if resolution_source == 'auto' else getattr(g, 'current_user', ''))
+            if single_evidence_inbox:
+                _resolve_single_inbox_evidence(conn, inbox_item_id, **resolve_kwargs)
+            else:
+                _resolve_inbox_question_group(conn, inbox_item_id, **resolve_kwargs)
             if resolution_source == 'human' and inbox_item['item_type'] in _CAPTURE_INBOX_TYPES:
                 _persist_confirmed_capture_identity(
                     conn, inbox_item, customer_id, created_by=get_current_user() or '')

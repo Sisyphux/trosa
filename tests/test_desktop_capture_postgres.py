@@ -119,6 +119,30 @@ class DesktopCapturePostgresTest(unittest.TestCase):
         finally:
             conn.close()
 
+    def insert_inbox_item(self, item_type, question_kind, question_key, content,
+                          dedupe_key, customer_id=None):
+        conn = self.db_conn()
+        try:
+            item_id = self.module._create_inbox_item(
+                conn, item_type=item_type, title='待处理', content=content,
+                customer_id=customer_id, dedupe_key=dedupe_key, status='open',
+                created_at='2026-09-18 09:00:00', question_kind=question_kind,
+                question_key=question_key, source_type='sela')
+            conn.commit()
+            return int(item_id)
+        finally:
+            conn.close()
+
+    def inbox_row(self, item_id):
+        conn = self.db_conn()
+        try:
+            row = conn.execute(
+                'SELECT status, customer_id FROM inbox_items WHERE id=?', (item_id,)
+            ).fetchone()
+            return (row['status'], row['customer_id']) if row else None
+        finally:
+            conn.close()
+
     def task_row(self, task_id):
         conn = self.db_conn()
         try:
@@ -465,3 +489,143 @@ class DesktopCapturePostgresTest(unittest.TestCase):
         self.assertEqual(body['completed_task']['id'], task_b)
         self.assertEqual(str(body['completed_task']['remind_date'])[:10], '2026-04-06')
         self.assertEqual(self.task_row(task_b)['is_done'], 1)
+
+    def test_single_evidence_inbox_rejects_sibling_evidence_on_postgres(self):
+        self.login()
+        customer_id = self.create_customer('PG 单证据冲突客户')
+        first = self.insert_inbox_item(
+            'customer_reply', 'reply', 'pg-reply:shared', 'PG 第一封客户回复',
+            'pg-reply-shared-1', customer_id=customer_id)
+        sibling = self.insert_inbox_item(
+            'customer_reply', 'reply', 'pg-reply:shared', 'PG 同步线程第二封',
+            'pg-reply-shared-2', customer_id=customer_id)
+        payload = {
+            'activity_content': 'PG 记录第一封回复',
+            'direction': 'inbound',
+            'follow_date': '2026-04-02',
+            'source': 'inbox',
+            'inbox_item_id': first,
+            'complete_task_id': None,
+            'inbox_assign_contract': 'single-evidence-v1',
+            'idempotency_key': 'pg-single-evidence-conflict-1',
+        }
+        response = self.client.post(f'/api/customers/{customer_id}/follow_history', json=payload)
+        self.assertEqual(response.status_code, 409, response.get_json())
+        self.assertEqual(response.get_json().get('code'), 'inbox_evidence_changed')
+        self.assertEqual(response.get_json().get('error'), '这封信已有新的相关证据，未写入')
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(first), ('open', customer_id))
+        self.assertEqual(self.inbox_row(sibling), ('open', customer_id))
+        retried = self.client.post(f'/api/customers/{customer_id}/follow_history', json=payload)
+        self.assertEqual(retried.status_code, 409, retried.get_json())
+        self.assertEqual(retried.get_json().get('code'), 'inbox_evidence_changed')
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(first), ('open', customer_id))
+        self.assertEqual(self.inbox_row(sibling), ('open', customer_id))
+
+    def test_single_evidence_inbox_capture_assignment_rolls_back_on_postgres(self):
+        self.login()
+        customer_id = self.create_customer('PG 单证据归属回滚客户')
+        capture = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'pg-capture:shared', 'PG 待归属邮件一',
+            'pg-capture-shared-1')
+        sibling = self.insert_inbox_item(
+            'gmail_capture', 'identity', 'pg-capture:shared', 'PG 待归属邮件二',
+            'pg-capture-shared-2')
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': 'PG 记录待归属邮件',
+                'direction': 'inbound',
+                'follow_date': '2026-04-02',
+                'source': 'inbox',
+                'inbox_item_id': capture,
+                'complete_task_id': None,
+                'inbox_assign_contract': 'single-evidence-v1',
+                'idempotency_key': 'pg-single-evidence-capture-conflict-1',
+            },
+        )
+        self.assertEqual(response.status_code, 409, response.get_json())
+        self.assertEqual(response.get_json().get('code'), 'inbox_evidence_changed')
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(capture), ('open', None))
+        self.assertEqual(self.inbox_row(sibling), ('open', None))
+
+    def test_single_evidence_inbox_closes_target_and_undo_reopens_on_postgres(self):
+        self.login()
+        customer_id = self.create_customer('PG 单证据成功客户')
+        task_a = self.insert_reminder(customer_id, 'PG 单证据待办 A', '2026-04-02')
+        item = self.insert_inbox_item(
+            'customer_reply', 'reply', 'pg-reply:single', 'PG 唯一客户回复',
+            'pg-reply-single-1', customer_id=customer_id)
+        contracts = self.client.get(f'/api/customers/{customer_id}/tasks').get_json()
+        self.assertEqual(contracts.get('inbox_assign_contract'), 'single-evidence-v1')
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': 'PG 记录唯一回复',
+                'direction': 'inbound',
+                'follow_date': '2026-04-02',
+                'source': 'inbox',
+                'inbox_item_id': item,
+                'complete_task_id': None,
+                'inbox_assign_contract': 'single-evidence-v1',
+                'idempotency_key': 'pg-single-evidence-success-1',
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        body = response.get_json()
+        self.assertEqual(body['resolved_inbox_item_id'], item)
+        self.assertIsNone(body['completed_task'])
+        self.assertTrue(body['undo_token'])
+        self.assertEqual(self.communication_count(customer_id), 1)
+        self.assertEqual(self.inbox_row(item), ('resolved', customer_id))
+        self.assertEqual(self.task_row(task_a)['is_done'], 0)
+        undo = self.client.post(f"/api/undo/{body['undo_token']}")
+        self.assertEqual(undo.status_code, 200, undo.get_json())
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(item), ('open', customer_id))
+        self.assertEqual(self.task_row(task_a)['is_done'], 0)
+
+    def test_legacy_inbox_record_still_closes_group_and_rejects_invalid_contract_on_postgres(self):
+        self.login()
+        customer_id = self.create_customer('PG 旧式 inbox 记录客户')
+        first = self.insert_inbox_item(
+            'customer_reply', 'reply', 'pg-reply:legacy', 'PG 旧调用第一封',
+            'pg-reply-legacy-1', customer_id=customer_id)
+        sibling = self.insert_inbox_item(
+            'customer_reply', 'reply', 'pg-reply:legacy', 'PG 旧调用第二封',
+            'pg-reply-legacy-2', customer_id=customer_id)
+        invalid = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': 'PG 非法契约',
+                'direction': 'inbound',
+                'follow_date': '2026-04-02',
+                'source': 'inbox',
+                'inbox_item_id': first,
+                'complete_task_id': None,
+                'inbox_assign_contract': 'v2',
+                'idempotency_key': 'pg-invalid-contract-1',
+            },
+        )
+        self.assertEqual(invalid.status_code, 400, invalid.get_json())
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.inbox_row(first), ('open', customer_id))
+        self.assertEqual(self.inbox_row(sibling), ('open', customer_id))
+        legacy = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': 'PG 旧调用记录回复',
+                'direction': 'inbound',
+                'follow_date': '2026-04-02',
+                'source': 'inbox',
+                'inbox_item_id': first,
+                'complete_task_id': None,
+                'idempotency_key': 'pg-legacy-inbox-group-1',
+            },
+        )
+        self.assertEqual(legacy.status_code, 200, legacy.get_json())
+        self.assertEqual(self.communication_count(customer_id), 1)
+        self.assertEqual(self.inbox_row(first), ('resolved', customer_id))
+        self.assertEqual(self.inbox_row(sibling), ('resolved', customer_id))

@@ -17,7 +17,9 @@
 - 新增支持 `Idempotency-Key` 请求头（也支持 `X-Idempotency-Key`，或请求体 `idempotency_key` / `client_request_id`）。格式须为 1–128 位 `[A-Za-z0-9._:-]`；请求头和请求体的键不一致返回 400。
 - 有幂等键时按 `(customer_id, source, 'idem:<key>')` 去重。重复提交返回 200，响应带 `duplicate: true`，`id` 是原沟通记录 id，`task_id` 为 `null`、`undo_token` 为空字符串；不会新增沟通记录、不会再次自动完成下一条逾期待办、不会重复创建/合并待办、不会新增 undo 记录或操作日志。
 - 没有幂等键但 `source == 'desktop_quick_capture'` 时，服务端对 10 分钟内 `customer_id / activity_content / activity_result / next_plan / direction / follow_date` 完全一致的记录做兜底去重，返回同样的 `duplicate: true` 重放响应。桌面端仍应在每次「保存记录」提交时生成新的幂等键，并在同一提交的网络重试中复用；新的一次提交使用新键。
-- 首次成功响应形态不变，仅额外包含 `duplicate: false`。
+- 首次成功响应不含 `duplicate` 字段（客户端按 falsy 判断）；重放响应带 `duplicate: true`。
+- 幂等键只标识「同一次请求」：服务端不比对请求内容哈希，同一个键改了内容或 `complete_task_id` 仍返回原回执；新内容或新目标必须使用新键。
+- 撤销会删除本次沟通记录（`follow_up_logs`）；撤销后用同一个幂等键再次提交会按新请求重新落库，不是重放。
 - 客户端超时（桌面端当前 30 秒）短于原文摘要可能耗时（服务端预算 60 秒）；超时重试现在不会产生重复记录。
 
 ## 记录沟通：完成哪条待办（explicit-v1）
@@ -32,6 +34,7 @@
   - 缺省（旧客户端）：保持旧行为，按客户与沟通日期自动完成最近一条到期的 `follow_up` 待办。
   - `null`（或空字符串）：仅记录沟通，不完成任何待办。
   - 正整数：只完成该 id 的待办。服务端在写入事务内校验该待办属于当前成员可见的该客户且仍为未完成的 `follow_up` 待办；不存在、已由他人完成、已改属其他客户或类型不符时返回 409 `{error, code: "task_conflict"}`，不写入沟通，也不改动其他待办。
+  - 不可见客户（不存在、非当前成员或已删除）返回 404 `{error: "客户不存在"}`（无 `code`）；`complete_task_id` 非正整数（0、负数、布尔、小数、非数字）返回 400 `{error: "待办无效"}`；`null` 或空字符串按仅记录处理。
 - 首次成功响应的 `completed_task` 是实际完成的待办对象或 `null`。带 `complete_task_id` 的幂等重放（`duplicate: true`）也会返回原 `completed_task` 和原可用的 `undo_token`，且不会重复记沟通或重复建/合并待办。
 - 显式小窗请求（带 `complete_task_id`，包括仅记录）带日期下一步时，服务端先查已有成功回执并重放；查无回执且该客户在 `next_follow_up` 当日已有另一条未完成的 `follow_up` 待办（正在完成的目标待办除外）时，在写入事务内返回 409 `{error: "同日已有跟进「…」，未保存本次记录，请换日期", code: "task_conflict"}`，不写沟通、不合并或覆盖该同日待办、也不完成原待办。PostgreSQL 在检查前取得与 `merge_open_task` 相同的客户/日期事务级 advisory lock，避免并发写入绕过检查；旧调用（不传 `complete_task_id`）仍按原行为合并进同日待办。
 - `POST /api/undo/<token>` 可撤销本次记录：恢复被完成待办、删除本次沟通及本次新建的下一步待办；仅记录模式只删除沟通。
@@ -44,6 +47,24 @@
   - SQLite 与 PostgreSQL 都按幂等键重放；PostgreSQL 用事务级 advisory lock 串行化同键并发重试，并由 `tests.test_desktop_capture_postgres` 在隔离演练库验证。
 - 旧服务兼容：新客户端遇到没有 `task_completion_contract` 的旧后端时，指定待办直接拒绝保存；仅记录只在旧后端不会自动完成任何到期待办时放行。桌面主进程仍核对响应回执，发现完成对象与所选待办不一致时会立即调用撤销并报错。
 - 桌面外壳同样协商：主进程 `capture:contract` / preload `trosaCapture.contract()` 返回 `explicit-v1`；记录页只有在外壳与服务端都声明该契约时才使用新语义，否则保留草稿并提示安全退出重开「Trosa 测试版」。
+
+## 记录沟通：单证据归属（single-evidence-v1）
+
+`GET /api/customers/<id>/tasks`
+
+- 在 `task_completion_contract: "explicit-v1"` 旁返回 `inbox_assign_contract: "single-evidence-v1"`，供客户端判断后端是否支持单证据归属写保护；旧服务没有该字段。
+
+`POST /api/customers/<id>/follow_history`
+
+- 新增可选字段 `inbox_assign_contract`。仅当值为 `'single-evidence-v1'`、请求为显式仅记录（`complete_task_id` 在请求体中且解析后为 `None`，含空字符串）且携带有效正整数 `inbox_item_id` 时，启用单证据写保护。
+- 传入非空但不等于 `'single-evidence-v1'` 的值（或非字符串值）返回 400 `{error: "inbox_assign_contract 无效"}`，不写入；空字符串或纯空白视为未传。
+- 启用保护时，服务端在写入事务内、提交之前保证本次实际关闭的 Inbox 证据恰好只有目标 `inbox_item_id` 一条：
+  - 先做既有校验（不可见客户 404 无 `code`、非法 `inbox_item_id` 400、条目不存在或已处理 409 无 `code`、归属不符 409 无 `code`）。
+  - 若同一 `question_key` 下已有另一条 open 证据（包括同步线程直接写库新增、页面预检之后才出现的证据），或关闭语句影响行数不为 1，或关闭后同组仍存在其他 open 证据，返回 409 `{error: "这封信已有新的相关证据，未写入", code: "inbox_evidence_changed"}`，并回滚整个事务：不新增沟通、不完成/创建待办、所有 Inbox 证据保持原 `open` 状态与原 `customer_id`（包括待归属 capture 的归属动作）。
+  - 保护不依赖 `/api/inbox` 缓存，也不只靠关闭前 `SELECT` 计数；关闭语句只按主键关闭目标条目，PostgreSQL 与 SQLite 都在同一写事务内核对关闭前后同组证据。
+  - 成功时只关闭目标证据；撤销恢复该条为 `open`（capture 同时恢复为未归属）。
+- 未传 `inbox_assign_contract` 的旧客户端、普通卡 `quickConfirmCapture`、网关旧 payload 行为完全不变：带 `inbox_item_id` 时仍按 `question_key` 关闭整组证据。传了契约但不是显式仅记录（例如带正整数 `complete_task_id` 或未传 `complete_task_id`）也不启用该保护。
+- 旧服务忽略未知字段且不返回 `inbox_assign_contract`；新客户端应先检查能力字段再使用。
 
 ## 截图与附件上传
 
