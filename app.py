@@ -23786,6 +23786,28 @@ def _communication_replay_undo_token(conn, activity_id):
     return row['token'] if row else ''
 
 
+def _same_day_open_follow_up(conn, customer_id, due_date, exclude_id=None):
+    """Return another open follow-up already occupying ``due_date`` for this customer."""
+    excluded = int(exclude_id or 0)
+    if postgres_mode():
+        return next((
+            task for task in _customer_tasks(conn, customer_id)
+            if task.get('reminder_type') == 'follow_up'
+            and str(task.get('remind_date') or '')[:10] == due_date
+            and int(task.get('id') or 0) != excluded
+        ), None)
+    row = conn.execute(
+        '''SELECT id, title, content FROM reminders
+            WHERE customer_id=? AND is_done=0
+              AND COALESCE(reminder_type, 'follow_up')='follow_up'
+              AND substr(COALESCE(remind_date, ''), 1, 10)=?
+              AND id<>?
+            ORDER BY id ASC LIMIT 1''',
+        (customer_id, due_date, excluded),
+    ).fetchone()
+    return dict(row) if row else None
+
+
 def _communication_replay_response(conn, customer_id, activity_id, follow_date, *, explicit=False):
     """Return the original interaction as a side-effect-free idempotent replay."""
     activity, next_task_row = _communication_activity_and_next(conn, customer_id, activity_id)
@@ -23965,6 +23987,33 @@ def record_customer_communication(customer_id, data, before_commit=None):
                                               ORDER BY remind_date DESC, id DESC LIMIT 1''',
                                            (customer_id, follow_date)).fetchone()
         completed_reminder_id = completed_reminder['id'] if completed_reminder else None
+        if explicit_completion and next_task and next_follow_date:
+            # A lost-receipt retry already replayed above; without an existing
+            # receipt an explicit quick-capture write must not merge into
+            # another same-day task. Hold the same per-account/date lock used
+            # by merge_open_task so a concurrent writer cannot slip in between
+            # this check and the task write.
+            if postgres_mode():
+                account = conn.execute(
+                    '''SELECT account_id FROM trosa.account_legacy_refs
+                        WHERE organization_id=trosa.compat_org_id()
+                          AND legacy_user_id=trosa.compat_current_user()
+                          AND legacy_customer_id=?''',
+                    (customer_id,),
+                ).fetchone()
+                if account:
+                    c.execute(
+                        'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))',
+                        ('trosa:merge-task', f'{account["account_id"]}:{next_follow_date}'),
+                    )
+            same_day = _same_day_open_follow_up(
+                conn, customer_id, next_follow_date, exclude_id=completed_reminder_id)
+            if same_day:
+                title = same_day.get('title') or same_day.get('content') or ''
+                raise CrmWriteError(
+                    '同日已有跟进「' + title + '」，未保存本次记录，请换日期',
+                    409, code='task_conflict',
+                )
         if completed_reminder_id:
             related_reminders_before[completed_reminder_id] = _snapshot_entity(conn, 'reminders', completed_reminder_id)
         activity_id = _record_interaction(

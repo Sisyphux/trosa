@@ -274,6 +274,148 @@ class DesktopCapturePostgresTest(unittest.TestCase):
         self.assertEqual(self.communication_count(customer_id), 0)
         self.assertEqual(self.task_row(task_a)['is_done'], 0)
 
+    def test_explicit_same_day_conflict_rejected_without_side_effects_on_postgres(self):
+        self.login()
+        customer_id = self.create_customer('PG 同日冲突客户')
+        task_a = self.insert_reminder(customer_id, '待办 A', '2026-04-02')
+        task_d = self.insert_reminder(customer_id, '同日 D', '2026-04-10')
+        record_only = {
+            'activity_content': 'PG 仅记录并想建 C',
+            'direction': 'outbound',
+            'follow_date': '2026-04-04',
+            'source': 'desktop_quick_capture',
+            'complete_task_id': None,
+            'next_task': '下一步 C',
+            'next_follow_up': '2026-04-10',
+            'idempotency_key': 'pg-same-day-record-only',
+        }
+        response = self.client.post(f'/api/customers/{customer_id}/follow_history', json=record_only)
+        self.assertEqual(response.status_code, 409, response.get_json())
+        self.assertEqual(response.get_json().get('code'), 'task_conflict')
+        self.assertIn('同日 D', response.get_json().get('error'))
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.task_row(task_a)['is_done'], 0)
+        self.assertEqual(self.task_row(task_d)['is_done'], 0)
+        self.assertEqual([(row['id'], row['title']) for row in self.customer_task_rows(customer_id)],
+                         [(task_a, '待办 A'), (task_d, '同日 D')])
+
+        explicit = {
+            'activity_content': 'PG 完成 A 并想建同日 C',
+            'direction': 'outbound',
+            'follow_date': '2026-04-04',
+            'source': 'desktop_quick_capture',
+            'complete_task_id': task_a,
+            'next_task': '下一步 C',
+            'next_follow_up': '2026-04-10',
+            'idempotency_key': 'pg-same-day-explicit',
+        }
+        conflict = self.client.post(f'/api/customers/{customer_id}/follow_history', json=explicit)
+        self.assertEqual(conflict.status_code, 409, conflict.get_json())
+        self.assertEqual(conflict.get_json().get('code'), 'task_conflict')
+        self.assertIn('同日 D', conflict.get_json().get('error'))
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.task_row(task_a)['is_done'], 0)
+        self.assertEqual(self.task_row(task_d)['is_done'], 0)
+        self.assertEqual([(row['id'], row['title']) for row in self.customer_task_rows(customer_id)],
+                         [(task_a, '待办 A'), (task_d, '同日 D')])
+
+    def test_explicit_completion_allows_next_task_on_target_same_day_on_postgres(self):
+        self.login()
+        customer_id = self.create_customer('PG 同日目标建下一步')
+        task_a = self.insert_reminder(customer_id, '待办 A', '2026-04-02')
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': 'PG 完成 A 并在同日建 C',
+                'direction': 'outbound',
+                'follow_date': '2026-04-04',
+                'source': 'desktop_quick_capture',
+                'complete_task_id': task_a,
+                'next_task': '下一步 C',
+                'next_follow_up': '2026-04-02',
+                'idempotency_key': 'pg-target-same-day-next',
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(response.get_json()['completed_task']['id'], task_a)
+        self.assertEqual(self.communication_count(customer_id), 1)
+        self.assertEqual(self.task_row(task_a)['is_done'], 1)
+        rows = self.customer_task_rows(customer_id)
+        self.assertEqual(len(rows), 2)
+        open_rows = [row for row in rows if row['is_done'] == 0]
+        self.assertEqual(len(open_rows), 1)
+        self.assertEqual(open_rows[0]['title'], '下一步 C')
+        self.assertEqual(str(open_rows[0]['remind_date'])[:10], '2026-04-02')
+
+    def test_legacy_same_day_next_task_still_merges_on_postgres(self):
+        self.login()
+        customer_id = self.create_customer('PG 旧调用合并客户')
+        task_d = self.insert_reminder(customer_id, '同日 D', '2026-04-10')
+        payload = {
+            'activity_content': 'PG 旧客户端安排下一步',
+            'direction': 'outbound',
+            'follow_date': '2026-04-04',
+            'source': 'desktop_quick_capture',
+            'next_task': '下一步 C',
+            'next_follow_up': '2026-04-10',
+            'idempotency_key': 'pg-legacy-same-day-merge',
+        }
+        self.assertNotIn('complete_task_id', payload)
+        response = self.client.post(f'/api/customers/{customer_id}/follow_history', json=payload)
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(self.communication_count(customer_id), 1)
+        rows = self.customer_task_rows(customer_id)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['id'], task_d)
+        self.assertEqual(rows[0]['is_done'], 0)
+        self.assertIn('同日 D', rows[0]['title'])
+        self.assertIn('下一步 C', rows[0]['title'])
+
+    def test_concurrent_explicit_same_day_writes_one_wins_one_conflict_on_postgres(self):
+        self.login()
+        customer_id = self.create_customer('PG 并发同日客户')
+        barrier = threading.Barrier(2)
+        responses = [None, None]
+
+        def worker(index):
+            client = self.module.app.test_client()
+            self.login(client)
+            barrier.wait(timeout=10)
+            response = client.post(
+                f'/api/customers/{customer_id}/follow_history',
+                json={
+                    'activity_content': f'PG 并发同日写入 {index}',
+                    'direction': 'outbound',
+                    'follow_date': '2026-04-04',
+                    'source': 'desktop_quick_capture',
+                    'complete_task_id': None,
+                    'next_task': '并发下一步 C',
+                    'next_follow_up': '2026-04-10',
+                    'idempotency_key': f'pg-concurrent-same-day-{index}',
+                },
+            )
+            responses[index] = (response.status_code, response.get_json())
+
+        threads = [threading.Thread(target=worker, args=(index,)) for index in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        statuses = sorted(status for status, _ in responses)
+        self.assertEqual(statuses, [200, 409], responses)
+        winner = next(body for status, body in responses if status == 200)
+        loser = next(body for status, body in responses if status == 409)
+        self.assertEqual(loser.get('code'), 'task_conflict')
+        self.assertIn('并发下一步 C', loser.get('error'))
+        self.assertEqual(self.communication_count(customer_id), 1)
+        rows = self.customer_task_rows(customer_id)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['title'], '并发下一步 C')
+        undo = self.client.post(f"/api/undo/{winner['undo_token']}")
+        self.assertEqual(undo.status_code, 200, undo.get_json())
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.customer_task_rows(customer_id), [])
+
     def test_conflict_and_reschedule_stay_distinct_on_postgres(self):
         self.login()
         customer_id = self.create_customer('PG 区分客户')

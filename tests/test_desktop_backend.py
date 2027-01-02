@@ -545,6 +545,136 @@ class DesktopBackendTest(unittest.TestCase):
         self.assertEqual(self.communication_count(customer_id), 0)
         self.assertEqual(self.task_done(task_a), 0)
 
+    def test_explicit_record_only_rejects_same_day_task_conflict_without_side_effects(self):
+        self.login()
+        customer_id = self.create_customer()
+        task_a = self.insert_reminder(customer_id, '待办 A', '2026-04-02')
+        task_d = self.insert_reminder(customer_id, '同日 D', '2026-04-10')
+        payload = {
+            'activity_content': '仅记录并想建 C',
+            'direction': 'outbound',
+            'follow_date': '2026-04-04',
+            'source': 'desktop_quick_capture',
+            'complete_task_id': None,
+            'next_task': '下一步 C',
+            'next_follow_up': '2026-04-10',
+            'idempotency_key': 'same-day-conflict-record-only',
+        }
+        response = self.client.post(f'/api/customers/{customer_id}/follow_history', json=payload)
+        self.assertEqual(response.status_code, 409, response.get_json())
+        self.assertEqual(response.get_json().get('code'), 'task_conflict')
+        self.assertIn('同日 D', response.get_json().get('error'))
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.task_done(task_a), 0)
+        self.assertEqual(self.task_done(task_d), 0)
+        conn = self.db_conn()
+        try:
+            rows = [dict(row) for row in conn.execute(
+                'SELECT id, title, content FROM reminders WHERE customer_id=? ORDER BY id',
+                (customer_id,)).fetchall()]
+        finally:
+            conn.close()
+        self.assertEqual([row['id'] for row in rows], [task_a, task_d])
+        self.assertEqual(rows[1]['title'], '同日 D')
+        retry = self.client.post(f'/api/customers/{customer_id}/follow_history', json=payload)
+        self.assertEqual(retry.status_code, 409, retry.get_json())
+        self.assertEqual(self.communication_count(customer_id), 0)
+
+    def test_explicit_completion_rejects_same_day_next_task_and_keeps_target_open(self):
+        self.login()
+        customer_id = self.create_customer()
+        task_a = self.insert_reminder(customer_id, '待办 A', '2026-04-02')
+        task_d = self.insert_reminder(customer_id, '同日 D', '2026-04-10')
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': '完成 A 并想建同日 C',
+                'direction': 'outbound',
+                'follow_date': '2026-04-04',
+                'source': 'desktop_quick_capture',
+                'complete_task_id': task_a,
+                'next_task': '下一步 C',
+                'next_follow_up': '2026-04-10',
+                'idempotency_key': 'same-day-conflict-explicit',
+            },
+        )
+        self.assertEqual(response.status_code, 409, response.get_json())
+        self.assertEqual(response.get_json().get('code'), 'task_conflict')
+        self.assertIn('同日 D', response.get_json().get('error'))
+        self.assertEqual(self.communication_count(customer_id), 0)
+        self.assertEqual(self.task_done(task_a), 0)
+        self.assertEqual(self.task_done(task_d), 0)
+        conn = self.db_conn()
+        try:
+            rows = [dict(row) for row in conn.execute(
+                'SELECT id, title FROM reminders WHERE customer_id=? ORDER BY id',
+                (customer_id,)).fetchall()]
+        finally:
+            conn.close()
+        self.assertEqual([(row['id'], row['title']) for row in rows], [(task_a, '待办 A'), (task_d, '同日 D')])
+
+    def test_explicit_completion_allows_next_task_on_target_same_day(self):
+        self.login()
+        customer_id = self.create_customer()
+        task_a = self.insert_reminder(customer_id, '待办 A', '2026-04-02')
+        response = self.client.post(
+            f'/api/customers/{customer_id}/follow_history',
+            json={
+                'activity_content': '完成 A 并在同日建 C',
+                'direction': 'outbound',
+                'follow_date': '2026-04-04',
+                'source': 'desktop_quick_capture',
+                'complete_task_id': task_a,
+                'next_task': '下一步 C',
+                'next_follow_up': '2026-04-02',
+                'idempotency_key': 'target-same-day-next-allowed',
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(response.get_json()['completed_task']['id'], task_a)
+        self.assertEqual(self.communication_count(customer_id), 1)
+        self.assertEqual(self.task_done(task_a), 1)
+        conn = self.db_conn()
+        try:
+            open_rows = [dict(row) for row in conn.execute(
+                'SELECT id, title, remind_date FROM reminders WHERE customer_id=? AND is_done=0',
+                (customer_id,)).fetchall()]
+        finally:
+            conn.close()
+        self.assertEqual(len(open_rows), 1)
+        self.assertEqual(open_rows[0]['title'], '下一步 C')
+        self.assertEqual(str(open_rows[0]['remind_date'])[:10], '2026-04-02')
+
+    def test_legacy_call_still_merges_into_existing_same_day_task(self):
+        self.login()
+        customer_id = self.create_customer()
+        task_d = self.insert_reminder(customer_id, '同日 D', '2026-04-10')
+        payload = {
+            'activity_content': '旧客户端安排下一步',
+            'direction': 'outbound',
+            'follow_date': '2026-04-04',
+            'source': 'desktop_quick_capture',
+            'next_task': '下一步 C',
+            'next_follow_up': '2026-04-10',
+            'idempotency_key': 'legacy-same-day-merge',
+        }
+        self.assertNotIn('complete_task_id', payload)
+        response = self.client.post(f'/api/customers/{customer_id}/follow_history', json=payload)
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(self.communication_count(customer_id), 1)
+        conn = self.db_conn()
+        try:
+            rows = [dict(row) for row in conn.execute(
+                'SELECT id, title, is_done FROM reminders WHERE customer_id=? ORDER BY id',
+                (customer_id,)).fetchall()]
+        finally:
+            conn.close()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['id'], task_d)
+        self.assertEqual(rows[0]['is_done'], 0)
+        self.assertIn('同日 D', rows[0]['title'])
+        self.assertIn('下一步 C', rows[0]['title'])
+
     def test_explicit_completion_respects_member_scope(self):
         self.login('hamid')
         customer_hamid = self.create_customer('Hamid 的客户')
