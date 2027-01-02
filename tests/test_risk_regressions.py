@@ -5061,5 +5061,26 @@ class LoginRateLimitAndFetchGuardTest(unittest.TestCase):
         self.assertNotEqual(str(pin.addresses[0]), '93.184.216.34')
 
 
+class MemberTransferIdentityRegressionTest(unittest.TestCase):
+    """The member-transfer modal binds the selected customer's stable account_id."""
+
+    def test_member_transfer_identity_flow_in_a_real_dom(self):
+        harness = ROOT / 'tests' / 'support' / 'member_transfer_identity_check.cjs'
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not available')
+        if not (ROOT / 'browser-extension' / 'node_modules' / 'jsdom').exists():
+            self.skipTest('jsdom is not installed (run npm install in browser-extension)')
+        result = subprocess.run(
+            [node, str(harness)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('member transfer identity regression: OK', result.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()

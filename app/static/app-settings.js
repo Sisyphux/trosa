@@ -1396,23 +1396,26 @@ async function submitMemberTransfer() {
   var failed = [];
   try {
     for (var i = 0; i < ids.length; i++) {
-      var keyId = fromUser + ':' + toUser + ':' + ids[i];
       var customer = _memberTransfer.customers.find(function(item) { return Number(item.id) === ids[i]; }) || {};
-      var fingerprint = String(customer.name || '') + '|' + String(customer.company || '');
-      var pending = _memberTransfer.keys[keyId];
-      if (!pending || pending.fingerprint !== fingerprint) {
-        pending = {
-          fingerprint: fingerprint,
-          key: 'transfer-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10)
-        };
-        _memberTransfer.keys[keyId] = pending;
+      var accountId = String(customer.account_id || '');
+      var keyId = accountId ? (fromUser + ':' + toUser + ':' + accountId) : '';
+      var pending = keyId ? _memberTransfer.keys[keyId] : null;
+      if (!pending) {
+        pending = { key: 'transfer-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10) };
+        if (keyId) _memberTransfer.keys[keyId] = pending;
       }
+      var transferBody = {
+        from_user: fromUser,
+        to_user: toUser,
+        idempotency_key: pending.key
+      };
+      if (accountId) transferBody.expected_account_id = accountId;
       try {
         await api('/api/customers/' + ids[i] + '/transfer', {
           method: 'POST',
-          body: JSON.stringify({ from_user: fromUser, to_user: toUser, idempotency_key: pending.key })
+          body: JSON.stringify(transferBody)
         });
-        delete _memberTransfer.keys[keyId];
+        if (keyId) delete _memberTransfer.keys[keyId];
         done++;
       } catch (error) {
         failed.push('#' + ids[i] + '：' + (error.message || '失败'));

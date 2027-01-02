@@ -1175,8 +1175,11 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         self.assertEqual(admin.post('/api/auth/login', json={'user': 'hamid'}).status_code, 200)
         listed = admin.get('/api/admin/members/amy/customers')
         self.assertEqual(listed.status_code, 200, listed.get_data(as_text=True))
-        listed_names = [row['name'] for row in listed.get_json()['customers']]
+        listed_customers = listed.get_json()['customers']
+        listed_names = [row['name'] for row in listed_customers]
         self.assertEqual(listed_names, ['Admin Handover Customer'])
+        listed_account_id = listed_customers[0].get('account_id')
+        self.assertTrue(listed_account_id, '管理员客户列表必须返回稳定 account_id')
         self.assertNotIn('Kelley Owned Customer', listed_names,
                          '管理员看某成员客户时只应看到该成员自己的客户')
         self.assertGreater(int(kelley_customer_id), 0)
@@ -1197,8 +1200,16 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         finally:
             module.USERS['kelley']['active'] = True
 
+        missing_identity = admin.post(
+            f'/api/customers/{customer_id}/transfer',
+            json={'from_user': 'amy', 'to_user': 'kelley'})
+        self.assertEqual(missing_identity.status_code, 400,
+                         missing_identity.get_data(as_text=True))
+        self.assertIn('客户身份标识', missing_identity.get_json().get('error', ''))
+
         moved = admin.post(f'/api/customers/{customer_id}/transfer',
-                           json={'from_user': 'amy', 'to_user': 'kelley'})
+                           json={'from_user': 'amy', 'to_user': 'kelley',
+                                 'expected_account_id': listed_account_id})
         self.assertEqual(moved.status_code, 200, moved.get_data(as_text=True))
         new_customer_id = int(moved.get_json()['customer_id'])
         owner = self.connection.execute(
@@ -1305,7 +1316,8 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         before = self._transfer_snapshot_for(source_id, [source_account, target_account])
 
         hamid = self._login_client(module, 'hamid')
-        conflict = hamid.post(f'/api/customers/{source_cid}/transfer', json={'to_user': 'amy'})
+        conflict = hamid.post(f'/api/customers/{source_cid}/transfer',
+                              json={'to_user': 'amy', 'expected_account_id': source_account})
         self.assertEqual(conflict.status_code, 409, conflict.get_data(as_text=True))
         body = json.dumps(conflict.get_json(), ensure_ascii=False)
         self.assertIn('冲突', body)
@@ -1314,7 +1326,8 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
                         'B stop reason', '{"channel": "B"}'):
             self.assertNotIn(private, body)
         self.assertEqual(self._transfer_snapshot_for(source_id, [source_account, target_account]), before)
-        repeat = hamid.post(f'/api/customers/{source_cid}/transfer', json={'to_user': 'amy'})
+        repeat = hamid.post(f'/api/customers/{source_cid}/transfer',
+                            json={'to_user': 'amy', 'expected_account_id': source_account})
         self.assertEqual((repeat.status_code, repeat.get_json()), (409, conflict.get_json()))
         self.assertEqual(self._transfer_snapshot_for(source_id, [source_account, target_account]), before)
 
@@ -1322,7 +1335,8 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         # already owns the same source id, so this is the same identity conflict.
         admin = self._login_client(module, 'hamid')
         proxy_conflict = admin.post(f'/api/customers/{target_cid}/transfer',
-                                    json={'from_user': 'amy', 'to_user': 'hamid'})
+                                    json={'from_user': 'amy', 'to_user': 'hamid',
+                                          'expected_account_id': target_account})
         self.assertEqual(proxy_conflict.status_code, 409, proxy_conflict.get_data(as_text=True))
         proxy_body = json.dumps(proxy_conflict.get_json(), ensure_ascii=False)
         self.assertIn('冲突', proxy_body)
@@ -1357,7 +1371,8 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         hamid = self._login_client(module, 'hamid')
         key = '005a-resolve-retry-1'
         conflict = hamid.post(f'/api/customers/{source_cid}/transfer',
-                              json={'to_user': 'amy', 'idempotency_key': key})
+                              json={'to_user': 'amy', 'idempotency_key': key,
+                                    'expected_account_id': source_account})
         self.assertEqual(conflict.status_code, 409, conflict.get_data(as_text=True))
         self.assertEqual(self._transfer_snapshot_for(source_id, [source_account, target_account]), before)
 
@@ -1375,7 +1390,8 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
             db.set_db_user('hamid')
 
         moved = hamid.post(f'/api/customers/{source_cid}/transfer',
-                           json={'to_user': 'amy', 'idempotency_key': key})
+                           json={'to_user': 'amy', 'idempotency_key': key,
+                                 'expected_account_id': source_account})
         self.assertEqual(moved.status_code, 200, moved.get_data(as_text=True))
         new_cid = int(moved.get_json()['customer_id'])
         self.assertEqual(str(self.connection.execute(
@@ -1398,7 +1414,8 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
 
         # Lost receipt retry: same key replays the original response, no second move.
         replay = hamid.post(f'/api/customers/{source_cid}/transfer',
-                            json={'to_user': 'amy', 'idempotency_key': key})
+                            json={'to_user': 'amy', 'idempotency_key': key,
+                                  'expected_account_id': source_account})
         self.assertEqual((replay.status_code, replay.get_json()), (200, moved.get_json()))
         self.assertEqual(self.connection.execute(
             'SELECT count(*) FROM trosa.agent_prospect_profiles '
@@ -1413,7 +1430,8 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
             tag='N')
         self.assertEqual(reuse_cid, source_cid)
         replay_after_reuse = hamid.post(f'/api/customers/{source_cid}/transfer',
-                                        json={'to_user': 'amy', 'idempotency_key': key})
+                                        json={'to_user': 'amy', 'idempotency_key': key,
+                                              'expected_account_id': source_account})
         self.assertEqual((replay_after_reuse.status_code, replay_after_reuse.get_json()),
                          (200, moved.get_json()))
         self.assertEqual(str(self.connection.execute(
@@ -1438,7 +1456,8 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         # A fresh idempotency key is a new transfer request for the reused-id customer.
         new_key = '005a-new-customer-transfer-1'
         fresh = hamid.post(f'/api/customers/{reuse_cid}/transfer',
-                           json={'to_user': 'amy', 'idempotency_key': new_key})
+                           json={'to_user': 'amy', 'idempotency_key': new_key,
+                                 'expected_account_id': reuse_account})
         self.assertEqual(fresh.status_code, 200, fresh.get_data(as_text=True))
         fresh_cid = int(fresh.get_json()['customer_id'])
         self.assertEqual(str(self.connection.execute(
@@ -1450,15 +1469,18 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         # No-key transfer: lost-receipt retry replays; reused id retry is refused safely.
         no_key_cid, no_key_account = self._transfer_profile_customer(
             'hamid', name='No Key Customer', company='无幂等键公司 ' + uuid.uuid4().hex[:6], tag='K')
-        first_no_key = hamid.post(f'/api/customers/{no_key_cid}/transfer', json={'to_user': 'kelley'})
+        first_no_key = hamid.post(f'/api/customers/{no_key_cid}/transfer',
+                                  json={'to_user': 'kelley', 'expected_account_id': no_key_account})
         self.assertEqual(first_no_key.status_code, 200, first_no_key.get_data(as_text=True))
-        retry_no_key = hamid.post(f'/api/customers/{no_key_cid}/transfer', json={'to_user': 'kelley'})
+        retry_no_key = hamid.post(f'/api/customers/{no_key_cid}/transfer',
+                                  json={'to_user': 'kelley', 'expected_account_id': no_key_account})
         self.assertEqual((retry_no_key.status_code, retry_no_key.get_json()),
                          (200, first_no_key.get_json()))
         reused_no_key_cid, reused_no_key_account = self._transfer_profile_customer(
             'hamid', name='No Key Reuse', company='无幂等键复用公司 ' + uuid.uuid4().hex[:6], tag='R')
         self.assertEqual(reused_no_key_cid, no_key_cid)
-        blocked = hamid.post(f'/api/customers/{no_key_cid}/transfer', json={'to_user': 'kelley'})
+        blocked = hamid.post(f'/api/customers/{no_key_cid}/transfer',
+                             json={'to_user': 'kelley', 'expected_account_id': no_key_account})
         self.assertEqual(blocked.status_code, 409, blocked.get_data(as_text=True))
         self.assertEqual(str(self.connection.execute(
             '''SELECT account_id FROM trosa.account_legacy_refs
@@ -1469,6 +1491,132 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
             '''SELECT 1 FROM trosa.account_legacy_refs
                 WHERE organization_id=trosa.compat_org_id()
                   AND legacy_user_id='kelley' AND account_id=?''', (reused_no_key_account,)).fetchone())
+
+    def _prepare_stale_admin_transfer_fixture(self):
+        import db
+        import trosa_domain
+
+        module = self._app_module()
+        module.schedule_safety_backup = lambda *_args, **_kwargs: None
+        module.refresh_users_registry()
+        suffix = uuid.uuid4().hex[:6]
+        name = 'Stable Identity Customer ' + suffix
+        company = '稳定身份公司 ' + suffix
+        old_cid, old_account = self._transfer_profile_customer(
+            'amy', name=name, company=company, tag='S')
+        admin = self._login_client(module, 'hamid')
+        listed = admin.get('/api/admin/members/amy/customers')
+        self.assertEqual(listed.status_code, 200, listed.get_data(as_text=True))
+        listed_rows = [row for row in listed.get_json()['customers']
+                       if int(row['id']) == old_cid]
+        self.assertEqual(len(listed_rows), 1)
+        self.assertEqual(listed_rows[0]['name'], name)
+        self.assertEqual(listed_rows[0]['company'], company)
+        self.assertEqual(listed_rows[0]['account_id'], old_account)
+
+        old_key = '005a-stable-old-' + suffix
+        moved = admin.post(
+            f'/api/customers/{old_cid}/transfer',
+            json={'from_user': 'amy', 'to_user': 'kelley', 'idempotency_key': old_key,
+                  'expected_account_id': old_account})
+        self.assertEqual(moved.status_code, 200, moved.get_data(as_text=True))
+        moved_cid = int(moved.get_json()['customer_id'])
+        self.assertEqual(str(self.connection.execute(
+            '''SELECT account_id FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='kelley' AND legacy_customer_id=?''',
+            (moved_cid,)).fetchone()['account_id']), old_account)
+
+        # Same name/company customer for amy reuses the old local customer id.
+        new_cid, new_account = self._transfer_profile_customer(
+            'amy', name=name, company=company, tag='T')
+        self.assertEqual(new_cid, old_cid)
+        self.assertNotEqual(new_account, old_account)
+        return {
+            'admin': admin, 'suffix': suffix, 'name': name, 'company': company,
+            'old_cid': old_cid, 'old_account': old_account, 'old_key': old_key,
+            'moved_response': moved.get_json(),
+            'new_account': new_account,
+        }
+
+    def _amy_customer_account(self, customer_id):
+        row = self.connection.execute(
+            '''SELECT account_id FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='amy' AND legacy_customer_id=?''',
+            (customer_id,)).fetchone()
+        return str(row['account_id']) if row else None
+
+    def test_transfer_old_request_replay_returns_original_receipt_after_id_reuse(self):
+        fixture = self._prepare_stale_admin_transfer_fixture()
+        replay = fixture['admin'].post(
+            f"/api/customers/{fixture['old_cid']}/transfer",
+            json={'from_user': 'amy', 'to_user': 'kelley',
+                  'idempotency_key': fixture['old_key'],
+                  'expected_account_id': fixture['old_account']})
+        self.assertEqual(
+            (replay.status_code, replay.get_json()),
+            (200, fixture['moved_response']))
+        self.assertEqual(
+            self._amy_customer_account(fixture['old_cid']), fixture['new_account'])
+        self.assertEqual(self.connection.execute(
+            "SELECT count(*) FROM trosa.account_legacy_refs "
+            "WHERE organization_id=trosa.compat_org_id() "
+            "AND account_id=? AND legacy_user_id='kelley'",
+            (fixture['new_account'],)).fetchone()[0], 0)
+
+    def test_transfer_stale_admin_list_rejects_new_submission_and_requires_refresh(self):
+        fixture = self._prepare_stale_admin_transfer_fixture()
+        stale_key = '005a-stable-stale-' + fixture['suffix']
+        stale = fixture['admin'].post(
+            f"/api/customers/{fixture['old_cid']}/transfer",
+            json={'from_user': 'amy', 'to_user': 'kelley',
+                  'idempotency_key': stale_key,
+                  'expected_account_id': fixture['old_account']})
+        self.assertEqual(stale.status_code, 409, stale.get_data(as_text=True))
+        self.assertIn('刷新客户列表', stale.get_json().get('error', ''))
+        self.assertEqual(
+            self._amy_customer_account(fixture['old_cid']), fixture['new_account'])
+        self.assertEqual(self.connection.execute(
+            "SELECT count(*) FROM audit.agent_gateway_idempotency "
+            "WHERE organization_id=trosa.compat_org_id() "
+            "AND action='customer_transfer' AND idempotency_key=?",
+            (stale_key,)).fetchone()[0], 0)
+
+    def test_transfer_refreshed_admin_list_moves_same_name_new_customer_independently(self):
+        fixture = self._prepare_stale_admin_transfer_fixture()
+        refreshed = fixture['admin'].get('/api/admin/members/amy/customers')
+        self.assertEqual(refreshed.status_code, 200, refreshed.get_data(as_text=True))
+        refreshed_rows = [row for row in refreshed.get_json()['customers']
+                          if int(row['id']) == fixture['old_cid']]
+        self.assertEqual(len(refreshed_rows), 1)
+        self.assertEqual(
+            (refreshed_rows[0]['name'], refreshed_rows[0]['company'],
+             refreshed_rows[0]['account_id']),
+            (fixture['name'], fixture['company'], fixture['new_account']))
+        fresh_key = '005a-stable-fresh-' + fixture['suffix']
+        fresh = fixture['admin'].post(
+            f"/api/customers/{fixture['old_cid']}/transfer",
+            json={'from_user': 'amy', 'to_user': 'kelley',
+                  'idempotency_key': fresh_key,
+                  'expected_account_id': fixture['new_account']})
+        self.assertEqual(fresh.status_code, 200, fresh.get_data(as_text=True))
+        fresh_cid = int(fresh.get_json()['customer_id'])
+        self.assertEqual(str(self.connection.execute(
+            '''SELECT account_id FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='kelley' AND legacy_customer_id=?''',
+            (fresh_cid,)).fetchone()['account_id']), fixture['new_account'])
+        self.assertIsNone(self._amy_customer_account(fixture['old_cid']))
+        self.assertEqual(self.connection.execute(
+            '''SELECT legacy_user_id FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id() AND account_id=?''',
+            (fixture['old_account'],)).fetchone()['legacy_user_id'], 'kelley')
+        self.assertEqual(self.connection.execute(
+            "SELECT count(*) FROM audit.agent_gateway_idempotency "
+            "WHERE organization_id=trosa.compat_org_id() "
+            "AND action='customer_transfer' AND idempotency_key IN (?, ?)",
+            (fixture['old_key'], fresh_key)).fetchone()[0], 2)
 
     def test_transfer_midflight_failure_rolls_back_and_retry_succeeds(self):
         import db
@@ -1488,7 +1636,8 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         with mock.patch.object(module, '_transfer_customer_ai_thread',
                                side_effect=ValueError('模拟中途失败')):
             failed = hamid.post(f'/api/customers/{source_cid}/transfer',
-                                json={'to_user': 'amy', 'idempotency_key': key})
+                                json={'to_user': 'amy', 'idempotency_key': key,
+                                      'expected_account_id': source_account})
         self.assertEqual(failed.status_code, 409, failed.get_data(as_text=True))
         self.assertEqual(self._transfer_snapshot_for(source_id, [source_account]), before)
         self.assertEqual(self.connection.execute(
@@ -1500,12 +1649,14 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         with mock.patch.object(trosa_domain, '_move_prospect_profiles',
                                side_effect=RuntimeError('模拟档案迁移失败')):
             failed_move = hamid.post(f'/api/customers/{source_cid}/transfer',
-                                     json={'to_user': 'amy', 'idempotency_key': key})
+                                     json={'to_user': 'amy', 'idempotency_key': key,
+                                           'expected_account_id': source_account})
         self.assertEqual(failed_move.status_code, 500, failed_move.get_data(as_text=True))
         self.assertEqual(self._transfer_snapshot_for(source_id, [source_account]), before)
 
         retry = hamid.post(f'/api/customers/{source_cid}/transfer',
-                           json={'to_user': 'amy', 'idempotency_key': key})
+                           json={'to_user': 'amy', 'idempotency_key': key,
+                                 'expected_account_id': source_account})
         self.assertEqual(retry.status_code, 200, retry.get_data(as_text=True))
         new_cid = int(retry.get_json()['customer_id'])
         self.assertEqual(str(self.connection.execute(
@@ -1514,7 +1665,8 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
                   AND legacy_user_id='amy' AND legacy_customer_id=?''', (new_cid,)).fetchone()['account_id']),
             source_account)
         replay = hamid.post(f'/api/customers/{source_cid}/transfer',
-                            json={'to_user': 'amy', 'idempotency_key': key})
+                            json={'to_user': 'amy', 'idempotency_key': key,
+                                  'expected_account_id': source_account})
         self.assertEqual((replay.status_code, replay.get_json()), (200, retry.get_json()))
 
     def test_attachment_transfer_migration_repairs_prior_transfers_and_replays(self):

@@ -1502,18 +1502,19 @@ def _record_operation_log(conn, action, target_type, target_id=None, details='',
 _UNSET = object()
 
 
-def _canonical_account_id(conn, customer_id, user=None):
+def _canonical_account_id(conn, customer_id, user=None, for_update=False):
     """Resolve an API customer id to its canonical PostgreSQL account UUID."""
     if not postgres_mode():
         return customer_id
     if customer_id in (None, ''):
         return None
     user = str(user or _db_scope_user())
+    lock = ' FOR UPDATE' if for_update else ''
     row = conn.execute(
         '''SELECT account_id FROM trosa.account_legacy_refs
             WHERE organization_id=trosa.compat_org_id()
               AND legacy_user_id=? AND legacy_customer_id=?
-            LIMIT 1''',
+            LIMIT 1''' + lock,
         (user, customer_id),
     ).fetchone()
     return row['account_id'] if row else None
@@ -18627,17 +18628,27 @@ def admin_member_customers(username):
         rows = conn.execute(
             '''SELECT c.id, c.name, c.company, c.country, c.level, c.status,
                       c.last_contact, c.next_follow_up,
+                      ar.account_id,
                       (SELECT count(*) FROM trade_os_compat.reminders r
                         WHERE r.customer_id=c.id AND r.is_done=0) AS open_tasks
                  FROM trade_os_compat.customers c
+                 LEFT JOIN trosa.account_legacy_refs ar
+                   ON ar.organization_id=trosa.compat_org_id()
+                  AND ar.legacy_user_id=?
+                  AND ar.legacy_customer_id=c.id
                 WHERE c.is_deleted=0
-                ORDER BY c.id''').fetchall()
+                ORDER BY c.id''', (from_user,)).fetchall()
     except Exception as exc:
         logger.error('admin_member_customers error: %s', exc, exc_info=True)
         conn.close()
         return jsonify({'error': '读取成员客户失败'}), 500
     conn.close()
-    return jsonify({'member': from_user, 'customers': [dict(row) for row in rows]})
+    customers = []
+    for row in rows:
+        item = dict(row)
+        item['account_id'] = str(item.get('account_id') or '')
+        customers.append(item)
+    return jsonify({'member': from_user, 'customers': customers})
 
 
 @app.route('/api/customers/<int:customer_id>/transfer', methods=['POST'])
@@ -18666,6 +18677,13 @@ def transfer_customer_owner(customer_id):
     idempotency_key = header_key or body_key
     if idempotency_key and not re.fullmatch(r'[A-Za-z0-9:._-]{1,200}', idempotency_key):
         return jsonify({'error': '幂等键格式无效'}), 400
+    expected_raw = str(payload.get('expected_account_id') or '').strip()
+    expected_account_id = ''
+    if expected_raw:
+        try:
+            expected_account_id = str(UUID(expected_raw))
+        except (ValueError, AttributeError, TypeError):
+            return jsonify({'error': '客户身份标识无效'}), 400
     previous_user = get_current_user()
     acting_as_admin = bool(from_user and from_user != g.current_user)
     if acting_as_admin:
@@ -18683,6 +18701,7 @@ def transfer_customer_owner(customer_id):
     owner = from_user if acting_as_admin else str(g.current_user)
     request_hash = hashlib.sha256(json.dumps({
         'owner': owner, 'customer_id': int(customer_id), 'to_user': to_user,
+        'expected_account_id': expected_account_id,
     }, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
     receipt_action = 'customer_transfer' if idempotency_key else 'customer_transfer_auto'
     receipt_key = idempotency_key or f'{int(customer_id)}:{to_user}'
@@ -18692,15 +18711,29 @@ def transfer_customer_owner(customer_id):
             receipt = _agent_gateway_receipt_read(conn, receipt_action, receipt_key, user=owner)
             if receipt:
                 if receipt['request_sha256'] != request_hash:
-                    raise CrmWriteError('幂等键已用于其他转交请求', 409)
-                if not idempotency_key and _canonical_account_id(conn, int(customer_id), user=owner) is not None:
-                    raise CrmWriteError(
-                        '该客户编号已转交过，当前编号属于另一客户；如需转交新客户，请重新发起并附带新的幂等键',
-                        409,
-                    )
-                conn.rollback()
-                conn.close()
-                return jsonify(json.loads(receipt['response_json']))
+                    if idempotency_key:
+                        raise CrmWriteError('幂等键已用于其他转交请求', 409)
+                    current_account = _canonical_account_id(conn, int(customer_id), user=owner)
+                    if not expected_account_id or str(current_account) != expected_account_id:
+                        raise CrmWriteError(
+                            '该客户编号已转交过，当前编号属于另一客户；请刷新客户列表后重试', 409)
+                    receipt = None
+                if receipt:
+                    if not idempotency_key and _canonical_account_id(conn, int(customer_id), user=owner) is not None:
+                        raise CrmWriteError(
+                            '该客户编号已转交过，当前编号属于另一客户；如需转交新客户，请重新发起并附带新的幂等键',
+                            409,
+                        )
+                    conn.rollback()
+                    conn.close()
+                    return jsonify(json.loads(receipt['response_json']))
+            if acting_as_admin and not expected_account_id:
+                raise CrmWriteError('缺少客户身份标识，请刷新客户列表后重试', 400)
+            current_account = _canonical_account_id(
+                conn, int(customer_id), user=owner, for_update=True)
+            if expected_account_id and (current_account is None or str(current_account) != expected_account_id):
+                raise CrmWriteError(
+                    '客户列表已变化，该编号已属于其他客户，请刷新客户列表后重试', 409)
             row = _customer_record(conn, customer_id)
             if not row:
                 conn.close()

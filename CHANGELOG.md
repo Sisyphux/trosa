@@ -1,8 +1,8 @@
 ## 2027-01-02 — 客户转交遇到身份冲突时保留双方档案
 
-- 修改：客户转交前先检查目标负责人名下是否已有同来源编号或占用同一客户编号的开发档案。有冲突时整笔拒绝（409）并提示人工核对，不按同来源编号、同名或匹配外联记录自动改挂、合并或删除；双方客户归属、客户引用、档案主键、来源、调研、身份键、运输资料、停联状态与依据保持不变。人工消除冲突后重试成功一次。无冲突转交（含无外联记录的停联客户）照常完成，档案只改成员与客户编号，其余字段不变。转交接口支持可选幂等键（正文 `idempotency_key` 或请求头 `X-Idempotency-Key`）：响应丢失重试返回原结果；旧编号被新客户复用后，同幂等键重试仍返回原结果且不误转新客户，无键重试返回 409；转交弹窗每次提交携带幂等键。并发冲突与中途异常整笔回滚，无部分迁移。历史转交且无可靠关联的样本未补写，仍按 005 缺口单列。
-- 影响范围：`trosa_domain.py` 的 `transfer_customer` 与开发档案迁移/冲突检查、`app.py` 的 `/api/customers/<id>/transfer` 冲突响应与幂等回执（复用现有 `audit.agent_gateway_idempotency`，回执按原负责人作用域保存）、`app/static/app-settings.js` 转交弹窗幂等键；未改表结构、迁移、Sela、桌面、003 记录接口或历史数据。
-- 验证：SQLite 跟进套件 196 项通过；`tools/postgres_rehearsal.py test` 125 项通过（含冲突矩阵 8 组前后快照不变、HTTP 409 不泄露对方私有资料、成员本人/管理员代转/无权限、冲突消除后重试、丢回执重放、旧编号复用、并发冲突与中途异常回滚、历史无外联缺口单列）；详细回执见任务 005A。
+- 修改：客户转交前先检查目标负责人名下是否已有同来源编号或占用同一客户编号的开发档案。有冲突时整笔拒绝（409）并提示人工核对，不按同来源编号、同名或匹配外联记录自动改挂、合并或删除；双方客户归属、客户引用、档案主键、来源、调研、身份键、运输资料、停联状态与依据保持不变。人工消除冲突后重试成功一次。无冲突转交（含无外联记录的停联客户）照常完成，档案只改成员与客户编号，其余字段不变。管理员客户列表返回每个客户稳定的 `account_id`；转交弹窗按所选 `account_id` 绑定请求与待确认幂等键，不靠姓名、公司或局部客户编号区分。转交接口支持可选幂等键（正文 `idempotency_key` 或请求头 `X-Idempotency-Key`）与 `expected_account_id`：管理员代办必须携带稳定身份（缺失 400 要求刷新）；旧列表编号已换人时新提交返回 409 要求刷新；旧请求同键重放仍返回原回执且不误转复用编号的新客户；刷新列表后同名新客户以新 `account_id` 和新幂等键独立转交；无键重试在编号被复用后拒绝，避免误转。并发冲突与中途异常整笔回滚，无部分迁移。历史转交且无可靠关联的样本未补写，仍按 005 缺口单列。
+- 影响范围：`trosa_domain.py` 的 `transfer_customer` 与开发档案迁移/冲突检查、`app.py` 的 `/api/admin/members/<username>/customers` 稳定身份返回与 `/api/customers/<id>/transfer` 冲突响应/身份校验/幂等回执（复用现有 `audit.agent_gateway_idempotency`，回执按原负责人作用域保存）、`app/static/app-settings.js` 转交弹窗按 `account_id` 绑定；未改表结构、迁移、Sela、桌面、003 记录接口或历史数据。
+- 验证：SQLite 跟进套件 196 项通过；`tools/postgres_rehearsal.py test` 128 项通过（含冲突矩阵 8 组前后快照不变、HTTP 409 不泄露对方私有资料、成员本人/管理员代转/无权限、管理员列表返回 `account_id`、旧请求同键重放、旧列表编号换人新提交 409 要求刷新、刷新后同名新客户独立转交、冲突消除后重试、并发冲突与中途异常回滚、历史无外联缺口单列）；真实弹窗 jsdom 回归三例通过（`tests/support/member_transfer_identity_check.cjs`，经 `tests.test_risk_regressions.MemberTransferIdentityRegressionTest` 运行）；`tests.test_team_memory_postgres` 1 项、`tests.test_agent_data_freedom tests.test_team_members` 27 项、`npm run typecheck` 通过；详细回执见任务 005A。
 
 ## 2027-01-01 — 客户明确停联后，跟进建议不再主动提醒
 
