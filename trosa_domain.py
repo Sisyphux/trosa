@@ -677,6 +677,26 @@ def record_external_interaction(
     return int(cursor.lastrowid)
 
 
+def merge_task_text(*parts: Any) -> str:
+    """Join distinct non-empty ' / '-separated segments, preserving order.
+
+    Same-day follow-ups merge into one open task; combining title/content/reason
+    this way keeps both actions instead of silently dropping the older one.
+    Splitting on the merge separator makes repeated merges idempotent, and no
+    hard length cap is applied so a new action is never silently truncated away.
+    """
+    merged: list[str] = []
+    for part in parts:
+        text = str(part or '').strip()
+        if not text:
+            continue
+        for segment in text.split(' / '):
+            piece = segment.strip()
+            if piece and piece not in merged:
+                merged.append(piece)
+    return ' / '.join(merged)
+
+
 def merge_open_task(
     conn: Any, *, customer_id: int, title: str, content: str, reason: str,
     due_on: str, task_type: str = 'follow_up', source_interaction_id: int | None = None,
@@ -700,16 +720,18 @@ def merge_open_task(
             )
             return int(cursor.lastrowid)
         existing = conn.execute(
-            '''SELECT id, title, reason FROM reminders
+            '''SELECT id, title, content, reason FROM reminders
                  WHERE customer_id=? AND is_done=0 AND COALESCE(reminder_type, 'follow_up')='follow_up'
                    AND remind_date=? ORDER BY id ASC LIMIT 1''',
             (customer_id, due_on),
         ).fetchone()
         if existing:
-            merged_reason = ' / '.join(part for part in (existing['reason'], reason) if part)
+            merged_title = merge_task_text(existing['title'], title) or existing['title'] or title
+            merged_content = merge_task_text(existing['content'], content) or merged_title
+            merged_reason = merge_task_text(existing['reason'], reason)
             conn.execute(
                 '''UPDATE reminders SET title=?, content=?, reason=?, updated_at=? WHERE id=?''',
-                (title or existing['title'], content or title or existing['title'], merged_reason, now, existing['id']),
+                (merged_title, merged_content, merged_reason, now, existing['id']),
             )
             return int(existing['id'])
         cursor = conn.execute(
@@ -742,7 +764,7 @@ def merge_open_task(
             ('trosa:merge-task', f'{account_id}:{due_on}'),
         )
         existing = conn.execute(
-            '''SELECT row_ref.legacy_id, task.id, task.title, task.reason
+            '''SELECT row_ref.legacy_id, task.id, task.title, task.content, task.reason
                  FROM trosa.tasks task
                  JOIN trosa.legacy_row_refs row_ref ON row_ref.target_id=task.id
                   AND row_ref.organization_id=trosa.compat_org_id()
@@ -755,11 +777,13 @@ def merge_open_task(
             (account_id, due_on),
         ).fetchone()
         if existing:
-            merged_reason = ' / '.join(part for part in (existing['reason'], reason) if part)
+            merged_title = merge_task_text(existing['title'], title) or existing['title'] or title
+            merged_content = merge_task_text(existing['content'], content) or merged_title
+            merged_reason = merge_task_text(existing['reason'], reason)
             conn.execute(
                 '''UPDATE trosa.tasks SET title=?, content=?, reason=?, updated_at=now()
                     WHERE id=?''',
-                (title or existing['title'], content or title or existing['title'], merged_reason, existing['id']),
+                (merged_title, merged_content, merged_reason, existing['id']),
             )
             return int(existing['legacy_id'])
     legacy_id = conn.execute(
@@ -2037,6 +2061,7 @@ def customer_facts(conn: Any, customer_ids: Iterable[int]) -> dict[int, dict]:
     facts = {customer_id: {
         'contact_state': 'uncontacted', 'has_contact': False,
         'latest_communication_date': '', 'latest_activity': None,
+        'first_contact_date': '',
         'next_task': None, 'next_task_date': '', 'next_task_title': '',
         'waiting_reply': False, 'latest_email_date': '', 'latest_email_status': '',
     } for customer_id in ids}
@@ -2054,7 +2079,8 @@ def customer_facts(conn: Any, customer_ids: Iterable[int]) -> dict[int, dict]:
                        ranked.activity_type, ranked.direction, ranked.content, ranked.result,
                        ranked.next_plan, ranked.source, ranked.is_reported,
                        ranked.delivery_status, ranked.reply_date, ranked.created_at,
-                       (signal.customer_id IS NOT NULL) AS has_contact
+                       (signal.customer_id IS NOT NULL) AS has_contact,
+                       ranked.first_contact_date
                   FROM (
                       SELECT customer_id, id, kind, occurred_on, activity_type, direction,
                              content, result, next_plan, source, is_reported,
@@ -2062,7 +2088,8 @@ def customer_facts(conn: Any, customer_ids: Iterable[int]) -> dict[int, dict]:
                              ROW_NUMBER() OVER (
                                  PARTITION BY customer_id, kind
                                  ORDER BY occurred_on DESC, created_at DESC, id DESC
-                             ) AS rn
+                             ) AS rn,
+                             MIN(occurred_on) OVER (PARTITION BY customer_id) AS first_contact_date
                         FROM trosa.customer_interactions
                        WHERE customer_id IN ({marks})
                   ) ranked
@@ -2077,10 +2104,14 @@ def customer_facts(conn: Any, customer_ids: Iterable[int]) -> dict[int, dict]:
             ids + ids,
         ).fetchall()
         latest: dict[int, dict[str, dict]] = {}
+        first_contacts: dict[int, str] = {}
         for row in rows:
             item = dict(row)
             _add_compatibility_aliases([item])
-            latest.setdefault(int(item['customer_id']), {})[item['kind']] = item
+            customer_id = int(item['customer_id'])
+            latest.setdefault(customer_id, {})[item['kind']] = item
+            if item.get('first_contact_date'):
+                first_contacts[customer_id] = str(item['first_contact_date'])[:10]
 
         def _sort_key(item: dict) -> tuple:
             return (str(item.get('occurred_on') or ''), str(item.get('created_at') or ''),
@@ -2106,6 +2137,8 @@ def customer_facts(conn: Any, customer_ids: Iterable[int]) -> dict[int, dict]:
 
         for customer_id in ids:
             fact = facts[customer_id]
+            if customer_id in first_contacts:
+                fact['first_contact_date'] = first_contacts[customer_id]
             by_kind = latest.get(customer_id, {})
             communication = by_kind.get('communication')
             email = by_kind.get('email')
@@ -2144,6 +2177,10 @@ def customer_facts(conn: Any, customer_ids: Iterable[int]) -> dict[int, dict]:
     for row in communications:
         item = dict(row)
         fact = facts[item['customer_id']]
+        follow_date = str(item.get('follow_date') or '')[:10]
+        if re.fullmatch(r'\d{4}-\d{2}-\d{2}', follow_date) and (
+                not fact['first_contact_date'] or follow_date < fact['first_contact_date']):
+            fact['first_contact_date'] = follow_date
         if not fact['latest_communication_date']:
             fact['latest_communication_date'] = item.get('follow_date') or ''
             fact['latest_activity'] = {
@@ -2182,6 +2219,10 @@ def customer_facts(conn: Any, customer_ids: Iterable[int]) -> dict[int, dict]:
         item = dict(row)
         customer_id = item['customer_id']
         fact = facts[customer_id]
+        sent_date = str(item.get('sent_date') or '')[:10]
+        if re.fullmatch(r'\d{4}-\d{2}-\d{2}', sent_date) and (
+                not fact['first_contact_date'] or sent_date < fact['first_contact_date']):
+            fact['first_contact_date'] = sent_date
         if item.get('reply_status') == 'replied':
             fact['has_contact'] = True
         if customer_id not in seen_email:

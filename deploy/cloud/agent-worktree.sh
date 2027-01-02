@@ -1452,6 +1452,79 @@ cmd_sync() {
   fi
 }
 
+verify_review_record() {
+  local repo=$1 base=$2 head=$3 tool=$4
+  python3 -I - "$repo" "$base" "$head" "$tool" <<'PY'
+import hashlib, json, subprocess, sys
+from pathlib import Path
+repo, base, head, tool = sys.argv[1:5]
+def git(*args):
+    return subprocess.check_output(["git", "-C", repo, *args], timeout=12).decode()
+def changed(start, finish):
+    return [p for p in git("diff", "--no-renames", "--name-only", "-z", start, finish, "--", ".", ":(exclude)tests").rstrip("\0").split("\0") if p]
+bt = git("rev-parse", "--verify", "--end-of-options", base + "^{tree}").strip()
+ht = git("rev-parse", "--verify", "--end-of-options", head + "^{tree}").strip()
+head_commit = git("rev-parse", "--verify", "--end-of-options", head + "^{commit}").strip()
+tool_sha = hashlib.sha256(Path(tool).read_bytes()).hexdigest()
+path = Path.home() / ".local/state/red-review/v1" / bt / (ht + ".json")
+try:
+    doc = json.loads(path.read_text())
+except (OSError, ValueError):
+    sys.exit(1)
+if not isinstance(doc, dict):
+    sys.exit(1)
+start, round_number, prior = doc.get("start"), doc.get("round"), doc.get("prior")
+if not isinstance(start, str) or not start or not isinstance(prior, list) or not all(isinstance(x, str) for x in prior):
+    sys.exit(1)
+try:
+    if git("rev-parse", "--verify", "--end-of-options", start + "^{tree}").strip() != start:
+        sys.exit(1)
+    if round_number == 1:
+        if start != bt:
+            sys.exit(1)
+    elif round_number == 2:
+        prev_path = path.with_suffix(".first") if start == ht else path.parent / (start + ".json")
+        prev = json.loads(prev_path.read_text())
+        prev_report = prev.get("report") if isinstance(prev, dict) else None
+        prev_important = prev_report.get("important") if isinstance(prev_report, dict) else None
+        gaps = prev_report.get("gaps") if isinstance(prev_report, dict) else None
+        if not isinstance(gaps, list) or not all(isinstance(x, str) and x.strip() for x in gaps):
+            sys.exit(1)
+        prev_commit = prev.get("head_commit") if isinstance(prev, dict) else None
+        if (not isinstance(prev, dict) or prev.get("round") != 1 or prev.get("status") != "blocked"
+                or prev.get("base") != bt or prev.get("head") != start or prev.get("tool_sha") != tool_sha
+                or prev.get("start") != bt
+                or not isinstance(prev_important, list) or not (prev_important or gaps)
+                or not all(isinstance(x, str) and x.strip() for x in prev_important)
+                or prior != prev_important + ["证据缺口 " + x for x in gaps]
+                or (prev_important and not changed(start, ht)) or not isinstance(prev_commit, str) or not prev_commit):
+            sys.exit(1)
+        prev_tree = git("rev-parse", "--verify", "--end-of-options", prev_commit + "^{tree}").strip()
+        prev_files = changed(bt, start)
+        if prev_tree != start or not prev_files or prev.get("files") != prev_files:
+            sys.exit(1)
+        ancestor = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", prev_commit, head_commit],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12).returncode == 0
+        if not ancestor:
+            sys.exit(1)
+    else:
+        sys.exit(1)
+    files = changed(bt if round_number == 2 and gaps else start, ht)
+    if not files:
+        sys.exit(1)
+except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+    sys.exit(1)
+report = doc.get("report") if isinstance(doc, dict) else None
+ok = (isinstance(doc, dict) and doc.get("status") == "passed" and doc.get("base") == bt
+      and doc.get("head") == ht and doc.get("head_commit") == head_commit
+      and doc.get("files") == files and doc.get("tool_sha") == tool_sha
+      and isinstance(report, dict) and report.get("verdict") == "pass"
+      and report.get("important") == [] and report.get("gaps") == []
+      and isinstance(report.get("resolved"), list) and len(report["resolved"]) == len(prior))
+sys.exit(0 if ok else 1)
+PY
+}
+
 cmd_publish() {
   local task="" message="" consent=""
   while [[ $# -gt 0 ]]; do
@@ -1507,6 +1580,34 @@ cmd_publish() {
       printf '拿到同意后再执行：publish --task %s --user-consent "<用户当时说的原话>"\n' "$task" >&2
       fail "任务 $task 是红区改动，缺少用户放行原话（--user-consent），拒绝发布"
     fi
+    local review_tool review_tmp
+    review_tmp="$(mktemp "${TMPDIR:-/tmp}/trosa-red-review.XXXXXX")"
+    review_tool="$review_tmp"
+    if git -C "$wt" cat-file -e "$publish_base:deploy/cloud/red_review.py" 2>/dev/null; then
+      git -C "$wt" show "$publish_base:deploy/cloud/red_review.py" > "$review_tool" \
+        || { rm -f "$review_tmp"; fail "无法读取基线审查工具"; }
+    else
+      git -C "$wt" show "$head:deploy/cloud/red_review.py" > "$review_tool" \
+        || { rm -f "$review_tmp"; fail "无法读取待发布提交里的审查工具"; }
+    fi
+    [[ -s "$review_tool" ]] || { rm -f "$review_tmp"; fail "红区审查工具为空：$review_tool"; }
+    local review_out
+    if ! review_out="$(python3 -I "$review_tool" check --repo "$wt" --base "$publish_base" --head "$head" 2>&1)"; then
+      printf '%s\n' "$review_out" >&2
+      rm -f "$review_tmp"
+      fail "任务 $task 缺少匹配当前基线和提交的红区审查通过记录"
+    fi
+    if [[ "$review_out" != *"审查通过"* ]]; then
+      printf '%s\n' "$review_out" >&2
+      rm -f "$review_tmp"
+      fail "红区审查工具没有执行检查（未输出“审查通过”）：$review_tool"
+    fi
+    if ! verify_review_record "$wt" "$publish_base" "$head" "$review_tool"; then
+      rm -f "$review_tmp"
+      fail "红区审查记录未通过独立校验（状态/绑定/工具哈希/结论）"
+    fi
+    printf '%s\n' "$review_out"
+    rm -f "$review_tmp"
     printf '已带用户放行原话，继续发布；原话与时间会写进发布证据。\n' >&2
   fi
   if [[ -n "$message" ]]; then

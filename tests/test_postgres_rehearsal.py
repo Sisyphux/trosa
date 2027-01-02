@@ -1117,6 +1117,95 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
             amy_connection.close()
             db.set_db_user('hamid')
 
+    def test_admin_can_transfer_a_disabled_members_customer(self):
+        """管理员可为已停用成员代办转交；普通成员不能指定别人为原负责人。"""
+        import db
+        import trosa_domain
+        from tools.postgres_rehearsal import load_fixture
+
+        load_fixture()
+        module = self._app_module()
+        module.schedule_safety_backup = lambda *_args, **_kwargs: None
+        module.refresh_users_registry()
+        db.set_db_user('amy')
+        amy_connection = db.get_db()
+        try:
+            customer_id = trosa_domain.create_customer(amy_connection, values={
+                'name': 'Admin Handover Customer',
+                'company': 'Admin Handover Co ' + uuid.uuid4().hex[:8],
+                'website': 'https://admin-handover.example',
+            })
+            amy_connection.commit()
+        finally:
+            amy_connection.close()
+            db.set_db_user('hamid')
+        db.set_db_user('kelley')
+        kelley_connection = db.get_db()
+        try:
+            kelley_customer_id = trosa_domain.create_customer(kelley_connection, values={
+                'name': 'Kelley Owned Customer',
+                'company': 'Kelley Owned Co ' + uuid.uuid4().hex[:8],
+                'website': 'https://kelley-owned.example',
+            })
+            kelley_connection.commit()
+        finally:
+            kelley_connection.close()
+            db.set_db_user('hamid')
+        # 原成员已停用：管理员仍能列出并代办转交。
+        self.connection.execute(
+            "UPDATE identity.users SET active=false, status='inactive' WHERE legacy_user_id='amy'")
+        self.connection.commit()
+
+        kelley = module.app.test_client()
+        self.assertEqual(kelley.post('/api/auth/login', json={'user': 'kelley'}).status_code, 200)
+        self.assertEqual(kelley.get('/api/admin/members/amy/customers').status_code, 403)
+        self.assertEqual(
+            kelley.post(f'/api/customers/{customer_id}/transfer',
+                        json={'from_user': 'amy', 'to_user': 'kelley'}).status_code, 403)
+
+        admin = module.app.test_client()
+        self.assertEqual(admin.post('/api/auth/login', json={'user': 'hamid'}).status_code, 200)
+        listed = admin.get('/api/admin/members/amy/customers')
+        self.assertEqual(listed.status_code, 200, listed.get_data(as_text=True))
+        listed_names = [row['name'] for row in listed.get_json()['customers']]
+        self.assertEqual(listed_names, ['Admin Handover Customer'])
+        self.assertNotIn('Kelley Owned Customer', listed_names,
+                         '管理员看某成员客户时只应看到该成员自己的客户')
+        self.assertGreater(int(kelley_customer_id), 0)
+        self.assertNotEqual(
+            admin.get('/api/admin/members/nobody/customers').status_code, 200)
+        self.assertEqual(
+            admin.post(f'/api/customers/{customer_id}/transfer',
+                       json={'from_user': 'amy', 'to_user': 'nobody'}).status_code, 400)
+        self.assertEqual(
+            admin.post(f'/api/customers/{customer_id}/transfer',
+                       json={'from_user': 'amy', 'to_user': 'amy'}).status_code, 400)
+        module.USERS['kelley']['active'] = False
+        try:
+            self.assertEqual(
+                admin.post(f'/api/customers/{customer_id}/transfer',
+                           json={'from_user': 'amy', 'to_user': 'kelley'}).status_code, 400,
+                '目标成员停用后不能再把客户转给他')
+        finally:
+            module.USERS['kelley']['active'] = True
+
+        moved = admin.post(f'/api/customers/{customer_id}/transfer',
+                           json={'from_user': 'amy', 'to_user': 'kelley'})
+        self.assertEqual(moved.status_code, 200, moved.get_data(as_text=True))
+        new_customer_id = int(moved.get_json()['customer_id'])
+        owner = self.connection.execute(
+            '''SELECT 1 FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='kelley' AND legacy_customer_id=?''',
+            (new_customer_id,)).fetchone()
+        self.assertIsNotNone(owner)
+        gone = self.connection.execute(
+            '''SELECT 1 FROM trosa.account_legacy_refs
+                WHERE organization_id=trosa.compat_org_id()
+                  AND legacy_user_id='amy' AND legacy_customer_id=?''',
+            (customer_id,)).fetchone()
+        self.assertIsNone(gone)
+
     def test_attachment_transfer_migration_repairs_prior_transfers_and_replays(self):
         """Rows orphaned by an older transfer are re-keyed; replaying is a no-op."""
         import db
@@ -3836,6 +3925,48 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         ).fetchone()[0]
         self.assertEqual(count, 1)
 
+    def test_merge_open_task_keeps_both_titles_and_content_in_postgres(self):
+        import trosa_domain
+        from tools.postgres_rehearsal import load_fixture
+
+        customer_id = load_fixture()['customer_id']
+        due_on = '2031-05-02'
+        first = trosa_domain.merge_open_task(
+            self.connection, customer_id=customer_id,
+            title='跟进 A', content='跟进 A 细节', reason='原因 A',
+            due_on=due_on, now='2026-09-14 10:00:00',
+        )
+        second = trosa_domain.merge_open_task(
+            self.connection, customer_id=customer_id,
+            title='跟进 B', content='跟进 B 细节', reason='原因 B',
+            due_on=due_on, now='2026-09-14 10:05:00',
+        )
+        self.assertEqual(second, first)
+        row = self.connection.execute(
+            '''SELECT task.title, task.content, task.reason FROM trosa.tasks task
+                 JOIN trosa.legacy_row_refs ref ON ref.target_id=task.id
+                WHERE ref.organization_id=trosa.compat_org_id()
+                  AND ref.legacy_user_id='hamid' AND ref.table_name='reminders'
+                  AND ref.legacy_id=%s''',
+            (first,),
+        ).fetchone()
+        self.assertIn('跟进 A', row['title'])
+        self.assertIn('跟进 B', row['title'])
+        self.assertIn('跟进 A 细节', row['content'])
+        self.assertIn('跟进 B 细节', row['content'])
+        self.assertIn('原因 A', row['reason'])
+        self.assertIn('原因 B', row['reason'])
+        count = self.connection.execute(
+            '''SELECT count(*) FROM trosa.tasks task
+                 JOIN trosa.account_legacy_refs ref ON ref.account_id=task.account_id
+                WHERE ref.organization_id=trosa.compat_org_id()
+                  AND ref.legacy_user_id='hamid' AND ref.legacy_customer_id=%s
+                  AND task.status='open' AND task.task_type='follow_up'
+                  AND trosa.compat_local_date(task.due_at)=%s''',
+            (customer_id, due_on),
+        ).fetchone()[0]
+        self.assertEqual(count, 1)
+
     def test_today_projection_dedupes_same_task_across_customer_aliases(self):
         """One canonical task must not fan out into two Today rows."""
         import trosa_domain
@@ -5106,13 +5237,35 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
         self.assertEqual([row['id'] for row in rows], order)
         self.assertEqual(set(rows[0]), {
             'id', 'company', 'person', 'country', 'timezone', 'timezone_source', 'field', 'source', 'website',
-            'event_date', 'days', 'flags',
+            'event_date', 'days', 'flags', 'created_date', 'first_contact_date',
             'has_contact', 'waiting_reply', 'activity_kind', 'activity_snippet', 'next_task_title',
             'next_task_date', 'next_task_days', 'match',
         })
         self.assertEqual(rows[0]['next_task_title'], 'Ledger PG next step')
         self.assertEqual(rows[0]['next_task_days'], 3)
         self.assertTrue(rows[1]['waiting_reply'])
+        self.assertEqual(rows[0]['created_date'], today.isoformat())
+        self.assertEqual(rows[0]['first_contact_date'], day(1))
+        self.assertEqual(rows[1]['first_contact_date'], day(20))
+        self.assertEqual(rows[2]['first_contact_date'], '')
+
+        # Added-time sorting prefers first contact (replied day 1, waiting day 20)
+        # and falls back to the PostgreSQL created_at for quiet customers (today).
+        added_desc = client.get('/api/customers/ledger?search=Ledger+PG&sort=created_at&order=desc').get_json()
+        self.assertEqual(added_desc['sort'], 'created_at')
+        self.assertEqual(added_desc['order'], 'desc')
+        self.assertFalse(added_desc['ranked'])
+        self.assertEqual([entry[0] for entry in added_desc['index']], [quiet, replied, waiting])
+        expected_segments = []
+        for sort_date in (today.isoformat(), day(1), day(20)):
+            key = sort_date[:7]
+            if expected_segments and expected_segments[-1][0] == key:
+                expected_segments[-1] = (key, expected_segments[-1][1] + 1)
+            else:
+                expected_segments.append((key, 1))
+        self.assertEqual([(s['key'], s['count']) for s in added_desc['segments']], expected_segments)
+        added_asc = client.get('/api/customers/ledger?search=Ledger+PG&sort=created_at&order=asc').get_json()
+        self.assertEqual([entry[0] for entry in added_asc['index']], [waiting, replied, quiet])
 
         # Bounded ids and per-user isolation.
         self.assertEqual(client.get('/api/customers/ledger/rows?ids=' + ','.join(['1'] * 101)).status_code, 400)
@@ -5602,6 +5755,126 @@ class PostgreSQLRehearsalAcceptanceTest(unittest.TestCase):
             if entry.get('reversible')
         }
         self.assertEqual(tested, reversible)
+
+
+    def test_member_followup_thread_owner_and_gateway_scope_on_postgres(self):
+        """Member note/followup threads resolve owner and thread-scoped CRM in PG."""
+        import hashlib
+        import json
+
+        import db
+        import inbox_dialogue as dialogue
+        import trosa_domain
+
+        module = self._app_module()
+        amy = module.app.test_client()
+        self.assertEqual(amy.post('/api/auth/login', json={'user': 'amy'}).status_code, 200)
+        db.set_db_user('amy')
+        amy_connection = db.get_db()
+        try:
+            customer_id = int(trosa_domain.create_customer(amy_connection, values={
+                'name': 'Amy PG Buyer', 'company': 'Amy PG Plastics',
+            }))
+            amy_connection.commit()
+            thread = dialogue.create_thread(
+                amy_connection,
+                payload={'subject': 'followup:2026-12-29', 'title': '今天可能该联系的客户',
+                         'text': '今天这几位客户可能该联系了：\n· Amy PG Plastics'},
+                idempotency_key='pg-member-followup-2026-12-29')['thread']
+            amy_connection.commit()
+        finally:
+            amy_connection.close()
+            db.set_db_user('hamid')
+        replied = amy.post(f"/api/inbox/threads/{thread['id']}/reply", json={
+            'text': '昨天和客户确认了寄送文件地址，今天文件发出', 'seen_revision': thread['revision']})
+        self.assertEqual(replied.status_code, 200, replied.get_data(as_text=True))
+        self.assertEqual(replied.get_json()['thread']['awaiting'], 'sela')
+        token = 'trosa_sela_pg_member_test_token'
+        system = db.get_system_db()
+        try:
+            system.execute(
+                """INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+                   ON CONFLICT (key) DO UPDATE SET value=excluded.value""",
+                ('integration_token:sela:hamid', json.dumps({
+                    'token_sha256': hashlib.sha256(token.encode('utf-8')).hexdigest(),
+                    'enabled': True, 'user': 'hamid',
+                }), '2026-12-30 00:00:00'))
+            system.commit()
+        finally:
+            system.close()
+        service = module.app.test_client()
+        headers = {'Authorization': 'Bearer ' + token}
+        listed = service.get(
+            '/api/integrations/sela/customer-threads?status=open&awaiting=sela&member_threads=1',
+            headers=headers)
+        self.assertEqual(listed.status_code, 200, listed.get_data(as_text=True))
+        rows = listed.get_json()['threads']
+        self.assertEqual([item['id'] for item in rows], [thread['id']])
+        self.assertEqual(rows[0]['owner'], 'amy')
+        read = service.get(f"/api/integrations/sela/threads/{thread['id']}", headers=headers)
+        self.assertEqual(read.status_code, 200, read.get_data(as_text=True))
+        route = service.get(
+            f"/api/integrations/sela/customer-threads/{thread['id']}/model-route", headers=headers)
+        self.assertEqual(route.status_code, 200, route.get_data(as_text=True))
+        self.assertEqual(route.get_json()['owner'], 'amy')
+        thread_headers = {**headers, 'X-Trosa-Thread-Id': thread['id']}
+        self.assertEqual(service.get('/api/gateway/whoami', headers=thread_headers).status_code, 401)
+        progress = service.post(
+            f"/api/integrations/sela/threads/{thread['id']}/progress",
+            json={'text': '正在处理', 'marks': [], 'run_id': 'pg-run-1', 'seq': 1},
+            headers=headers)
+        self.assertEqual(progress.status_code, 200, progress.get_data(as_text=True))
+        who = service.get('/api/gateway/whoami', headers=thread_headers)
+        self.assertEqual(who.status_code, 200, who.get_data(as_text=True))
+        self.assertEqual(who.get_json()['data']['user'], 'amy')
+        self.assertEqual(set(who.get_json()['data']['scopes']), {'crm:read', 'crm:write'})
+        own = service.get('/api/gateway/customers?query=Amy PG', headers=thread_headers)
+        self.assertEqual(own.status_code, 200, own.get_data(as_text=True))
+        self.assertEqual([item['id'] for item in own.get_json()['data']['customers']], [customer_id])
+        other = service.get('/api/gateway/customers?query=Hamid', headers=thread_headers)
+        self.assertEqual(other.status_code, 200, other.get_data(as_text=True))
+        self.assertEqual(other.get_json()['data']['customers'], [])
+        body = {'action': 'record_communication', 'customer_id': customer_id,
+                'payload': {'content': 'PG 成员线程记录沟通', 'type': 'whatsapp',
+                            'direction': 'outbound', 'date': '2026-12-30'}}
+        action_headers = {**thread_headers, 'Idempotency-Key': 'pg-member-followup-comm-1'}
+        written = service.post('/api/gateway/actions', headers=action_headers, json=body)
+        self.assertEqual(written.status_code, 201, written.get_data(as_text=True))
+        action_id = written.get_json()['data']['action']['id']
+        replay = service.post('/api/gateway/actions', headers=action_headers, json=body)
+        self.assertEqual(replay.status_code, 200, replay.get_data(as_text=True))
+        self.assertEqual(replay.get_json()['data']['action']['id'], action_id)
+        db.set_db_user('amy')
+        amy_connection = db.get_db()
+        try:
+            self.assertEqual(amy_connection.execute(
+                'SELECT COUNT(*) FROM follow_up_logs WHERE customer_id=?', (customer_id,)).fetchone()[0], 1)
+        finally:
+            amy_connection.close()
+            db.set_db_user('hamid')
+        # No thread header, a customer thread or a closed thread never gets gateway scope.
+        self.assertEqual(service.get('/api/gateway/whoami', headers=headers).status_code, 401)
+        self.assertEqual(service.get(
+            '/api/gateway/whoami',
+            headers={**headers, 'X-Trosa-Thread-Id': '99999999-9999-4999-8999-999999999999'},
+        ).status_code, 401)
+        bad_id = str(uuid.uuid4())
+        self.connection.execute(
+            """INSERT INTO trosa.inbox_threads
+               (id, legacy_user_id, subject, title, status, awaiting, revision)
+               VALUES (?, '', 'followup:2026-12-30', '坏归属', 'open', 'sela', 1)""",
+            (bad_id,))
+        self.connection.commit()
+        self.assertEqual(service.get(
+            '/api/gateway/whoami', headers={**headers, 'X-Trosa-Thread-Id': bad_id},
+        ).status_code, 401)
+        posted = service.post(f"/api/integrations/sela/threads/{thread['id']}/messages",
+                              json={'text': '已记到客户沟通记录'}, headers=headers)
+        self.assertEqual(posted.status_code, 200, posted.get_data(as_text=True))
+        closed = service.post(f"/api/integrations/sela/threads/{thread['id']}/close",
+                              json={'summary': 'PG 成员线程已处理'}, headers=headers)
+        self.assertEqual(closed.status_code, 200, closed.get_data(as_text=True))
+        self.assertEqual(service.get('/api/gateway/whoami', headers=thread_headers).status_code, 401)
 
 
 if __name__ == "__main__":  # pragma: no cover

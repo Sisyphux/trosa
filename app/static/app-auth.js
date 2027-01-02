@@ -982,7 +982,7 @@ function resetUserScopedState() {
   dialogueWorkbuddyStatusUser = '';
   dialogueWorkbuddyStatusLoading = false;
   dialogueWorkbuddyStatusError = null;
-  dialogueWorkbuddyLogin = { realm: '', url: '', state: '', busy: false, error: '' };
+  dialogueWorkbuddyLogin = { realm: '', url: '', state: '', busy: false, error: '', popupBlocked: false };
   dialogueWorkbuddyPollStarted = 0;
   var searchInput = document.getElementById('dialogueSearchInput');
   if (searchInput) searchInput.value = '';

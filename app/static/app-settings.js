@@ -1273,9 +1273,17 @@ async function loadTeamMembers() {
     var html = (members.length ? '<div class="settings-row team-heading"><span>成员</span><span>状态</span><span>操作</span></div>' : '<p class="settings-help">暂无成员</p>') +
       members.map(function(member) {
         var active = Number(member.active) === 1 || member.active === true;
+        var isSelf = member.username === currentUser.id;
+        var actions = '';
+        if (!isSelf) {
+          actions += '<button class="btn btn-sm" type="button" onclick="openMemberTransfer(\'' + escapeHtml(member.username) + '\')">转交客户</button>';
+        }
+        if (active && !isSelf) {
+          actions += '<button class="btn btn-sm" type="button" onclick="disableTeamMember(\'' + escapeHtml(member.username) + '\')">禁用</button>';
+        }
         return '<div class="settings-row"><span class="label">' + escapeHtml(member.name || member.username) +
-          (member.username === currentUser.id ? '（你）' : '') + '</span><span class="value">' +
-          (active ? '已启用' : '已禁用') + '</span><span>' + (active && member.username !== currentUser.id ? ' <button class="btn btn-sm" type="button" onclick="disableTeamMember(\'' + escapeHtml(member.username) + '\')">禁用</button>' : '') + '</span></div>';
+          (isSelf ? '（你）' : '') + '</span><span class="value">' +
+          (active ? '已启用' : '已禁用') + '</span><span class="team-actions">' + actions + '</span></div>';
       }).join('');
     try {
       var invData = await api('/api/team/invitations');
@@ -1363,6 +1371,115 @@ async function disableTeamMember(username) {
     showToast('成员账号已禁用', 'success');
     loadTeamMembers();
   } catch (error) { showToast(error.message || '禁用失败', 'error'); }
+}
+
+// 管理员代成员把名下客户转交给另一位同事。只调用既有转交接口，附带原负责人。
+// seq 标记当前这一份列表，busy 标记正在逐个提交（期间禁止关闭/重开弹窗，避免两批并发）。
+var _memberTransfer = { fromUser: '', customers: [], seq: 0, busy: false };
+
+async function openMemberTransfer(username) {
+  if (_memberTransfer.busy) return;
+  var seq = ++_memberTransfer.seq;
+  _memberTransfer.fromUser = username;
+  _memberTransfer.customers = [];
+  var title = document.getElementById('memberTransferTitle');
+  var list = document.getElementById('memberTransferList');
+  var target = document.getElementById('memberTransferTarget');
+  var submit = document.getElementById('memberTransferSubmit');
+  if (!title || !list || !target || !submit) return;
+  title.textContent = '转交 ' + username + ' 的客户';
+  submit.disabled = true;
+  list.innerHTML = waitHtml('正在读取客户…', 'inline');
+  target.innerHTML = '<option value="">正在读取成员…</option>';
+  openModal('memberTransferModal');
+  try {
+    var results = await Promise.all([
+      api('/api/admin/members/' + encodeURIComponent(username) + '/customers'),
+      api('/api/auth/users')
+    ]);
+    if (_memberTransfer.seq !== seq) return;
+    var customers = (results[0] && results[0].customers) || [];
+    var members = ((results[1] && results[1].users) || []).filter(function(user) {
+      return user && user.id && user.id !== username;
+    });
+    _memberTransfer.customers = customers;
+    target.innerHTML = members.length
+      ? members.map(function(user) {
+          return '<option value="' + escapeHtml(user.id) + '">' + escapeHtml(user.name || user.id) + '</option>';
+        }).join('')
+      : '<option value="">没有可选的同事</option>';
+    if (!customers.length) {
+      list.innerHTML = '<p class="transfer-empty">名下没有客户</p>';
+      return;
+    }
+    list.innerHTML = customers.map(function(customer, index) {
+      var meta = [];
+      if (customer.country) meta.push(customer.country);
+      if (customer.last_contact) meta.push('联系 ' + customer.last_contact);
+      if (Number(customer.open_tasks)) meta.push('待办 ' + customer.open_tasks);
+      return '<label class="transfer-customer-row">' +
+        '<input type="checkbox" class="table-checkbox" data-transfer-customer="' + index + '" checked>' +
+        '<span class="transfer-customer-name">' + escapeHtml(customer.name || customer.company || ('#' + customer.id)) + '</span>' +
+        '<span class="transfer-customer-meta">' + escapeHtml(meta.join(' · ')) + '</span>' +
+        '</label>';
+    }).join('');
+    submit.disabled = !members.length;
+  } catch (error) {
+    if (_memberTransfer.seq !== seq) return;
+    list.innerHTML = '<p role="alert">' + escapeHtml(error.message || '读取失败') + '</p>';
+    target.innerHTML = '';
+  }
+}
+
+async function submitMemberTransfer() {
+  if (_memberTransfer.busy) return;
+  var fromUser = _memberTransfer.fromUser;
+  var seq = _memberTransfer.seq;
+  /** @type {HTMLSelectElement | null} */
+  var target = /** @type {HTMLSelectElement | null} */ (document.getElementById('memberTransferTarget'));
+  var toUser = target ? target.value : '';
+  var checked = Array.prototype.slice.call(
+    document.querySelectorAll('#memberTransferList input[data-transfer-customer]:checked'));
+  if (!fromUser || !toUser) return;
+  if (!checked.length) { showToast('请先选择要转交的客户', 'warning'); return; }
+  var ids = checked.map(function(box) {
+    return Number(_memberTransfer.customers[Number(box.dataset.transferCustomer)].id);
+  });
+  var targetName = target.options[target.selectedIndex] ? target.options[target.selectedIndex].textContent : toUser;
+  var confirmed = await showAppConfirm({
+    title: '转交客户',
+    message: '把 ' + fromUser + ' 的 ' + ids.length + ' 个客户转交给 ' + targetName + '？客户、联系人、沟通、待办和附件会一起转移，原编号不再有效。',
+    submitLabel: '转交'
+  });
+  // 确认期间弹窗可能被重开：只执行仍在屏幕上的这一份列表。
+  if (!confirmed || _memberTransfer.seq !== seq || _memberTransfer.busy) return;
+  _memberTransfer.busy = true;
+  var submit = document.getElementById('memberTransferSubmit');
+  if (submit) submit.disabled = true;
+  var done = 0;
+  var failed = [];
+  try {
+    for (var i = 0; i < ids.length; i++) {
+      try {
+        await api('/api/customers/' + ids[i] + '/transfer', {
+          method: 'POST',
+          body: JSON.stringify({ from_user: fromUser, to_user: toUser })
+        });
+        done++;
+      } catch (error) {
+        failed.push('#' + ids[i] + '：' + (error.message || '失败'));
+      }
+    }
+  } finally {
+    _memberTransfer.busy = false;
+  }
+  closeModal('memberTransferModal', true);
+  if (failed.length) {
+    showToast('已转交 ' + done + ' 个，' + failed.length + ' 个失败：' + failed.join('；'), 'error');
+  } else {
+    showToast('已转交 ' + done + ' 个客户', 'success');
+  }
+  loadTeamMembers();
 }
 
 function uploadExcel() {

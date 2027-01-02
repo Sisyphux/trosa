@@ -23,14 +23,12 @@
 
 ## 门禁与发布
 
-- 隔离区：`deploy/cloud/agent-worktree.sh start --task <id> --owner <name> --goal "..." --scope "..."`。
+- 隔离区：`deploy/cloud/agent-worktree.sh start --task <id> --fetch-base --owner <name> --goal "..." --scope "..."`。
 - 开发期：`deploy/cloud/agent-worktree.sh test --task <id>` 自动分档：
   - `fast`：只改 `docs/`、`design/`、`tests/`、`tools/` 或 `*.md` → 语法检查 + 5 个秒级测试文件。
   - `full`：改到运行时代码 → 1500+ 个 Python 用例（默认 8 路并行）+ PostgreSQL 演练 +
     Chromium 页面验收 + 扩展回归，实测约 1.5–2 分钟。
-- 发布：`deploy/cloud/agent-worktree.sh publish --task <id>`；T2 必须带
-  `--user-consent "<用户原话>"`，并先给用户白话摘要 + 独立审查（最多 2 轮）。
-- 多个小任务可攒批：`deploy/cloud/auto-publish.sh --commit <sha> --commit <sha>` 只跑一次门禁。
+- 交付按 `~/Workspace/资料/双项目协作.md`。在任务区执行 `python3 ~/Workspace/资料/delivery.py trosa plan`，审查变化后执行普通 `ship` 或红区 `check`。T2 独立审查通过并获本次明确同意才发布。由入口复用门禁、调用发布器并核对健康。
 - 长命令（>60 秒）用后台执行 + `waitFor`，不要用短 bash 循环轮询。
 
 ## 本地预览（改 UI 时先看效果，再跑门禁）

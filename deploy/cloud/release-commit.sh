@@ -60,6 +60,7 @@ RELEASE_COMMITS=()
 REL_DIR=""
 MAIN_ROOT=""
 ENV_FILE=""
+REVIEW_TOOL_TMP=""
 
 usage() {
   cat <<'EOF'
@@ -237,9 +238,85 @@ if [[ "${TRADE_OS_RELEASE_DRIVER_MAIN:-0}" != "1" ]]; then
     "$run_step_guard_label" "$TARGET_BRANCH"
 fi
 
+verify_review_record() {
+  local repo=$1 base=$2 head=$3 tool=$4
+  python3 -I - "$repo" "$base" "$head" "$tool" <<'PY'
+import hashlib, json, subprocess, sys
+from pathlib import Path
+repo, base, head, tool = sys.argv[1:5]
+def git(*args):
+    return subprocess.check_output(["git", "-C", repo, *args], timeout=12).decode()
+def changed(start, finish):
+    return [p for p in git("diff", "--no-renames", "--name-only", "-z", start, finish, "--", ".", ":(exclude)tests").rstrip("\0").split("\0") if p]
+bt = git("rev-parse", "--verify", "--end-of-options", base + "^{tree}").strip()
+ht = git("rev-parse", "--verify", "--end-of-options", head + "^{tree}").strip()
+head_commit = git("rev-parse", "--verify", "--end-of-options", head + "^{commit}").strip()
+tool_sha = hashlib.sha256(Path(tool).read_bytes()).hexdigest()
+path = Path.home() / ".local/state/red-review/v1" / bt / (ht + ".json")
+try:
+    doc = json.loads(path.read_text())
+except (OSError, ValueError):
+    sys.exit(1)
+if not isinstance(doc, dict):
+    sys.exit(1)
+start, round_number, prior = doc.get("start"), doc.get("round"), doc.get("prior")
+if not isinstance(start, str) or not start or not isinstance(prior, list) or not all(isinstance(x, str) for x in prior):
+    sys.exit(1)
+try:
+    if git("rev-parse", "--verify", "--end-of-options", start + "^{tree}").strip() != start:
+        sys.exit(1)
+    if round_number == 1:
+        if start != bt:
+            sys.exit(1)
+    elif round_number == 2:
+        prev_path = path.with_suffix(".first") if start == ht else path.parent / (start + ".json")
+        prev = json.loads(prev_path.read_text())
+        prev_report = prev.get("report") if isinstance(prev, dict) else None
+        prev_important = prev_report.get("important") if isinstance(prev_report, dict) else None
+        gaps = prev_report.get("gaps") if isinstance(prev_report, dict) else None
+        if not isinstance(gaps, list) or not all(isinstance(x, str) and x.strip() for x in gaps):
+            sys.exit(1)
+        prev_commit = prev.get("head_commit") if isinstance(prev, dict) else None
+        if (not isinstance(prev, dict) or prev.get("round") != 1 or prev.get("status") != "blocked"
+                or prev.get("base") != bt or prev.get("head") != start or prev.get("tool_sha") != tool_sha
+                or prev.get("start") != bt
+                or not isinstance(prev_important, list) or not (prev_important or gaps)
+                or not all(isinstance(x, str) and x.strip() for x in prev_important)
+                or prior != prev_important + ["证据缺口 " + x for x in gaps]
+                or (prev_important and not changed(start, ht)) or not isinstance(prev_commit, str) or not prev_commit):
+            sys.exit(1)
+        prev_tree = git("rev-parse", "--verify", "--end-of-options", prev_commit + "^{tree}").strip()
+        prev_files = changed(bt, start)
+        if prev_tree != start or not prev_files or prev.get("files") != prev_files:
+            sys.exit(1)
+        ancestor = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", prev_commit, head_commit],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12).returncode == 0
+        if not ancestor:
+            sys.exit(1)
+    else:
+        sys.exit(1)
+    files = changed(bt if round_number == 2 and gaps else start, ht)
+    if not files:
+        sys.exit(1)
+except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+    sys.exit(1)
+report = doc.get("report") if isinstance(doc, dict) else None
+ok = (isinstance(doc, dict) and doc.get("status") == "passed" and doc.get("base") == bt
+      and doc.get("head") == ht and doc.get("head_commit") == head_commit
+      and doc.get("files") == files and doc.get("tool_sha") == tool_sha
+      and isinstance(report, dict) and report.get("verdict") == "pass"
+      and report.get("important") == [] and report.get("gaps") == []
+      and isinstance(report.get("resolved"), list) and len(report["resolved"]) == len(prior))
+sys.exit(0 if ok else 1)
+PY
+}
+
 cleanup() {
   local status=$?
   trap - EXIT
+  if [[ -n "${REVIEW_TOOL_TMP:-}" ]]; then
+    rm -f -- "$REVIEW_TOOL_TMP"
+  fi
   if [[ -n "$REL_DIR" && -d "$REL_DIR" ]]; then
     cd "$SOURCE_DIR" 2>/dev/null || true
     git -C "$SOURCE_DIR" worktree remove --force -- "$REL_DIR" >/dev/null 2>&1 \
@@ -461,6 +538,11 @@ printf '\n==> 应用 %s 个 commit 到 %s\n' "${#RELEASE_COMMITS[@]}" "${BASE_SH
 cd "$REL_DIR"
 for sha in "${RELEASE_COMMITS[@]}"; do
   printf '  cherry-pick %s\n' "${sha:0:9}"
+  # Keep the reviewed commit identity when the task is already based on main.
+  if [[ "$(git rev-parse "$sha^")" == "$(git rev-parse HEAD)" ]]; then
+    git merge --ff-only --quiet "$sha" || fail '无法快进到已审查提交'
+    continue
+  fi
   if git cherry-pick -x "$sha" >/dev/null 2>&1; then
     continue
   fi
@@ -506,6 +588,37 @@ if [[ "$DRIVER_TIER" == T2 || "$CANDIDATE_TIER" == T2 ]]; then
     printf '红区改动：正式发布会要求 --user-consent "<用户当时说的原话>"（dry-run 不拦）。\n' >&2
   else
     fail '本 release 命中红区（REVIEW.md 的 redzone 清单）；先给用户白话摘要并拿到同意，再用 --user-consent "<用户原话>" 重跑'
+  fi
+fi
+
+# 红区审查必须覆盖实际发布候选；缺少工具或证据均拒绝正式发布。
+# 校验优先用线上基线里的审查工具，基线还没有工具（首次上线）才用候选自带的版本。
+if [[ "$DRY_RUN" != 1 && ( "$DRIVER_TIER" == T2 || "$CANDIDATE_TIER" == T2 ) ]]; then
+  [[ -n "$BASE_SHA" && -n "$RELEASE_SHA" ]] || fail '无法确定发布基线或候选提交，不能验证红区审查'
+  BASE_TREE="$(git -C "$REL_DIR" rev-parse --verify --quiet "$BASE_SHA^{tree}" || true)"
+  RELEASE_TREE="$(git -C "$REL_DIR" rev-parse --verify --quiet "$RELEASE_SHA^{tree}" || true)"
+  [[ -n "$BASE_TREE" && -n "$RELEASE_TREE" ]] || fail '无法解析发布基线或候选提交的 tree，不能验证红区审查'
+  if [[ "$BASE_TREE" == "$RELEASE_TREE" ]]; then
+    printf '线上已是同一份代码，无需重复审查\n'
+  else
+    REVIEW_TOOL_TMP="$(mktemp "${TMPDIR:-/tmp}/trosa-red-review.XXXXXX")"
+    if git -C "$REL_DIR" cat-file -e "$BASE_SHA:deploy/cloud/red_review.py" 2>/dev/null; then
+      git -C "$REL_DIR" show "$BASE_SHA:deploy/cloud/red_review.py" > "$REVIEW_TOOL_TMP" || fail "无法读取基线审查工具"
+    else
+      git -C "$REL_DIR" show "$RELEASE_SHA:deploy/cloud/red_review.py" > "$REVIEW_TOOL_TMP" || fail "无法读取候选提交里的审查工具"
+    fi
+    REVIEW_TOOL="$REVIEW_TOOL_TMP"
+    [[ -s "$REVIEW_TOOL" ]] || fail "红区审查工具为空：$REVIEW_TOOL"
+    printf '\n==> 校验红区独立审查证据\n'
+    REVIEW_OUT="$(python3 -I "$REVIEW_TOOL" check --repo "$REL_DIR" --base "$BASE_SHA" --head "$RELEASE_SHA" 2>&1)" \
+      || { printf '%s\n' "$REVIEW_OUT" >&2; fail '红区审查未通过或无法验证'; }
+    if [[ "$REVIEW_OUT" != *"审查通过"* ]]; then
+      printf '%s\n' "$REVIEW_OUT" >&2
+      fail "红区审查工具没有执行检查（未输出“审查通过”）：$REVIEW_TOOL"
+    fi
+    verify_review_record "$REL_DIR" "$BASE_SHA" "$RELEASE_SHA" "$REVIEW_TOOL" \
+      || fail '红区审查记录未通过独立校验（状态/绑定/工具哈希/结论）'
+    printf '%s\n' "$REVIEW_OUT"
   fi
 fi
 
@@ -624,6 +737,7 @@ if [[ "$DRY_RUN" == 1 ]]; then
   exit 0
 fi
 
+
 run_step '发布前 ECS 状态' check_cloud_status
 
 # 数据库敏感改动的安全要求不变：发布前必须有可靠、已校验、可恢复的备份。
@@ -640,11 +754,34 @@ if [[ "$DB_SENSITIVE" == 1 ]]; then
   fi
 fi
 
-# 推送是必须的一步：服务器按 commit SHA 从 GitHub 公开归档下载，本地存在不等于
-# 远端可达。--force-with-lease 固定期望的远端值，防止覆盖并发发布。
-run_step "推送 release commit 到 GitHub $TARGET_BRANCH" \
-  git push --quiet origin "HEAD:refs/heads/$TARGET_BRANCH" \
-  "--force-with-lease=refs/heads/$TARGET_BRANCH:$BASE_SHA"
+# 服务器按提交号下载归档，先确认远端收到已审查的提交。
+# Only push a pinned fast-forward from the reviewed baseline.
+[[ "${EXPECTED_BASE:-$BASE_SHA}" == "$BASE_SHA" && "${EXPECTED_TREE:-$GATE_TREE}" == "$GATE_TREE" &&
+   -n "$GATE_TREE" && "$(git rev-parse "$RELEASE_SHA^{tree}")" == "$GATE_TREE" ]] || fail '发布内容与批准范围不同'
+git merge-base --is-ancestor "$BASE_SHA" "$RELEASE_SHA" || fail '拒绝非快进发布'
+[[ "$(git ls-remote --exit-code origin "refs/heads/$TARGET_BRANCH" | cut -f1)" == "$BASE_SHA" ]] || fail '推送前基线改变'
+# Git advertises the old OID to pre-push and checks it again in the ref transaction.
+push_pinned_release() (
+  local hooks previous
+  hooks="$(mktemp -d "${TMPDIR:-/tmp}/trosa-push.XXXXXX")" || exit 1
+  trap 'rm -f -- "$hooks/pre-push"; rmdir -- "$hooks"' EXIT
+  previous="$(git rev-parse --path-format=absolute --git-path hooks/pre-push)" || exit 1
+  cat > "$hooks/pre-push" <<'HOOK' || exit 1
+#!/bin/sh
+set -eu
+read -r src new dst old || exit 1
+[ "$dst" = "$PIN_REF" ] && [ "$old" = "$PIN_BASE" ] && [ "$new" = "$PIN_HEAD" ] || exit 1
+if read -r extra; then exit 1; fi
+if [ -x "$PIN_PREVIOUS" ]; then
+  printf '%s %s %s %s\n' "$src" "$new" "$dst" "$old" | "$PIN_PREVIOUS" "$@"
+fi
+HOOK
+  chmod 700 "$hooks/pre-push" || exit 1
+  export PIN_REF="refs/heads/$TARGET_BRANCH" PIN_BASE="$BASE_SHA" PIN_HEAD="$RELEASE_SHA" PIN_PREVIOUS="$previous"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$hooks" \
+    git push --quiet origin "$RELEASE_SHA:refs/heads/$TARGET_BRANCH"
+)
+run_step "推送 release commit 到 GitHub $TARGET_BRANCH" push_pinned_release
 remote_after="$(git ls-remote origin "refs/heads/$TARGET_BRANCH" | awk 'NR == 1 {print $1}')"
 [[ "$remote_after" == "$RELEASE_SHA" ]] \
   || fail "GitHub $TARGET_BRANCH 未确认到本次 release commit：期望 ${RELEASE_SHA}，实际 ${remote_after:-（空）}"

@@ -143,6 +143,7 @@ from trosa_domain import (
     update_contact as _update_contact,
     update_outreach_message as _update_outreach_message,
     merge_open_task as _merge_open_task,
+    merge_task_text as _merge_task_text,
     human_owned_customer_ids as _human_owned_customer_ids,
     customer_relationship_facts as _customer_relationship_facts,
     record_external_interaction as _record_interaction,
@@ -540,12 +541,13 @@ def _sela_path_thread_id(path):
 
 
 def _sela_service_request_owner():
-    """Owner of the customer thread named by this Sela service request.
+    """Owner of the member dialogue thread named by this Sela service request.
 
-    Ordinary Sela automation routes remain Hamid-only.  Only customer-dialogue
-    routes and the generic thread read/message/progress routes for a customer
-    thread switch the request to the thread's own member; the caller cannot
-    supply a username.  Anything unknown stays on the Hamid default.
+    Ordinary Sela automation routes remain Hamid-only.  Only member dialogue
+    routes (customer dialogue, human-opened note or daily follow-up thread)
+    and the generic thread routes for one switch the request to the thread's
+    own member; the caller cannot supply a username.  Anything unknown stays on
+    the Hamid default.
     """
     thread_id = _sela_path_thread_id(request.path)
     if not thread_id:
@@ -556,16 +558,29 @@ def _sela_service_request_owner():
     owner = str(info.get('owner') or '')
     if owner not in USERS:
         return ''
-    if not _dialogue.is_customer_thread_identity(info.get('subject'), info.get('title')):
+    subject, title = info.get('subject'), info.get('title')
+    if _dialogue.is_customer_thread_identity(subject, title):
+        return owner
+    if not (_dialogue.is_note_subject(subject) or _dialogue.is_followup_subject(subject)):
         return ''
-    return owner
+    if info.get('status') == 'open' and info.get('awaiting') == 'sela':
+        return owner
+    # A post already revoked the CRM lease. Only finish that recent reply.
+    if _recent_member_timestamp(info.get('reply_at')):
+        if request.endpoint in {'sela_integration_get_thread', 'sela_integration_close_thread'}:
+            return owner
+        if request.endpoint == 'sela_integration_thread_progress':
+            payload = request.get_json(silent=True)
+            if isinstance(payload, dict) and payload.get('clear') is True:
+                return owner
+    return ''
 
 
 def _sela_service_integration_user():
     """Authenticate the non-interactive Sela service credential.
 
     It can access only the allowlisted, ordinary customer-operation routes.
-    Ordinary automation is mapped to Hamid server-side; customer-dialogue
+    Ordinary automation is mapped to Hamid server-side; member dialogue
     routes are mapped to the owner stored on that thread (never a request
     header).  It cannot reach users, roles, tokens, system configuration,
     backup, or destructive administration.
@@ -575,6 +590,67 @@ def _sela_service_integration_user():
     if not _integration_token_matches(_sela_service_integration_record()):
         return ''
     return _sela_service_request_owner() or 'hamid'
+
+
+MEMBER_THREAD_LEASE_SECONDS = 600
+
+
+def _member_thread_lease_active(info):
+    """True while Sela holds a live run lease (recent progress heartbeat) for this thread."""
+    return _recent_member_timestamp((info or {}).get('progress_at'))
+
+
+def _recent_member_timestamp(value):
+    raw = str(value or '').strip()
+    if not raw:
+        return False
+    moment = None
+    for parser in (lambda value: datetime.strptime(value, '%Y-%m-%dT%H:%M:%SZ'),
+                   datetime.fromisoformat):
+        try:
+            moment = parser(raw)
+            break
+        except (TypeError, ValueError):
+            continue
+    if moment is None:
+        return False
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    age = (datetime.now(timezone.utc) - moment).total_seconds()
+    return 0 <= age <= MEMBER_THREAD_LEASE_SECONDS
+
+
+def _sela_thread_gateway_principal():
+    """Gateway scope for one member's own assistant thread (note: / followup:).
+
+    Sela's service credential may read and write the member's CRM records only
+    while that member's open thread is waiting for Sela (``awaiting=sela``) and
+    Sela holds a live run lease (progress heartbeat within the lease window).
+    The thread id comes from ``X-Trosa-Thread-Id``; customer threads, idle
+    threads, stale/crashed runs and closed threads never get this scope.
+    """
+    if not request.path.startswith('/api/gateway/'):
+        return None
+    thread_id = str(request.headers.get('X-Trosa-Thread-Id') or '').strip()
+    if not thread_id:
+        return None
+    if not _integration_token_matches(_sela_service_integration_record()):
+        return None
+    info = _dialogue.thread_owner_info(thread_id)
+    if not info:
+        return None
+    owner = str(info.get('owner') or '')
+    subject = info.get('subject')
+    if owner not in USERS or str(info.get('status') or '') != 'open':
+        return None
+    if str(info.get('awaiting') or '') != 'sela':
+        return None
+    if not (_dialogue.is_note_subject(subject) or _dialogue.is_followup_subject(subject)):
+        return None
+    if not _member_thread_lease_active(info):
+        return None
+    return {'id': 'sela-thread', 'user': owner, 'scopes': frozenset({'crm:read', 'crm:write'}),
+            'expires_at': '', 'created_at': '', 'label': 'sela-thread'}
 
 
 def _agent_gateway_token_expiry(days):
@@ -1019,6 +1095,8 @@ def before_request():
         session.clear()
         user = ''
     gateway_principal = _agent_gateway_principal() if not user else None
+    if not gateway_principal and not user:
+        gateway_principal = _sela_thread_gateway_principal()
     integration_user = _sela_service_integration_user() if not user and not gateway_principal else ''
     if gateway_principal:
         set_db_user(gateway_principal['user'])
@@ -9178,7 +9256,9 @@ def sela_integration_close_thread(thread_id):
         key = _dialogue_idempotency_key(payload)
         conn.execute('BEGIN IMMEDIATE')
         body = _dialogue.close_thread(conn, thread_id=thread_id, payload=payload,
-                                      idempotency_key=key, closed_by='sela')
+                                      idempotency_key=key, closed_by='sela',
+                                      require_member_reply=(getattr(g, 'sela_service', False)
+                                                            and g.current_user != 'hamid'))
         conn.commit()
         return jsonify(body)
     except _dialogue.DialogueError as error:
@@ -10215,7 +10295,7 @@ def inbox_customer_thread_memory(thread_id):
 @app.route('/api/integrations/sela/customer-threads', methods=['GET'])
 @login_required
 def sela_customer_threads_list():
-    """Sela-only queue of customer threads across active members, with owner."""
+    """Sela-only queue of member dialogue threads across active members, with owner."""
     if not getattr(g, 'sela_service', False):
         return jsonify({'error': {'code': 'not_found', 'message': '接口不存在'}}), 404
     try:
@@ -10224,6 +10304,8 @@ def sela_customer_threads_list():
             status=request.args.get('status') or 'open',
             limit=request.args.get('limit') or 200,
             members_only=str(request.args.get('members_only') or '').lower() in ('1', 'true', 'yes'),
+            member_threads=str(request.args.get('member_threads') or '').lower() in ('1', 'true', 'yes'),
+            member_only=str(request.args.get('member_only') or '').lower() in ('1', 'true', 'yes'),
         )
         return jsonify(body)
     except _dialogue.DialogueError as error:
@@ -10235,12 +10317,11 @@ def sela_customer_threads_list():
 @app.route('/api/integrations/sela/customer-threads/<thread_id>/model-route', methods=['GET'])
 @login_required
 def sela_customer_thread_model_route(thread_id):
-    """Sela-only model route for one customer or human-opened note thread.
+    """Sela-only model route for one customer, note or follow-up thread.
 
-    Customer threads are owner-resolved by before_request; a human-opened
-    ``note:`` thread stays on the caller's (Hamid's) scope, like ordinary
-    Inbox notes.  Every such conversation runs on the member's own WorkBuddy
-    model, so the runner asks for the route before replying.
+    Member dialogue threads are owner-resolved by before_request; every such
+    conversation runs on the member's own WorkBuddy model, so the runner asks
+    for the route before replying.
     """
     if not getattr(g, 'sela_service', False):
         return jsonify({'error': {'code': 'not_found', 'message': '接口不存在'}}), 404
@@ -10249,7 +10330,8 @@ def sela_customer_thread_model_route(thread_id):
         row = _dialogue._thread_row(conn, thread_id)
         if not row:
             raise _dialogue.DialogueError('not_found', '对话不存在', 404)
-        if not _dialogue.is_note_subject(row['subject']):
+        if not (_dialogue.is_note_subject(row['subject'])
+                or _dialogue.is_followup_subject(row['subject'])):
             _customer_ai_thread(conn, thread_id)
         owner = _dialogue.scope_user()
     except _dialogue.DialogueError as error:
@@ -10826,8 +10908,9 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
             due_date = _normalize_required_date(final_payload.get('due_date'), '待办日期')
             if not title:
                 raise CrmWriteError('待办必须填写明确动作')
-            data = {'title': title, 'due_date': due_date,
-                    'reason': str(final_payload.get('reason') or '')}
+            target_task_id = _normalize_positive_id(final_payload.get('task_id'), '待办编号')
+            reason = str(final_payload.get('reason') or '').strip()
+            data = {'title': title, 'due_date': due_date, 'reason': reason}
             def before_commit_task(db_conn, cursor, result):
                 before = _dialogue.get_customer_suggestion(
                     db_conn, thread_id=thread_id, customer_id=customer_id,
@@ -10848,7 +10931,18 @@ def inbox_customer_suggestion_decision(thread_id, suggestion_id):
                 _dialogue.set_customer_audit_after(
                     db_conn, thread_id=thread_id, operation=operation,
                     idempotency_key=key, after=body)
-            result = create_customer_follow_up_task(customer_id, data, before_commit=before_commit_task)
+            if target_task_id is not None:
+                # A reschedule suggestion names the open task it replaces, so
+                # confirming moves that task (and its overdue entry leaves Today)
+                # instead of leaving a stale duplicate beside a new task.
+                update = {'title': title, 'remind_date': due_date}
+                if reason:
+                    update['reason'] = reason
+                result = update_customer_follow_up_task(
+                    target_task_id, update, before_commit=before_commit_task,
+                    expected_customer_id=customer_id, merge_reason=True)
+            else:
+                result = create_customer_follow_up_task(customer_id, data, before_commit=before_commit_task)
             read_conn = get_db()
             try:
                 confirmed = _dialogue.get_customer_suggestion(
@@ -15453,6 +15547,7 @@ def _get_customers_postgres(conn, *, cleaned_search, search_tokens, business_sta
         customer['data_quality_issues'] = [gap['label'] for gap in gaps]
         customer['waiting_reply'] = fact['waiting_reply']
         customer['latest_communication_date'] = fact['latest_communication_date']
+        customer['first_contact_date'] = fact.get('first_contact_date') or ''
         customer['latest_activity'] = fact['latest_activity']
         last_value = customer.get('last_contact') or fact['latest_email_date'] or customer.get('created_at') or ''
         try:
@@ -15834,6 +15929,7 @@ def _customer_list_payload(args, only_ids=None):
             cust['data_quality_issues'] = [gap['label'] for gap in information_gaps]
             cust['waiting_reply'] = canonical['waiting_reply']
             cust['latest_communication_date'] = canonical['latest_communication_date']
+            cust['first_contact_date'] = canonical.get('first_contact_date') or ''
             cust['latest_activity'] = canonical['latest_activity']
             last_value = cust.get('last_contact') or canonical['latest_email_date'] or cust.get('created_at') or ''
             try:
@@ -15927,6 +16023,7 @@ def _customer_list_payload(args, only_ids=None):
 # user is looking at.  Nothing here writes or adds a second definition of the
 # dynamic views.
 _LEDGER_VIEWS = ('all', 'uncontacted', 'communicated', 'waiting', 'silent', 'no_next')
+_LEDGER_SORTS = ('recent', 'created_at')
 _LEDGER_FILTER_ARGS = ('search', 'business_stage', 'level', 'country', 'business_role', 'field',
                        'has_judgment', 'next_state', 'source', 'last_from', 'last_to', 'tag',
                        'days_min', 'days_max')
@@ -15936,6 +16033,7 @@ _LEDGER_SEGMENTS = (
     ('month', '本月', 8, 30), ('quarter', '一至三个月', 31, 90), ('older', '更早', 91, None),
 )
 _LEDGER_NO_EVENT_SEGMENT = ('none', '尚无记录')
+_LEDGER_ADDED_NO_DATE_SEGMENT = ('none', '无添加时间')
 # Bit flags carried by the ruler index: what the tick length expresses.
 LEDGER_FLAG_OVERDUE, LEDGER_FLAG_NO_NEXT, LEDGER_FLAG_WAITING, LEDGER_FLAG_SILENT, LEDGER_FLAG_CONTACT = 1, 2, 4, 8, 16
 _LEDGER_ROWS_MAX = 100
@@ -15952,6 +16050,43 @@ def _ledger_event_date(customer):
     return max(dates) if dates else ''
 
 
+def _ledger_created_moment(customer):
+    """Customer-added moment as a naive Asia/Shanghai datetime, or None.
+
+    SQLite keeps local ``YYYY-MM-DD HH:MM:SS`` text while PostgreSQL returns a
+    timestamptz (or its RFC 2822 JSON form); both collapse to the same calendar
+    day the ledger groups by.
+    """
+    value = customer.get('created_at')
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, date):
+        moment = datetime.combine(value, datetime.min.time())
+    else:
+        raw = str(value or '').strip()
+        if not raw:
+            return None
+        moment = None
+        try:
+            moment = datetime.fromisoformat(raw.replace('Z', '+00:00'))
+        except ValueError:
+            try:
+                moment = parsedate_to_datetime(raw)
+            except (TypeError, ValueError, OverflowError):
+                moment = None
+        if moment is None:
+            match = re.search(r'\d{4}-\d{2}-\d{2}', raw)
+            if not match:
+                return None
+            try:
+                moment = datetime.strptime(match.group(0), '%Y-%m-%d')
+            except ValueError:
+                return None
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(_CALENDAR_TZ).replace(tzinfo=None)
+    return moment
+
+
 _LEDGER_SEARCH_SEGMENT = ('search', '最相关')
 
 
@@ -15964,6 +16099,25 @@ def _ledger_segment_for(days):
     return _LEDGER_SEGMENTS[-1][:2]
 
 
+def _ledger_added_segment_for(sort_date):
+    """Year-month bucket for added-time sorting (2026.12), or 无添加时间."""
+    if not sort_date:
+        return _LEDGER_ADDED_NO_DATE_SEGMENT
+    year_month = sort_date[:7]
+    return year_month, year_month.replace('-', '.')
+
+
+def _ledger_first_contact_date(customer):
+    raw = str(customer.get('first_contact_date') or '')[:10]
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', raw):
+        return ''
+    try:
+        datetime.strptime(raw, '%Y-%m-%d')
+    except ValueError:
+        return ''
+    return raw
+
+
 def _ledger_facts(customer, today):
     """Small read-only projection of one enriched list row."""
     event_date = _ledger_event_date(customer)
@@ -15973,6 +16127,10 @@ def _ledger_facts(customer, today):
             days = max(0, (today - datetime.strptime(event_date, '%Y-%m-%d').date()).days)
         except ValueError:
             days = None
+    created_moment = _ledger_created_moment(customer)
+    created_date = created_moment.date().isoformat() if created_moment else ''
+    first_contact_date = _ledger_first_contact_date(customer)
+    sort_date = first_contact_date or created_date
     next_date = str(customer.get('next_task_date') or '')[:10]
     silent_threshold = customer.get('silent_threshold')
     since_contact = customer.get('days_since_contact')
@@ -15988,7 +16146,9 @@ def _ledger_facts(customer, today):
         flags |= LEDGER_FLAG_SILENT
     if customer.get('has_contact'):
         flags |= LEDGER_FLAG_CONTACT
-    return {'event_date': event_date, 'days': days, 'flags': flags, 'next_date': next_date}
+    return {'event_date': event_date, 'days': days, 'flags': flags, 'next_date': next_date,
+            'created_moment': created_moment, 'created_date': created_date,
+            'first_contact_date': first_contact_date, 'sort_date': sort_date}
 
 
 def _ledger_view_matches(view, flags):
@@ -16018,16 +16178,22 @@ def get_customer_ledger():
     view = (request.args.get('view') or 'all').strip() or 'all'
     if view not in _LEDGER_VIEWS:
         return jsonify({'error': '无效的客户视图'}), 400
+    sort = (request.args.get('sort') or 'recent').strip() or 'recent'
+    if sort not in _LEDGER_SORTS:
+        sort = 'recent'
+    added_sort = sort == 'created_at'
+    order = 'asc' if (request.args.get('order') or '').strip().lower() == 'asc' else 'desc'
     payload = _customer_list_payload(_ledger_arguments(request.args, view='all', _keep_search_score=1))
     today = _calendar_today()
     # A real search ranks by relevance (recent activity only breaks ties) and is
     # shown as one flat list; browsing without a search keeps the recency segments.
     searching = any('_search_score' in customer for customer in payload['customers'])
+    ranked = searching and not added_sort
     entries = []
     for customer in payload['customers']:
         facts = _ledger_facts(customer, today)
         company = str(customer.get('company') or customer.get('name') or '').casefold()
-        score = -int(customer.get('_search_score') or 0) if searching else 0
+        score = -int(customer.get('_search_score') or 0) if ranked else 0
         entries.append((score, facts['days'] is None, facts['days'] or 0, company, int(customer['id']), facts))
 
     counts = {name: 0 for name in _LEDGER_VIEWS}
@@ -16036,13 +16202,29 @@ def get_customer_ledger():
             if _ledger_view_matches(name, entry[5]['flags']):
                 counts[name] += 1
 
-    visible = sorted((entry for entry in entries if _ledger_view_matches(view, entry[5]['flags'])),
-                     key=lambda entry: entry[:5])
+    visible = [entry for entry in entries if _ledger_view_matches(view, entry[5]['flags'])]
+    if added_sort:
+        # Chronological by first contact time when known, otherwise by the
+        # moment the customer record was added; undated records stay at the end.
+        dated = [entry for entry in visible if entry[5]['sort_date']]
+        undated = [entry for entry in visible if not entry[5]['sort_date']]
+        dated.sort(key=lambda entry: (entry[5]['sort_date'],
+                                      entry[5]['created_moment'] or datetime.min,
+                                      entry[4]), reverse=order == 'desc')
+        undated.sort(key=lambda entry: (entry[3], entry[4]))
+        visible = dated + undated
+    else:
+        visible.sort(key=lambda entry: entry[:5])
     index, segments, current = [], [], None
     for position, entry in enumerate(visible):
         facts = entry[5]
         index.append([entry[4], facts['days'], facts['flags']])
-        key, label = _LEDGER_SEARCH_SEGMENT if searching else _ledger_segment_for(facts['days'])
+        if ranked:
+            key, label = _LEDGER_SEARCH_SEGMENT
+        elif added_sort:
+            key, label = _ledger_added_segment_for(facts['sort_date'])
+        else:
+            key, label = _ledger_segment_for(facts['days'])
         if current is None or current['key'] != key:
             current = {'key': key, 'label': label, 'start': position, 'count': 0,
                        'overdue': 0, 'waiting': 0, 'no_next': 0, 'silent': 0}
@@ -16063,8 +16245,9 @@ def get_customer_ledger():
                 'has_activity': bool(duplicates.get('has_activity')),
             }
     return jsonify({
-        'view': view, 'today': today.isoformat(), 'total': len(index), 'counts': counts,
-        'segments': segments, 'index': index, 'ranked': searching,
+        'view': view, 'sort': sort, 'order': order if added_sort else '',
+        'today': today.isoformat(), 'total': len(index), 'counts': counts,
+        'segments': segments, 'index': index, 'ranked': ranked,
         'same_name_hints': same_name_hints,
         'interpreted_filters': payload.get('interpreted_filters', []),
     })
@@ -16119,6 +16302,8 @@ def get_customer_ledger_rows():
             'source': customer.get('source') or '',
             'website': customer.get('website') or '',
             'event_date': facts['event_date'], 'days': facts['days'], 'flags': facts['flags'],
+            'created_date': facts['created_date'],
+            'first_contact_date': facts['first_contact_date'],
             'has_contact': bool(customer.get('has_contact')),
             'waiting_reply': bool(customer.get('waiting_reply')),
             'activity_kind': _ledger_activity_kind(activity),
@@ -18418,44 +18603,108 @@ def _transfer_customer_ai_thread(conn, old_customer_id, new_customer_id, to_user
                  adapter['created_at'], adapter['undone_at']))
 
 
+def _registered_member_names():
+    return {str(row.get('username') or '').strip().lower()
+            for row in get_registered_users(include_inactive=True) if row.get('username')}
+
+
+@app.route('/api/admin/members/<username>/customers', methods=['GET'])
+@login_required
+def admin_member_customers(username):
+    """管理员查看某成员名下的客户，供代转客户时选择。"""
+    denied = _admin_required()
+    if denied:
+        return denied
+    if not postgres_mode():
+        return jsonify({'error': '客户转移仅在正式 PostgreSQL 模式可用'}), 400
+    from_user = str(username or '').strip().lower()
+    if from_user not in _registered_member_names():
+        return jsonify({'error': '成员不存在'}), 404
+    conn = get_db()
+    try:
+        # 以原成员身份读取其名下客户；set_config(..., true) 只在本事务内生效。
+        conn.execute("SELECT set_config('trade_os.user', ?, true)", (from_user,))
+        rows = conn.execute(
+            '''SELECT c.id, c.name, c.company, c.country, c.level, c.status,
+                      c.last_contact, c.next_follow_up,
+                      (SELECT count(*) FROM trade_os_compat.reminders r
+                        WHERE r.customer_id=c.id AND r.is_done=0) AS open_tasks
+                 FROM trade_os_compat.customers c
+                WHERE c.is_deleted=0
+                ORDER BY c.id''').fetchall()
+    except Exception as exc:
+        logger.error('admin_member_customers error: %s', exc, exc_info=True)
+        conn.close()
+        return jsonify({'error': '读取成员客户失败'}), 500
+    conn.close()
+    return jsonify({'member': from_user, 'customers': [dict(row) for row in rows]})
+
+
 @app.route('/api/customers/<int:customer_id>/transfer', methods=['POST'])
 @login_required
 def transfer_customer_owner(customer_id):
-    """Explicitly move one Customer and its history to another owner."""
+    """Explicitly move one Customer and its history to another owner.
+
+    The current owner does this for themselves; an administrator may also name
+    that owner (``from_user``) to finish a departing member's handover.
+    """
     if not postgres_mode():
         return jsonify({'error': '客户转移仅在正式 PostgreSQL 模式可用'}), 400
     payload = request.get_json(silent=True) or {}
-    to_user = str(payload.get('to_user') or '').strip()
+    to_user = str(payload.get('to_user') or '').strip().lower()
+    from_user = str(payload.get('from_user') or '').strip().lower()
     if not to_user:
         return jsonify({'error': '缺少目标负责人'}), 400
-    if to_user == g.current_user:
+    if to_user not in USERS or not USERS[to_user].get('active', True):
+        return jsonify({'error': '目标负责人不存在或已停用'}), 400
+    previous_user = get_current_user()
+    acting_as_admin = bool(from_user and from_user != g.current_user)
+    if acting_as_admin:
+        denied = _admin_required()
+        if denied:
+            return denied
+        if from_user not in _registered_member_names():
+            return jsonify({'error': '原负责人不存在'}), 404
+        if from_user == to_user:
+            return jsonify({'error': '目标负责人不能是原负责人'}), 400
+        # 转移函数以会话负责人身份执行：管理员代办时临时切到原负责人。
+        set_db_user(from_user)
+    elif to_user == g.current_user:
         return jsonify({'error': '目标负责人不能是当前负责人'}), 400
-    conn = get_db()
     try:
-        row = _customer_record(conn, customer_id)
-        if not row:
+        conn = get_db()
+        try:
+            row = _customer_record(conn, customer_id)
+            if not row:
+                conn.close()
+                return jsonify({'error': '客户不存在'}), 404
+            old_legacy_map = _capture_legacy_transfer_map(conn)
+            new_customer_id = _transfer_customer(conn, customer_id=customer_id, to_user=to_user)
+            legacy_map = _remap_legacy_transfer_map(conn, old_legacy_map, to_user)
+            _transfer_customer_ai_thread(conn, customer_id, new_customer_id, to_user, legacy_map)
+            conn.commit()
+        except CrmWriteError as error:
+            conn.rollback()
             conn.close()
-            return jsonify({'error': '客户不存在'}), 404
-        old_legacy_map = _capture_legacy_transfer_map(conn)
-        new_customer_id = _transfer_customer(conn, customer_id=customer_id, to_user=to_user)
-        legacy_map = _remap_legacy_transfer_map(conn, old_legacy_map, to_user)
-        _transfer_customer_ai_thread(conn, customer_id, new_customer_id, to_user, legacy_map)
-        conn.commit()
-    except CrmWriteError as error:
-        conn.rollback()
+            return jsonify({'error': error.message}), error.status
+        except ValueError as error:
+            conn.rollback()
+            conn.close()
+            return jsonify({'error': str(error)}), 409
+        except Exception as exc:
+            conn.rollback()
+            conn.close()
+            logger.error('transfer_customer error: %s', exc, exc_info=True)
+            return jsonify({'error': '客户转移失败'}), 500
         conn.close()
-        return jsonify({'error': error.message}), error.status
-    except ValueError as error:
-        conn.rollback()
-        conn.close()
-        return jsonify({'error': str(error)}), 409
-    except Exception as exc:
-        conn.rollback()
-        conn.close()
-        logger.error('transfer_customer error: %s', exc, exc_info=True)
-        return jsonify({'error': '客户转移失败'}), 500
-    conn.close()
-    log_operation('TRANSFER', 'customer', customer_id, f'客户转移给 {to_user}')
+    finally:
+        if acting_as_admin:
+            set_db_user(previous_user)
+    owner_label = from_user if acting_as_admin else g.current_user
+    details = f'{owner_label} 的客户转给 {to_user}'
+    if acting_as_admin:
+        details += f'（管理员 {g.current_user} 代办）'
+    log_operation('TRANSFER', 'customer', customer_id, details)
     return jsonify({'message': f'客户已转移给 {to_user}', 'customer_id': new_customer_id})
 
 
@@ -22960,8 +23209,8 @@ def edit_reminder(reminder_id):
     if survivor and int(survivor['id']) != int(reminder_id):
         survivor_before = _snapshot_entity(conn, 'reminders', survivor['id'])
         merged_reason = _merge_reason_parts(survivor.get('reason'), values['reason'])
-        merged_title = values['title'] or survivor.get('title') or ''
-        merged_content = values['content'] or survivor.get('content') or merged_title
+        merged_title = _merge_task_text(survivor.get('title'), values['title']) or survivor.get('title') or values['title'] or ''
+        merged_content = _merge_task_text(survivor.get('content'), values['content']) or merged_title
         _update_task(conn, task_id=survivor['id'], title=merged_title, content=merged_content,
                      reason=merged_reason, due_on=values['remind_date'], now=now)
         _complete_task(conn, task_id=reminder_id, completed_at=now)
@@ -23289,8 +23538,8 @@ def reschedule_reminder(reminder_id):
     if survivor and int(survivor['id']) != int(reminder_id):
         survivor_before = _snapshot_entity(conn, 'reminders', survivor['id'])
         merged_reason = _merge_reason_parts(survivor.get('reason'), before.get('reason'))
-        merged_title = (before.get('title') or survivor.get('title') or '').strip() or survivor.get('title') or ''
-        merged_content = (before.get('content') or survivor.get('content') or '').strip() or merged_title
+        merged_title = _merge_task_text(survivor.get('title'), before.get('title')) or survivor.get('title') or before.get('title') or ''
+        merged_content = _merge_task_text(survivor.get('content'), before.get('content')) or merged_title
         _update_task(conn, task_id=survivor['id'], title=merged_title, content=merged_content,
                      reason=merged_reason, due_on=remind_date, now=now)
         _complete_task(conn, task_id=reminder_id, completed_at=now)
@@ -23849,8 +24098,14 @@ def create_customer_follow_up_task(customer_id, data, before_commit=None):
     return result
 
 
-def update_customer_follow_up_task(reminder_id, data, before_commit=None):
-    """Update one open task using the same transaction, refresh and undo rules as the UI."""
+def update_customer_follow_up_task(reminder_id, data, before_commit=None, expected_customer_id=None,
+                                   merge_reason=False):
+    """Update one open task using the same transaction, refresh and undo rules as the UI.
+
+    ``merge_reason`` folds a supplied reason into the existing one instead of
+    replacing it (used when a dialogue suggestion reschedules a task); without
+    a supplied reason the old reason is preserved either way.
+    """
     data = data or {}
     if not isinstance(data, dict):
         data = {}
@@ -23870,6 +24125,9 @@ def update_customer_follow_up_task(reminder_id, data, before_commit=None):
         if (not before or before.get('is_done')
                 or str(before.get('reminder_type') or '').startswith('outreach_')):
             raise CrmWriteError('待办不存在或已经完成', 404)
+        if (expected_customer_id is not None
+                and int(before.get('customer_id') or 0) != int(expected_customer_id)):
+            raise CrmWriteError('待办与客户不匹配', 409)
         customer_id, customer_before, now = before['customer_id'], _snapshot_entity(conn, 'customers', before['customer_id']), _calendar_now_text()
         try:
             existing_remind_date = _normalize_required_date(before.get('remind_date'), '待办日期')
@@ -23877,6 +24135,8 @@ def update_customer_follow_up_task(reminder_id, data, before_commit=None):
             raise
         values = {key: str(data.get(key) if key in provided else before.get(key) or '').strip() for key in allowed}
         values['remind_date'] = provided_remind_date or existing_remind_date
+        if merge_reason and 'reason' in provided:
+            values['reason'] = _merge_reason_parts(before.get('reason'), values['reason'])
         if 'title' in provided and 'content' not in provided: values['content'] = values['title']
         moving_type = str(before.get('reminder_type') or 'follow_up')
         survivor = (_find_same_day_open_follow_up(conn, c, customer_id, values['remind_date'], exclude_id=reminder_id)
@@ -23884,8 +24144,8 @@ def update_customer_follow_up_task(reminder_id, data, before_commit=None):
         if survivor and int(survivor['id']) != int(reminder_id):
             survivor_before = _snapshot_entity(conn, 'reminders', survivor['id'])
             merged_reason = _merge_reason_parts(survivor.get('reason'), values['reason'])
-            merged_title = values['title'] or survivor.get('title') or ''
-            merged_content = values['content'] or survivor.get('content') or merged_title
+            merged_title = _merge_task_text(survivor.get('title'), values['title']) or survivor.get('title') or values['title'] or ''
+            merged_content = _merge_task_text(survivor.get('content'), values['content']) or merged_title
             _update_task(conn, task_id=survivor['id'], title=merged_title, content=merged_content,
                          reason=merged_reason, due_on=values['remind_date'], now=now)
             _complete_task(conn, task_id=reminder_id, completed_at=now)
@@ -25046,12 +25306,7 @@ def _recalculate_customer_dates(c, customer_id, now=None):
 
 def _merge_reason_parts(*parts):
     """Join distinct non-empty reasons with ' / ', preserving first-seen order."""
-    merged = []
-    for part in parts:
-        text = str(part or '').strip()
-        if text and text not in merged:
-            merged.append(text)
-    return ' / '.join(merged)[:2000]
+    return _merge_task_text(*parts)
 
 
 def _find_same_day_open_follow_up(conn, c, customer_id, due_date, exclude_id=None):
@@ -25106,11 +25361,12 @@ def _merge_or_create_reminder(c, customer_id, title, content, reason, remind_dat
               (customer_id, remind_date))
     existing = c.fetchone()
     if existing:
-        merged_title = title or existing['title']
-        merged_reason = ' / '.join(part for part in (existing['reason'], reason) if part)
+        merged_title = _merge_task_text(existing['title'], title) or existing['title'] or title
+        merged_content = _merge_task_text(existing['content'], content) or merged_title
+        merged_reason = _merge_reason_parts(existing['reason'], reason)
         c.execute('''UPDATE reminders SET title=?, content=?, reason=?, updated_at=?
                      WHERE id=?''',
-                  (merged_title, content or merged_title, merged_reason, now, existing['id']))
+                  (merged_title, merged_content, merged_reason, now, existing['id']))
         return existing['id']
     try:
         c.execute('''INSERT INTO reminders
@@ -25129,11 +25385,12 @@ def _merge_or_create_reminder(c, customer_id, title, content, reason, remind_dat
         existing = c.fetchone()
         if not existing:
             raise
-        merged_title = title or existing['title']
-        merged_reason = ' / '.join(part for part in (existing['reason'], reason) if part)
+        merged_title = _merge_task_text(existing['title'], title) or existing['title'] or title
+        merged_content = _merge_task_text(existing['content'], content) or merged_title
+        merged_reason = _merge_reason_parts(existing['reason'], reason)
         c.execute('''UPDATE reminders SET title=?, content=?, reason=?, updated_at=?
                      WHERE id=?''',
-                  (merged_title, content or merged_title, merged_reason, now, existing['id']))
+                  (merged_title, merged_content, merged_reason, now, existing['id']))
         return existing['id']
     return c.lastrowid
 

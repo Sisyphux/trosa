@@ -196,7 +196,8 @@ def _safe_binding(username):
     return dict(binding) if isinstance(binding, dict) else None
 
 
-def _public_status(username, binding, configured=True, gateway_ok=True, message=''):
+def _public_status(username, binding, configured=True, gateway_ok=True, message='',
+                   needs_relogin=False):
     if not binding:
         return {
             'success': True,
@@ -204,6 +205,23 @@ def _public_status(username, binding, configured=True, gateway_ok=True, message=
             'gateway_ok': gateway_ok,
             'username': username,
             'linked': False,
+            'message': message,
+            'models': [],
+            'selected_model': None,
+        }
+    if needs_relogin:
+        # The gateway disabled this account (e.g. 12153 session dead).  Treat it
+        # as not linked on the web so the member sees a re-login button; never
+        # expose the stale key.
+        return {
+            'success': True,
+            'configured': configured,
+            'gateway_ok': gateway_ok,
+            'username': username,
+            'linked': False,
+            'needs_relogin': True,
+            'uid': binding.get('uid'),
+            'nickname': binding.get('nickname') or '',
             'message': message,
             'models': [],
             'selected_model': None,
@@ -229,6 +247,18 @@ def _public_status(username, binding, configured=True, gateway_ok=True, message=
     }
 
 
+def _gateway_account(binding):
+    """Find the gateway overview row for this member's bound account (or None)."""
+    uid = str(binding.get('uid') or '')
+    if not uid:
+        return None
+    overview = _gateway_request('GET', '/panel/api/overview', timeout=3.0)
+    for account in overview.get('accounts') or []:
+        if str(account.get('uid') or '') == uid:
+            return account
+    return None
+
+
 def member_status(username):
     """Safe view for the browser: no key, no WorkBuddy credentials."""
     try:
@@ -239,21 +269,25 @@ def member_status(username):
                               message=error.message)
     binding = _safe_binding(username)
     gateway_ok = True
+    needs_relogin = False
+    message = ''
     if binding and binding.get('uid'):
         try:
-            overview = _gateway_request('GET', '/panel/api/overview', timeout=3.0)
-            for account in overview.get('accounts') or []:
-                if str(account.get('uid') or '') == str(binding.get('uid')):
-                    if account.get('credits') is not None:
-                        binding['credits'] = account.get('credits')
-                    if account.get('credits_total') is not None:
-                        binding['credits_total'] = account.get('credits_total')
-                    break
+            account = _gateway_account(binding)
+            if account:
+                if account.get('credits') is not None:
+                    binding['credits'] = account.get('credits')
+                if account.get('credits_total') is not None:
+                    binding['credits_total'] = account.get('credits_total')
+                if account.get('disabled'):
+                    needs_relogin = True
+                    message = 'WorkBuddy 登录已失效，请重新登录'
         except WorkBuddyError:
             gateway_ok = False
-        if gateway_ok:
+        if gateway_ok and not needs_relogin:
             _sync_member_key(username, binding)
-    return _public_status(username, binding, configured=bool(config), gateway_ok=gateway_ok)
+    return _public_status(username, binding, configured=bool(config), gateway_ok=gateway_ok,
+                          message=message, needs_relogin=needs_relogin)
 
 
 def _sync_member_key(username, binding):
@@ -516,6 +550,26 @@ def model_route(username):
             'can_send_email': False,
             'code': 'workbuddy_not_linked',
             'message': '该成员的 WorkBuddy 绑定不完整，请重新登录',
+        }
+    try:
+        account = _gateway_account(binding)
+    except WorkBuddyError as error:
+        return {
+            'success': False,
+            'mode': 'workbuddy',
+            'owner': username,
+            'can_send_email': False,
+            'code': error.code,
+            'message': error.message,
+        }
+    if account and account.get('disabled'):
+        return {
+            'success': False,
+            'mode': 'workbuddy',
+            'owner': username,
+            'can_send_email': False,
+            'code': 'workbuddy_not_linked',
+            'message': 'WorkBuddy 登录已失效，请重新登录',
         }
     _sync_member_key(username, binding)
     return {

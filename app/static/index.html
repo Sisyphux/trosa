@@ -359,6 +359,12 @@
             </div>
             <div class="ld-views-row">
               <nav class="ld-views" id="ledgerViews" role="group" aria-label="动态视图"></nav>
+              <div class="ld-sort" id="ledgerSort" role="group" aria-label="客户排序">
+                <span class="ld-sort-label" aria-hidden="true">排序</span>
+                <button type="button" data-sort="recent" aria-pressed="true" onclick="setCustomerSort('recent')">最近发生</button>
+                <button type="button" data-sort="created_desc" aria-pressed="false" onclick="setCustomerSort('created_desc')">最新添加</button>
+                <button type="button" data-sort="created_asc" aria-pressed="false" onclick="setCustomerSort('created_asc')">最早添加</button>
+              </div>
               <div class="ld-tools">
                 <button class="ld-ghost" type="button" onclick="toggleCustomerFilters()" aria-label="更多筛选" data-tip="更多筛选"><span class="ui-icon ui-icon-filter" aria-hidden="true"></span><span class="sr-only">更多筛选</span></button>
                 <button class="ld-ghost" type="button" onclick="saveCurrentCustomerView()" aria-label="保存当前视图" data-tip="保存当前视图"><span class="ui-icon ui-icon-bookmark" aria-hidden="true"></span><span class="sr-only">保存当前视图</span></button>
@@ -1374,7 +1380,7 @@
     <div class="wn-wb-top">
       <div class="wn-wb-gate">
         <span class="wn-wb-title">客户对话</span>
-        <button type="button" class="wn-btn wn-wb-login" tabindex="-1" data-wn-cursor="0">登录 WorkBuddy</button>
+        <button type="button" class="wn-btn wn-wb-login" onclick="followWhatsNewAction()" data-wn-cursor="0">登录 WorkBuddy</button>
       </div>
       <div class="wn-wb-bar">
         <span class="wn-wb-who">WorkBuddy · 已登录</span>
@@ -1679,6 +1685,30 @@
     <div class="modal-footer">
       <button class="btn cw-act" type="button" onclick="dismissAppDialog()">取消</button>
       <button class="btn btn-primary cw-act cw-primary" type="button" id="appDialogSubmit" onclick="submitAppDialog()">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- Admin: transfer a member's customers to another colleague -->
+<div class="modal-overlay" id="memberTransferModal">
+  <div class="modal member-transfer-modal" role="dialog" aria-modal="true" aria-labelledby="memberTransferTitle" style="max-width:560px;">
+    <div class="modal-header">
+      <div>
+        <h3 id="memberTransferTitle">转交客户</h3>
+      </div>
+      <button class="modal-close" type="button" onclick="closeModal('memberTransferModal')" aria-label="关闭"><span class="ui-icon ui-icon-close" aria-hidden="true"></span></button>
+    </div>
+    <div class="modal-body">
+      <div id="memberTransferList" class="transfer-customer-list"></div>
+      <div class="form-group transfer-target-field">
+        <label class="form-label" for="memberTransferTarget">转给</label>
+        <select class="form-control" id="memberTransferTarget"></select>
+      </div>
+      <p class="settings-help" id="memberTransferHint">客户、联系人、沟通、待办和附件一起转移，原编号不再有效。</p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn cw-act" type="button" onclick="closeModal('memberTransferModal')">取消</button>
+      <button class="btn btn-primary cw-act cw-primary" type="button" id="memberTransferSubmit" onclick="submitMemberTransfer()" disabled>转交</button>
     </div>
   </div>
 </div>

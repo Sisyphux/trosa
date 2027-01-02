@@ -1089,7 +1089,8 @@ def append_message(conn, *, thread_id, payload, idempotency_key=None, actor='sel
     return body
 
 
-def close_thread(conn, *, thread_id, payload, idempotency_key=None, closed_by='sela'):
+def close_thread(conn, *, thread_id, payload, idempotency_key=None, closed_by='sela',
+                 require_member_reply=False):
     summary = _text(payload.get('summary'), field='summary', maximum=MAX_SUMMARY)
     seen = _seen_revision(payload.get('seen_revision'))
     request_hash = _hash({'op': 'close', 'thread_id': thread_id, 'summary': summary,
@@ -1097,7 +1098,7 @@ def close_thread(conn, *, thread_id, payload, idempotency_key=None, closed_by='s
     replay = _receipt_replay(conn, 'close', idempotency_key, request_hash)
     if replay is not None:
         return replay
-    row = _thread_row(conn, thread_id)
+    row = _thread_row(conn, thread_id, for_update=True)
     if not row:
         raise DialogueError('not_found', '对话不存在', 404)
     if is_customer_dialogue(conn, row) and closed_by != 'human':
@@ -1108,6 +1109,9 @@ def close_thread(conn, *, thread_id, payload, idempotency_key=None, closed_by='s
                 'current_revision': int(row['revision']),
                 'current_awaiting': row['awaiting'],
             })
+        if require_member_reply and (is_note_subject(row['subject']) or is_followup_subject(row['subject'])):
+            if not _member_reply_at(conn, thread_id, row):
+                raise DialogueError('reply_required', '先在本轮对话中回复成员，再关闭对话', 409)
         now = _now()
         clear_progress(conn, thread_id)
         conn.execute(
@@ -2163,6 +2167,10 @@ def is_note_subject(subject):
     return str(subject or '').startswith(NOTE_SUBJECT_PREFIX)
 
 
+def is_followup_subject(subject):
+    return str(subject or '').startswith('followup:')
+
+
 def customer_id_from_subject(subject):
     match = CUSTOMER_SUBJECT_RE.fullmatch(str(subject or ''))
     return int(match.group(1)) if match else None
@@ -2248,13 +2256,32 @@ def is_customer_thread_identity(subject, title):
     return is_customer_subject(subject) or is_customer_reply_thread(subject, title)
 
 
+def is_member_dialogue_identity(subject, title):
+    """Customer dialogue, human-opened note or daily follow-up thread."""
+    return (is_customer_thread_identity(subject, title)
+            or is_note_subject(subject) or is_followup_subject(subject))
+
+
+def _member_reply_at(conn, thread_id, data):
+    """Readback is limited to a real reply, never the initial follow-up notice."""
+    subject = data.get('subject')
+    if data.get('awaiting') == 'sela' or not (is_note_subject(subject) or is_followup_subject(subject)):
+        return None
+    last = _last_message(conn, thread_id)
+    if last and last.get('role') == 'sela' and int(last['seq']) > 1:
+        return _ts_val(last.get('created_at'))
+    return None
+
+
 def thread_owner_info(thread_id):
     """Service-only cross-member lookup of a thread's owner and identity.
 
     The application normally scopes every query to the signed-in member.  Sela's
     service credential has no member header; it names a thread id, so the owner
     must come from the row itself before the request is scoped to that member.
-    Returns ``{'owner', 'subject', 'title'}`` or ``None``.
+    Returns ``{'owner', 'subject', 'title', 'status', 'awaiting'}`` or ``None``.
+    A missing row or the same id found in more than one member database fails
+    closed instead of guessing an owner.
     """
     if not _is_uuid(thread_id):
         return None
@@ -2263,20 +2290,32 @@ def thread_owner_info(thread_id):
         conn = db.get_db()
         try:
             row = conn.execute(
-                "SELECT legacy_user_id, subject, title FROM trosa.inbox_threads "
+                "SELECT legacy_user_id, subject, title, status, awaiting FROM trosa.inbox_threads "
                 "WHERE id=? AND organization_id=trosa.compat_org_id()",
                 [thread_id],
             ).fetchone()
+            data = _row_dict(row)
+            progress_at = reply_at = None
+            if data:
+                reply_at = _member_reply_at(conn, thread_id, data)
+                progress = conn.execute(
+                    "SELECT at FROM trosa.inbox_thread_progress WHERE thread_id=?",
+                    [thread_id],
+                ).fetchone()
+                progress_at = _row_dict(progress).get('at') if progress else None
         finally:
             conn.close()
-        data = _row_dict(row)
         if not data:
             return None
         return {
             'owner': str(data.get('legacy_user_id') or ''),
             'subject': data.get('subject'),
             'title': data.get('title'),
+            'status': data.get('status'),
+            'awaiting': data.get('awaiting'),
+            'progress_at': progress_at, 'reply_at': reply_at,
         }
+    matches = []
     for user in db._known_user_ids():
         path = db.get_user_db_path(user)
         if not path or not os.path.exists(path):
@@ -2285,22 +2324,37 @@ def thread_owner_info(thread_id):
         conn.row_factory = sqlite3.Row
         try:
             row = conn.execute(
-                "SELECT legacy_user_id, subject, title FROM inbox_threads "
+                "SELECT legacy_user_id, subject, title, status, awaiting FROM inbox_threads "
                 "WHERE id=? AND organization_id=?",
                 [thread_id, ORG_ID],
             ).fetchone()
+            data = _row_dict(row)
+            progress_at = reply_at = None
+            if data:
+                try:
+                    reply_at = _member_reply_at(conn, thread_id, data)
+                    progress = conn.execute(
+                        "SELECT at FROM inbox_thread_progress WHERE thread_id=?",
+                        [thread_id],
+                    ).fetchone()
+                    progress_at = _row_dict(progress).get('at') if progress else None
+                except sqlite3.DatabaseError:
+                    progress_at = None
         except sqlite3.DatabaseError:
-            row = None
+            data = None
+            progress_at = None
         finally:
             conn.close()
-        data = _row_dict(row)
         if data:
-            return {
-                'owner': str(data.get('legacy_user_id') or user),
+            matches.append({
+                'owner': str(data.get('legacy_user_id') or ''),
                 'subject': data.get('subject'),
                 'title': data.get('title'),
-            }
-    return None
+                'status': data.get('status'),
+                'awaiting': data.get('awaiting'),
+                'progress_at': progress_at, 'reply_at': reply_at,
+            })
+    return matches[0] if len(matches) == 1 else None
 
 
 def service_member_ids():
@@ -2315,14 +2369,18 @@ def service_member_ids():
     return [user for user in ids if user in db.USERS]
 
 
-def list_customer_threads_service(*, awaiting=None, status='open', limit=200, members_only=False):
-    """List customer-dialogue threads across all active members for Sela.
+def list_customer_threads_service(*, awaiting=None, status='open', limit=200, members_only=False,
+                                  member_threads=False, member_only=False):
+    """List member dialogue threads across all active members for Sela.
 
     Ordinary automation threads stay Hamid-only; each customer thread is read
     under its owner's own scope and tagged with ``owner`` so Sela can route the
-    run without inventing a member identity.  ``members_only`` filters out Hamid
-    before the limit is applied, so a paused default line's backlog can never
-    hide a colleague's thread beyond the limit.
+    run without inventing a member identity.  ``member_threads`` also returns
+    colleagues' ``note:`` and ``followup:`` threads (their own assistant
+    conversations), which otherwise never reach Sela's queue; ``member_only``
+    returns only those assistant threads so Sela can poll them separately
+    without a large customer backlog hiding them.  ``members_only`` filters out
+    Hamid before the limit is applied.
     """
     try:
         limit = int(limit)
@@ -2334,7 +2392,8 @@ def list_customer_threads_service(*, awaiting=None, status='open', limit=200, me
     if status not in ('open', 'closed', 'all'):
         raise DialogueError('invalid_request', 'status 无效')
     original = db.get_current_user()
-    out = []
+    customer_rows = []
+    member_rows = []
     try:
         for user in service_member_ids():
             if members_only and user == 'hamid':
@@ -2350,15 +2409,32 @@ def list_customer_threads_service(*, awaiting=None, status='open', limit=200, me
                 # One member's bad DB row/path must not stop Sela's queue for everyone else.
                 continue
             for item in body.get('threads') or []:
-                if not (is_customer_subject(item.get('subject')) or item.get('customer_dialogue') is True):
+                subject = item.get('subject')
+                customer = (is_customer_subject(subject)
+                            or item.get('customer_dialogue') is True)
+                member_extra = ((member_threads or member_only) and awaiting == 'sela'
+                                and user != 'hamid'
+                                and (is_note_subject(subject) or is_followup_subject(subject)))
+                if member_only:
+                    if not member_extra:
+                        continue
+                elif not (customer or member_extra):
                     continue
                 enriched = dict(item)
                 enriched['owner'] = user
-                out.append(enriched)
+                (customer_rows if customer and not member_only else member_rows).append(enriched)
     finally:
         db.set_db_user(original)
-    out.sort(key=lambda item: str(item.get('updated_at') or ''), reverse=(awaiting != 'sela'))
-    return {'success': True, 'threads': out[:limit]}
+    reverse = awaiting != 'sela'
+    customer_rows.sort(key=lambda item: str(item.get('updated_at') or ''), reverse=reverse)
+    member_rows.sort(key=lambda item: str(item.get('updated_at') or ''), reverse=reverse)
+    if member_only:
+        return {'success': True, 'threads': member_rows[:limit], 'member_threads_supported': True}
+    if len(customer_rows) >= limit:
+        out = customer_rows[:limit]
+    else:
+        out = customer_rows + member_rows[:limit - len(customer_rows)]
+    return {'success': True, 'threads': out, 'member_threads_supported': True}
 
 
 def customer_dialogue_fields(conn, row):
@@ -2533,17 +2609,136 @@ _CARD_PROPOSAL_FIELDS = {
 }
 
 
+_MAX_TASK_ID = 2 ** 63 - 1
+
+
+def _normalize_task_id_for_comparison(value):
+    """Best-effort task_id normalization for idempotent proposal comparison."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        # Keep booleans distinguishable from 1/0 in Python equality.
+        return ('invalid-task-id', value)
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        if not (text.isascii() and text.isdigit()):
+            return value
+        number = int(text)
+    elif isinstance(value, int):
+        number = value
+    elif isinstance(value, float) and value.is_integer():
+        number = int(value)
+    else:
+        return value
+    return number if 0 < number <= _MAX_TASK_ID else value
+
+
+def _canonical_suggestion_payload(payload, kind):
+    """Canonical payload used for audit hashes: normalize valid task ids only."""
+    if kind != 'task' or not isinstance(payload, dict) or 'task_id' not in payload:
+        return payload
+    value = payload.get('task_id')
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return {key: item for key, item in payload.items() if key != 'task_id'}
+    normalized = _normalize_task_id_for_comparison(value)
+    if isinstance(normalized, int) and not isinstance(normalized, bool):
+        result = dict(payload)
+        result['task_id'] = normalized
+        return result
+    return payload
+
+
+def _normalize_task_suggestion_payload(payload):
+    """Validate and normalize a task suggestion's ``task_id`` at creation.
+
+    Blank/None means "create a new task" and is stored without the key; any
+    other value must be a positive integer (or its digit string) so malformed
+    ids fail with a clear 400 instead of being silently ignored until confirm.
+    """
+    if 'task_id' not in payload:
+        return payload
+    value = payload.get('task_id')
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return {key: item for key, item in payload.items() if key != 'task_id'}
+    error = DialogueError('invalid_request', '待办编号 task_id 必须是正整数')
+    if isinstance(value, bool):
+        raise error
+    if isinstance(value, str):
+        text = value.strip()
+        if not (text.isascii() and text.isdigit()):
+            raise error
+        task_id = int(text)
+    elif isinstance(value, int):
+        task_id = value
+    elif isinstance(value, float) and value.is_integer():
+        task_id = int(value)
+    else:
+        raise error
+    if task_id <= 0 or task_id > _MAX_TASK_ID:
+        raise error
+    normalized = dict(payload)
+    normalized['task_id'] = task_id
+    return normalized
+
+
 def _proposal_payload(payload, kind):
     """只比助手提的那几个字段，忽略确认时另存的改后值（``_confirmed``）。
 
     确认时人改过的内容另存一份，幂等重放同一份建议不该因此判成冲突。
+    task 建议沿用原来的整份 payload 比较，只把 task_id 规范成正整数，新旧数据里
+    数字和数字字符串都算同一份。
     """
     payload = payload if isinstance(payload, dict) else {}
     proposal = {key: value for key, value in payload.items() if key != '_confirmed'}
+    if kind == 'task' and 'task_id' in proposal:
+        normalized = _normalize_task_id_for_comparison(proposal.get('task_id'))
+        if normalized is None:
+            proposal.pop('task_id', None)
+        else:
+            proposal['task_id'] = normalized
     fields = _CARD_PROPOSAL_FIELDS.get(kind)
     if not fields:
         return proposal
     return {key: proposal.get(key) for key in fields}
+
+
+def _supersede_pending_task_suggestions(conn, *, thread_id, customer_id,
+                                        target_task_id, keep_suggestion_id):
+    """Mark older pending task suggestions for the same task as ignored.
+
+    A newer suggestion for the same task supersedes older pending ones so only
+    one card can still move the task; the old card then fails with 409 instead
+    of moving the task a second time.
+    """
+    if (not isinstance(target_task_id, int) or isinstance(target_task_id, bool)
+            or target_task_id <= 0):
+        return []
+    where, params = _scope()
+    rows = conn.execute(
+        f'SELECT id, payload FROM {_t("inbox_customer_suggestions")} '
+        f'WHERE thread_id=? AND customer_id=? AND type=\'task\' AND status=\'pending\' '
+        f'AND id<>? AND {where}',
+        [thread_id, customer_id, keep_suggestion_id] + params,
+    ).fetchall()
+    superseded = []
+    for row in rows:
+        data = _row_dict(row)
+        if not data:
+            continue
+        payload = _load(data.get('payload'), {})
+        if not isinstance(payload, dict):
+            continue
+        if _normalize_task_id_for_comparison(payload.get('task_id')) != target_task_id:
+            continue
+        conn.execute(
+            f'UPDATE {_t("inbox_customer_suggestions")} SET status=\'ignored\' '
+            f'WHERE id=? AND thread_id=? AND customer_id=? AND status=\'pending\' AND {where}',
+            [data['id'], thread_id, customer_id] + params,
+        )
+        superseded.append(str(data['id']))
+    return superseded
 
 
 def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_id, suggestions):
@@ -2565,6 +2760,7 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
             raise DialogueError('invalid_request', '建议类型或内容无效')
         if len(_dump(payload)) > 20000:
             raise DialogueError('invalid_request', '建议内容过长')
+        raw_payload = payload
         existing = conn.execute(
             f'SELECT * FROM {_t("inbox_customer_suggestions")} '
             f'WHERE thread_id=? AND customer_id=? AND idempotency_key=? AND {where}',
@@ -2576,12 +2772,30 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
                     or _proposal_payload(existing['payload'], kind) != _proposal_payload(payload, kind)
                     or existing['source_message_id'] != str(source_message_id)):
                 raise DialogueError('idempotency_conflict', '幂等键已用于另一份建议', 409)
+            canonical_payload = _canonical_suggestion_payload(raw_payload, kind)
             audit_hash = _hash({'op': 'suggest', 'thread_id': thread_id,
                                 'source_message_id': source_message_id,
-                                'type': kind, 'payload': payload})
-            replay = customer_audit_replay(
-                conn, thread_id=thread_id, customer_id=customer_id, operation='suggest',
-                idempotency_key=key, request_hash=audit_hash)
+                                'type': kind, 'payload': canonical_payload})
+            try:
+                replay = customer_audit_replay(
+                    conn, thread_id=thread_id, customer_id=customer_id, operation='suggest',
+                    idempotency_key=key, request_hash=audit_hash)
+            except DialogueError as error:
+                if error.code != 'idempotency_conflict':
+                    raise
+                # Rows created before task_id normalization hashed their raw payload.
+                stored_raw = {
+                    field: value for field, value in existing['payload'].items()
+                    if field != '_confirmed'
+                }
+                if stored_raw == canonical_payload:
+                    raise
+                legacy_hash = _hash({'op': 'suggest', 'thread_id': thread_id,
+                                     'source_message_id': source_message_id,
+                                     'type': kind, 'payload': stored_raw})
+                replay = customer_audit_replay(
+                    conn, thread_id=thread_id, customer_id=customer_id, operation='suggest',
+                    idempotency_key=key, request_hash=legacy_hash)
             if replay is not None:
                 out.append(replay)
                 continue
@@ -2593,6 +2807,8 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
             )
             out.append(existing)
             continue
+        if kind == 'task':
+            payload = _normalize_task_suggestion_payload(payload)
         suggestion_id = str(uuid.uuid4())
         now = _now()
         if is_postgres():
@@ -2634,6 +2850,15 @@ def create_customer_suggestions(conn, *, thread_id, customer_id, source_message_
                                 'type': kind, 'payload': payload}),
             before=None, after=suggestion,
         )
+        target_task_id = suggestion['payload'].get('task_id') if kind == 'task' else None
+        if suggestion['id'] == suggestion_id and target_task_id is not None:
+            superseded_ids = set(_supersede_pending_task_suggestions(
+                conn, thread_id=thread_id, customer_id=customer_id,
+                target_task_id=target_task_id, keep_suggestion_id=suggestion_id,
+            ))
+            for earlier in out:
+                if earlier.get('id') in superseded_ids:
+                    earlier['status'] = 'ignored'
         out.append(suggestion)
     return out
 

@@ -4,7 +4,7 @@ var _modalCleanStates = {};
 var _pendingCustomerModalClose = '';
 var _modalCloseTimers = {};
 var _modalReturnFocus = {};
-var _unguardedModals = ['unsavedChangesModal', 'smartFillPreviewModal'];
+var _unguardedModals = ['unsavedChangesModal', 'smartFillPreviewModal', 'memberTransferModal'];
 var _modalSaveHandlers = {
   customerEditModal: saveCustomerWorkspaceAndExit,
   completeModal: submitComplete,
@@ -285,6 +285,8 @@ function closeModal(id, force) {
     dismissAppDialog();
     return true;
   }
+  // 批量转交正在逐个提交时不许关闭弹窗（按钮、遮罩和 Esc 都走这里），避免后台残留批次。
+  if (id === 'memberTransferModal' && !force && typeof _memberTransfer !== 'undefined' && _memberTransfer.busy) return false;
   var modal = document.getElementById(id);
   if (!modal || !modal.classList.contains('show') || modal.classList.contains('is-closing')) return true;
   // While a customer record is still loading there are no user edits to

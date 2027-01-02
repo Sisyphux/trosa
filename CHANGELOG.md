@@ -5,6 +5,12 @@
 - 影响范围：`app/static/app-inbox.js`、`app/static/desktop-inbox.css`、`tests/support/desktop_letter_assign_check.cjs`、`tests/test_risk_regressions.py`、`tools/repro_inbox_letter_quick_assign.cjs`、`docs/repro/inbox-letter-quick-assign/`；不改匹配、自动归属、普通卡、记录小窗、服务端或 Sela，不动 003 工作树。
 - 验证：真实浏览器隔离复现 `before/` 退出码 20（普通卡，旧快捷写入把 A 待办 `is_done` 从 0 变 1）；旧服务降级 `after-old-service/` 5/5 通过；仅 `explicit-v1` 的 `69144cae` 干净快照 `after-explicit-v1-only/` 5/5 通过且零快捷写入；重试态修复前 `before-retry-fix/`（`fbc775e8` 前端 + `eb1e6a7f` 服务）退出码 20、52/57（重试态归档/选客户仍禁用、建议变 B 后仍显示旧重试态）；003 新服务端提交 `eb1e6a7f`（干净导出）`after/` 57/57 通过（含双契约、请求字段、时间线、待办、撤销、双击、切信、建议失效、多证据、断网重试、重试态改选 B 只写 B、重试态归档零写入、建议 A→B 清旧重试、首个请求迟到同键只记一条、丢回执人工刷新同键重放、回执不符无 token/undo 409 零自动重放与手动撤销恢复、预检后并发第二证据 409 `inbox_evidence_changed`、点击前双契约复核、403、并发 409、键盘、390px 窄窗与阅读位置），详见 `docs/repro/inbox-letter-quick-assign/README.md`；jsdom 16 组、`DesktopLetterAssignRegressionTest`、`tests.test_frontend_js_syntax`、`inbox_render_check`、`dialogue_render_check`、`load_failure_state_check` 通过；`tsc -p tsconfig.json` 仍为基线 87 条既有错误、无新增。
 
+## 2026-12-30 — 管理员可以代成员把客户转交给同事
+
+- 修改：设置 → 团队成员里，每位成员旁增加「转交客户」。管理员选中该成员名下的客户和目标同事确认后，客户连同联系人、沟通、待办、附件和客户对话一起转给新负责人；已停用的成员（如离职同事）名下的客户也可以由管理员代为转交。非管理员仍只能由本人转交。转交后沿用原客户编号规则，新负责人看到的是新编号。
+- 影响范围：`app.py` 的 `/api/customers/<id>/transfer`（管理员可附带 `from_user`）与新增只读接口 `/api/admin/members/<username>/customers`；`app/static/app-settings.js`、`index.html`、`swiss-d.css`、`app-modals.js` 的转交弹窗。未改表结构与迁移。
+- 验证：`tests.test_postgres_rehearsal` 新增管理员代转（含已停用成员、非管理员被拒、参数校验）用例通过；原有转交与 `tests.test_team_members` 通过；隔离 PostgreSQL 页面上用 Chromium 走通「团队成员 → 转交客户 → 确认 → 已转交」。
+
 ## 2026-12-28 — 移除全局「沟通记录」页面
 
 - 现象：侧栏「更多」里的「沟通记录」是初版 CRM 留下的全局流水，只列最近 50 条跨客户记录，不能筛选、翻页或点进客户；客户页时间线已经覆盖同样信息，这个入口没有使用场景。

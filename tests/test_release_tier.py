@@ -13,12 +13,15 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
+import json
 import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 TIER_TOOL = ROOT / "tools" / "release_tier.py"
@@ -51,6 +54,18 @@ def function_body(text: str, name: str) -> str:
     start = text.index(f"{name}() {{")
     end = text.index("\n}\n", start)
     return text[start:end]
+
+
+def run_review_record_checker(text, repo, base, head, tool, home):
+    body = function_body(text, "verify_review_record")
+    source = body.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+    argv = ["verify_review_record", str(repo), base, head, str(tool)]
+    with patch.object(sys, "argv", argv), patch.object(Path, "home", return_value=home):
+        try:
+            exec(compile(source, "<verify_review_record>", "exec"), {"__name__": "__main__"})
+        except SystemExit as exc:
+            return exc.code
+    return 0
 
 
 class ReleaseTierTests(unittest.TestCase):
@@ -198,6 +213,17 @@ class PublishConsentTests(unittest.TestCase):
         self.assertIn('[[ "$tier" == T2 ]]', body)
         self.assertIn("缺少用户放行原话", body)
 
+    def test_publish_checks_review_evidence_with_baseline_tool(self):
+        body = function_body(self.text, "cmd_publish")
+        self.assertIn('cat-file -e "$publish_base:deploy/cloud/red_review.py"', body)
+        self.assertIn('git -C "$wt" show "$publish_base:deploy/cloud/red_review.py"', body)
+        self.assertIn('python3 -I "$review_tool" check --repo "$wt" --base "$publish_base" --head "$head"', body)
+        self.assertIn('[[ -s "$review_tool" ]] || { rm -f "$review_tmp"; fail "红区审查工具为空：$review_tool"; }', body)
+        self.assertIn('if [[ "$review_out" != *"审查通过"* ]]; then', body)
+        self.assertIn('红区审查工具没有执行检查（未输出“审查通过”）', body)
+        self.assertIn('verify_review_record "$wt" "$publish_base" "$head" "$review_tool"', body)
+        self.assertIn('红区审查记录未通过独立校验', body)
+
     def test_publish_records_consent_in_evidence(self):
         body = function_body(self.text, "cmd_publish")
         self.assertIn("用户放行原话", body)
@@ -316,6 +342,116 @@ class ReleaseCommitConsentTests(unittest.TestCase):
     def test_unknown_flag_still_rejected(self):
         proc = run_cmd(["bash", str(RELEASE_COMMIT), "--pipeline"])
         self.assertIn("未知参数：--pipeline", proc.stderr)
+
+    def test_release_checks_review_evidence_with_baseline_tool(self):
+        self.assertIn('cat-file -e "$BASE_SHA:deploy/cloud/red_review.py"', self.text)
+        self.assertIn('git -C "$REL_DIR" show "$BASE_SHA:deploy/cloud/red_review.py"', self.text)
+        self.assertIn('git -C "$REL_DIR" show "$RELEASE_SHA:deploy/cloud/red_review.py"', self.text)
+        self.assertIn('--repo "$REL_DIR" --base "$BASE_SHA" --head "$RELEASE_SHA"', self.text)
+        self.assertIn('BASE_TREE="$(git -C "$REL_DIR" rev-parse --verify --quiet "$BASE_SHA^{tree}" || true)"', self.text)
+        self.assertIn('RELEASE_TREE="$(git -C "$REL_DIR" rev-parse --verify --quiet "$RELEASE_SHA^{tree}" || true)"', self.text)
+        self.assertIn('[[ -n "$BASE_TREE" && -n "$RELEASE_TREE" ]] || fail', self.text)
+        self.assertIn('线上已是同一份代码，无需重复审查', self.text)
+        self.assertIn('if [[ "$REVIEW_OUT" != *"审查通过"* ]]; then', self.text)
+        self.assertIn('红区审查工具没有执行检查（未输出“审查通过”）', self.text)
+        self.assertIn('REVIEW_TOOL_TMP=""', self.text)
+        self.assertIn('verify_review_record "$REL_DIR" "$BASE_SHA" "$RELEASE_SHA" "$REVIEW_TOOL"', self.text)
+        self.assertIn('红区审查记录未通过独立校验', self.text)
+
+    def test_round2_record_uses_incremental_file_set(self):
+        scripts = (AGENT_WORKTREE.read_text(encoding="utf-8"), self.text)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, home = root / "repo", root / "home"
+            repo.mkdir()
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(repo), *args], text=True
+                ).strip()
+
+            def commit(message):
+                git("add", "--all")
+                git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", message)
+                return git("rev-parse", "HEAD")
+
+            (repo / "README.md").write_text("base\n", encoding="utf-8")
+            base_commit = commit("base")
+            (repo / "app.py").write_text("initial\n", encoding="utf-8")
+            (repo / "tools.py").write_text("initial\n", encoding="utf-8")
+            first_commit = commit("first review")
+            first_tree = git("rev-parse", "HEAD^{tree}")
+            (repo / "app.py").write_text("fixed\n", encoding="utf-8")
+            head_commit = commit("incremental fix")
+            base_tree = git("rev-parse", f"{base_commit}^{{tree}}")
+            head_tree = git("rev-parse", f"{head_commit}^{{tree}}")
+            tool = root / "red_review.py"
+            tool.write_text("review tool\n", encoding="utf-8")
+            tool_sha = hashlib.sha256(tool.read_bytes()).hexdigest()
+            state = home / ".local/state/red-review/v1" / base_tree
+            state.mkdir(parents=True)
+            prior = ["app.py:1 unresolved"]
+            first_path = state / f"{first_tree}.json"
+            first_record = {
+                "base": base_tree, "head": first_tree, "start": base_tree,
+                "base_commit": base_commit, "head_commit": first_commit,
+                "round": 1, "status": "blocked", "tool_sha": tool_sha,
+                "files": ["app.py", "tools.py"], "prior": [],
+                "report": {"covered": ["app.py", "tools.py"], "risks": list("甲乙丙丁"),
+                           "evidence": "测试通过", "important": prior, "nit": [],
+                           "preexisting": [], "gaps": [], "resolved": [], "verdict": "block"},
+            }
+            first_path.write_text(json.dumps(first_record), encoding="utf-8")
+            second_path = state / f"{head_tree}.json"
+            second_record = {
+                "base": base_tree, "head": head_tree, "start": first_tree,
+                "base_commit": base_commit, "head_commit": head_commit,
+                "round": 2, "status": "passed", "tool_sha": tool_sha,
+                "files": ["app.py"], "prior": prior,
+                "report": {"covered": ["app.py"], "risks": list("甲乙丙丁"),
+                           "evidence": "测试通过", "important": [], "nit": [],
+                           "preexisting": [], "gaps": [], "resolved": ["已修复"],
+                           "verdict": "pass"},
+            }
+            second_path.write_text(json.dumps(second_record), encoding="utf-8")
+
+            for index, script in enumerate(scripts):
+                with self.subTest(script=index):
+                    result = run_review_record_checker(
+                        script, repo, base_commit, head_commit, tool, home
+                    )
+                    self.assertEqual(result, 0)
+                    gaps = dict(first_record["report"], important=[], gaps=["缺证据"])
+                    first_path.write_text(json.dumps(dict(first_record, report=gaps)))
+                    supplement = dict(second_record, prior=["证据缺口 缺证据"], files=first_record["files"],
+                                      report=dict(second_record["report"], covered=first_record["files"]))
+                    second_path.write_text(json.dumps(supplement))
+                    self.assertEqual(run_review_record_checker(script, repo, base_commit, head_commit, tool, home), 0)
+                    second_path.write_text(json.dumps(second_record))
+                    self.assertNotEqual(run_review_record_checker(script, repo, base_commit, head_commit, tool, home), 0)
+                    first_path.write_text(json.dumps(first_record))
+                    empty_round2 = dict(second_record)
+                    empty_round2["files"] = []
+                    second_path.write_text(json.dumps(empty_round2), encoding="utf-8")
+                    result = run_review_record_checker(
+                        script, repo, base_commit, head_commit, tool, home
+                    )
+                    self.assertNotEqual(result, 0)
+                    second_path.write_text(json.dumps(second_record), encoding="utf-8")
+                    round1_pass = dict(first_record)
+                    round1_pass.update(status="passed", report={
+                        "covered": ["app.py", "tools.py"], "risks": list("甲乙丙丁"),
+                        "evidence": "测试通过", "important": [], "nit": [],
+                        "preexisting": [], "gaps": [], "resolved": [], "verdict": "pass",
+                    })
+                    first_path.write_text(json.dumps(round1_pass), encoding="utf-8")
+                    result = run_review_record_checker(
+                        script, repo, base_commit, first_commit, tool, home
+                    )
+                    self.assertEqual(result, 0)
+                    first_path.write_text(json.dumps(first_record), encoding="utf-8")
 
 
 if __name__ == "__main__":
